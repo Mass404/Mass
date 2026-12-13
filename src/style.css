@@ -208,3 +208,5 @@ dialog select { display: block; width: 100%; margin-top: 4px; padding: 8px 10px;
 .feature-more { display: flex; flex-direction: column; gap: 4px; padding-left: 24px; }
 #f-hotkey { width: 9em; flex: none; cursor: pointer; }
 #f-dir { flex: 1; }
+.version-row { display: flex; gap: 12px; align-items: baseline; }
+#s-update { color: var(--accent); }

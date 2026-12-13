@@ -703,6 +703,7 @@ handle('app:state', () => ({
   version: app.getVersion(), dataDir: dataDir(), hasKey: !!readKey('ocgo'),
   device: device(), models: engine.knownModels(), runnable: engine.runnableModels(), devices: devices(),
   syncRemote: settings().syncRemote || '', sync: syncState,
+  update: update.ready, packaged: app.isPackaged,
   vault: { inRepo: vault.providers(dataDir()).length > 0, remembered: !!savedKey(VAULT) },
 }));
 handle('device:addNote', text => addDeviceNote(text));
@@ -884,6 +885,7 @@ function updateTray() {
   tray.setImage(trayImage(n > 0));
   tray.setToolTip(n ? `Mass · ${n}` : 'Mass');
   tray.setContextMenu(Menu.buildFromTemplate([
+    ...(update.ready ? [{ label: `更新到 ${update.ready}`, click: () => installUpdate() }, { type: 'separator' }] : []),
     { label: '打开', click: () => showWindow(false) },
     { label: `收件箱${n ? ` (${n})` : ''}`, click: () => showWindow(true) },
     { type: 'separator' },
@@ -977,6 +979,37 @@ handle('features:chooseShotDir', async () => {
   return r.canceled ? null : r.filePaths[0];
 });
 
+// ---------------------------------------------------------------- 自动更新
+// 只对装好的版本：启动时和之后每 6 小时去 GitHub Release（Mass404/Mass，公开）看有没有新版，有就后台下好；
+// 托盘和设置里出现「更新到 x」，点了才装（静默装完自动重启）。不点就等下次退出时装。
+const update = { ready: null, error: null };
+let updater = null;
+
+function initUpdater() {
+  if (!app.isPackaged) return;
+  updater = require('electron-updater').autoUpdater;
+  updater.autoDownload = true;
+  updater.autoInstallOnAppQuit = true;
+  updater.on('update-downloaded', info => {
+    update.ready = info.version;
+    updateTray();
+    if (win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'update' });
+  });
+  updater.on('error', e => { update.error = e.message; console.error('检查更新失败', e.message); });
+  const check = () => updater.checkForUpdates().catch(e => { update.error = e.message; });
+  setTimeout(check, 20000);
+  setInterval(check, 6 * 3600 * 1000);
+}
+
+function installUpdate() {
+  if (!updater || !update.ready) return false;
+  quitting = true;
+  setImmediate(() => updater.quitAndInstall(true, true));   // 静默装，装完再打开
+  return true;
+}
+
+handle('update:install', () => installUpdate());
+
 app.on('second-instance', () => showWindow(false));
 
 app.whenReady().then(async () => {
@@ -988,6 +1021,7 @@ app.whenReady().then(async () => {
   if (app.isPackaged && settings().autoStart === undefined) setAutoStart(true);
   applyKeepAwake();
   applyScreenshot();
+  initUpdater();
   open();
   tray = new Tray(trayImage(false));
   tray.on('click', () => showWindow(false));

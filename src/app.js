@@ -434,6 +434,8 @@ async function openSettings() {
   $('#s-vault').placeholder = state.vault.remembered ? '已设（留空不改）' : state.vault.inRepo ? '仓库里有加密的 key' : '';
   showSyncState(state.sync, !!state.syncRemote);
   $('#s-version').textContent = 'v' + state.version;
+  $('#s-update').hidden = !state.update;
+  $('#s-update').textContent = state.update ? `更新到 ${state.update}` : '';
   showFeatures(await call(window.mass.features()));
   $('#settings-dialog').showModal();
 }
@@ -698,3 +700,5 @@ $('#f-hotkey').addEventListener('keydown', e => {
   e.target.value = text;
   setFeature({ shotHotkey: text });
 });
+
+$('#s-update').addEventListener('click', () => call(window.mass.installUpdate()));

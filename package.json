@@ -1,14 +1,15 @@
 {
   "name": "mass",
   "productName": "Mass",
-  "version": "0.1.20",
+  "version": "0.1.21",
   "description": "Mass 工作站",
   "private": true,
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
     "dist": "npm run build:shot && electron-builder --win nsis --publish never",
-    "build:shot": "dotnet publish tools/screenshot -c Release -o tools/screenshot/bin/publish --nologo"
+    "build:shot": "dotnet publish tools/screenshot -c Release -o tools/screenshot/bin/publish --nologo",
+    "release": "node scripts/release.mjs"
   },
   "build": {
     "appId": "com.mass404.mass",
@@ -42,10 +43,19 @@
           "!*.pdb"
         ]
       }
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Mass404",
+        "repo": "Mass",
+        "releaseType": "release"
+      }
     ]
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "^1.10.0",
+    "electron-updater": "^6.8.11",
     "typebox": "1.3.27"
   },
   "devDependencies": {

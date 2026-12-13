@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('mass', {
   chooseDataDir: () => ipcRenderer.invoke('settings:chooseDataDir'),
   chooseFolder: () => ipcRenderer.invoke('dialog:folder'),
   setSync: remote => ipcRenderer.invoke('settings:setSync', remote),
+  installUpdate: () => ipcRenderer.invoke('update:install'),
   setVault: pass => ipcRenderer.invoke('settings:setVault', pass),
   devShot: file => ipcRenderer.invoke('dev:shot', file),
   features: () => ipcRenderer.invoke('features:get'),
