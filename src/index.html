@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
+  <title>Mass</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside id="side">
+    <button id="inbox-link" class="nav-item">收件箱<span id="inbox-count" class="count" hidden></span></button>
+    <button id="brain-link" class="nav-item">大脑</button>
+    <nav id="bots"></nav>
+    <footer>
+      <button id="new-bot" class="icon" title="新建 bot" aria-label="新建 bot">＋</button>
+      <button id="open-settings" class="icon" title="设置" aria-label="设置">⚙</button>
+    </footer>
+  </aside>
+
+  <main id="main">
+    <div id="empty" class="empty"></div>
+    <section id="inbox" class="inbox" hidden>
+      <div id="inbox-list" class="inbox-list"></div>
+    </section>
+    <section id="brain" class="brain" hidden>
+      <header class="brain-head">
+        <input id="brain-q" autocomplete="off" spellcheck="false">
+        <nav id="brain-tabs"></nav>
+      </header>
+      <div id="brain-list" class="inbox-list"></div>
+    </section>
+    <section id="chat" hidden>
+      <header class="chat-head">
+        <div class="who"><button id="bot-name" class="title" title="编辑"></button><span id="bot-note" class="muted small"></span></div>
+        <button class="link-quiet" data-panel="schedules">定时</button>
+        <button class="link-quiet" data-panel="memory">记忆</button>
+        <button id="new-chat" class="link-quiet">新对话</button>
+      </header>
+      <div class="chat-body">
+        <div id="log" class="log"></div>
+        <aside id="panel" class="memory" hidden>
+          <div id="panel-schedules">
+            <div id="schedule-list"></div>
+          </div>
+          <div id="panel-memory">
+            <div class="memory-head"><span id="upkeep-info"></span><button id="upkeep-now" class="link-quiet">整理</button></div>
+            <pre id="memory-text"></pre>
+            <h3>最近</h3>
+            <pre id="recent-text"></pre>
+          </div>
+        </aside>
+      </div>
+      <form id="composer" class="composer">
+        <textarea id="input" rows="1"></textarea>
+        <button id="send" class="icon send" type="submit" title="发送" aria-label="发送">↑</button>
+        <button id="stop" class="icon send" type="button" title="停止" aria-label="停止" hidden>■</button>
+      </form>
+    </section>
+  </main>
+
+  <dialog id="bot-dialog">
+    <form method="dialog" id="bot-form">
+      <h2 id="bot-dialog-title"></h2>
+      <label>名字<input id="f-name" required maxlength="40"></label>
+      <label>职责<textarea id="f-duty" rows="4"></textarea></label>
+      <label>工作目录
+        <span class="row"><input id="f-workdir"><button type="button" id="f-pick" class="button subtle">选…</button></span>
+      </label>
+      <label>允许的文件夹<div id="f-allow" class="allow-list"></div><button type="button" id="f-allow-add" class="link-quiet">加…</button></label>
+      <label>模型<select id="f-model"></select></label>
+      <p id="bot-error" class="error"></p>
+      <menu><button value="cancel" formnovalidate class="button subtle">取消</button><button id="bot-save" value="save" class="button primary">保存</button></menu>
+    </form>
+  </dialog>
+
+  <dialog id="settings-dialog">
+    <form method="dialog" id="settings-form">
+      <h2>设置</h2>
+      <label>OpenCode Go key<input id="s-key" type="password" autocomplete="off" placeholder=""></label>
+      <label>数据目录<span class="row"><input id="s-data" readonly><button type="button" id="s-data-pick" class="button subtle">换…</button></span></label>
+      <label>同步仓库<span class="row"><input id="s-sync" autocomplete="off" spellcheck="false"><button type="button" id="s-sync-now" class="button subtle">同步</button></span><span id="s-sync-state" class="muted small"></span></label>
+      <label>密钥口令<input id="s-vault" type="password" autocomplete="new-password"></label>
+      <label>设备<div id="s-devices" class="devices"></div></label>
+      <div class="features">
+        <label class="check"><input type="checkbox" id="f-awake">不息屏</label>
+        <label class="check"><input type="checkbox" id="f-shot">截图</label>
+        <div id="f-shot-more" class="feature-more">
+          <span class="row"><input id="f-hotkey" readonly><input id="f-dir" readonly><button type="button" id="f-dir-pick" class="button subtle">换…</button></span>
+          <span id="f-shot-state" class="muted small"></span>
+        </div>
+      </div>
+      <p class="muted small" id="s-version"></p>
+      <menu><button value="cancel" class="button subtle">关闭</button><button id="settings-save" value="save" class="button primary">保存</button></menu>
+    </form>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

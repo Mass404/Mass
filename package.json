@@ -1,0 +1,57 @@
+{
+  "name": "mass",
+  "productName": "Mass",
+  "version": "0.1.20",
+  "description": "Mass 工作站",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "npm run build:shot && electron-builder --win nsis --publish never",
+    "build:shot": "dotnet publish tools/screenshot -c Release -o tools/screenshot/bin/publish --nologo"
+  },
+  "build": {
+    "appId": "com.mass404.mass",
+    "productName": "Mass",
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Mass",
+      "artifactName": "MassSetup-${version}.exe",
+      "include": "build/installer.nsh"
+    },
+    "extraResources": [
+      {
+        "from": "tools/screenshot/bin/publish",
+        "to": "screenshot",
+        "filter": [
+          "**/*",
+          "!*.pdb"
+        ]
+      }
+    ]
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "^1.10.0",
+    "typebox": "1.3.27"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "license": "GPL-3.0-only",
+  "author": "Mass404"
+}

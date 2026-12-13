@@ -1,0 +1,700 @@
+// Mass 界面：左边 bot 列表，右边和选中的 bot 对话。数据都在主进程（window.mass）。
+const $ = sel => document.querySelector(sel);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+let bots = [];
+let current = null;          // 选中的 bot 编号
+let editing = null;
+let allowDraft = [];          // 对话框里正在改的允许文件夹          // 编辑对话框里的 bot（null = 新建）
+let view = 'chat';            // chat | inbox | brain
+let panel = null;            // 对话右边：null | schedules | memory
+let inbox = [];
+let showAll = false;
+let appState = null;          // 版本、本机、模型、设备
+const running = new Set();   // 正在跑定时的 bot
+const busy = new Set();      // 正在干活的 bot
+const live = new Map();      // 正在干活的 bot → 这一轮已经画出来的元素
+
+async function call(promise) {
+  const r = await promise;
+  if (!r.ok) throw new Error(r.error);
+  return r.value;
+}
+
+function toast(text) {
+  const t = document.createElement('div');
+  t.className = 'toast';
+  t.textContent = text;
+  document.body.append(t);
+  setTimeout(() => t.remove(), 4000);
+}
+
+// ---------------------------------------------------------------- 文字
+// 够用的 Markdown：代码块、行内代码、粗体；其余原样（保留换行）
+function md(text) {
+  const parts = String(text).split(/```[^\n]*\n?/);
+  return parts.map((p, i) => i % 2
+    ? `<pre class="code">${esc(p.replace(/\n$/, ''))}</pre>`
+    : esc(p).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')).join('');
+}
+
+// ---------------------------------------------------------------- 列表
+function renderBots() {
+  $('#bots').innerHTML = bots.map(b => `
+    <button class="bot-item ${b.id === current ? 'active' : ''}" data-id="${esc(b.id)}">
+      <span class="bot-name">${esc(b.name)}${busy.has(b.id) || running.has(b.id) ? '<i class="dot"></i>' : ''}</span>
+    </button>`).join('');
+  $('#empty').innerHTML = bots.length ? '' : '<button id="empty-new" class="button primary">新建 bot</button>';
+  $('#empty').hidden = !!current || view === 'inbox' || view === 'brain';
+}
+
+async function loadBots() {
+  bots = await call(window.mass.bots());
+  renderBots();
+}
+
+// ---------------------------------------------------------------- 对话
+function toolHtml(t) {
+  const state = t.result === null ? 'running' : t.isError ? 'failed' : 'done';
+  return `<details class="tool ${state}" data-tool="${esc(t.id)}">
+    <summary><span class="tool-name">${esc(t.name)}</span><span class="tool-args">${esc(t.args)}</span></summary>
+    <pre class="tool-result">${esc(t.result ?? '')}</pre>
+  </details>`;
+}
+
+function itemHtml(m) {
+  if (m.kind === 'user') return `<div class="msg user">${esc(m.text)}</div>`;
+  if (m.kind === 'assistant') return `<div class="msg bot">${md(m.text)}</div>`;
+  if (m.kind === 'tool') return toolHtml(m);
+  if (m.kind === 'error') return `<div class="msg error">${esc(m.text)}</div>`;
+  return '';
+}
+
+function renderLog(messages) {
+  $('#log').innerHTML = messages.map(itemHtml).join('');
+  scrollDown();
+}
+
+function scrollDown() {
+  const log = $('#log');
+  log.scrollTop = log.scrollHeight;
+}
+
+function setBusy(id, on) {
+  if (on) busy.add(id); else busy.delete(id);
+  if (id === current) {
+    $('#send').hidden = on;
+    $('#stop').hidden = !on;
+  }
+  renderBots();
+}
+
+async function selectBot(id) {
+  current = id;
+  showView('chat');
+  live.delete(id);
+  const bot = bots.find(b => b.id === id);
+  $('#chat').hidden = false;
+  $('#bot-name').textContent = bot.name;
+  $('#bot-note').textContent = appState.runnable.includes(bot.model) ? '' : `本机跑不了 ${modelLabel(bot.model)}`;
+  renderBots();
+  loadPanel();
+  $('#log').innerHTML = '';
+  try {
+    const { messages, busy: isBusy } = await call(window.mass.open(id, false));
+    if (current !== id) return;
+    renderLog(messages);
+    setBusy(id, isBusy);
+  } catch (error) { $('#log').innerHTML = `<div class="msg error">${esc(error.message)}</div>`; }
+  $('#input').focus();
+}
+
+function showView(v) {
+  view = v;
+  $('#inbox').hidden = v !== 'inbox';
+  $('#brain').hidden = v !== 'brain';
+  $('#brain-link').classList.toggle('active', v === 'brain');
+  $('#chat').hidden = v !== 'chat' || !current;
+  $('#inbox-link').classList.toggle('active', v === 'inbox');
+}
+
+// 对话右边的面板：定时 / 记忆
+async function loadPanel() {
+  $('#panel').hidden = !panel || !current;
+  for (const b of document.querySelectorAll('[data-panel]')) b.classList.toggle('on', b.dataset.panel === panel);
+  if (!panel || !current) return;
+  $('#panel-schedules').hidden = panel !== 'schedules';
+  $('#panel-memory').hidden = panel !== 'memory';
+  const id = current;
+  if (panel === 'memory') {
+    const [text, recent, upkeep] = await Promise.all([call(window.mass.memory(id)), call(window.mass.recent(id)), call(window.mass.lastUpkeep(id))]);
+    if (id !== current) return;
+    $('#upkeep-info').innerHTML = upkeep && !upkeep.undone
+      ? `${when(upkeep.at)} ${esc(upkeep.summary)} <button class="link-quiet" data-undo="${esc(upkeep.id)}">撤销</button>` : '';
+    $('#memory-text').textContent = text.trim() || '（空）';
+    $('#recent-text').textContent = recent.split('\n').reverse().join('\n').replace(/^- /gm, '') || '（空）';
+    return;
+  }
+  const list = await call(window.mass.schedules(id));
+  if (id !== current) return;
+  $('#schedule-list').innerHTML = list.length ? list.map(s => `
+    <div class="schedule" data-id="${esc(s.id)}" title="${esc(s.what)}">
+      <div class="schedule-name">${esc(s.name || firstLine(s.what))}</div>
+      <div class="schedule-when">${esc(s.when)}<span class="schedule-actions"><button class="link-quiet" data-act="run">现在跑</button><button class="link-quiet danger" data-act="remove">删除</button></span></div>
+    </div>`).join('') : '';
+}
+
+$('#upkeep-now').addEventListener('click', async () => {
+  if (!current) return;
+  const id = current;
+  $('#upkeep-now').disabled = true;
+  $('#upkeep-now').textContent = '整理中…';
+  try { await call(window.mass.upkeep(id)); }
+  catch (error) { toast(error.message); }
+  finally { $('#upkeep-now').disabled = false; $('#upkeep-now').textContent = '整理'; if (id === current) loadPanel(); }
+});
+
+$('#upkeep-info').addEventListener('click', async e => {
+  const btn = e.target.closest('[data-undo]');
+  if (!btn || !current) return;
+  try { await call(window.mass.undoUpkeep(current, btn.dataset.undo)); loadPanel(); }
+  catch (error) { toast(error.message); }
+});
+
+$('#schedule-list').addEventListener('click', async e => {
+  const btn = e.target.closest('[data-act]');
+  if (!btn || !current) return;
+  const sid = btn.closest('.schedule').dataset.id;
+  try {
+    if (btn.dataset.act === 'run') { await call(window.mass.runNow(current, sid)); toast('开始跑了，结果进收件箱'); }
+    else { await call(window.mass.removeSchedule(current, sid)); loadPanel(); }
+  } catch (error) { toast(error.message); }
+});
+
+// ---------------------------------------------------------------- 收件箱
+const needsMe = r => r.status === 'ask' || (r.status !== 'running' && !r.seen);
+const expanded = new Set();   // 点开的条目（看完也留在列表里，直到切走）
+
+async function loadInbox() {
+  inbox = await call(window.mass.inbox());
+  running.clear();
+  for (const r of inbox) if (r.status === 'running') running.add(r.botId);
+  const n = inbox.filter(needsMe).length;
+  $('#inbox-count').hidden = !n;
+  $('#inbox-count').textContent = n;
+  renderBots();
+  if (view === 'inbox') renderInbox();
+}
+
+function when(iso) {
+  const d = new Date(iso);
+  const p = x => String(x).padStart(2, '0');
+  const today = new Date().toDateString() === d.toDateString();
+  return today ? `${p(d.getHours())}:${p(d.getMinutes())}` : `${d.getMonth() + 1}-${p(d.getDate())}`;
+}
+
+const modelLabel = m => String(m || '').split('/').slice(1).join('/') || m;
+const firstLine = s => String(s || '').split('\n').find(l => l.trim()) || '';
+
+function runBody(r) {
+  if (r.status === 'running' || r.status === 'waiting') return '';
+  if (r.type === 'brain') return `<div class="run-body">
+    <div class="run-text">${md(r.text || '')}</div>
+    ${(r.similar || []).map(s => `<div class="brain-near"><details><summary>${esc(s.title)}</summary><div class="run-text">${md(s.body || '')}</div></details><button class="link-quiet" data-act="brain-replace" data-old="${esc(s.id)}">取代它</button></div>`).join('')}
+    <div class="options"><button class="chip-btn" data-act="brain-ok">通过</button><button class="chip-btn" data-act="brain-no">不要</button></div>
+  </div>`;
+  const main = r.status === 'ask' ? r.question : r.text;
+  return `<div class="run-body">
+    <div class="run-text ${r.status}">${md(main || '')}</div>
+    ${r.status === 'ask' && (r.options || []).length ? `<div class="options">${r.options.map(o => `<button class="chip-btn" data-act="option">${esc(o)}</button>`).join('')}</div>` : ''}
+    <form class="reply"><textarea rows="1"></textarea></form>
+    <details class="run-log"><summary>过程</summary><div class="log"></div></details>
+  </div>`;
+}
+
+function renderInbox() {
+  const openLogs = new Set([...document.querySelectorAll('.run-log[open]')].map(x => x.closest('.run').dataset.run));
+  const drafts = new Map([...document.querySelectorAll('.run textarea')].map(t => [t.closest('.run').dataset.run, t.value]));
+  const items = showAll ? inbox : inbox.filter(r => needsMe(r) || r.status === 'running' || r.status === 'waiting' || expanded.has(r.id));
+  const rest = inbox.length - items.length;
+  $('#inbox-list').innerHTML = items.map(r => {
+    const open = expanded.has(r.id);
+    const preview = r.status === 'running' ? '…' : r.status === 'waiting' ? `等能跑 ${modelLabel(r.need)} 的设备` : firstLine(r.status === 'ask' || r.type === 'brain' ? r.question : r.text);
+    return `<article class="run ${r.status} ${needsMe(r) ? 'unread' : ''} ${open ? 'open' : ''}" data-run="${esc(r.id)}" data-bot="${esc(r.botId)}">
+      <div class="run-row" data-act="toggle">
+        <i class="mark"></i>
+        <span class="run-who">${esc(r.botName)}</span>
+        <span class="run-title">${esc(r.title)}</span>
+        <span class="run-preview">${open ? '' : esc(preview)}</span>
+        <span class="run-time">${when(r.updatedAt || r.startedAt)}</span>
+      </div>
+      ${open ? runBody(r) : ''}
+    </article>`;
+  }).join('') + (rest || showAll ? `<button class="link-quiet more" data-act="all">${showAll ? '收起' : `已处理 ${rest}`}</button>` : '');
+  for (const [id, v] of drafts) { const t = document.querySelector(`.run[data-run="${CSS.escape(id)}"] textarea`); if (t) t.value = v; }
+  for (const el of document.querySelectorAll('.run-log')) if (openLogs.has(el.closest('.run').dataset.run)) { el.open = true; loadRunLog(el); }
+}
+
+async function loadRunLog(details) {
+  const run = details.closest('.run');
+  const messages = await call(window.mass.runLog(run.dataset.bot, run.dataset.run));
+  details.querySelector('.log').innerHTML = messages.map(itemHtml).join('');
+}
+
+async function replyRun(run, answer) {
+  if (!answer.trim()) return;
+  try { await call(window.mass.reply(run.dataset.bot, run.dataset.run, answer.trim())); }
+  catch (error) { toast(error.message); }
+}
+
+$('#inbox-list').addEventListener('click', async e => {
+  const btn = e.target.closest('[data-act]');
+  if (!btn) return;
+  if (btn.dataset.act === 'all') { showAll = !showAll; renderInbox(); return; }
+  const run = btn.closest('.run');
+  if (btn.dataset.act === 'option') { replyRun(run, btn.textContent); return; }
+  if (['brain-ok', 'brain-no', 'brain-replace'].includes(btn.dataset.act)) {
+    const id = run.dataset.run;
+    const act = { 'brain-ok': () => window.mass.brainAccept(id), 'brain-no': () => window.mass.brainReject(id), 'brain-replace': () => window.mass.brainSupersede(id, btn.dataset.old) }[btn.dataset.act];
+    try { await call(act()); }
+    catch (error) { toast(error.message); return; }
+    expanded.delete(id);
+    loadInbox();
+    return;
+  }
+  if (btn.dataset.act === 'toggle') {
+    const id = run.dataset.run;
+    if (expanded.has(id)) expanded.delete(id); else expanded.add(id);
+    const r = inbox.find(x => x.id === id);
+    if (expanded.has(id) && r && r.type !== 'brain' && r.status !== 'ask' && r.status !== 'running' && !r.seen) await call(window.mass.seen(r.botId, id));
+    else renderInbox();
+    if (expanded.has(id)) document.querySelector(`.run[data-run="${CSS.escape(id)}"] textarea`)?.focus();
+  }
+});
+$('#inbox-list').addEventListener('keydown', e => {
+  if (e.target.matches('.reply textarea') && e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    replyRun(e.target.closest('.run'), e.target.value);
+  }
+});
+$('#inbox-list').addEventListener('submit', e => e.preventDefault());
+$('#inbox-list').addEventListener('toggle', e => { if (e.target.open) loadRunLog(e.target); }, true);
+
+// 这一轮的流式输出：文字接在最后一段 bot 消息上，工具一条一行
+function liveText(id) {
+  let state = live.get(id);
+  if (!state) { state = { text: null, buffer: '' }; live.set(id, state); }
+  return state;
+}
+
+window.mass.onEvent(e => {
+  if (e.type === 'chatReset') { if (e.botId === current && view === 'chat') selectBot(current); return; }
+  if (e.type === 'synced') { loadBots().then(() => { loadInbox(); if (current && view === 'chat' && panel) loadPanel(); }); return; }
+  if (e.type === 'showInbox') { $('#inbox-link').click(); return; }
+  if (e.type === 'changed') { loadInbox(); if (e.botId === current && panel) loadPanel(); return; }
+  if (e.type === 'busy') { setBusy(e.botId, true); return; }
+  if (e.type === 'idle') {
+    setBusy(e.botId, false);
+    live.delete(e.botId);
+    if (e.botId === current) {
+      renderLog(e.messages || []);
+      if (e.error) $('#log').insertAdjacentHTML('beforeend', `<div class="msg error">${esc(e.error)}</div>`);
+      loadPanel();
+    }
+    return;
+  }
+  if (e.botId !== current) return;
+  const state = liveText(e.botId);
+  if (e.type === 'delta') {
+    if (!state.text) {
+      state.text = document.createElement('div');
+      state.text.className = 'msg bot';
+      state.buffer = '';
+      $('#log').append(state.text);
+    }
+    state.buffer += e.text;
+    state.text.innerHTML = md(state.buffer);
+  } else if (e.type === 'tool') {
+    state.text = null;
+    $('#log').insertAdjacentHTML('beforeend', toolHtml({ id: e.id, name: e.name, args: e.args, result: null }));
+  } else if (e.type === 'toolDone') {
+    const el = [...document.querySelectorAll('[data-tool]')].find(x => x.dataset.tool === e.id);
+    if (el) {
+      el.classList.remove('running');
+      el.classList.add(e.isError ? 'failed' : 'done');
+      el.querySelector('.tool-result').textContent = e.result;
+    }
+  }
+  scrollDown();
+});
+
+async function sendMessage() {
+  const text = $('#input').value.trim();
+  if (!text || !current) return;
+  $('#input').value = '';
+  autosize();
+  $('#log').insertAdjacentHTML('beforeend', itemHtml({ kind: 'user', text }));
+  liveText(current).text = null;
+  scrollDown();
+  try { await call(window.mass.send(current, text)); }
+  catch (error) { $('#log').insertAdjacentHTML('beforeend', `<div class="msg error">${esc(error.message)}</div>`); }
+}
+
+function autosize() {
+  const input = $('#input');
+  input.style.height = 'auto';
+  input.style.height = Math.min(input.scrollHeight, 200) + 'px';
+  input.style.overflowY = input.scrollHeight > 200 ? 'auto' : 'hidden';
+}
+
+// ---------------------------------------------------------------- bot 编辑
+function openBotDialog(bot) {
+  editing = bot;
+  $('#bot-dialog-title').textContent = bot ? '编辑 bot' : '新建 bot';
+  $('#f-name').value = bot?.name ?? '';
+  $('#f-duty').value = bot?.duty ?? '';
+  $('#f-workdir').value = bot && !bot.ownDir ? bot.workdir : '';
+  allowDraft = [...(bot?.allow || [])];
+  renderAllow();
+  const chosen = bot?.model || appState.runnable[0] || appState.models[0];
+  $('#f-model').innerHTML = appState.models.map(m => `<option value="${esc(m)}" ${m === chosen ? 'selected' : ''}>${esc(modelLabel(m))}</option>`).join('');
+  $('#bot-error').textContent = '';
+  $('#bot-dialog').showModal();
+  $('#f-name').focus();
+}
+
+$('#bot-form').addEventListener('submit', async event => {
+  if (event.submitter?.value !== 'save') return;
+  event.preventDefault();
+  const input = { name: $('#f-name').value, duty: $('#f-duty').value, workdir: $('#f-workdir').value, model: $('#f-model').value, allow: allowDraft };
+  try {
+    const bot = editing ? await call(window.mass.updateBot(editing.id, input)) : await call(window.mass.createBot(input));
+    $('#bot-dialog').close();
+    await loadBots();
+    selectBot(bot.id);
+  } catch (error) { $('#bot-error').textContent = error.message; }
+});
+
+function renderAllow() {
+  $('#f-allow').innerHTML = allowDraft.map((p, i) => `<div class="allow-row"><span>${esc(p)}</span><button type="button" class="link-quiet" data-i="${i}" aria-label="去掉">×</button></div>`).join('');
+}
+$('#f-allow').addEventListener('click', e => {
+  const b = e.target.closest('[data-i]');
+  if (b) { allowDraft.splice(+b.dataset.i, 1); renderAllow(); }
+});
+$('#f-allow-add').addEventListener('click', async () => {
+  const dir = await call(window.mass.chooseFolder());
+  if (dir && !allowDraft.includes(dir)) { allowDraft.push(dir); renderAllow(); }
+});
+
+$('#f-pick').addEventListener('click', async () => {
+  const dir = await call(window.mass.chooseFolder());
+  if (dir) $('#f-workdir').value = dir;
+});
+
+// ---------------------------------------------------------------- 设置
+function renderDevices(state) {
+  $('#s-devices').innerHTML = state.devices.map(d => {
+    const head = `<div class="device"><span>${esc(d.name)}${d.id === state.device.id ? ' · 本机' : ''}</span><span class="muted">${esc(d.models.map(modelLabel).join('、') || '没有可用模型')}</span></div>`;
+    if (d.id !== state.device.id) return head;
+    const tools = Object.entries(d.tools || {});
+    const has = tools.filter(([, v]) => v).map(([k]) => k).join(' ');
+    const notes = (d.notes || []).map((n, i) => `<div class="allow-row"><span>${esc(n)}</span><button type="button" class="link-quiet" data-note="${i}" aria-label="去掉">×</button></div>`).join('');
+    return head + `<div class="device-more">${has ? `<div class="muted">${esc(has)}</div>` : ''}${notes}<div class="note-add"><input id="s-note" autocomplete="off"><button type="button" class="link-quiet" id="s-note-add">记一条</button></div></div>`;
+  }).join('');
+}
+
+async function refreshDevices() {
+  appState = await call(window.mass.state());
+  renderDevices(appState);
+}
+
+$('#s-devices').addEventListener('click', async e => {
+  const x = e.target.closest('[data-note]');
+  if (x) { await call(window.mass.removeDeviceNote(+x.dataset.note)); return refreshDevices(); }
+  if (e.target.id === 's-note-add') {
+    const text = $('#s-note').value.trim();
+    if (!text) return $('#s-note').focus();
+    await call(window.mass.addDeviceNote(text));
+    refreshDevices();
+  }
+});
+$('#s-devices').addEventListener('keydown', e => {
+  if (e.target.id === 's-note' && e.key === 'Enter') { e.preventDefault(); $('#s-note-add').click(); }
+});
+
+async function openSettings() {
+  const state = appState = await call(window.mass.state());
+  renderDevices(state);
+  $('#s-key').value = '';
+  $('#s-key').placeholder = state.hasKey ? '已保存（留空不改）' : '';
+  $('#s-data').value = state.dataDir;
+  $('#s-sync').value = state.syncRemote;
+  $('#s-vault').value = '';
+  $('#s-vault').placeholder = state.vault.remembered ? '已设（留空不改）' : state.vault.inRepo ? '仓库里有加密的 key' : '';
+  showSyncState(state.sync, !!state.syncRemote);
+  $('#s-version').textContent = 'v' + state.version;
+  showFeatures(await call(window.mass.features()));
+  $('#settings-dialog').showModal();
+}
+
+function showSyncState(st, on) {
+  const at = st?.at ? new Date(st.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+  $('#s-sync-state').textContent = !on ? '' : st?.error ? st.error : at ? `同步于 ${at}` : '';
+  $('#s-sync-now').hidden = !on;
+}
+
+$('#s-sync-now').addEventListener('click', async () => {
+  $('#s-sync-state').textContent = '同步中…';
+  const r = await window.mass.syncNow();
+  const state = await call(window.mass.state());
+  showSyncState(r.ok ? r.value : { error: r.error }, !!state.syncRemote);
+});
+
+$('#settings-form').addEventListener('submit', async event => {
+  if (event.submitter?.value !== 'save') return;
+  const remote = $('#s-sync').value.trim();
+  if (remote !== (appState?.syncRemote || '')) {
+    $('#s-sync-state').textContent = '同步中…';
+    const r = await window.mass.setSync(remote);
+    if (!r.ok) { toast(r.error); }
+    await loadBots();
+    loadInbox();
+  }
+  const key = $('#s-key').value.trim();
+  const pass = $('#s-vault').value;
+  if (key) {
+    await call(window.mass.setKey(key));
+    appState = await call(window.mass.state());
+    if (current) selectBot(current);
+    toast('key 已保存');
+  }
+  if (pass) {
+    try {
+      const r = await call(window.mass.setVault(pass));
+      appState = await call(window.mass.state());
+      if (r.imported && current) selectBot(current);
+      toast(r.imported ? 'key 已从仓库导入' : '口令已设');
+    } catch (error) { toast(error.message); }
+  }
+});
+
+$('#s-data-pick').addEventListener('click', async () => {
+  const dir = await call(window.mass.chooseDataDir());
+  if (!dir) return;
+  $('#s-data').value = dir;
+  current = null;
+  $('#chat').hidden = true;
+  await loadBots();
+});
+
+// ---------------------------------------------------------------- 事件
+$('#bots').addEventListener('click', e => { const b = e.target.closest('.bot-item'); if (b) selectBot(b.dataset.id); });
+$('#empty').addEventListener('click', e => { if (e.target.id === 'empty-new') openBotDialog(null); });
+$('#new-bot').addEventListener('click', () => openBotDialog(null));
+$('#bot-name').addEventListener('click', async () => { await loadBots(); openBotDialog(bots.find(b => b.id === current)); });
+$('#open-settings').addEventListener('click', openSettings);
+for (const b of document.querySelectorAll('[data-panel]')) b.addEventListener('click', () => { panel = panel === b.dataset.panel ? null : b.dataset.panel; loadPanel(); });
+$('#inbox-link').addEventListener('click', () => { current = null; expanded.clear(); showAll = false; showView('inbox'); renderBots(); renderInbox(); });
+$('#new-chat').addEventListener('click', async () => {
+  if (!current || busy.has(current)) return;
+  const { messages } = await call(window.mass.open(current, true));
+  renderLog(messages);
+});
+$('#composer').addEventListener('submit', e => { e.preventDefault(); sendMessage(); });
+$('#input').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendMessage(); }
+});
+$('#input').addEventListener('input', autosize);
+$('#stop').addEventListener('click', () => current && window.mass.abort(current));
+
+(async () => {
+  appState = await call(window.mass.state());
+  await loadBots();
+  await loadInbox();
+  const state = await call(window.mass.state());
+  if (!state.hasKey) openSettings();
+  else if (inbox.some(needsMe)) { showView('inbox'); renderBots(); renderInbox(); }
+  else if (bots.length) selectBot(bots[0].id);
+})();
+
+// ---------------------------------------------------------------- 大脑
+let brainTab = '现行';          // 现行 | 待验收 | 已废弃 | 体检
+let brainItems = [];
+let brainOpen = null;           // 点开的条目
+let brainEditing = null;        // 正在编辑的条目
+let brainTimer = null;
+let brainRel = null;            // 点开那条的引用 / 被引用 / 相近
+let brainFocus = null;          // 跳过来的那条，放在列表最上面
+
+const useText = u => !u ? '' : [u.used ? `用上 ${u.used}` : '', u.auto ? `带过 ${u.auto}` : '', u.recall ? `搜到 ${u.recall}` : ''].filter(Boolean).join(' · ');
+const day = iso => iso ? new Date(iso).toLocaleDateString('sv') : '';
+
+function brainRow(e) {
+  const open = brainOpen === e.id;
+  return `<article class="run brain-item ${open ? 'open' : ''}" data-id="${esc(e.id)}">
+    <div class="run-row" data-act="b-toggle">
+      <span class="run-title">${esc(e.kind)}</span>
+      <span class="run-preview ${e.pinned ? 'pinned' : ''}">${esc(e.title)}</span>
+      <span class="run-time">${esc(e.use?.used ? '用上 ' + e.use.used : '')}</span>
+    </div>
+    ${open ? (brainEditing === e.id ? brainEditor(e) : brainDetail(e)) : ''}
+  </article>`;
+}
+
+function brainDetail(e) {
+  const meta = [e.scope, ...(e.tags || [])].filter(Boolean).join(' · ');
+  const facts = [useText(e.use), e.verifiedAt ? `核实 ${day(e.verifiedAt)}` : '', `建于 ${day(e.createdAt)}`, e.source || ''].filter(Boolean).join(' · ');
+  const acts = e.status === '现行'
+    ? [['b-edit', '编辑'], ['b-pin', e.pinned ? '取消常驻' : '常驻'], ['b-verify', '还对'], ['b-retire', '废弃']]
+    : e.status === '已废弃' ? [['b-restore', '恢复']]
+    : [['b-accept', '通过'], ['b-edit', '编辑'], ['b-reject', '不要']];
+  return `<div class="run-body">
+    ${e.body ? `<div class="run-text">${linkify(md(e.body))}</div>` : ''}
+    ${e.status === '已废弃' && (e.reason || e.supersededBy) ? `<p class="muted small">${esc(e.reason || '')}</p>` : ''}
+    ${relBlock()}
+    ${(e.broken || []).map(b => `<p class="muted small">${esc(b.id)} ${esc(b.why)}</p>`).join('')}
+    <p class="muted small">${esc(meta)}</p>
+    <p class="muted small">${esc(facts)}</p>
+    <div class="brain-acts">${acts.map(([a, t]) => `<button class="link-quiet" data-act="${a}">${t}</button>`).join('')}</div>
+  </div>`;
+}
+
+function brainEditor(e) {
+  return `<form class="run-body brain-edit">
+    <div class="row"><select name="kind">${['教训', '规则', '决定', '操作要点'].map(k => `<option ${k === e.kind ? 'selected' : ''}>${k}</option>`).join('')}</select><input name="scope" value="${esc(e.scope || '')}"></div>
+    <input name="title" value="${esc(e.title)}">
+    <textarea name="body" rows="6">${esc(e.body || '')}</textarea>
+    <input name="tags" value="${esc((e.tags || []).join('、'))}">
+    <div class="brain-acts"><button class="link-quiet" data-act="b-save">保存</button><button class="link-quiet" type="button" data-act="b-cancel">取消</button></div>
+  </form>`;
+}
+
+// 正文里的编号换成可点的标题
+function linkify(html) {
+  if (!brainRel) return html;
+  const known = new Map(brainRel.out.map(x => [x.ref, x]));
+  return html.replace(/\b[0-9a-f]{10}\b/g, id => {
+    const x = known.get(id);
+    return x ? `<a class="brain-link" data-act="b-goto" data-goto="${esc(x.id)}">${esc(x.title)}</a>` : id;
+  });
+}
+
+function relBlock() {
+  if (!brainRel) return '';
+  const group = (name, list) => list.length ? `<div class="brain-rel"><span class="muted small">${name}</span>${list.map(x => `<a class="brain-link" data-act="b-goto" data-goto="${esc(x.id)}">${esc(x.title)}</a>`).join('')}</div>` : '';
+  return group('引用', brainRel.out) + group('被引用', brainRel.back) + group('相近', brainRel.near);
+}
+
+async function loadBrain() {
+  const q = $('#brain-q').value.trim();
+  brainRel = brainOpen ? await call(window.mass.brainRelated(brainOpen)) : null;
+  let counts;
+  if (brainTab === '体检') {
+    const h = await call(window.mass.brainHealth());
+    counts = h.counts;
+    brainItems = [...h.broken, ...h.top, ...h.stale, ...h.idle];
+    const group = (title, list) => list.length ? `<h3>${title} ${list.length}</h3>` + list.slice(0, 100).map(brainRow).join('') : '';
+    $('#brain-list').innerHTML = group('链接断了', h.broken) + group('用得最多', h.top) + group('很久没核实', h.stale) + group('没用上过', h.idle);
+  } else {
+    const r = await call(window.mass.brainBrowse({ status: brainTab, q }));
+    counts = r.counts;
+    brainItems = r.items;
+    if (brainFocus) {
+      const f = brainItems.find(x => x.id === brainFocus) || await call(window.mass.brainGet(brainFocus));
+      brainItems = [f, ...brainItems.filter(x => x.id !== brainFocus)];
+    }
+    $('#brain-list').innerHTML = brainItems.map(brainRow).join('');
+  }
+  $('#brain-tabs').innerHTML = ['现行', '待验收', '已废弃', '体检'].map(t => `<button class="link-quiet ${t === brainTab ? 'on' : ''}" data-tab="${t}">${t}${counts && t in counts ? ` ${counts[t]}` : ''}</button>`).join('');
+  $('#brain-list').querySelector('.brain-edit [name=title]')?.focus();
+}
+
+$('#brain-link').addEventListener('click', () => { current = null; brainOpen = null; brainEditing = null; showView('brain'); renderBots(); loadBrain(); $('#brain-q').focus(); });
+$('#brain-tabs').addEventListener('click', e => {
+  const t = e.target.closest('[data-tab]');
+  if (!t) return;
+  brainTab = t.dataset.tab; brainOpen = null; brainEditing = null; brainFocus = null;
+  loadBrain();
+});
+$('#brain-q').addEventListener('input', () => { brainFocus = null; clearTimeout(brainTimer); brainTimer = setTimeout(loadBrain, 200); });
+
+$('#brain-list').addEventListener('click', async ev => {
+  const btn = ev.target.closest('[data-act]');
+  if (!btn) return;
+  const id = btn.closest('.brain-item').dataset.id;
+  const e = brainItems.find(x => x.id === id);
+  const act = btn.dataset.act;
+  if (act === 'b-goto') {
+    const to = await call(window.mass.brainGet(btn.dataset.goto));
+    brainTab = to.status; brainOpen = to.id; brainFocus = to.id; brainEditing = null;
+    $('#brain-q').value = '';
+    await loadBrain();
+    $('#brain-list').scrollTop = 0;
+    return;
+  }
+  if (act === 'b-toggle') { brainOpen = brainOpen === id ? null : id; brainEditing = null; return loadBrain(); }
+  if (act === 'b-edit') { brainEditing = id; return loadBrain(); }
+  if (act === 'b-cancel') { brainEditing = null; return loadBrain(); }
+  if (act === 'b-save') {
+    ev.preventDefault();
+    const f = btn.closest('form');
+    const patch = { kind: f.kind.value, scope: f.scope.value, title: f.title.value, body: f.body.value, tags: f.tags.value };
+    try { await call(window.mass.brainUpdate(id, patch)); } catch (error) { return toast(error.message); }
+    brainEditing = null;
+    return loadBrain();
+  }
+  const run = {
+    'b-pin': () => window.mass.brainUpdate(id, { pinned: !e.pinned }),
+    'b-verify': () => window.mass.brainVerify(id),
+    'b-retire': () => window.mass.brainRetire(id),
+    'b-restore': () => window.mass.brainRestore(id),
+    'b-accept': () => window.mass.brainAccept(id),
+    'b-reject': () => window.mass.brainReject(id),
+  }[act];
+  if (!run) return;
+  try { await call(run()); } catch (error) { return toast(error.message); }
+  if (act === 'b-verify') toast('记下了');
+  if (['b-retire', 'b-restore', 'b-accept', 'b-reject'].includes(act)) brainOpen = null;
+  loadBrain();
+  loadInbox();
+});
+$('#brain-list').addEventListener('submit', e => e.preventDefault());
+
+// ---------------------------------------------------------------- 设置：不息屏 / 截图（改了马上生效）
+function showFeatures(f) {
+  $('#f-awake').checked = f.keepAwake;
+  $('#f-shot').checked = f.screenshot;
+  $('#f-shot').disabled = !f.shotReady;
+  $('#f-shot-more').hidden = !f.screenshot;
+  $('#f-hotkey').value = f.shotHotkey;
+  $('#f-dir').value = f.shotDir;
+  $('#f-dir').placeholder = '图片\\截图';
+  const st = f.shotStatus;
+  $('#f-shot-state').textContent = !f.shotReady ? '没有截图程序' : !f.screenshot || !st ? '' : st.ok ? '' : st.error;
+}
+
+async function setFeature(patch) {
+  try { showFeatures(await call(window.mass.setFeature(patch))); } catch (error) { toast(error.message); }
+}
+
+$('#f-awake').addEventListener('change', e => setFeature({ keepAwake: e.target.checked }));
+$('#f-shot').addEventListener('change', e => setFeature({ screenshot: e.target.checked }));
+$('#f-dir-pick').addEventListener('click', async () => {
+  const dir = await call(window.mass.chooseShotDir());
+  if (dir) setFeature({ shotDir: dir });
+});
+
+// 快捷键：点进框里直接按组合键
+$('#f-hotkey').addEventListener('keydown', e => {
+  if (e.key === 'Tab') return;
+  e.preventDefault();
+  if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) return;
+  if (e.key === 'Escape') { e.target.blur(); return; }
+  const mods = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Win'].filter(Boolean);
+  if (!mods.length && !/^F\d+$/.test(e.key)) return;   // 光一个字母太容易误按
+  const key = e.code.startsWith('Key') ? e.code.slice(3) : e.code.startsWith('Digit') ? e.code.slice(5) : e.key;
+  const text = [...mods, key].join('+');
+  e.target.value = text;
+  setFeature({ shotHotkey: text });
+});

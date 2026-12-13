@@ -1,0 +1,275 @@
+// pi 引擎：把一个 bot 跑在内嵌的 pi（SDK，同一个进程里）上。
+// bot 的身份（名字、职责）和记忆拼进系统提示；对话存在 bot 自己的 sessions/，定时运行存在 runs/。
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { Type } from 'typebox';
+import {
+  createAgentSession, defineTool, DefaultResourceLoader, ModelRuntime, SessionManager,
+  getShellConfig,
+} from '@earendil-works/pi-coding-agent';
+import { execFile } from 'node:child_process';
+
+// Mass 认识的模型接口。key 不写进文件：运行时放进环境变量，models.json 里用 $变量 引用。
+const PROVIDERS = {
+  ocgo: {
+    name: 'OpenCode Go',
+    baseUrl: 'https://opencode.ai/zen/go/v1',
+    api: 'openai-completions',
+    apiKey: '$MASS_OCGO_KEY',
+    // OpenCode Go 要认出客户端和会话，不然会拒
+    headers: { 'User-Agent': 'Mass/0.1', 'x-opencode-session': '$MASS_RUN_ID' },
+    models: [{ id: 'deepseek-v4.1-flash', contextWindow: 128000, maxTokens: 16384, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
+  },
+};
+
+let runtime = null;
+
+/** 准备 pi：agentDir 放 Mass 自己的（不碰本机 ~/.pi），写好 models.json。 */
+export async function init({ agentDir, keys }) {
+  fs.mkdirSync(agentDir, { recursive: true });
+  fs.writeFileSync(path.join(agentDir, 'models.json'), JSON.stringify({ providers: PROVIDERS }, null, 2));
+  if (keys.ocgo) process.env.MASS_OCGO_KEY = keys.ocgo;
+  runtime = await ModelRuntime.create({ authPath: path.join(agentDir, 'auth.json'), modelsPath: path.join(agentDir, 'models.json') });
+  return { agentDir };
+}
+
+export function setKey(provider, key) {
+  if (provider === 'ocgo') process.env.MASS_OCGO_KEY = key || '';
+}
+
+const text = t => ({ content: [{ type: 'text', text: t }], details: {} });
+
+// bot 自己能用的 Mass 工具。hooks 由主进程给：真正读写定时和收件箱的是主进程。
+function massTools(hooks, mode) {
+  const tools = [
+    defineTool({
+      name: 'schedule_add',
+      label: '加定时',
+      description: '给自己加一个定时任务：到点时你会在没人看着的情况下执行 what。用户说「每天/每周…帮我…」时用。',
+      parameters: Type.Object({
+        name: Type.String({ description: '短名字，2-8 个字，比如「早间笔记检查」' }),
+        what: Type.String({ description: '到点要做的事，写成给你自己的完整指令' }),
+        every: Type.Union([Type.Literal('hour'), Type.Literal('day'), Type.Literal('weekday'), Type.Literal('week')], { description: 'hour 每小时 / day 每天 / weekday 工作日 / week 每周一次' }),
+        at: Type.String({ description: '时间 HH:MM（本机时间）；every=hour 时只看分钟' }),
+        day: Type.Optional(Type.Number({ description: 'every=week 时周几，0=周日 … 6=周六' })),
+      }),
+      async execute(_id, params) {
+        const s = hooks.scheduleAdd(params);
+        return text(`已加：${s.id}，${s.when}，下次 ${s.next}`);
+      },
+    }),
+    defineTool({
+      name: 'schedule_list',
+      label: '看定时',
+      description: '列出自己的定时任务。',
+      parameters: Type.Object({}),
+      async execute() {
+        const list = hooks.scheduleList();
+        return text(list.length ? list.map(s => `${s.id}  ${s.name || ''}  ${s.when}  下次 ${s.next}\n  ${s.what}`).join('\n') : '没有定时任务');
+      },
+    }),
+    defineTool({
+      name: 'schedule_remove',
+      label: '删定时',
+      description: '删掉自己的一个定时任务。',
+      parameters: Type.Object({ id: Type.String() }),
+      async execute(_id, params) {
+        hooks.scheduleRemove(params.id);
+        return text('已删');
+      },
+    }),
+  ];
+  tools.push(defineTool({
+    name: 'recall',
+    label: '查大脑',
+    description: '在大脑（所有 bot 和 agent 共用的长期记忆：规则、决定、教训、操作要点）里搜。动手做不熟的事之前先搜一下。',
+    parameters: Type.Object({ query: Type.String({ description: '关键词或一句话，中文英文都行' }) }),
+    async execute(_id, params) {
+      return text(hooks.recall(params.query) || '没搜到相关的');
+    },
+  }));
+  tools.push(defineTool({
+    name: 'brain_propose',
+    label: '交给大脑',
+    description: '把一条对谁都有用的经验交给大脑，用户验收后所有 bot 和 agent 都能用上。只交过几个月还成立的：用户的规则和偏好、定下的决定、踩过的坑、某件事的正确做法。只和你自己怎么干活有关的写你自己的记忆，不交这里。',
+    parameters: Type.Object({
+      kind: Type.String({ description: '教训 / 规则 / 决定 / 操作要点' }),
+      title: Type.String({ description: '一句话说清，单独读也能懂' }),
+      body: Type.Optional(Type.String({ description: '补充：为什么、怎么做、例子' })),
+      tags: Type.Optional(Type.Array(Type.String(), { description: '几个标签，比如 Steam、翻译、Godot' })),
+      refs: Type.Optional(Type.Array(Type.String(), { description: '和它有关的已有大脑条目编号（recall 结果末尾括号里的那串）：这条是它的例外、补充或前提时写上' })),
+    }),
+    async execute(_id, params) {
+      return text(hooks.brainPropose(params));
+    },
+  }));
+  tools.push(defineTool({
+    name: 'device_note',
+    label: '记到这台电脑',
+    description: '记一条关于这台电脑的事实，这台电脑上所有 bot 以后都会看到。只记对谁都成立的：装了什么、没装什么、某个命令在这里怎么用才行。',
+    parameters: Type.Object({ text: Type.String({ description: '一句话' }) }),
+    async execute(_id, params) {
+      return text(`记下了：${hooks.deviceNote(params.text)}`);
+    },
+  }));
+  tools.push(defineTool({
+    name: 'ask_bot',
+    label: '找同事',
+    description: '把一件事交给另一个 bot 同事去做，等它做完把结果交回来（会等它做完）。只在这件事明显属于对方职责、或者需要对方把关时用；自己能做的自己做。',
+    parameters: Type.Object({
+      bot: Type.String({ description: '同事的名字' }),
+      task: Type.String({ description: '要它做的事，写完整：背景、要什么、交回什么。对方看不到你和用户的对话' }),
+    }),
+    async execute(_id, params) {
+      return text(await hooks.askBot(params.bot, params.task));
+    },
+  }));
+  if (mode === 'run') tools.push(defineTool({
+    name: 'ask_user',
+    label: '问用户',
+    description: '需要用户拍板或补充信息时用：问题放进用户的收件箱，这一轮随即结束；用户回复后你会带着回复接着做。不要为小事问。',
+    parameters: Type.Object({
+      question: Type.String({ description: '要用户决定的事，带上做决定需要的信息' }),
+      options: Type.Optional(Type.Array(Type.String(), { description: '建议的回答，2-4 个，短' })),
+    }),
+    async execute(_id, params) {
+      hooks.ask(params.question, params.options || []);
+      return { ...text('已放进收件箱。现在停下，不要再做别的。'), terminate: true };
+    },
+  }));
+  return tools;
+}
+
+function systemAppend(bot, mode, task, recent, colleagues, machine, pinned) {
+  const memory = fs.existsSync(bot.memoryPath) ? fs.readFileSync(bot.memoryPath, 'utf8').trim() : '';
+  const parts = [
+    `## 你是谁\n你是「${bot.name}」，Mass 里的一个 bot。\n职责：${bot.duty || '（还没写）'}`,
+    `## 你的记忆\n${memory || '（还没有）'}\n\n记忆文件：${bot.memoryPath}\n学到以后还用得上的东西（用户的偏好、定下的做法、踩过的坑），用编辑工具写进这个文件，一条一行、简短。
+记忆只放过几个月还成立的经验。不要写：这件活做到哪了、还差什么、在等用户回什么（活本身会记着）；你现在能用哪些文件夹、有什么权限（每次都会直接告诉你，以那个为准）；只对这一次成立的事。
+发现记忆里哪条错了或过时了，直接改掉或删掉，别再加一条相反的。
+记忆会被定期整理压缩；任务要用的数据（快照、清单、进度）不要放记忆，放你目录里单独的文件，并在记忆里写一条它在哪。`,
+    `## 你现在能用的文件夹
+${[...(bot.roots || [bot.dir]), os.tmpdir()].map(r => '- ' + r).join('\n')}
+
+只能读写这些文件夹里的东西，以这里为准（记忆里关于权限的说法不算数）。要用别的文件夹，跟用户说清楚要哪个、为什么。`,
+  ];
+  parts.push(`## 大脑\n大脑是所有 bot 和 agent 共用的长期记忆（用户的规则、定下的决定、踩过的坑、做事的正确方法），用户验收过的才算数。每次用户发话，相关的几条会自动带给你；做不熟的事之前可以用 recall 再搜。大脑里的规则和你的记忆冲突时，以大脑为准。\n学到对谁都有用的经验，用 brain_propose 交上去（用户验收后生效；是某条已有记忆的例外或补充时，把它的编号写进 refs）；只关于你自己怎么干活的，写你自己的记忆。${pinned ? `\n\n常驻（每次都要守）：\n${pinned}` : ''}`);
+  if (machine) parts.push(`## 这台电脑\n${machine}\n\n发现这台电脑上别的 bot 也该知道的事（装了什么、没装什么、某个命令的坑），用 device_note 记下来；只和你的职责有关的放你自己的记忆。`);
+  parts.push(`## 同事\n${colleagues || '（没有）'}\n\n需要时用 ask_bot 找他们。`);
+  parts.push(`## 最近做过的事\n${recent || '（还没有）'}\n\n更早的对话不在这里；要紧的都在记忆里。`);
+  if (mode === 'run') parts.push(`## 这一轮\n这是定时任务「${task}」，用户没在看。自己判断着做完。要用户回答或拍板的事一定用 ask_user（问完就停），不要只写在结果里——结果里的问题用户不会回。做完时最后一条消息用一两句话写结果，用户会在收件箱里看到它。`);
+  return parts;
+}
+
+/**
+ * 打开 bot 的一段会话。
+ * mode: chat（和用户聊，接着最近一段或 fresh 开新的）| run（定时运行：fresh 新开，或 sessionFile 接着某一次）
+ */
+export async function open(bot, { agentDir, mode = 'chat', fresh = false, sessionFile = null, task = '', recent = '', colleagues = '', machine = '', pinned = '', hooks }) {
+  if (!runtime) throw new Error('pi 还没准备好');
+  const [provider, ...rest] = bot.model.split('/');
+  const model = runtime.getModel(provider, rest.join('/'));
+  if (!model) throw new Error(`没有这个模型：${bot.model}`);
+  process.env.MASS_RUN_ID = crypto.randomUUID();
+  const cwd = bot.workdir;
+  const dir = mode === 'run' ? bot.runsDir : bot.sessionsDir;
+  fs.mkdirSync(dir, { recursive: true });
+  const loader = new DefaultResourceLoader({
+    cwd,
+    agentDir,
+    appendSystemPromptOverride: base => [...base, ...systemAppend(bot, mode, task, recent, colleagues, machine, pinned)],
+    extensionFactories: [{
+      name: 'mass-boundary',
+      hidden: true,
+      factory: pi => pi.on('tool_call', async event => {
+        const r = hooks?.guard?.(event.toolName, event.input);
+        if (r) return { block: true, reason: r.reason, terminate: !!r.terminate };
+      }),
+    }, {
+      name: 'mass-brain',
+      hidden: true,
+      factory: pi => pi.on('before_agent_start', async event => {
+        if (event.messageType !== 'user' || !event.prompt || !hooks?.brainFor) return;
+        const found = hooks.brainFor(event.prompt);
+        if (!found) return;
+        return { message: { customType: 'mass-brain', content: `大脑里可能相关的记忆（用不上就不管）：\n${found}`, display: false } };
+      }),
+    }],
+  });
+  await loader.reload();
+  const sessionManager = sessionFile ? SessionManager.open(sessionFile, dir)
+    : fresh ? SessionManager.create(cwd, dir) : SessionManager.continueRecent(cwd, dir);
+  const { session } = await createAgentSession({
+    cwd, agentDir, model, modelRuntime: runtime, resourceLoader: loader, sessionManager,
+    customTools: hooks ? massTools(hooks, mode) : [],
+  });
+  return session;
+}
+
+/** 读一个会话文件里的消息（看定时运行的过程用，不打开会话） */
+export function readMessages(sessionFile) {
+  if (!sessionFile || !fs.existsSync(sessionFile)) return [];
+  return fs.readFileSync(sessionFile, 'utf8').split('\n').filter(Boolean)
+    .map(line => { try { return JSON.parse(line); } catch { return null; } })
+    .filter(e => e?.type === 'message' && e.message?.role !== 'system')
+    .map(e => e.message);
+}
+
+/** Mass 认识的全部模型，"接口/模型" */
+export function knownModels() {
+  return Object.entries(PROVIDERS).flatMap(([p, cfg]) => cfg.models.map(m => `${p}/${m.id}`));
+}
+
+/** 这台电脑现在能跑的模型：有这个接口的 key 才算 */
+export function runnableModels() {
+  const keyed = { ocgo: !!process.env.MASS_OCGO_KEY };
+  return knownModels().filter(m => keyed[m.split('/')[0]]);
+}
+
+/** 用 bot 自己的模型做一次不带工具的单问单答（收尾提炼、记忆整理用），返回回答文字 */
+export async function ask(bot, { agentDir, system, prompt }) {
+  const [provider, ...rest] = bot.model.split('/');
+  const model = runtime.getModel(provider, rest.join('/'));
+  if (!model) throw new Error(`没有这个模型：${bot.model}`);
+  process.env.MASS_RUN_ID = crypto.randomUUID();
+  const cwd = bot.dir;
+  const loader = new DefaultResourceLoader({
+    cwd, agentDir, noContextFiles: true, noExtensions: true, noSkills: true, noPromptTemplates: true,
+    systemPromptOverride: () => system,
+    appendSystemPromptOverride: () => [],
+  });
+  await loader.reload();
+  const { session } = await createAgentSession({ cwd, agentDir, model, modelRuntime: runtime, resourceLoader: loader, sessionManager: SessionManager.inMemory(cwd), noTools: 'all' });
+  try {
+    await session.prompt(prompt);
+    return session.getLastAssistantText() || '';
+  } finally {
+    session.dispose();
+  }
+}
+
+/** 在 bot 跑命令用的那个 shell 里探测命令：跑得通 --version 才算有。返回 { 命令: 版本行 | null } */
+export function probeTools(cmds) {
+  const script = cmds.map(c => `if command -v ${c} >/dev/null 2>&1 && v=$(${c} --version 2>&1 </dev/null) && [ -n "$v" ]; then echo "${c}=$(printf %s "$v" | head -n1)"; else echo "${c}="; fi`).join('\n');
+  const cfg = getShellConfig();
+  const args = [...cfg.args];
+  const env = { ...process.env };
+  let input = null;
+  if (cfg.commandTransport === 'stdin') input = script;
+  else if (cfg.commandTransport === 'env') env.PI_BASH_COMMAND = script;
+  else args.push(script);
+  return new Promise(resolve => {
+    const child = execFile(cfg.shell, args, { env, timeout: 30000, windowsHide: true }, (_error, stdout) => {
+      const found = Object.fromEntries(cmds.map(c => [c, null]));
+      for (const line of String(stdout).split(/\r?\n/)) {
+        const i = line.indexOf('=');
+        const k = line.slice(0, i);
+        if (i > 0 && k in found) found[k] = line.slice(i + 1).trim().slice(0, 60) || null;
+      }
+      resolve(found);
+    });
+    if (input != null) { child.stdin.end(input); }
+  });
+}

@@ -1,0 +1,1006 @@
+// Mass 主进程：窗口、设置、bot、对话。bot 跑在内嵌的 pi 上（engine/pi.mjs，同一个进程）。
+const { app, BrowserWindow, ipcMain, dialog, safeStorage, Notification, Tray, Menu, nativeImage, powerSaveBlocker } = require('electron');
+const crypto = require('crypto');
+const os = require('os');
+const fs = require('fs');
+const path = require('path');
+const { pathToFileURL } = require('url');
+const store = require('./store');
+const boundary = require('./boundary');
+const sync = require('./sync');
+const brain = require('./brain');
+const vault = require('./vault');
+
+// 只开一个：再双击时把已有的窗口拿到前面
+if (!app.requestSingleInstanceLock()) app.quit();
+
+let win = null;
+let engine = null;
+const chats = new Map();   // bot 编号 → { session, unsubscribe }
+
+// ---------------------------------------------------------------- 设置
+// 放在这台电脑自己的 userData 里：数据目录在哪、key（用系统加密存）。不进数据目录，不跟着同步。
+const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
+const keysPath = () => path.join(app.getPath('userData'), 'keys.json');
+
+function readJson(file, fallback) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
+}
+
+function defaultDataDir() {
+  return fs.existsSync('D:\\') ? 'D:\\MassData' : path.join(app.getPath('documents'), 'MassData');
+}
+
+function saveSettings(s) {
+  fs.mkdirSync(path.dirname(settingsPath()), { recursive: true });
+  fs.writeFileSync(settingsPath(), JSON.stringify(s, null, 2));
+}
+
+function settings() {
+  const s = readJson(settingsPath(), {});
+  if (!s.dataDir) { s.dataDir = process.env.MASS_DATA_DIR || defaultDataDir(); saveSettings(s); }
+  fs.mkdirSync(s.dataDir, { recursive: true });
+  return s;
+}
+
+function readKey(provider) {
+  if (provider === 'ocgo' && process.env.MASS_OCGO_KEY) return process.env.MASS_OCGO_KEY;
+  const saved = readJson(keysPath(), {})[provider];
+  if (!saved || !safeStorage.isEncryptionAvailable()) return '';
+  try { return safeStorage.decryptString(Buffer.from(saved, 'base64')); } catch { return ''; }
+}
+
+function saveKey(provider, key) {
+  const keys = readJson(keysPath(), {});
+  if (key) keys[provider] = safeStorage.encryptString(key).toString('base64');
+  else delete keys[provider];
+  fs.mkdirSync(path.dirname(keysPath()), { recursive: true });
+  fs.writeFileSync(keysPath(), JSON.stringify(keys, null, 2));
+}
+
+const dataDir = () => settings().dataDir;
+
+// ---------------------------------------------------------------- 密钥保险箱
+// key 用用户的口令加密后放进数据目录（secrets.json，跟着同步）。口令只在本机用系统加密记住（keys.json 的 _vault）。
+// 新装的电脑：同步拉下来后输入同一个口令，就把 key 解出来存到本机。
+const PROVIDERS = ['ocgo'];
+const VAULT = '_vault';
+
+function savedKey(provider) {   // 只看本机存的，不看环境变量（开发时的环境变量 key 不往仓库写）
+  const saved = readJson(keysPath(), {})[provider];
+  if (!saved || !safeStorage.isEncryptionAvailable()) return '';
+  try { return safeStorage.decryptString(Buffer.from(saved, 'base64')); } catch { return ''; }
+}
+
+/** 本机记着口令就把本机的 key 写进仓库（没变不写） */
+function updateVault() {
+  const pass = savedKey(VAULT);
+  if (!pass) return false;
+  return vault.write(dataDir(), pass, Object.fromEntries(PROVIDERS.map(p => [p, savedKey(p)])));
+}
+
+/** 仓库里有、本机没有的 key 解出来存到本机；返回导入了几个 */
+function importVault(pass) {
+  const keys = vault.readAll(dataDir(), pass);
+  let n = 0;
+  for (const p of PROVIDERS) if (keys[p] && !savedKey(p)) { saveKey(p, keys[p]); n++; }
+  if (n) { engine?.setKey('ocgo', readKey('ocgo')); registerDevice(); }
+  return n;
+}
+
+/** 设口令：仓库里已有就得能解开（或者是在换口令：旧口令解得开就用新口令重写） */
+function setVaultPass(pass) {
+  pass = String(pass || '');
+  if (pass.length < 8) throw new Error('口令至少 8 个字');
+  const has = vault.providers(dataDir()).length > 0;
+  let imported = 0;
+  if (has) {
+    try { imported = importVault(pass); }
+    catch {
+      const old = savedKey(VAULT);
+      let oldOk = false;
+      try { if (old) { vault.readAll(dataDir(), old); oldOk = true; } } catch { /* 旧的也不对 */ }
+      if (!oldOk) throw new Error('口令不对');
+    }
+  }
+  saveKey(VAULT, pass);
+  updateVault();
+  return { imported };
+}
+
+/** 同步拉下来以后：记着口令、本机缺 key 就自动导入 */
+function autoImportVault() {
+  const pass = savedKey(VAULT);
+  if (!pass || !vault.providers(dataDir()).length) return;
+  try { importVault(pass); updateVault(); } catch (e) { console.error('解不开仓库里的 key', e.message); }
+}
+
+// ---------------------------------------------------------------- 设备
+// 每个 Mass 安装是一台设备：编号存在本机 userData，登记表写进数据目录 devices/<编号>.json（以后跟着 GitHub 同步，大家都看得见谁能跑什么）。
+function device() {
+  const file = path.join(app.getPath('userData'), 'device.json');
+  let d = readJson(file, null);
+  if (!d) {
+    d = { id: crypto.randomBytes(4).toString('hex'), name: os.hostname(), createdAt: new Date().toISOString() };
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(d, null, 2));
+  }
+  return d;
+}
+
+function saveDevice(d) {
+  fs.writeFileSync(path.join(app.getPath('userData'), 'device.json'), JSON.stringify(d, null, 2));
+}
+
+function registerDevice() {
+  const d = device();
+  const dir = path.join(dataDir(), 'devices');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${d.id}.json`), JSON.stringify({ id: d.id, name: d.name, models: engine.runnableModels(), tools: d.tools || {}, notes: d.notes || [], lastSeen: new Date().toISOString() }, null, 2));
+}
+
+// 这台电脑上装了什么：在 bot 跑命令的那个 shell 里真跑一下 --version，跑得通才算有（Windows 的 python3 占位程序跑不通）
+const PROBES = ['node', 'npm', 'git', 'py', 'python', 'python3', 'uv', 'pwsh', 'ffmpeg', 'rg', 'jq', 'curl', 'dotnet', 'godot'];
+
+async function probeTools() {
+  const d = device();
+  d.tools = await engine.probeTools(PROBES);
+  d.toolsAt = new Date().toISOString();
+  saveDevice(d);
+  registerDevice();
+}
+
+function addDeviceNote(text) {
+  const note = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (!note) throw new Error('空的');
+  const d = device();
+  d.notes = [...new Set([...(d.notes || []), note])];
+  saveDevice(d);
+  registerDevice();
+  return note;
+}
+
+function removeDeviceNote(i) {
+  const d = device();
+  d.notes = (d.notes || []).filter((_, n) => n !== i);
+  saveDevice(d);
+  registerDevice();
+}
+
+/** 条目全文，后面顺带它们引用的条目标题（要看全文用 recall 搜标题） */
+function withLinks(entries, skip = new Set()) {
+  const linked = brain.linkedFrom(dataDir(), entries).filter(l => !skip.has(l.e.id));
+  return [
+    ...entries.map(brain.line),
+    ...linked.map(l => `  ↳ 「${l.from.title.slice(0, 20)}」引用了：${l.e.title}（${l.e.id}）`),
+  ].join('\n');
+}
+
+const pinnedText = () => brain.pinned(dataDir()).map(brain.line).join('\n');
+
+/** 给 bot 看的「这台电脑」 */
+function machineText() {
+  const d = device();
+  const tools = d.tools || {};
+  const has = Object.entries(tools).filter(([, v]) => v).map(([k, v]) => `${k}（${v}）`);
+  const missing = Object.entries(tools).filter(([, v]) => !v).map(([k]) => k);
+  return [
+    `名字：${d.name}，系统：${os.platform() === 'win32' ? 'Windows' : os.platform()}，命令在 bash 里跑`,
+    has.length ? `装了：${has.join('、')}` : '',
+    missing.length ? `没有（别试）：${missing.join('、')}` : '',
+    ...(d.notes || []).map(n => `- ${n}`),
+  ].filter(Boolean).join('\n');
+}
+
+function devices() {
+  const dir = path.join(dataDir(), 'devices');
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter(f => f.endsWith('.json')).map(f => readJson(path.join(dir, f), null)).filter(Boolean);
+}
+
+const canRun = bot => engine.runnableModels().includes(bot.model);
+const modelName = m => m.split('/').slice(1).join('/') || m;
+
+function needRun(bot) {
+  if (!canRun(bot)) throw new Error(`这台电脑跑不了 ${modelName(bot.model)}`);
+}
+const agentDir = () => path.join(app.getPath('userData'), 'pi');
+
+// ---------------------------------------------------------------- 对话
+// 给界面的消息：只留要画的（用户说的、bot 说的、用了什么工具和结果）
+function textOf(content) {
+  if (typeof content === 'string') return content;
+  return (content || []).filter(c => c.type === 'text').map(c => c.text).join('');
+}
+
+function briefArgs(args) {
+  if (!args) return '';
+  const first = args.command ?? args.path ?? args.file_path ?? args.pattern ?? args.url ?? args.query ?? args.title ?? args.question ?? args.text;
+  if (first != null) return String(first).slice(0, 300);
+  // 别的：只列字符串值，不要 JSON 的括号引号
+  return Object.values(args).filter(v => typeof v === 'string' || typeof v === 'number').join(' · ').slice(0, 300);
+}
+
+function simplify(messages) {
+  const out = [];
+  const tools = new Map();
+  for (const m of messages) {
+    if (m.role === 'user') out.push({ kind: 'user', text: textOf(m.content) });
+    else if (m.role === 'assistant') {
+      const text = textOf(m.content);
+      if (text) out.push({ kind: 'assistant', text });
+      for (const c of m.content || []) {
+        if (c.type !== 'toolCall') continue;
+        const t = { kind: 'tool', id: c.id, name: c.name, args: briefArgs(c.arguments), result: null, isError: false };
+        tools.set(c.id, t);
+        out.push(t);
+      }
+      if (m.stopReason === 'error' && m.errorMessage) out.push({ kind: 'error', text: m.errorMessage });
+    } else if (m.role === 'toolResult') {
+      const t = tools.get(m.toolCallId);
+      if (t) { t.result = textOf(m.content).slice(0, 4000); t.isError = !!m.isError; }
+    }
+  }
+  return out;
+}
+
+function send(botId, event) {
+  if (win && !win.isDestroyed()) win.webContents.send('chat:event', { botId, ...event });
+}
+
+function closeChat(botId) {
+  const chat = chats.get(botId);
+  if (!chat) return;
+  chat.unsubscribe();
+  chat.session.dispose();
+  chats.delete(botId);
+}
+
+// bot 能用的 Mass 工具背后的实现（定时、问用户）
+function scheduleView(s) {
+  return { ...s, when: store.describe(s), next: fmtTime(store.nextRun(s, new Date(s.lastRun || s.createdAt))) };
+}
+
+function fmtTime(d) {
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+// 找同事：在对方名下开一次活，等它做完，把最后一段话交回来。层数有限，免得互相转来转去。
+const MAX_DEPTH = 2;
+
+function colleaguesText(botId) {
+  return store.list(dataDir()).filter(b => b.id !== botId).map(b => `- ${b.name}：${b.duty || '（没写职责）'}`).join('\n');
+}
+
+async function delegate(from, name, task, depth) {
+  if (depth >= MAX_DEPTH) throw new Error('已经是转交来的活了，不能再往下转，自己做完');
+  const target = store.list(dataDir()).find(b => b.name === String(name).trim());
+  if (!target) throw new Error(`没有叫「${name}」的同事`);
+  if (target.id === from.id) throw new Error('不能找自己');
+  needRun(target);
+  if (active.has(target.id)) throw new Error(`「${target.name}」正在忙别的，过会儿再找或者自己做`);
+  const run = { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), from: from.name, depth: depth + 1, scheduleId: null, title: `来自${from.name}：${String(task).split('\n')[0].slice(0, 30)}`, startedAt: new Date().toISOString(), sessionFile: null, seen: true };
+  const prompt = `同事「${from.name}」请你帮忙：\n\n${task}\n\n做完后把要交回的结果完整写在最后一条消息里，它会原样交给「${from.name}」。最后一条消息第一行先用一句话写结论，再写细节；只写对方用得上的，别铺开。`;
+  const done = await execRun(target, run, prompt, { fresh: true });
+  if (done.status === 'ask') return `「${target.name}」需要用户拍板，已放进收件箱：${done.question}`;
+  if (done.status === 'failed') throw new Error(`「${target.name}」出错了：${done.text}`);
+  return `「${target.name}」的回复：\n${done.text}`;
+}
+
+function hooksFor(botId, onAsk, depth = 0) {
+  const bot = () => store.get(dataDir(), botId);
+  return {
+    askBot: (name, task) => delegate(bot(), name, task, depth),
+    recall: query => {
+      const found = brain.search(dataDir(), query, { n: 8 });
+      brain.logUse(dataDir(), device().id, bot().name, 'recall', found.map(r => r.e.id));
+      return withLinks(found.map(r => r.e));
+    },
+    brainPropose: input => {
+      const refs = (Array.isArray(input.refs) ? input.refs : []).map(String).filter(id => brain.resolve(dataDir(), id));
+      if (refs.length) input = { ...input, body: `${input.body || ''}${input.body ? '\n\n' : ''}（参 ${refs.join('、')}）` };
+      const e = brain.propose(dataDir(), input, `bot:${bot().name}`);
+      updateTray();
+      notifyChanged(botId);
+      if (e.duplicate) return `大脑里已经有这条了（${e.status}）：${e.title}`;
+      const near = brain.similar(dataDir(), e, { n: 2, min: 0.25 });
+      return `交上去了，等用户验收：${e.title}` + (near.length ? `\n大脑里已有相近的（用户验收时可以选取代它）：\n${near.map(r => brain.line(r.e)).join('\n')}` : '');
+    },
+    brainFor: (() => {
+      const shown = new Set();   // 这一段对话里带过的不再带
+      return prompt => {
+        const found = brain.search(dataDir(), prompt, { n: 4, minHits: 2, exclude: shown, maxDf: 0.12 }).filter(r => r.score >= 12);
+        for (const r of found) shown.add(r.e.id);
+        brain.logUse(dataDir(), device().id, bot().name, 'auto', found.map(r => r.e.id));
+        return withLinks(found.map(r => r.e), shown);
+      };
+    })(),
+    deviceNote: text => { const n = addDeviceNote(text); notifyChanged(botId); return n; },
+    guard: (toolName, input) => {
+      const b = bot();
+      const hit = boundary.check(toolName, input, { cwd: b.workdir, roots: b.roots });
+      if (!hit) return null;
+      if (onAsk && onAsk(`想用 ${hit.path}，这不在它能用的文件夹里。`, ['允许这个文件夹', '不允许'], hit.folder) !== false) {   // 定时 / 同事的活：没人在看，问题进收件箱，这一轮停下
+        return { reason: '这个路径不在你能用的文件夹里，已请用户批准。这一轮先停下。', terminate: true };
+      }
+      return { reason: `${hit.path} 不在你能用的文件夹里（${b.roots.join('、')}）。不要想办法绕过。如果确实需要，跟用户说清楚要用哪个文件夹、为什么；用户可以在你的设置里加上。同事交来的活就用手头的东西做完，在回复里写明哪些没法核实。` };
+    },
+    scheduleAdd: input => { const s = store.addSchedule(bot(), input); notifyChanged(botId); return scheduleView(s); },
+    scheduleList: () => store.schedules(bot()).map(scheduleView),
+    scheduleRemove: id => { store.removeSchedule(bot(), id); notifyChanged(botId); },
+    ask: onAsk || (() => { throw new Error('聊天里直接问用户就行'); }),
+  };
+}
+
+function notifyChanged(botId) { send(botId, { type: 'changed' }); updateTray(); }
+
+// 对话分段：隔 2 小时没说话（或点「新对话」）这一段就结束。结束的段做一次收尾：
+// 用 bot 自己的模型把值得长期留的写进记忆、写一行「最近做过的事」，然后这段原文只在本机留 7 天。
+const IDLE_MS = 2 * 60 * 60 * 1000;
+const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+const wrapping = new Set();   // 正在收尾的会话文件
+
+const wrappedFile = bot => path.join(bot.sessionsDir, 'wrapped.json');
+const isWrapped = (bot, file) => readJson(wrappedFile(bot), []).includes(path.basename(file));
+function markWrapped(bot, file) {
+  const list = readJson(wrappedFile(bot), []);
+  list.push(path.basename(file));
+  fs.mkdirSync(bot.sessionsDir, { recursive: true });
+  fs.writeFileSync(wrappedFile(bot), JSON.stringify(list.slice(-500)));
+}
+
+function chatFiles(bot) {
+  if (!fs.existsSync(bot.sessionsDir)) return [];
+  return fs.readdirSync(bot.sessionsDir).filter(f => f.endsWith('.jsonl'))
+    .map(f => { const file = path.join(bot.sessionsDir, f); return { file, mtime: fs.statSync(file).mtimeMs }; })
+    .sort((a, b) => b.mtime - a.mtime);
+}
+
+function transcript(messages) {
+  const lines = [];
+  for (const m of simplify(messages)) {
+    if (m.kind === 'user') lines.push(`用户：${m.text}`);
+    else if (m.kind === 'assistant') lines.push(`你：${m.text}`);
+    else if (m.kind === 'tool') lines.push(`（用了 ${m.name}：${m.args}${m.isError ? '，出错' : ''}）`);
+  }
+  const text = lines.join('\n');
+  return text.length > 60000 ? '…（前面省略）\n' + text.slice(-60000) : text;
+}
+
+// 一段对话或一次活结束：补进以后还用得上的经验，删掉这段证明是错的、过时的、本不该进记忆的条目。
+// 删的时候记成一次整理（前后全文都留着），记忆面板里能撤销。
+async function wrapUp(bot, file, { run = null } = {}) {
+  if (wrapping.has(file) || (!run && isWrapped(bot, file)) || !canRun(bot)) return;
+  wrapping.add(file);
+  try {
+    const messages = engine.readMessages(file);
+    if (!messages.some(m => m.role === 'user')) { if (!run) markWrapped(bot, file); return; }
+    const before = store.readMemory(bot);
+    const lines = store.memoryLines(before);
+    const known = new Map(brain.list(dataDir()).map(e => [e.id, e]));
+    const shown = [...new Set(brain.idsIn(fs.readFileSync(file, 'utf8')))].filter(id => known.has(id));
+    const answer = await engine.ask(bot, {
+      agentDir: agentDir(),
+      system: `你是「${bot.name}」，职责：${bot.duty || '（没写）'}。${run ? `一次活「${run.title}」刚做完` : '一段和用户的对话刚结束'}，原文过几天会删掉，只有记忆和一行流水会长期留下。`,
+      prompt: `## 现在的记忆（编号）\n${lines.map((l, i) => `${i + 1}. ${l.replace(/^- /, '')}`).join('\n') || '（空）'}\n\n## 刚结束的${run ? '活' : '对话'}\n${transcript(messages)}\n\n` +
+        '1. add：从这里找出过几个月还成立、记忆里还没有的、只关于你自己怎么干活的经验（你的做法、你踩过的坑）。不要：这件事做到哪了、还差什么、在等用户回什么；能用哪些文件夹、有什么权限；只对这一次成立的事。\n' +
+        '   brain：对谁都有用的（用户明确说的规则和偏好、定下的决定、某件事的正确做法），而且这段里没有用 brain_propose 交过的，最多 2 条，宁缺勿滥：[{"kind":"教训|规则|决定|操作要点","title":"一句话","body":"补充"}]。\n' +
+        '2. drop：现在的记忆里哪些条目要删（给编号）。这几类一律删，不管内容对不对：讲某件活做到哪了、没做完、在等用户的；讲能用哪些文件夹、有没有权限、被批准了什么的。另外删：被这段证明是错的；和别的条目说反了的旧说法（留新的）。用户的偏好和定下的做法拿不准就别删。\n' +
+        (run ? '' : '3. log：用一句话写这段做了什么（给以后的你看，带上关键结果）。\n') +
+        (shown.length ? `4. used：这段里带给你的大脑记忆如下，哪些真的影响了你的做法或回答（给编号；只是看到、没起作用的不算）：\n${shown.map(id => `- ${id}：${known.get(id).title}`).join('\n')}\n` : '') +
+        '只回 JSON，不要别的：{"add": ["一条一句"], "brain": [], "drop": [编号]' + (shown.length ? ', "used": ["编号"]' : '') + (run ? '' : ', "log": "一句话"') + '}。没有就给空数组。',
+    });
+    const json = JSON.parse((answer.match(/\{[\s\S]*\}/) || ['{}'])[0]);
+    const drop = new Set((Array.isArray(json.drop) ? json.drop : []).map(Number).filter(n => n >= 1 && n <= lines.length));
+    if (drop.size && store.readMemory(bot) === before) {   // 期间 bot 自己又改过记忆就先不删，免得删错行
+      const kept = lines.filter((_, i) => !drop.has(i + 1));
+      store.writeMemory(bot, kept);
+      store.saveUpkeep(bot, { id: Date.now().toString(36), at: new Date().toISOString(), before, after: store.readMemory(bot), summary: `收尾删掉 ${drop.size} 条过时的`, kind: 'wrap' });
+    }
+    store.appendMemory(bot, Array.isArray(json.add) ? json.add : []);
+    const used = (Array.isArray(json.used) ? json.used : []).map(String).filter(id => shown.includes(id));
+    brain.logUse(dataDir(), device().id, bot.name, 'used', used);
+    for (const b of (Array.isArray(json.brain) ? json.brain : []).slice(0, 2)) {
+      if (brain.similar(dataDir(), { title: String(b?.title || ''), body: String(b?.body || ''), tags: b?.tags }, { n: 1, min: 0.45 }).length) continue;
+      try { brain.propose(dataDir(), b, `bot:${bot.name}（收尾）`); } catch { /* 空标题之类：不要 */ }
+    }
+    if (!run) { store.addActivity(bot, 'chat', json.log || '', fs.statSync(file).mtimeMs); markWrapped(bot, file); }
+    notifyChanged(bot.id);
+  } catch (error) {
+    console.error('收尾失败', bot.name, path.basename(file), error.message);   // 对话：下一轮 tick 再试；活：等下次整理
+  } finally {
+    wrapping.delete(file);
+  }
+}
+
+// 每次 tick：结束闲了 2 小时的对话，收尾没收尾的段，删掉 7 天前的原文
+function sweepChats(now) {
+  for (const bot of store.list(dataDir())) {
+    const chat = chats.get(bot.id);
+    if (chat && !chat.session.isStreaming && now - chat.lastAt > IDLE_MS) {
+      closeChat(bot.id);
+      send(bot.id, { type: 'chatReset' });
+    }
+    const open = chats.get(bot.id)?.session.sessionFile;
+    const files = chatFiles(bot);
+    for (const { file, mtime } of files) {
+      if (file === open) continue;
+      // 最新那段在 2 小时内还可能被接着聊，先不收
+      if (!isWrapped(bot, file)) { if (now - mtime > IDLE_MS || file !== files[0].file) wrapUp(bot, file); continue; }
+      if (now - mtime > KEEP_MS) fs.rmSync(file, { force: true });
+    }
+    if (fs.existsSync(bot.runsDir)) {
+      const keep = new Set(store.runs(bot).filter(r => ['ask', 'running', 'waiting'].includes(r.status)).map(r => r.sessionFile));
+      for (const f of fs.readdirSync(bot.runsDir)) {
+        const file = path.join(bot.runsDir, f);
+        if (!keep.has(file) && now - fs.statSync(file).mtimeMs > KEEP_MS) fs.rmSync(file, { force: true });
+      }
+    }
+  }
+}
+
+// 记忆整理：每天 3 点后（Mass 开着就跑，没开就等打开后）对记忆变过的 bot 做一次；也可以手动点。
+// 合并重复、删过时的，任务进度和权限状态不留。前后全文都留着，可以撤销。
+const upkeeping = new Set();
+
+async function runUpkeep(bot) {
+  if (upkeeping.has(bot.id)) throw new Error('正在整理');
+  needRun(bot);
+  const before = store.readMemory(bot);
+  const lines = store.memoryLines(before);
+  if (lines.length < 2) throw new Error('记忆太少，不用整理');
+  upkeeping.add(bot.id);
+  try {
+    const answer = await engine.ask(bot, {
+      agentDir: agentDir(),
+      system: `你是「${bot.name}」，职责：${bot.duty || '（没写）'}。现在整理你自己的长期记忆。记忆每次都整段放进你的开头，所以要短、准、不重复。`,
+      prompt: `## 现在的记忆\n${lines.join('\n')}\n\n## 最近做过的事\n${store.recentText(bot, 30) || '（没有）'}\n\n## 你的定时任务\n${store.schedules(bot).map(s => `- ${s.name || ''}（${store.describe(s)}）：${s.what}`).join('\n') || '（没有）'}\n\n` +
+        '整理规则：\n' +
+        '- 意思重复的合并成一条；同一件事新旧说法冲突的，留新的。\n' +
+        '- 删掉过时的、一次性的、随时能现查到的（文件路径、目录结构、编号、某一刻的快照），除非用户明确要求记住。\n' +
+        '- 用户的偏好和要求不要删，只能合并措辞。\n' +
+        '- 定时任务要从记忆里读的东西不要删。\n' +
+        '- 任务进度、还没做完的事、在等用户回什么、能用哪些文件夹和权限，都不该在记忆里，删掉。\n' +
+        '- 两条说法相反的，留新的、删旧的。\n' +
+        '- 不要加记忆和最近做过的事里都没有的新内容。\n' +
+        '- 每条一句，以「- 」开头。\n\n' +
+        '只回 JSON，不要别的：{"memory": ["- 一条", ...], "summary": "一句话说改了什么，比如：合并 3 条，删 2 条过时的"}',
+    });
+    const json = JSON.parse((answer.match(/\{[\s\S]*\}/) || ['{}'])[0]);
+    if (!Array.isArray(json.memory)) throw new Error('整理结果不对，没改记忆');
+    const after = json.memory.map(l => String(l).replace(/\s+/g, ' ').trim()).filter(Boolean).map(l => (l.startsWith('- ') ? l : `- ${l}`));
+    if (!after.length) throw new Error('整理结果是空的，没改记忆');
+    if (store.readMemory(bot) !== before) throw new Error('整理时记忆又变了，下次再整理');
+    store.writeMemory(bot, after);
+    const record = { id: Date.now().toString(36), at: new Date().toISOString(), before, after: store.readMemory(bot), summary: String(json.summary || '').slice(0, 120), undone: null };
+    store.saveUpkeep(bot, record);
+    notifyChanged(bot.id);
+    return record;
+  } finally {
+    upkeeping.delete(bot.id);
+  }
+}
+
+function sweepUpkeep(now) {
+  const d = new Date(now);
+  if (d.getHours() < 3) return;
+  const today = d.toDateString();
+  for (const bot of store.list(dataDir())) {
+    if (upkeeping.has(bot.id) || !canRun(bot)) continue;
+    const last = store.upkeeps(bot).at(-1);
+    if (last && new Date(last.at).toDateString() === today) continue;
+    const memory = store.readMemory(bot);
+    if (store.memoryLines(memory).length < 2 || (last && memory === last.after)) continue;
+    runUpkeep(bot).catch(error => console.error('记忆整理失败', bot.name, error.message));
+  }
+}
+
+async function openChat(botId, fresh) {
+  const old = chats.get(botId);
+  if (old && !fresh && Date.now() - old.lastAt <= IDLE_MS) return old;
+  const bot = store.get(dataDir(), botId);
+  if (old) {
+    const oldFile = old.session.sessionFile;
+    closeChat(botId);
+    if (oldFile) wrapUp(bot, oldFile);
+    if (!fresh) send(botId, { type: 'chatReset' });   // 闲太久自动换段
+  }
+  // 接着最近一段，除非它已经收尾了或者闲太久
+  let sessionFile = null;
+  if (!fresh && !old) {
+    const latest = chatFiles(bot)[0];
+    if (latest && !isWrapped(bot, latest.file) && Date.now() - latest.mtime <= IDLE_MS) sessionFile = latest.file;
+  }
+  const session = await engine.open(bot, { agentDir: agentDir(), fresh: !sessionFile, sessionFile, recent: store.recentText(bot), colleagues: colleaguesText(botId), machine: machineText(), pinned: pinnedText(), hooks: hooksFor(botId) });
+  const chat = { session, unsubscribe: null, lastAt: Date.now() };
+  chat.unsubscribe = session.subscribe(e => {
+    if (e.type === 'message_update' && e.assistantMessageEvent.type === 'text_delta') send(botId, { type: 'delta', text: e.assistantMessageEvent.delta });
+    else if (e.type === 'tool_execution_start') send(botId, { type: 'tool', id: e.toolCallId, name: e.toolName, args: briefArgs(e.args) });
+    else if (e.type === 'tool_execution_end') send(botId, { type: 'toolDone', id: e.toolCallId, isError: e.isError, result: textOf(e.result?.content).slice(0, 4000) });
+    else if (e.type === 'agent_settled') { chat.lastAt = Date.now(); send(botId, { type: 'idle', messages: simplify(session.messages) }); }
+  });
+  chats.set(botId, chat);
+  return chat;
+}
+
+// ---------------------------------------------------------------- 定时运行
+// 一个 bot 同一时间只跑一个定时运行；跑完（或问了用户）结果进 runs.json，收件箱从那里读。
+const active = new Map();   // bot 编号 → 正在跑的运行编号
+const notes = new Set();
+
+function lastAssistantText(messages) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role === 'assistant') { const t = textOf(m.content).trim(); if (t) return t; }
+  }
+  return '';
+}
+
+async function execRun(bot, run, prompt, { fresh }) {
+  active.set(bot.id, run.id);
+  let asked = null;
+  run.status = 'running';
+  run.updatedAt = new Date().toISOString();
+  store.saveRun(bot, run);
+  notifyChanged(bot.id);
+  let session = null;
+  try {
+    session = await engine.open(bot, {
+      agentDir: agentDir(), mode: 'run', fresh, sessionFile: fresh ? null : run.sessionFile, task: run.title, recent: store.recentText(bot),
+      colleagues: colleaguesText(bot.id),
+      machine: machineText(), pinned: pinnedText(),
+      hooks: hooksFor(bot.id, (question, options, access) => {
+        if (access && (run.denied || run.from)) return false;   // 被拒过，或是同事交来的活：不问你，直接拦
+        asked = { question, options, access };
+      }, run.depth || 0),
+    });
+    run.sessionFile = session.sessionFile;
+    store.saveRun(bot, run);
+    await session.prompt(prompt);
+    const error = session.messages.findLast?.(m => m.role === 'assistant')?.errorMessage;
+    if (asked) Object.assign(run, { status: 'ask', question: asked.question, options: asked.options, access: asked.access || null });
+    else if (error && !lastAssistantText(session.messages)) Object.assign(run, { status: 'failed', text: error });
+    else Object.assign(run, { status: 'done', text: lastAssistantText(session.messages), question: null, options: [] });
+  } catch (error) {
+    Object.assign(run, { status: 'failed', text: error.message || String(error) });
+  } finally {
+    session?.dispose();
+    active.delete(bot.id);
+  }
+  run.seen = !!run.from && run.status === 'done';   // 同事之间做完的活不算你的未读
+  run.updatedAt = new Date().toISOString();
+  store.saveRun(bot, run);
+  if (run.status !== 'ask' && run.sessionFile) wrapUp(bot, run.sessionFile, { run });
+  store.addActivity(bot, 'run', `「${run.title}」${run.status === 'ask' ? `问你：${run.question}` : run.status === 'failed' ? `出错：${run.text}` : (run.text || '').split('\n').find(l => l.trim()) || '完成'}`);
+  notifyChanged(bot.id);
+  if (Notification.isSupported() && (!run.from || run.status === 'ask')) {   // 同事之间的活不打扰你，除非要你拍板
+    const body = run.status === 'ask' ? run.question : run.text;
+    const note = new Notification({ title: `${bot.name}${run.status === 'ask' ? ' 需要你' : run.status === 'failed' ? ' 出错了' : ''}`, body: String(body || run.title).slice(0, 200) });
+    notes.add(note);   // 留着引用，不然点通知时它可能已经被回收
+    note.on('click', () => { notes.delete(note); showWindow(true); });
+    note.on('close', () => notes.delete(note));
+    note.show();
+  }
+  return run;
+}
+
+function startRun(bot, schedule, waiting) {
+  const run = waiting || { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), scheduleId: schedule?.id || null, title: schedule?.name || schedule?.what || '', startedAt: new Date().toISOString(), sessionFile: null, seen: false };
+  delete run.need;
+  return execRun(bot, run, schedule.what, { fresh: true });
+}
+
+// 每半分钟看一次哪些定时到点了。Mass 关着时错过的，下次打开补跑一次。
+// 这台电脑跑不了这个 bot 的模型就不领：收件箱里挂一条「等」，等能跑的设备（或这台补上 key）再跑，绝不换模型凑合。
+let lastRegister = 0;
+
+// ---------------------------------------------------------------- 同步
+// 设置里填了同步仓库就每分钟同步一次数据目录；一次只跑一个。
+const syncState = { at: null, error: null };
+let syncChain = Promise.resolve();
+let lastSync = 0;
+
+function runSync() {
+  const remote = settings().syncRemote;
+  if (!remote) return Promise.resolve({ pulled: false });
+  const job = syncChain.then(async () => {
+    try {
+      const r = await sync.syncUntilPushed(dataDir(), { remote, deviceName: device().name });
+      Object.assign(syncState, { at: new Date().toISOString(), error: null });
+      if (r.pulled) autoImportVault();
+      if (r.pulled && win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'synced' });
+      return r;
+    } catch (error) {
+      syncState.error = error.message;
+      throw error;
+    } finally {
+      lastSync = Date.now();
+    }
+  });
+  syncChain = job.catch(() => {});
+  return job;
+}
+
+// 定时任务开同步时用 git 抢单：先拉最新，还该跑就写上自己的 claim 推上去；推的时候撞车，远端的 claim 赢。
+const claiming = new Set();
+
+async function claimAndRun(botId, scheduleId, waiting) {
+  const key = botId + '/' + scheduleId;
+  if (claiming.has(key)) return;
+  claiming.add(key);
+  try {
+    const now = new Date();
+    const find = () => { const b = store.get(dataDir(), botId); return { b, s: store.schedules(b).find(x => x.id === scheduleId) }; };
+    let online = true;
+    try { await runSync(); } catch { online = false; }       // 断网就本机自己跑
+    let { b, s } = find();
+    if (!s) return;
+    const slot = store.nextRun(s, new Date(s.lastRun || s.createdAt));
+    if (slot > now) return;                                  // 别的设备已经跑过这一档
+    const me = device().id;
+    store.claimSchedule(b, s.id, { slot: slot.toISOString(), device: me, at: now.toISOString() });
+    if (online) {
+      try { await runSync(); } catch { /* 推不上去：按本机抢到算 */ }
+      ({ b, s } = find());
+      if (!s || s.claim?.device !== me || s.claim.slot !== slot.toISOString()) return;   // 被别的设备抢了
+    }
+    if (!active.has(b.id)) startRun(b, s, waiting);
+  } finally {
+    claiming.delete(key);
+  }
+}
+function tick() {
+  const now = new Date();
+  if (now - lastRegister > 10 * 60 * 1000) { registerDevice(); lastRegister = +now; }
+  sweepChats(+now);
+  sweepUpkeep(+now);
+  if (Date.now() - lastSync > 60 * 1000) runSync().catch(() => {});
+  for (const bot of store.list(dataDir())) {
+    if (active.has(bot.id)) continue;
+    const due = store.schedules(bot).find(s => store.nextRun(s, new Date(s.lastRun || s.createdAt)) <= now);
+    if (!due) continue;
+    const waiting = store.runs(bot).find(r => r.status === 'waiting' && r.scheduleId === due.id);
+    if (!canRun(bot)) {
+      if (!waiting) {
+        store.saveRun(bot, { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), scheduleId: due.id, title: due.name || due.what, startedAt: now.toISOString(), updatedAt: now.toISOString(), status: 'waiting', need: bot.model, sessionFile: null, seen: true });
+        notifyChanged(bot.id);
+      }
+      continue;
+    }
+    if (settings().syncRemote) { claimAndRun(bot.id, due.id, waiting); continue; }
+    store.markScheduleRun(bot, due.id, now.toISOString());
+    startRun(bot, due, waiting);
+  }
+}
+
+function inboxItems() {
+  const items = brain.pending(dataDir()).map(e => ({
+    id: e.id, type: 'brain', botId: '', botName: '大脑', title: e.kind, status: 'brain', updatedAt: e.createdAt, seen: false,
+    question: e.title,
+    similar: brain.similar(dataDir(), e, { n: 2, min: 0.25 }).map(r => ({ id: r.e.id, title: r.e.title, body: r.e.body })),
+    text: [`**${e.title}**`, e.body, [e.scope, ...(e.tags || [])].filter(Boolean).join(' · ') + (e.source ? ` · ${e.source}` : '')].filter(Boolean).join('\n\n'),
+  }));
+  for (const bot of store.list(dataDir())) {
+    for (const r of store.runs(bot)) items.push({ ...r, botId: bot.id, botName: bot.name, sessionFile: undefined });
+  }
+  return items.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+}
+
+// ---------------------------------------------------------------- 接口
+function handle(channel, fn) {
+  ipcMain.handle(channel, async (_e, ...args) => {
+    try { return { ok: true, value: await fn(...args) }; }
+    catch (error) { return { ok: false, error: error.message || String(error) }; }
+  });
+}
+
+function publicBot(b) {
+  return { id: b.id, name: b.name, duty: b.duty, model: b.model, workdir: b.workdir, ownDir: b.workdir === b.dir, allow: b.allow };
+}
+
+handle('app:state', () => ({
+  version: app.getVersion(), dataDir: dataDir(), hasKey: !!readKey('ocgo'),
+  device: device(), models: engine.knownModels(), runnable: engine.runnableModels(), devices: devices(),
+  syncRemote: settings().syncRemote || '', sync: syncState,
+  vault: { inRepo: vault.providers(dataDir()).length > 0, remembered: !!savedKey(VAULT) },
+}));
+handle('device:addNote', text => addDeviceNote(text));
+handle('device:removeNote', i => { removeDeviceNote(Number(i)); return true; });
+// 大脑页面
+const withUse = list => { const u = brain.usage(dataDir()); return list.map(e => ({ ...e, use: u.get(e.id) || null })); };
+handle('brain:browse', ({ status, q } = {}) => ({ items: withUse(brain.browse(dataDir(), { status, q }).slice(0, 300)), counts: brain.counts(dataDir()) }));
+handle('brain:health', () => {
+  const h = brain.health(dataDir());
+  const broken = brain.brokenLinks(dataDir()).map(b => ({ ...b.e, broken: b.bad }));
+  return { broken: withUse(broken), stale: withUse(h.stale), idle: withUse(h.idle), top: withUse(h.top), counts: brain.counts(dataDir()) };
+});
+handle('brain:get', id => { const e = brain.get(dataDir(), id); return { ...e, use: brain.usage(dataDir()).get(id) || null }; });
+handle('brain:related', id => brain.related(dataDir(), id));
+handle('brain:update', (id, patch) => brain.update(dataDir(), id, patch || {}));
+handle('brain:verify', id => brain.verify(dataDir(), id));
+handle('brain:retire', id => { brain.setStatus(dataDir(), id, '已废弃', '用户废弃'); return true; });
+handle('brain:restore', id => { brain.setStatus(dataDir(), id, '现行', ''); return true; });
+handle('brain:supersede', (newId, oldId) => { brain.supersede(dataDir(), newId, oldId); updateTray(); return true; });
+handle('brain:accept', id => { brain.setStatus(dataDir(), id, '现行'); updateTray(); return true; });
+handle('brain:reject', (id, reason) => { brain.setStatus(dataDir(), id, '已废弃', reason || '用户不要'); updateTray(); return true; });
+handle('settings:setSync', async remote => {
+  const s = settings();
+  s.syncRemote = String(remote || '').trim();
+  saveSettings(s);
+  if (!s.syncRemote) return syncState;
+  await runSync();
+  for (const b of store.list(dataDir())) notifyChanged(b.id);
+  return syncState;
+});
+handle('sync:now', async () => { await runSync(); return syncState; });
+handle('settings:setKey', key => { saveKey('ocgo', String(key || '').trim()); updateVault(); engine.setKey('ocgo', readKey('ocgo')); registerDevice(); tick(); return true; });
+handle('settings:setVault', pass => { const r = setVaultPass(pass); runSync().catch(() => {}); return r; });
+handle('settings:chooseDataDir', async () => {
+  const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], defaultPath: dataDir() });
+  if (r.canceled || !r.filePaths[0]) return null;
+  for (const id of [...chats.keys()]) closeChat(id);
+  saveSettings({ ...settings(), dataDir: r.filePaths[0] });
+  registerDevice();
+  return r.filePaths[0];
+});
+handle('dialog:folder', async () => {
+  const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
+  return r.canceled ? null : r.filePaths[0] || null;
+});
+handle('bots:list', () => store.list(dataDir()).map(publicBot));
+handle('bots:create', input => publicBot(store.create(dataDir(), input)));
+handle('bots:update', (id, input) => {
+  const bot = store.update(dataDir(), id, input);
+  // 名字、职责、工作目录变了：没在干活就关掉，下次说话按新的来
+  if (chats.get(id) && !chats.get(id).session.isStreaming) closeChat(id);
+  return publicBot(bot);
+});
+handle('bots:memory', id => store.memory(dataDir(), id));
+handle('bots:recent', id => store.recentText(store.get(dataDir(), id), 30));
+handle('bots:upkeep', id => runUpkeep(store.get(dataDir(), id)));
+handle('bots:lastUpkeep', id => { const u = store.upkeeps(store.get(dataDir(), id)).at(-1); return u ? { id: u.id, at: u.at, summary: u.summary, undone: u.undone } : null; });
+handle('bots:undoUpkeep', (id, upkeepId) => { store.undoUpkeep(store.get(dataDir(), id), upkeepId); notifyChanged(id); return true; });
+handle('chat:open', async (id, fresh) => {
+  const { session } = await openChat(id, !!fresh);
+  return { messages: simplify(session.messages), busy: session.isStreaming };
+});
+handle('chat:send', async (id, text) => {
+  needRun(store.get(dataDir(), id));
+  const chat = await openChat(id, false);
+  const { session } = chat;
+  chat.lastAt = Date.now();
+  if (session.isStreaming) { await session.followUp(text); return 'queued'; }
+  send(id, { type: 'busy' });
+  session.prompt(text).catch(error => send(id, { type: 'idle', error: error.message, messages: simplify(session.messages) }));
+  return 'sent';
+});
+handle('chat:abort', async id => { const chat = chats.get(id); if (chat) await chat.session.abort(); return true; });
+handle('schedules:list', id => store.schedules(store.get(dataDir(), id)).map(scheduleView));
+handle('schedules:remove', (id, scheduleId) => { store.removeSchedule(store.get(dataDir(), id), scheduleId); return true; });
+handle('schedules:runNow', (id, scheduleId) => {
+  const bot = store.get(dataDir(), id);
+  if (active.has(id)) throw new Error('这个 bot 正在跑别的');
+  needRun(bot);
+  const s = store.schedules(bot).find(x => x.id === scheduleId);
+  if (!s) throw new Error('没有这个定时');
+  startRun(bot, s);
+  return true;
+});
+handle('inbox:list', () => inboxItems());
+handle('inbox:log', (id, runId) => simplify(engine.readMessages(store.getRun(store.get(dataDir(), id), runId).sessionFile)));
+handle('inbox:seen', (id, runId) => {
+  const bot = store.get(dataDir(), id);
+  store.saveRun(bot, { ...store.getRun(bot, runId), seen: true });
+  notifyChanged(id);
+  return true;
+});
+handle('inbox:reply', (id, runId, answer) => {
+  const bot = store.get(dataDir(), id);
+  if (active.has(id)) throw new Error('这个 bot 正在跑别的，等它跑完');
+  needRun(bot);
+  const run = store.getRun(bot, runId);
+  if (!run.sessionFile) throw new Error('这次运行没有记录，接不上');
+  let prompt = `用户回复：${answer}`;
+  if (run.access) {   // 越界请求：用户点「允许这个文件夹」就加进它能用的文件夹
+    if (answer === '允许这个文件夹') { store.allowFolder(dataDir(), id, run.access); prompt = `用户允许了，${run.access} 已经加进你能用的文件夹，接着做。`; }
+    else { run.denied = true; prompt = `用户没有允许用 ${run.access}（回复：${answer}）。不要再碰它，也不要碰别的不在你文件夹里的路径，不要找同事去拿。只用你自己文件夹里的东西做；做不了就说明做到哪了、缺什么。`; }
+    run.access = null;
+  }
+  execRun(store.get(dataDir(), id), run, prompt, { fresh: false });
+  return true;
+});
+
+// ---------------------------------------------------------------- 窗口、托盘、自启
+// 关窗口只是藏到托盘，定时照跑；托盘菜单里「退出」才真的退出。
+let tray = null;
+let quitting = false;
+const startHidden = process.argv.includes('--hidden');   // 开机自启时带这个，不弹窗
+
+function open() {
+  Menu.setApplicationMenu(null);   // 不要 File / Edit 那排菜单
+  win = new BrowserWindow({
+    width: 1180,
+    height: 780,
+    minWidth: 760,
+    minHeight: 520,
+    title: 'Mass',
+    show: false,
+    backgroundColor: require('electron').nativeTheme.shouldUseDarkColors ? '#1c1c1b' : '#f7f6f3',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  win.loadFile(path.join(__dirname, 'index.html'));
+  win.once('ready-to-show', () => { if (!startHidden) win.show(); });
+  win.on('close', event => {
+    if (quitting) return;
+    event.preventDefault();
+    win.hide();
+  });
+}
+
+function showWindow(inbox) {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  if (inbox) send(null, { type: 'showInbox' });
+}
+
+// 托盘图标：一个圆。有事等你时实心，平时空心。直接画像素，不带图片文件。
+function circleIcon(size, filled) {
+  const buf = Buffer.alloc(size * size * 4);
+  const c = (size - 1) / 2;
+  const r = size * 0.42;
+  const ring = size * 0.14;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const d = Math.hypot(x - c, y - c);
+      const outer = Math.min(1, Math.max(0, r + 0.5 - d));
+      const inner = filled ? 0 : Math.min(1, Math.max(0, r - ring + 0.5 - d));
+      const a = Math.round(255 * Math.max(0, outer - inner));
+      const i = (y * size + x) * 4;
+      buf[i] = 0x5a; buf[i + 1] = 0x6b; buf[i + 2] = 0x3d; buf[i + 3] = a;   // BGRA，#3d6b5a
+    }
+  }
+  return buf;
+}
+
+function trayImage(filled) {
+  const img = nativeImage.createFromBitmap(circleIcon(16, filled), { width: 16, height: 16, scaleFactor: 1 });
+  img.addRepresentation({ scaleFactor: 2, width: 32, height: 32, buffer: circleIcon(32, filled) });
+  return img;
+}
+
+function pendingCount() {
+  let n = 0;
+  for (const bot of store.list(dataDir())) n += store.runs(bot).filter(r => r.status === 'ask' || (r.status !== 'running' && !r.seen)).length;
+  n += brain.pending(dataDir()).length;
+  return n;
+}
+
+function updateTray() {
+  if (!tray) return;
+  const n = pendingCount();
+  tray.setImage(trayImage(n > 0));
+  tray.setToolTip(n ? `Mass · ${n}` : 'Mass');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: '打开', click: () => showWindow(false) },
+    { label: `收件箱${n ? ` (${n})` : ''}`, click: () => showWindow(true) },
+    { type: 'separator' },
+    { label: '开机自启', type: 'checkbox', checked: autoStart(), enabled: app.isPackaged, click: item => setAutoStart(item.checked) },
+    { label: '不息屏', type: 'checkbox', checked: featureOn('keepAwake'), click: item => setFeature({ keepAwake: item.checked }) },
+    { label: '截图', type: 'checkbox', checked: featureOn('screenshot'), click: item => setFeature({ screenshot: item.checked }) },
+    { type: 'separator' },
+    { label: '退出', click: () => { quitting = true; app.quit(); } },
+  ]));
+}
+
+// 开机自启：只对装好的版本设（开发时 exe 是 electron.exe，不能注册）。第一次运行默认打开。
+function autoStart() {
+  return app.isPackaged && app.getLoginItemSettings({ args: ['--hidden'] }).openAtLogin;
+}
+
+function setAutoStart(on) {
+  if (!app.isPackaged) return;
+  app.setLoginItemSettings({ openAtLogin: on, args: ['--hidden'] });
+  saveSettings({ ...settings(), autoStart: on });
+  updateTray();
+}
+
+// ---------------------------------------------------------------- 不息屏 / 截图
+// 两个都是这台电脑自己的设置，默认开。
+const featureOn = name => settings()[name] !== false;
+
+let awakeId = null;
+function applyKeepAwake() {
+  const on = featureOn('keepAwake');
+  if (on && awakeId === null) awakeId = powerSaveBlocker.start('prevent-display-sleep');
+  if (!on && awakeId !== null) { powerSaveBlocker.stop(awakeId); awakeId = null; }
+}
+
+// 截图是单独的小程序（tools/screenshot，源自工作台截图插件）：常驻托盘、注册全局快捷键，Mass 退出它也退出
+let shotProc = null;
+const shotExe = () => app.isPackaged
+  ? path.join(process.resourcesPath, 'screenshot', 'MassScreenshot.exe')
+  : path.join(__dirname, '..', 'tools', 'screenshot', 'bin', 'publish', 'MassScreenshot.exe');
+const shotStatusPath = () => path.join(app.getPath('userData'), 'screenshot-status.json');
+
+function stopScreenshot() {
+  if (shotProc) { try { shotProc.kill(); } catch { /* 已经退了 */ } shotProc = null; }
+}
+
+function applyScreenshot() {
+  stopScreenshot();
+  try { fs.unlinkSync(shotStatusPath()); } catch { /* 没有 */ }
+  if (!featureOn('screenshot')) return;
+  if (!fs.existsSync(shotExe())) { console.error('没有截图程序', shotExe()); return; }
+  const s = settings();
+  const args = ['--hotkey', s.shotHotkey || 'Alt+A', '--parent', String(process.pid), '--status', shotStatusPath()];
+  if (s.shotDir) args.push('--dir', s.shotDir);
+  const p = require('child_process').spawn(shotExe(), args, { stdio: 'ignore', windowsHide: true });
+  p.on('exit', () => { if (shotProc === p) shotProc = null; });
+  p.on('error', e => console.error('截图程序起不来', e.message));
+  shotProc = p;
+}
+
+function featureState() {
+  const s = settings();
+  return {
+    keepAwake: featureOn('keepAwake'), screenshot: featureOn('screenshot'), awake: awakeId !== null && powerSaveBlocker.isStarted(awakeId),
+    shotHotkey: s.shotHotkey || 'Alt+A', shotDir: s.shotDir || '',
+    shotStatus: readJson(shotStatusPath(), null), shotReady: fs.existsSync(shotExe()),
+  };
+}
+
+function setFeature(patch) {
+  const s = settings();
+  for (const k of ['keepAwake', 'screenshot']) if (k in patch) s[k] = !!patch[k];
+  if ('shotHotkey' in patch) s.shotHotkey = String(patch.shotHotkey || '').trim() || 'Alt+A';
+  if ('shotDir' in patch) s.shotDir = String(patch.shotDir || '').trim();
+  saveSettings(s);
+  if ('keepAwake' in patch) applyKeepAwake();
+  if (['screenshot', 'shotHotkey', 'shotDir'].some(k => k in patch)) applyScreenshot();
+  updateTray();
+}
+
+// 开发用：在后台截自己的窗口（不抢前台）
+if (!app.isPackaged) handle('dev:shot', async file => { const img = await win.webContents.capturePage(); fs.writeFileSync(file, img.toPNG()); return img.getSize(); });
+
+handle('features:get', () => featureState());
+handle('features:set', async patch => {
+  setFeature(patch || {});
+  if ('screenshot' in (patch || {}) || 'shotHotkey' in (patch || {})) await new Promise(r => setTimeout(r, 1200));   // 等它把快捷键注册结果写出来
+  return featureState();
+});
+handle('features:chooseShotDir', async () => {
+  const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] });
+  return r.canceled ? null : r.filePaths[0];
+});
+
+app.on('second-instance', () => showWindow(false));
+
+app.whenReady().then(async () => {
+  app.setAppUserModelId('com.mass404.mass');   // Windows 通知要
+  engine = await import(pathToFileURL(path.join(__dirname, 'engine', 'pi.mjs')).href);
+  await engine.init({ agentDir: agentDir(), keys: { ocgo: readKey('ocgo') } });
+  registerDevice();
+  probeTools().catch(e => console.error('探测工具失败', e.message));
+  if (app.isPackaged && settings().autoStart === undefined) setAutoStart(true);
+  applyKeepAwake();
+  applyScreenshot();
+  open();
+  tray = new Tray(trayImage(false));
+  tray.on('click', () => showWindow(false));
+  updateTray();
+  setTimeout(tick, 5000);
+  setInterval(tick, 30000);
+});
+
+app.on('before-quit', () => {
+  quitting = true;
+  stopScreenshot();
+  for (const id of [...chats.keys()]) closeChat(id);
+});
+
+// 窗口只会藏不会关，走到这里说明在退出
+app.on('window-all-closed', () => app.quit());

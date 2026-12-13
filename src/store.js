@@ -1,0 +1,263 @@
+// bot 的存放：数据目录/bots/<编号>/ 下 bot.json（名字、职责、模型、工作目录）、MEMORY.md（记忆）、sessions/（对话）。
+// 数据目录以后整个进 GitHub，换设备拉下来就是同一批 bot。
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const DEFAULT_MODEL = 'ocgo/deepseek-v4.1-flash';
+
+function botsDir(dataDir) { return path.join(dataDir, 'bots'); }
+
+function expand(dataDir, raw) {
+  const dir = path.join(botsDir(dataDir), raw.id);
+  return {
+    ...raw,
+    model: raw.model || DEFAULT_MODEL,
+    dir,
+    workdir: raw.workdir || dir,
+    allow: raw.allow || [],
+    roots: [...new Set([dir, raw.workdir || dir, ...(raw.allow || [])])],
+    memoryPath: path.join(dir, 'MEMORY.md'),
+    sessionsDir: path.join(dir, 'sessions'),
+    runsDir: path.join(dir, 'runs'),
+  };
+}
+
+function list(dataDir) {
+  const root = botsDir(dataDir);
+  if (!fs.existsSync(root)) return [];
+  return fs.readdirSync(root, { withFileTypes: true })
+    .filter(d => d.isDirectory() && fs.existsSync(path.join(root, d.name, 'bot.json')))
+    .map(d => expand(dataDir, JSON.parse(fs.readFileSync(path.join(root, d.name, 'bot.json'), 'utf8'))))
+    .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+}
+
+function get(dataDir, id) {
+  const file = path.join(botsDir(dataDir), id, 'bot.json');
+  if (!/^[a-z0-9-]+$/.test(id) || !fs.existsSync(file)) throw new Error(`没有这个 bot：${id}`);
+  return expand(dataDir, JSON.parse(fs.readFileSync(file, 'utf8')));
+}
+
+function clean(input) {
+  const name = String(input.name || '').trim();
+  if (!name) throw new Error('bot 要有名字');
+  const workdir = String(input.workdir || '').trim();
+  if (workdir && !fs.existsSync(workdir)) throw new Error(`工作目录不在：${workdir}`);
+  const model = String(input.model || '').trim();
+  if (!model) throw new Error('bot 要选一个模型');
+  const allow = [...new Set((Array.isArray(input.allow) ? input.allow : []).map(p => String(p).trim()).filter(Boolean))];
+  return { name, duty: String(input.duty || '').trim(), workdir, model, allow };
+}
+
+function create(dataDir, input) {
+  const raw = { id: Date.now().toString(36) + '-' + crypto.randomBytes(3).toString('hex'), ...clean(input), createdAt: new Date().toISOString() };
+  const dir = path.join(botsDir(dataDir), raw.id);
+  fs.mkdirSync(path.join(dir, 'sessions'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'bot.json'), JSON.stringify(raw, null, 2));
+  fs.writeFileSync(path.join(dir, 'MEMORY.md'), '');
+  return expand(dataDir, raw);
+}
+
+function update(dataDir, id, input) {
+  const old = get(dataDir, id);
+  const raw = { id, ...clean(input), createdAt: old.createdAt };
+  // 换模型等于换了脑子：记进它自己的记忆，它下次就知道
+  if (raw.model !== old.model) fs.appendFileSync(old.memoryPath, `\n- ${new Date().toISOString().slice(0, 10)} 模型从 ${old.model} 换成 ${raw.model}`);
+  fs.writeFileSync(path.join(old.dir, 'bot.json'), JSON.stringify(raw, null, 2));
+  return expand(dataDir, raw);
+}
+
+function allowFolder(dataDir, id, folder) {
+  const old = get(dataDir, id);
+  const file = path.join(old.dir, 'bot.json');
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  raw.allow = [...new Set([...(raw.allow || []), folder])];
+  fs.writeFileSync(file, JSON.stringify(raw, null, 2));
+}
+
+function memory(dataDir, id) {
+  const bot = get(dataDir, id);
+  return fs.existsSync(bot.memoryPath) ? fs.readFileSync(bot.memoryPath, 'utf8') : '';
+}
+
+module.exports = { list, get, create, update, allowFolder, memory, DEFAULT_MODEL };
+
+// ---------------------------------------------------------------- 定时
+// bots/<编号>/schedules.json：[{ id, what, every: hour|day|weekday|week, at: "HH:MM", day: 0-6（每周几，0=周日）, createdAt, lastRun }]
+const EVERY = ['hour', 'day', 'weekday', 'week'];
+
+function readList(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return []; }
+}
+
+function writeList(file, list) {
+  fs.writeFileSync(file, JSON.stringify(list, null, 2));
+}
+
+const schedulesFile = bot => path.join(bot.dir, 'schedules.json');
+
+function cleanSchedule(input) {
+  const what = String(input.what || '').trim();
+  if (!what) throw new Error('要写清楚做什么');
+  const every = String(input.every || '');
+  if (!EVERY.includes(every)) throw new Error(`every 只能是 ${EVERY.join(' / ')}`);
+  const at = String(input.at || '09:00').trim();
+  const m = /^(\d{1,2}):(\d{2})$/.exec(at);
+  if (!m || +m[1] > 23 || +m[2] > 59) throw new Error('at 要写成 HH:MM');
+  const day = every === 'week' ? Number(input.day ?? 1) : undefined;
+  if (every === 'week' && !(day >= 0 && day <= 6)) throw new Error('day 是 0-6，0 是周日');
+  const name = String(input.name || '').trim().slice(0, 20);
+  return { ...(name ? { name } : {}), what, every, at: `${m[1].padStart(2, '0')}:${m[2]}`, ...(day !== undefined ? { day } : {}) };
+}
+
+function schedules(bot) { return readList(schedulesFile(bot)); }
+
+function addSchedule(bot, input) {
+  const list = schedules(bot);
+  const s = { id: crypto.randomBytes(3).toString('hex'), ...cleanSchedule(input), createdAt: new Date().toISOString(), lastRun: null };
+  list.push(s);
+  writeList(schedulesFile(bot), list);
+  return s;
+}
+
+function removeSchedule(bot, id) {
+  const list = schedules(bot);
+  const left = list.filter(s => s.id !== id);
+  if (left.length === list.length) throw new Error(`没有这个定时：${id}`);
+  writeList(schedulesFile(bot), left);
+}
+
+function markScheduleRun(bot, id, when) {
+  const list = schedules(bot);
+  const s = list.find(x => x.id === id);
+  if (s) { s.lastRun = when; writeList(schedulesFile(bot), list); }
+}
+
+/** 抢一次定时：记下谁抢的、抢的哪一档，lastRun 一起改 */
+function claimSchedule(bot, id, claim) {
+  const list = schedules(bot);
+  const s = list.find(x => x.id === id);
+  if (s) { s.claim = claim; s.lastRun = claim.at; writeList(schedulesFile(bot), list); }
+}
+
+/** after 之后的下一次时间 */
+function nextRun(s, after) {
+  const [h, m] = s.at.split(':').map(Number);
+  const t = new Date(after.getTime());
+  t.setSeconds(0, 0);
+  if (s.every === 'hour') {
+    t.setMinutes(m);
+    if (t <= after) t.setHours(t.getHours() + 1);
+    return t;
+  }
+  t.setHours(h, m);
+  if (t <= after) t.setDate(t.getDate() + 1);
+  for (let i = 0; i < 8; i++) {
+    const wd = t.getDay();
+    if (s.every === 'day') break;
+    if (s.every === 'weekday' && wd >= 1 && wd <= 5) break;
+    if (s.every === 'week' && wd === s.day) break;
+    t.setDate(t.getDate() + 1);
+  }
+  return t;
+}
+
+function describe(s) {
+  const days = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  if (s.every === 'hour') return `每小时 :${s.at.split(':')[1]}`;
+  if (s.every === 'day') return `每天 ${s.at}`;
+  if (s.every === 'weekday') return `工作日 ${s.at}`;
+  return `每${days[s.day]} ${s.at}`;
+}
+
+// ---------------------------------------------------------------- 运行（收件箱）
+// bots/<编号>/runs.json：一次定时运行一条。status: running | ask | done | failed；seen = 用户看过了
+const runsFile = bot => path.join(bot.dir, 'runs.json');
+
+function runs(bot) { return readList(runsFile(bot)); }
+
+function saveRun(bot, run) {
+  const list = runs(bot);
+  const i = list.findIndex(r => r.id === run.id);
+  if (i >= 0) list[i] = run; else list.push(run);
+  writeList(runsFile(bot), list.slice(-200));
+  return run;
+}
+
+function getRun(bot, id) {
+  const r = runs(bot).find(x => x.id === id);
+  if (!r) throw new Error(`没有这次运行：${id}`);
+  return r;
+}
+
+module.exports = Object.assign(module.exports, { schedules, addSchedule, removeSchedule, markScheduleRun, claimSchedule, nextRun, describe, runs, saveRun, getRun });
+
+// ---------------------------------------------------------------- 最近做过的事
+// bots/<编号>/activity.json：一次对话或一次定时一行，进每段会话开头。完整记录只在本机留几天，这里是长期留的。
+const activityFile = bot => path.join(bot.dir, 'activity.json');
+
+function activity(bot) { return readList(activityFile(bot)); }
+
+function addActivity(bot, kind, text, at = new Date()) {
+  const line = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (!line) return;
+  const list = activity(bot);
+  list.push({ at: new Date(at).toISOString(), kind, text: line });
+  list.sort((a, b) => a.at.localeCompare(b.at));
+  writeList(activityFile(bot), list.slice(-100));
+}
+
+function recentText(bot, n = 15) {
+  const p = x => String(x).padStart(2, '0');
+  return activity(bot).slice(-n).map(a => {
+    const d = new Date(a.at);
+    return `- ${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())} ${a.kind === 'run' ? '定时' : '对话'}：${a.text}`;
+  }).join('\n');
+}
+
+function appendMemory(bot, lines) {
+  const clean = lines.map(l => String(l).replace(/\s+/g, ' ').trim()).filter(Boolean).map(l => (l.startsWith('- ') ? l : `- ${l}`));
+  if (!clean.length) return 0;
+  const old = fs.existsSync(bot.memoryPath) ? fs.readFileSync(bot.memoryPath, 'utf8') : '';
+  fs.writeFileSync(bot.memoryPath, (old.trimEnd() ? old.trimEnd() + '\n' : '') + clean.join('\n') + '\n');
+  return clean.length;
+}
+
+module.exports = Object.assign(module.exports, { activity, addActivity, recentText, appendMemory });
+
+// ---------------------------------------------------------------- 记忆整理
+// bots/<编号>/upkeep.json：每次整理一条 { id, at, before, after, summary, undone }，前后全文都留着，撤销用。
+const upkeepFile = bot => path.join(bot.dir, 'upkeep.json');
+
+function upkeeps(bot) { return readList(upkeepFile(bot)); }
+
+function readMemory(bot) {
+  return fs.existsSync(bot.memoryPath) ? fs.readFileSync(bot.memoryPath, 'utf8') : '';
+}
+
+const memoryLines = text => String(text).split('\n').map(l => l.trim()).filter(Boolean);
+
+function saveUpkeep(bot, record) {
+  const list = upkeeps(bot);
+  const i = list.findIndex(u => u.id === record.id);
+  if (i >= 0) list[i] = record; else list.push(record);
+  writeList(upkeepFile(bot), list.slice(-20));
+}
+
+function writeMemory(bot, lines) {
+  fs.writeFileSync(bot.memoryPath, lines.length ? lines.join('\n') + '\n' : '');
+}
+
+/** 撤销一次整理：回到整理前，整理之后新加进来的条目接着留着 */
+function undoUpkeep(bot, id) {
+  const u = upkeeps(bot).find(x => x.id === id);
+  if (!u || u.undone) throw new Error('没有这次整理，或者已经撤销了');
+  const after = new Set(memoryLines(u.after));
+  const addedSince = memoryLines(readMemory(bot)).filter(l => !after.has(l));
+  const before = memoryLines(u.before);
+  const seen = new Set(before);
+  writeMemory(bot, [...before, ...addedSince.filter(l => !seen.has(l))]);
+  saveUpkeep(bot, { ...u, undone: new Date().toISOString() });
+}
+
+module.exports = Object.assign(module.exports, { upkeeps, readMemory, memoryLines, saveUpkeep, writeMemory, undoUpkeep });

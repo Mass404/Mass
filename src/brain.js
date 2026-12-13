@@ -1,0 +1,352 @@
+// 大脑：所有 bot 共用的长期记忆，放在数据目录的 brain/，一条一个 JSON，跟着数据目录一起同步。
+// 条目：{ id, kind: 教训|规则|决定|操作要点, scope, status: 现行|待验收|已废弃, title, body, tags[], evidence[],
+//         pinned（常驻：每次都带上）, supersededBy, reason, source, createdAt, updatedAt, verifiedAt }
+// 只有「现行」的会被搜到、带给 bot；bot 交上来的是「待验收」，用户在收件箱里通过才算数。
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const KINDS = ['教训', '规则', '决定', '操作要点'];
+const dirOf = dataDir => path.join(dataDir, 'brain');
+const fileOf = (dataDir, id) => path.join(dirOf(dataDir), `${id}.json`);
+
+// 读全部条目；按文件名 + 修改时间缓存，几百条每次重读也就几十毫秒，缓存省掉搜索时的重复读
+let cache = { key: '', list: [] };
+function list(dataDir) {
+  const dir = dirOf(dataDir);
+  if (!fs.existsSync(dir)) return [];
+  const files = fs.readdirSync(dir).filter(f => f.endsWith('.json'));
+  const stamps = files.map(f => { try { return f + fs.statSync(path.join(dir, f)).mtimeMs; } catch { return f; } });
+  const key = dir + '|' + stamps.join('|');
+  if (cache.key === key) return cache.list;
+  const out = [];
+  for (const f of files) {
+    try { out.push(JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'))); } catch { /* 写到一半或者合并坏了：跳过这一条 */ }
+  }
+  cache = { key, list: out };
+  return out;
+}
+
+function get(dataDir, id) {
+  const e = list(dataDir).find(x => x.id === id);
+  if (!e) throw new Error(`没有这条记忆：${id}`);
+  return e;
+}
+
+function save(dataDir, entry) {
+  fs.mkdirSync(dirOf(dataDir), { recursive: true });
+  const file = fileOf(dataDir, entry.id);
+  fs.writeFileSync(file + '.tmp', JSON.stringify(entry, null, 2));
+  fs.renameSync(file + '.tmp', file);
+  return entry;
+}
+
+const clip = (s, n) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
+
+/** bot 交一条经验：进待验收 */
+function propose(dataDir, input, source) {
+  const title = clip(input.title, 120);
+  if (!title) throw new Error('标题不能空');
+  const kind = KINDS.includes(input.kind) ? input.kind : '教训';
+  const now = new Date().toISOString();
+  // 和现行或待验收里的标题一样就不重复交
+  const dup = list(dataDir).find(e => e.status !== '已废弃' && e.title === title);
+  if (dup) return { ...dup, duplicate: true };
+  return save(dataDir, {
+    id: crypto.randomBytes(5).toString('hex'), kind, scope: clip(input.scope, 20) || 'mass', status: '待验收',
+    title, body: String(input.body || '').trim().slice(0, 2000), tags: (Array.isArray(input.tags) ? input.tags : []).map(t => clip(t, 20)).filter(Boolean).slice(0, 8),
+    evidence: [], pinned: false, supersededBy: '', reason: '', source, createdAt: now, updatedAt: now, verifiedAt: '',
+  });
+}
+
+function setStatus(dataDir, id, status, reason = '') {
+  const e = get(dataDir, id);
+  const now = new Date().toISOString();
+  return save(dataDir, { ...e, status, reason: reason || e.reason, updatedAt: now, ...(status === '现行' ? { verifiedAt: now } : {}) });
+}
+
+// ---------------------------------------------------------------- 搜索
+// 词：英文单词 / 数字（2 个字符以上）+ 中文两字一组。很多条都有的词不算（没区分度）。
+// 分数：对上的词按稀有程度加权，标题里对上的算两倍；连着对上的中文自然会多拿分。
+// 带虚词的两字组（「一条」「写一」「怎么」）几乎没区分度，不要
+const FUNC = /[的了是在和与及或一个这那给把被就都也还要会能吗呢吧啊么什怎让从对到着过为很更最不没有我你他它们]/;
+
+function terms(text) {
+  const s = String(text || '').toLowerCase();
+  const out = new Set();
+  for (const w of s.match(/[a-z0-9][a-z0-9._+#-]*[a-z0-9]|[a-z0-9]{2,}/g) || []) if (w.length >= 2) out.add(w);
+  for (const run of s.match(/[一-鿿]+/g) || []) {
+    if (run.length === 1) continue;
+    for (let i = 0; i < run.length - 1; i++) {
+      const g = run.slice(i, i + 2);
+      if (!FUNC.test(g)) out.add(g);
+    }
+  }
+  return out;
+}
+
+const STOP = new Set(['一个', '一下', '这个', '那个', '什么', '怎么', '可以', '不要', '没有', '时候', '还是', '就是', '用户', '现在', '如果', '因为', '所以', '已经', '需要', '这样', '的话', '我们', '你们', '他们']);
+
+let index = { key: '', docs: [], df: new Map() };
+function buildIndex(dataDir) {
+  const all = list(dataDir);
+  if (index.key === cache.key && index.docs.length) return index;
+  const docs = all.filter(e => e.status === '现行').map(e => {
+    const titleText = `${e.title} ${(e.tags || []).join(' ')} ${e.scope || ''}`;
+    return { e, title: terms(titleText), all: new Set([...terms(titleText), ...terms(e.body)]) };
+  });
+  const df = new Map();
+  for (const d of docs) for (const t of d.all) df.set(t, (df.get(t) || 0) + 1);
+  index = { key: cache.key, docs, df };
+  return index;
+}
+
+/** 按问题找现行记忆。minHits：至少对上几个词才算相关；maxDf：出现在超过这个比例条目里的词不算（自动带时要严，自己搜时放开） */
+function search(dataDir, query, { n = 5, minHits = 1, exclude = new Set(), maxDf = 1 } = {}) {
+  const { docs, df } = buildIndex(dataDir);
+  const N = docs.length || 1;
+  const q = [...terms(query)].filter(t => !STOP.has(t) && (df.get(t) || 0) > 0 && (df.get(t) || 0) <= Math.max(3, N * maxDf));
+  if (!q.length) return [];
+  const scored = [];
+  for (const d of docs) {
+    if (exclude.has(d.e.id) || d.e.pinned) continue;
+    let score = 0, hits = 0;
+    for (const t of q) {
+      if (!d.all.has(t)) continue;
+      hits++;
+      const w = Math.log(1 + N / df.get(t));
+      score += d.title.has(t) ? w * 2 : w;
+    }
+    if (hits >= minHits) scored.push({ e: d.e, score, hits });
+  }
+  return scored.sort((a, b) => b.score - a.score).slice(0, n);
+}
+
+const pinned = dataDir => list(dataDir).filter(e => e.status === '现行' && e.pinned);
+const pending = dataDir => list(dataDir).filter(e => e.status === '待验收').sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+
+/** 给 bot 看的一条 */
+const line = e => `- [${e.kind}·${e.scope}] ${e.title}${e.body ? `：${clip(e.body, 300)}` : ''}（${e.id}）`;
+
+module.exports = { list, get, propose, setStatus, search, pinned, pending, line, KINDS };
+
+// ---------------------------------------------------------------- 使用记录
+// brain-use/<设备>.jsonl：每台设备只往自己的文件追加，同步时不会冲突。
+// 一行 { at, id, bot, how }：auto 自动带给了 bot / recall bot 自己搜到 / used 收尾判断真用上了
+const useDir = dataDir => path.join(dataDir, 'brain-use');
+
+function logUse(dataDir, deviceId, bot, how, ids) {
+  if (!ids.length) return;
+  fs.mkdirSync(useDir(dataDir), { recursive: true });
+  const at = new Date().toISOString();
+  fs.appendFileSync(path.join(useDir(dataDir), `${deviceId}.jsonl`), ids.map(id => JSON.stringify({ at, id, bot, how })).join('\n') + '\n');
+}
+
+let useCache = { key: '', map: new Map() };
+/** id → { auto, recall, used, last }，所有设备加起来 */
+function usage(dataDir) {
+  const dir = useDir(dataDir);
+  if (!fs.existsSync(dir)) return new Map();
+  const files = fs.readdirSync(dir).filter(f => f.endsWith('.jsonl'));
+  const key = files.map(f => f + fs.statSync(path.join(dir, f)).size).join('|');
+  if (useCache.key === key) return useCache.map;
+  const map = new Map();
+  for (const f of files) {
+    for (const line of fs.readFileSync(path.join(dir, f), 'utf8').split('\n')) {
+      if (!line) continue;
+      let u; try { u = JSON.parse(line); } catch { continue; }
+      const s = map.get(u.id) || { auto: 0, recall: 0, used: 0, last: '' };
+      if (u.how in s) s[u.how]++;
+      if (u.at > s.last) s.last = u.at;
+      map.set(u.id, s);
+    }
+  }
+  useCache = { key, map };
+  return map;
+}
+
+/** 一段对话 / 一次活里带给 bot 的大脑条目编号（自动带的 + 搜到的） */
+const idsIn = text => [...String(text || '').matchAll(/（([0-9a-f]{10})）/g)].map(m => m[1]);
+
+module.exports = Object.assign(module.exports, { logUse, usage, idsIn });
+
+// ---------------------------------------------------------------- 页面用
+const EDITABLE = ['kind', 'scope', 'title', 'body', 'tags', 'pinned'];
+
+function update(dataDir, id, patch) {
+  const e = get(dataDir, id);
+  const next = { ...e };
+  for (const k of EDITABLE) if (k in patch) next[k] = patch[k];
+  next.kind = KINDS.includes(next.kind) ? next.kind : e.kind;
+  next.title = clip(next.title, 120) || e.title;
+  next.scope = clip(next.scope, 20);
+  next.body = String(next.body || '').trim().slice(0, 4000);
+  next.tags = (Array.isArray(next.tags) ? next.tags : String(next.tags || '').split(/[,，、\s]+/)).map(t => clip(t, 20)).filter(Boolean).slice(0, 12);
+  next.pinned = !!next.pinned;
+  next.updatedAt = new Date().toISOString();
+  next.version = (e.version || 1) + 1;
+  return save(dataDir, next);
+}
+
+/** 还对：核实过，记下时间 */
+function verify(dataDir, id) {
+  const e = get(dataDir, id);
+  return save(dataDir, { ...e, verifiedAt: new Date().toISOString() });
+}
+
+/** 新的取代旧的：新的变现行，旧的废弃并写明被谁取代 */
+function supersede(dataDir, newId, oldId) {
+  const now = new Date().toISOString();
+  const n = get(dataDir, newId), o = get(dataDir, oldId);
+  save(dataDir, { ...n, status: '现行', verifiedAt: now, updatedAt: now });
+  save(dataDir, { ...o, status: '已废弃', supersededBy: newId, reason: `被「${n.title}」取代`, updatedAt: now });
+}
+
+/** 页面列表：现行里有搜索词就按相关度排，其余按时间；别的状态按字面过滤 */
+function browse(dataDir, { status = '现行', q = '' } = {}) {
+  const query = String(q || '').trim();
+  // 自己搜：每个词都得字面出现；对上的按相关度排（标题对上的靠前），一条都没有再退到模糊搜
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const textOf = e => `${e.title} ${e.body} ${(e.tags || []).join(' ')} ${e.scope}`.toLowerCase();
+  const pool = list(dataDir).filter(e => e.status === status);
+  if (!words.length) return pool.sort((a, b) => (b.pinned - a.pinned) || (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  const literal = pool.filter(e => words.every(w => textOf(e).includes(w)));
+  if (status === '现行') {
+    const score = new Map(search(dataDir, query, { n: 1000, minHits: 1 }).map(r => [r.e.id, r.score]));
+    const inTitle = e => words.filter(w => `${e.title} ${(e.tags || []).join(' ')}`.toLowerCase().includes(w)).length;
+    if (literal.length) return literal.sort((a, b) => (inTitle(b) - inTitle(a)) || ((score.get(b.id) || 0) - (score.get(a.id) || 0)));
+    return search(dataDir, query, { n: 100, minHits: 2 }).map(r => r.e);
+  }
+  return literal.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+}
+
+/** 体检：很久没核实 / 没被用过 / 用得最多 */
+function health(dataDir, { staleDays = 90, idleDays = 14 } = {}) {
+  const now = Date.now();
+  const use = usage(dataDir);
+  const live = list(dataDir).filter(e => e.status === '现行');
+  const age = iso => (iso ? (now - Date.parse(iso)) / 86400000 : Infinity);
+  return {
+    stale: live.filter(e => age(e.verifiedAt || e.createdAt) > staleDays).sort((a, b) => (a.verifiedAt || a.createdAt || '').localeCompare(b.verifiedAt || b.createdAt || '')),
+    idle: live.filter(e => !use.get(e.id)?.used && age(e.createdAt) > idleDays).sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || '')),
+    top: live.filter(e => use.get(e.id)).sort((a, b) => {
+      const x = use.get(a.id), y = use.get(b.id);
+      return (y.used - x.used) || (y.auto + y.recall - x.auto - x.recall);
+    }).slice(0, 30),
+  };
+}
+
+function counts(dataDir) {
+  const c = { 现行: 0, 待验收: 0, 已废弃: 0 };
+  for (const e of list(dataDir)) if (e.status in c) c[e.status]++;
+  return c;
+}
+
+module.exports = Object.assign(module.exports, { update, verify, supersede, browse, health, counts });
+
+/** 和这条意思相近的现行条目：两边词（按稀有度加权）的重合比例，标题算两份。只看自己以外的。 */
+function similar(dataDir, entry, { n = 3, min = 0.3 } = {}) {
+  const { docs, df } = buildIndex(dataDir);
+  const N = docs.length || 1;
+  const w = t => STOP.has(t) ? 0 : Math.log(1 + N / (df.get(t) || 1));
+  const vec = (title, body) => {
+    const v = new Map();
+    for (const t of terms(body)) v.set(t, w(t));
+    for (const t of terms(title)) v.set(t, 2 * w(t));
+    return v;
+  };
+  const norm = v => Math.sqrt([...v.values()].reduce((s, x) => s + x * x, 0)) || 1;
+  const a = vec(`${entry.title} ${(entry.tags || []).join(' ')}`, entry.body);
+  const na = norm(a);
+  const out = [];
+  for (const d of docs) {
+    if (d.e.id === entry.id) continue;
+    const b = vec(`${d.e.title} ${(d.e.tags || []).join(' ')}`, d.e.body);
+    let dot = 0;
+    for (const [t, x] of a) if (b.has(t)) dot += x * b.get(t);
+    const sim = dot / (na * norm(b));
+    if (sim >= min) out.push({ e: d.e, sim });
+  }
+  return out.sort((x, y) => y.sim - x.sim).slice(0, n);
+}
+
+module.exports = Object.assign(module.exports, { similar });
+
+// ---------------------------------------------------------------- 链接
+// 正文里出现的条目编号就是链接（「参 xxx」「见 xxx」或直接写编号都算）。
+// 指向已废弃且被取代的条目时，顺着取代链落到现行的那条。
+const ID_RE = /\b[0-9a-f]{10}\b/g;
+const REF_RE = /(?:参|见|相关[：:]?)\s*([0-9a-f]{10})\b/g;
+
+let linkCache = { key: '', out: new Map(), back: new Map() };
+function linkIndex(dataDir) {
+  const all = list(dataDir);
+  if (linkCache.key === cache.key && linkCache.out.size + linkCache.back.size) return linkCache;
+  const byId = new Map(all.map(e => [e.id, e]));
+  const out = new Map(), back = new Map();
+  for (const e of all) {
+    const ids = [...new Set((e.body || '').match(ID_RE) || [])].filter(id => id !== e.id && byId.has(id));
+    out.set(e.id, ids);
+    for (const id of ids) { if (!back.has(id)) back.set(id, []); back.get(id).push(e.id); }
+  }
+  linkCache = { key: cache.key, out, back, byId };
+  return linkCache;
+}
+
+/** 顺着取代链找到现在该看的那条 */
+function resolve(dataDir, id) {
+  const { byId } = linkIndex(dataDir);
+  let e = byId.get(id);
+  for (let i = 0; e && e.status === '已废弃' && e.supersededBy && byId.get(e.supersededBy) && i < 10; i++) e = byId.get(e.supersededBy);
+  return e || null;
+}
+
+/** 一条的引用、被引用、相近 */
+function related(dataDir, id) {
+  const { out, back, byId } = linkIndex(dataDir);
+  const e = byId.get(id);
+  if (!e) return { out: [], back: [], near: [] };
+  const brief = x => ({ id: x.id, title: x.title, status: x.status, ref: x.ref || x.id });
+  const outs = (out.get(id) || []).map(ref => { const x = resolve(dataDir, ref); return x && x.id !== id ? { ...x, ref } : null; }).filter(Boolean);
+  const backs = (back.get(id) || []).map(x => byId.get(x)).filter(x => x.status !== '已废弃');
+  const seen = new Set([...outs, ...backs].map(x => x.id));
+  const near = e.status === '已废弃' ? [] : similar(dataDir, e, { n: 5, min: 0.2 }).map(r => r.e).filter(x => !seen.has(x.id));
+  return { out: outs.map(brief), back: backs.map(brief), near: near.map(brief) };
+}
+
+/** 这些条目链出去的现行条目（不含已有的），给自动带 / recall 顺带一层 */
+function linkedFrom(dataDir, entries, { n = 4 } = {}) {
+  const { out } = linkIndex(dataDir);
+  const have = new Set(entries.map(e => e.id));
+  const res = [];
+  for (const e of entries) for (const id of out.get(e.id) || []) {
+    const x = resolve(dataDir, id);
+    if (!x || x.status !== '现行' || have.has(x.id)) continue;
+    have.add(x.id);
+    res.push({ from: e, e: x });
+  }
+  return res.slice(0, n);
+}
+
+/** 断链：正文里写了「参/见 编号」但没这条，或指向废弃且没人取代的 */
+function brokenLinks(dataDir) {
+  const { byId } = linkIndex(dataDir);
+  const res = [];
+  for (const e of list(dataDir)) {
+    if (e.status !== '现行') continue;
+    const bad = [];
+    for (const m of (e.body || '').matchAll(REF_RE)) {
+      const x = byId.get(m[1]);
+      if (!x) bad.push({ id: m[1], why: '没有这条' });
+      else if (resolve(dataDir, m[1]).status === '已废弃') bad.push({ id: m[1], why: '已废弃' });
+    }
+    for (const id of new Set((e.body || '').match(ID_RE) || [])) {
+      const x = byId.get(id);
+      if (x && x.status === '已废弃' && !x.supersededBy && !bad.some(b => b.id === id)) bad.push({ id, why: '已废弃' });
+    }
+    if (bad.length) res.push({ e, bad });
+  }
+  return res;
+}
+
+module.exports = Object.assign(module.exports, { related, linkedFrom, brokenLinks, resolve });
