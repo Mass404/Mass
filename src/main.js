@@ -1048,16 +1048,74 @@ function openConsole(exe, args) {
   return true;
 }
 
-function loginCodex() {
-  const exe = codexExe();
-  if (!exe) throw new Error('还没装 Codex');
-  // 开一个控制台窗口跑 codex login：它会打开浏览器，登录完窗口自己关
-  return openConsole(exe, ['login']);
+// 登录（Claude Code / Codex）：在后台跑它们的登录命令，读输出拿登录网址；要授权码时设置页给输入框。
+// 不弹控制台（用户看不到）。登录完自己刷新状态。
+const logins = {};   // claude | codex → { child, url, needCode, error }
+
+async function startLogin(kind) {
+  await applySystemProxy();
+  const exe = kind === 'claude' ? engine.claudeState().exe : codexExe();
+  if (!exe) throw new Error(kind === 'claude' ? '这台电脑没有 Claude Code' : '还没装 Codex');
+  logins[kind]?.child?.kill();
+  const job = { url: '', needCode: false, error: null };
+  const child = require('child_process').spawn(exe, kind === 'claude' ? ['auth', 'login'] : ['login'], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: process.env });
+  job.child = child;
+  logins[kind] = job;
+  let out = '';
+  const onData = d => {
+    out = (out + d).slice(-8000);
+    const url = /https:\/\/\S+/.exec(out)?.[0];
+    if (url && !job.url) job.url = url;
+    if (/paste code/i.test(out)) job.needCode = true;
+    updateFeatures();
+  };
+  child.stdout.on('data', onData);
+  child.stderr.on('data', onData);
+  child.on('error', e => { job.error = e.message; updateFeatures(); });
+  child.on('close', async code => {
+    if (logins[kind] !== job) return;
+    delete logins[kind];
+    if (kind === 'claude') await engine.refreshClaude();
+    if (code !== 0 && !job.cancelled) {
+      const last = out.split('\n').map(s => s.trim()).filter(Boolean).pop() || '';
+      logins[kind] = { error: `登录没成：${last.slice(0, 80)}` };
+    }
+    registerDevice();
+    updateFeatures();
+  });
+  updateFeatures();
+  return true;
 }
+
+function sendLoginCode(kind, code) {
+  const job = logins[kind];
+  if (!job?.child) throw new Error('没在登录');
+  job.child.stdin.write(String(code).trim() + '\n');
+  job.needCode = false;
+  updateFeatures();
+  return true;
+}
+
+function cancelLogin(kind) {
+  const job = logins[kind];
+  if (job?.child) { job.cancelled = true; job.child.kill(); }
+  delete logins[kind];
+  updateFeatures();
+  return true;
+}
+
+const loginView = kind => { const j = logins[kind]; return j ? { active: !!j.child, url: j.url, needCode: j.needCode, error: j.error } : null; };
+
+handle('login:start', kind => startLogin(kind));
+handle('login:code', (kind, code) => sendLoginCode(kind, code));
+handle('login:cancel', kind => cancelLogin(kind));
+handle('login:open', kind => { const u = logins[kind]?.url; if (u) require('electron').shell.openExternal(u); return !!u; });
+
+function loginCodex() { return startLogin('codex'); }
 
 function codexFeature() {
   const s = engine?.codexState?.() || {};
-  return { installed: !!s.exe, loggedIn: !!s.loggedIn, ready: !!s.ready, models: (s.models || []).length, busy: codexJob.busy, step: codexJob.step, error: codexJob.error };
+  return { installed: !!s.exe, loggedIn: !!s.loggedIn, ready: !!s.ready, models: (s.models || []).length, busy: codexJob.busy, step: codexJob.step, error: codexJob.error, login: loginView('codex') };
 }
 
 handle('codex:install', () => { installCodex(); return true; });
@@ -1067,13 +1125,9 @@ handle('codex:refresh', () => { registerDevice(); return codexFeature(); });
 // Claude Code：用这台电脑装好的那份（Claude 桌面版自带的也算），不打进 Mass。没登录就开 claude auth login。
 function claudeFeature() {
   const s = engine?.claudeState?.() || {};
-  return { installed: !!s.exe, loggedIn: !!s.loggedIn, ready: !!s.ready };
+  return { installed: !!s.exe, loggedIn: !!s.loggedIn, ready: !!s.ready, login: loginView('claude') };
 }
-handle('claude:login', () => {
-  const exe = engine.claudeState().exe;
-  if (!exe) throw new Error('这台电脑没有 Claude Code');
-  return openConsole(exe, ['auth', 'login']);
-});
+handle('claude:login', () => startLogin('claude'));
 // 没装：开一个看得见的 PowerShell 跑 Anthropic 官方的安装脚本（装到 ~/.local/bin），装完回到 Mass 会自动认出来
 handle('claude:install', () => {
   return openConsole('powershell.exe', ['-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-Command', 'irm https://claude.ai/install.ps1 | iex']);
@@ -1318,7 +1372,30 @@ handle('update:install', () => installUpdate());
 
 app.on('second-instance', () => showWindow(false));
 
+// ---------------------------------------------------------------- 代理
+// 命令行程序（Claude Code、Codex、yt-dlp、agent-browser）只认 HTTPS_PROXY，不认 Windows 系统代理。
+// 没设的话从系统代理读出来补上，免得在国内连不上（浏览器授权成功、换令牌却卡死）。
+let proxyFromSystem = false;
+async function applySystemProxy() {
+  if (process.env.HTTPS_PROXY && !proxyFromSystem) return;   // 用户自己设了的不动
+  let p = '';
+  try { p = await require('electron').session.defaultSession.resolveProxy('https://api.anthropic.com'); } catch { /* 读不到就算了 */ }
+  const m = /(?:PROXY|HTTPS)\s+([^;\s]+)/i.exec(p || '');
+  if (m) {
+    const url = `http://${m[1]}`;
+    process.env.HTTPS_PROXY = process.env.HTTP_PROXY = url;
+    proxyFromSystem = true;
+    const no = new Set(String(process.env.NO_PROXY || '').split(',').map(s => s.trim()).filter(Boolean));
+    for (const h of ['localhost', '127.0.0.1', '::1']) no.add(h);   // 登录回调走本机，不能绕到代理上
+    process.env.NO_PROXY = [...no].join(',');
+  } else if (proxyFromSystem) {
+    delete process.env.HTTPS_PROXY; delete process.env.HTTP_PROXY; proxyFromSystem = false;
+  }
+}
+
 app.whenReady().then(async () => {
+  await applySystemProxy();
+  setInterval(applySystemProxy, 5 * 60 * 1000);   // 换了代理也跟上
   app.setAppUserModelId('com.mass404.mass');   // Windows 通知要
   engine = await import(pathToFileURL(path.join(__dirname, 'engine', 'index.mjs')).href);
   await engine.init({ agentDir: agentDir(), keys: { ocgo: readKey('ocgo') }, codexExe: codexExe() });
@@ -1331,9 +1408,11 @@ app.whenReady().then(async () => {
   applyMcp();
   initUpdater();
   open();
-  tray = new Tray(trayImage(false));
-  tray.on('click', () => showWindow(false));
-  updateTray();
+  if (app.isPackaged || process.env.MASS_DEV_TRAY) {   // 开发版不挂托盘，免得和装好的那份并排两个图标
+    tray = new Tray(trayImage(false));
+    tray.on('click', () => showWindow(false));
+    updateTray();
+  }
   setTimeout(tick, 5000);
   setInterval(tick, 30000);
 });

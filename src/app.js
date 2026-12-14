@@ -12,6 +12,8 @@ let view = 'chat';            // chat | inbox | brain | settings
 let panel = null;            // 对话右边：null | schedules | memory
 let inbox = [];
 let showAll = false;
+let listMode = false;          // 收件箱：false = 一张张卡片看要处理的；true = 全部列表
+let cardIndex = 0;
 let appState = null;          // 版本、本机、模型、设备
 const running = new Set();   // 正在跑定时的 bot
 const busy = new Set();      // 正在干活的 bot
@@ -54,6 +56,8 @@ const ICONS = {
   stop: '<rect x="6" y="6" width="8" height="8" rx="1.5" fill="currentColor" stroke="none"/>',
   search: '<circle cx="9" cy="9" r="5"/><path d="m13 13 3.5 3.5"/>',
   close: '<path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/>',
+  left: '<path d="M12 5l-5 5 5 5"/>',
+  right: '<path d="M8 5l5 5-5 5"/>',
 };
 const ico = name => `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 function paintIcons(root = document) { for (const el of root.querySelectorAll('i.ico[data-ico]')) if (!el.firstChild) el.innerHTML = ico(el.dataset.ico); }
@@ -234,7 +238,7 @@ function runBody(r) {
   if (r.type === 'brain') return `<div class="run-body">
     <div class="run-text">${md(r.text || '')}</div>
     ${(r.similar || []).map(s => `<div class="brain-near"><details><summary>${esc(s.title)}</summary><div class="run-text">${md(s.body || '')}</div></details><button class="link-quiet" data-act="brain-replace" data-old="${esc(s.id)}">取代它</button></div>`).join('')}
-    <div class="options"><button class="chip-btn" data-act="brain-ok">通过</button><button class="chip-btn" data-act="brain-no">不要</button></div>
+    <div class="options"><button class="chip-btn primary" data-act="brain-ok">通过</button><button class="chip-btn" data-act="brain-no">不要</button></div>
   </div>`;
   const main = r.status === 'ask' ? r.question : r.text;
   return `<div class="run-body">
@@ -245,7 +249,37 @@ function runBody(r) {
   </div>`;
 }
 
+// 要你处理的排个先后：在问你的 → 出错的 → 做完的 → 大脑待验收；同类新的在前
+const cardRank = r => (r.status === 'ask' ? 0 : r.status === 'failed' ? 1 : r.type === 'brain' ? 3 : 2);
+function cardQueue() {
+  return inbox.filter(needsMe).sort((a, b) => cardRank(a) - cardRank(b) || (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+}
+
+function renderCard(queue) {
+  cardIndex = Math.max(0, Math.min(cardIndex, queue.length - 1));
+  const r = queue[cardIndex];
+  const who = r.type === 'brain' ? `<span class="avatar brain big-ish">${ico('brain')}</span>` : avatar(r.botName, 'big-ish');
+  const ok = r.type !== 'brain' && r.status !== 'ask' ? '<button class="chip-btn primary" data-act="card-ok">知道了</button>' : '';
+  $('#inbox-list').innerHTML = `<div class="card-wrap">
+    <div class="card-nav">
+      <button class="icon" data-act="card-prev" aria-label="上一张" ${cardIndex ? '' : 'disabled'}>${ico('left')}</button>
+      <span class="card-pos">${cardIndex + 1} / ${queue.length}</span>
+      <button class="icon" data-act="card-next" aria-label="下一张" ${cardIndex < queue.length - 1 ? '' : 'disabled'}>${ico('right')}</button>
+      <button class="link-quiet card-all" data-act="list">全部</button>
+    </div>
+    <article class="run card open ${r.status}" data-run="${esc(r.id)}" data-bot="${esc(r.botId)}">
+      <header class="card-head">${who}<div class="card-meta"><div class="card-who">${esc(r.botName)}</div><div class="card-title">${esc(r.type === 'brain' ? r.title : r.title)}</div></div><span class="run-time">${when(r.updatedAt || r.startedAt)}</span></header>
+      ${runBody(r)}
+      ${ok ? `<div class="card-actions">${ok}</div>` : ''}
+    </article>
+  </div>`;
+  const t = document.querySelector('.card .reply textarea');
+  if (r.status === 'ask' && t) t.focus();
+}
+
 function renderInbox() {
+  const queue = cardQueue();
+  if (!listMode && queue.length) { renderCard(queue); return; }
   const openLogs = new Set([...document.querySelectorAll('.run-log[open]')].map(x => x.closest('.run').dataset.run));
   const drafts = new Map([...document.querySelectorAll('.run textarea')].map(t => [t.closest('.run').dataset.run, t.value]));
   const shown = showAll ? inbox : inbox.filter(r => needsMe(r) || r.status === 'running' || r.status === 'waiting' || expanded.has(r.id));
@@ -268,7 +302,8 @@ function renderInbox() {
       ${open ? runBody(r) : ''}
     </article>`;
   };
-  $('#inbox-list').innerHTML = items.map(row).join('') + group + (brainGroupOpen ? `<div class="group-items">${brainItems.map(row).join('')}</div>` : '') + (rest || showAll ? `<button class="link-quiet more" data-act="all">${showAll ? '收起' : `已处理 ${rest}`}</button>` : '');
+  const back = queue.length ? `<div class="list-head"><button class="link-quiet" data-act="cards">${queue.length} 件要处理</button></div>` : '';
+  $('#inbox-list').innerHTML = back + items.map(row).join('') + group + (brainGroupOpen ? `<div class="group-items">${brainItems.map(row).join('')}</div>` : '') + (rest || showAll ? `<button class="link-quiet more" data-act="all">${showAll ? '收起' : `已处理 ${rest}`}</button>` : '');
   for (const [id, v] of drafts) { const t = document.querySelector(`.run[data-run="${CSS.escape(id)}"] textarea`); if (t) t.value = v; }
   for (const el of document.querySelectorAll('.run-log')) if (openLogs.has(el.closest('.run').dataset.run)) { el.open = true; loadRunLog(el); }
 }
@@ -289,6 +324,11 @@ $('#inbox-list').addEventListener('click', async e => {
   const btn = e.target.closest('[data-act]');
   if (!btn) return;
   if (btn.dataset.act === 'all') { showAll = !showAll; renderInbox(); return; }
+  if (btn.dataset.act === 'card-prev') { cardIndex--; renderInbox(); return; }
+  if (btn.dataset.act === 'card-next') { cardIndex++; renderInbox(); return; }
+  if (btn.dataset.act === 'list') { listMode = true; renderInbox(); return; }
+  if (btn.dataset.act === 'cards') { listMode = false; cardIndex = 0; renderInbox(); return; }
+  if (btn.dataset.act === 'card-ok') { const run = btn.closest('.run'); await call(window.mass.seen(run.dataset.bot, run.dataset.run)); loadInbox(); return; }
   if (btn.dataset.act === 'brain-group') { brainGroupOpen = !brainGroupOpen; renderInbox(); return; }
   const run = btn.closest('.run');
   if (btn.dataset.act === 'option') { replyRun(run, btn.textContent); return; }
@@ -561,7 +601,7 @@ $('#new-bot').addEventListener('click', () => openBotDialog(null));
 $('#bot-name').addEventListener('click', async () => { await loadBots(); openBotDialog(bots.find(b => b.id === current)); });
 $('#open-settings').addEventListener('click', () => (view === 'settings' ? closeSettings() : openSettings()));
 for (const b of document.querySelectorAll('[data-panel]')) b.addEventListener('click', () => { panel = panel === b.dataset.panel ? null : b.dataset.panel; loadPanel(); });
-$('#inbox-link').addEventListener('click', () => { current = null; expanded.clear(); showAll = false; showView('inbox'); renderBots(); renderInbox(); });
+$('#inbox-link').addEventListener('click', () => { current = null; expanded.clear(); showAll = false; listMode = false; cardIndex = 0; showView('inbox'); renderBots(); renderInbox(); });
 $('#new-chat').addEventListener('click', async () => {
   if (!current || busy.has(current)) return;
   const { messages } = await call(window.mass.open(current, true));
@@ -745,6 +785,21 @@ function showFeatures(f) {
   $('#f-claude-act').hidden = cc.installed && cc.loggedIn;
   $('#f-claude-act').textContent = !cc.installed ? '安装' : '登录';
   $('#f-claude-act').dataset.act = !cc.installed ? 'install' : 'login';
+  // 正在登录：状态换成「等浏览器授权」，动作换成「打开」（浏览器没弹出来时用）；要授权码时多一行输入框
+  for (const [k, e] of [['codex', cx], ['claude', f.claude || {}]]) {
+    const lg = e.login;
+    const row = $(`#f-${k}-code-row`);
+    row.hidden = !lg?.needCode;
+    if (!lg) continue;
+    if (lg.active) {
+      $(`#f-${k}-state`).textContent = lg.needCode ? '粘贴授权码' : '等浏览器授权';
+      $(`#f-${k}-act`).hidden = !lg.url;
+      $(`#f-${k}-act`).textContent = '打开';
+      $(`#f-${k}-act`).dataset.act = 'open';
+    } else if (lg.error) {
+      $(`#f-${k}-state`).textContent = lg.error;
+    }
+  }
   $('#f-mcp').checked = f.mcp;
   $('#f-mcp-copy').hidden = !f.mcp || !!f.mcpError;
   $('#f-mcp-copy').dataset.command = f.mcpCommand || '';
@@ -772,12 +827,22 @@ $('#f-browser').addEventListener('change', e => setFeature({ browser: e.target.c
 $('#f-codex-act').addEventListener('click', async e => {
   e.preventDefault();
   if (e.target.dataset.act === 'install') await call(window.mass.installCodex());
+  else if (e.target.dataset.act === 'open') await call(window.mass.loginOpen('codex'));
   else await call(window.mass.loginCodex());
 });
 window.addEventListener('focus', () => { if (view === 'settings') Promise.all([window.mass.refreshCodex(), window.mass.refreshClaude()]).then(() => window.mass.features().then(f => f.ok && showFeatures(f.value))); });   // 登录完回来刷新
 $('#f-claude-act').addEventListener('click', async e => {
   e.preventDefault();
-  await call(e.target.dataset.act === 'install' ? window.mass.installClaude() : window.mass.loginClaude());
+  const act = e.target.dataset.act;
+  await call(act === 'install' ? window.mass.installClaude() : act === 'open' ? window.mass.loginOpen('claude') : window.mass.loginClaude());
+});
+$('#settings').addEventListener('click', async e => {
+  const k = e.target.dataset?.code;
+  if (!k) return;
+  const v = $(`#f-${k}-code`).value.trim();
+  if (!v) return $(`#f-${k}-code`).focus();
+  await call(window.mass.loginCode(k, v));
+  $(`#f-${k}-code`).value = '';
 });
 $('#f-mcp').addEventListener('change', e => setFeature({ mcp: e.target.checked }));
 $('#f-mcp-copy').addEventListener('click', async e => {
@@ -826,3 +891,9 @@ $('#version').addEventListener('click', async () => {
   try { checkAsked = true; await call(window.mass.checkUpdate()); } catch (error) { checkAsked = false; toast(error.message); }
 });
 async function refreshVersion() { appState = await call(window.mass.state()); showVersion(appState); }
+
+document.addEventListener('keydown', e => {
+  if (view !== 'inbox' || listMode || e.target?.matches?.('input, textarea') || document.querySelector('dialog[open]')) return;
+  if (e.key === 'ArrowLeft') document.querySelector('[data-act="card-prev"]:not([disabled])')?.click();
+  if (e.key === 'ArrowRight') document.querySelector('[data-act="card-next"]:not([disabled])')?.click();
+});

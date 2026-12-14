@@ -108,7 +108,7 @@ sealed class Host : Form
         menu.Items.Add("打开截图文件夹", null, (_, _) => OpenFolder());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("关掉截图（在 Mass 设置里再开）", null, (_, _) => Close());
-        tray = new NotifyIcon { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath), Text = $"Mass 截图：{hotkey}", ContextMenuStrip = menu, Visible = true };
+        tray = new NotifyIcon { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath), Text = $"Mass 截图：{hotkey}", ContextMenuStrip = menu, Visible = parent == null };   // Mass 拉起的：开关和快捷键都在 Mass 里，不再多挂一个图标
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) Shoot(); };
         CreateHandle();
         // 「现在截一张」：等一下让 Mass 窗口的点击动画过去

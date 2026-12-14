@@ -362,3 +362,25 @@ dialog h2 { font-size: 16px; margin-bottom: 16px; }
 .group-items .run-who { display: none; }
 .group-items .avatar { display: none; }
 #settings-close { margin-right: -6px; }
+
+/* 收件箱卡片：一次一张 */
+.card-wrap { max-width: 720px; margin: 7vh auto 40px; }
+.card-nav { display: flex; align-items: center; gap: 4px; margin: 0 4px 10px; color: var(--muted); font-size: 13px; }
+.card-nav .icon[disabled] { opacity: .3; cursor: default; background: none; }
+.card-pos { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; }
+.card-all { margin-left: auto; }
+.run.card { background: var(--card); border-radius: 18px; padding: 22px 26px 20px; margin: 0; box-shadow: 0 1px 2px rgb(0 0 0 / .04); }
+.card-head { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
+.avatar.big-ish { width: 36px; height: 36px; border-radius: 11px; font-size: 15px; }
+.avatar.brain.big-ish svg { width: 18px; height: 18px; }
+.card-meta { flex: 1; min-width: 0; }
+.card-who { font-weight: 600; font-size: 15px; }
+.card-title { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.run.card .run-body { padding: 0; }
+.run.card .run-text { font-size: 15px; line-height: 1.75; max-height: 52vh; overflow: auto; }
+.run.card .options { margin-top: 14px; gap: 8px; }
+.run.card .chip-btn { padding: 7px 16px; font-size: 14px; }
+.card-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.chip-btn.primary { background: var(--accent); color: var(--accent-ink); }
+.chip-btn.primary:hover { background: var(--accent); color: var(--accent-ink); filter: brightness(1.08); }
+.list-head { margin: 0 12px 6px; }
