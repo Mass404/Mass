@@ -213,3 +213,5 @@ dialog select { display: block; width: 100%; margin-top: 4px; padding: 8px 10px;
 #f-browser-login { margin-left: auto; }
 .features .check.sub { padding-left: 25px; }
 #f-mcp-copy { margin-left: auto; }
+.feature-line { display: flex; gap: 12px; align-items: baseline; padding: 4px 0; }
+#f-codex-act { margin-left: auto; }

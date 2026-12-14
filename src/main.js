@@ -760,7 +760,7 @@ function publicBot(b) {
 
 handle('app:state', () => ({
   version: app.getVersion(), dataDir: dataDir(), hasKey: !!readKey('ocgo'),
-  device: device(), models: engine.knownModels(), runnable: engine.runnableModels(), devices: devices(),
+  device: device(), models: [...new Set([...engine.knownModels(), ...devices().flatMap(d => d.models || [])])], runnable: engine.runnableModels(), devices: devices(),
   syncRemote: settings().syncRemote || '', sync: syncState,
   update: update.ready, packaged: app.isPackaged,
   vault: { inRepo: vault.providers(dataDir()).length > 0, remembered: !!savedKey(VAULT) },
@@ -972,6 +972,77 @@ function mcpInfo() {
   return { url, command: `claude mcp add --transport http --scope user mass ${url} --header "Authorization: Bearer ${token}"` };
 }
 
+// ---------------------------------------------------------------- Codex 引擎
+// codex.exe 有几百 MB，不打进安装包：设置里点「装 Codex」时从 npm 官方仓库下载 Windows 版，按仓库给的 sha512 校验，
+// 解压到 userData/engines/codex/<版本>。登录用这台电脑上 Codex 已有的登录（~/.codex），没登录就开 codex login。
+const codexRoot = () => path.join(app.getPath('userData'), 'engines', 'codex');
+const codexBin = dir => path.join(dir, 'package', 'vendor', 'x86_64-pc-windows-msvc', 'bin', 'codex.exe');
+const codexJob = { busy: false, step: '', error: null };
+
+function codexExe() {
+  const root = codexRoot();
+  const vers = fs.existsSync(root) ? fs.readdirSync(root).filter(v => fs.existsSync(codexBin(path.join(root, v)))) : [];
+  vers.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  if (vers.length) return codexBin(path.join(root, vers.at(-1)));
+  const dev = path.join(__dirname, '..', '.cache', 'codex-probe', 'vendor', 'x86_64-pc-windows-msvc', 'bin', 'codex.exe');   // 开发用
+  return !app.isPackaged && fs.existsSync(dev) ? dev : '';
+}
+
+async function installCodex() {
+  if (codexJob.busy) return;
+  Object.assign(codexJob, { busy: true, step: '查版本', error: null });
+  updateFeatures();
+  const { net } = require('electron');
+  try {
+    const reg = 'https://registry.npmjs.org/@openai/codex';
+    const latest = await (await net.fetch(`${reg}/latest`)).json();
+    const meta = await (await net.fetch(`${reg}/${latest.version}-win32-x64`)).json();
+    const { tarball, integrity } = meta.dist || {};
+    if (!tarball || !/^sha512-/.test(integrity || '')) throw new Error('npm 上没找到 Windows 版');
+    const dir = path.join(codexRoot(), latest.version);
+    if (!fs.existsSync(codexBin(dir))) {
+      codexJob.step = '下载';
+      updateFeatures();
+      const buf = Buffer.from(await (await net.fetch(tarball)).arrayBuffer());
+      if ('sha512-' + crypto.createHash('sha512').update(buf).digest('base64') !== integrity) throw new Error('下载的文件校验不过');
+      codexJob.step = '解压';
+      updateFeatures();
+      fs.mkdirSync(dir, { recursive: true });
+      const tgz = path.join(codexRoot(), `${latest.version}.tgz`);
+      fs.writeFileSync(tgz, buf);
+      try {
+        await new Promise((resolve, reject) => require('child_process').execFile(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'), ['-xzf', tgz, '-C', dir], { windowsHide: true }, e => (e ? reject(e) : resolve())));
+      } finally { fs.rmSync(tgz, { force: true }); }
+      if (!fs.existsSync(codexBin(dir))) throw new Error('解压后没找到 codex.exe');
+    }
+    for (const v of fs.readdirSync(codexRoot())) if (v !== latest.version) fs.rmSync(path.join(codexRoot(), v), { recursive: true, force: true });   // 旧版本删掉
+    engine.setCodexExe(codexExe());
+    registerDevice();
+  } catch (e) {
+    codexJob.error = e.message;
+  } finally {
+    Object.assign(codexJob, { busy: false, step: '' });
+    updateFeatures();
+  }
+}
+
+function loginCodex() {
+  const exe = codexExe();
+  if (!exe) throw new Error('还没装 Codex');
+  // 开一个控制台窗口跑 codex login：它会打开浏览器，登录完窗口自己关
+  require('child_process').spawn('cmd.exe', ['/c', 'start', '"Codex 登录"', exe, 'login'], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
+  return true;
+}
+
+function codexFeature() {
+  const s = engine?.codexState?.() || {};
+  return { installed: !!s.exe, loggedIn: !!s.loggedIn, ready: !!s.ready, models: (s.models || []).length, busy: codexJob.busy, step: codexJob.step, error: codexJob.error };
+}
+
+handle('codex:install', () => { installCodex(); return true; });
+handle('codex:login', () => loginCodex());
+handle('codex:refresh', () => { registerDevice(); return codexFeature(); });
+
 const updateFeatures = () => { if (win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'features' }); };
 
 // ---------------------------------------------------------------- 窗口、托盘、自启
@@ -1114,6 +1185,7 @@ function featureState() {
     shotHotkey: s.shotHotkey || 'Alt+A', shotDir: s.shotDir || '',
     shotStatus: readJson(shotStatusPath(), null), shotReady: fs.existsSync(shotExe()),
     browser: featureOn('browser'), browserReady: browserReady(), browserHeaded: s.browserHeaded === true,
+    codex: codexFeature(),
     mcp: featureOn('mcp'), mcpError: mcpState.error, mcpCommand: featureOn('mcp') ? mcpInfo().command : '',
   };
 }
@@ -1181,8 +1253,8 @@ app.on('second-instance', () => showWindow(false));
 
 app.whenReady().then(async () => {
   app.setAppUserModelId('com.mass404.mass');   // Windows 通知要
-  engine = await import(pathToFileURL(path.join(__dirname, 'engine', 'pi.mjs')).href);
-  await engine.init({ agentDir: agentDir(), keys: { ocgo: readKey('ocgo') } });
+  engine = await import(pathToFileURL(path.join(__dirname, 'engine', 'index.mjs')).href);
+  await engine.init({ agentDir: agentDir(), keys: { ocgo: readKey('ocgo') }, codexExe: codexExe() });
   registerDevice();
   probeTools().catch(e => console.error('探测工具失败', e.message));
   if (app.isPackaged && settings().autoStart === undefined) setAutoStart(true);

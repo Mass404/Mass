@@ -142,7 +142,7 @@ function massTools(hooks, mode) {
   return tools;
 }
 
-function systemAppend(bot, mode, task, recent, colleagues, machine, pinned) {
+export function systemAppend(bot, mode, task, recent, colleagues, machine, pinned) {
   const memory = fs.existsSync(bot.memoryPath) ? fs.readFileSync(bot.memoryPath, 'utf8').trim() : '';
   const parts = [
     `## 你是谁\n你是「${bot.name}」，Mass 里的一个 bot。\n职责：${bot.duty || '（还没写）'}`,

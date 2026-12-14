@@ -193,7 +193,7 @@ function when(iso) {
   return today ? `${p(d.getHours())}:${p(d.getMinutes())}` : `${d.getMonth() + 1}-${p(d.getDate())}`;
 }
 
-const modelLabel = m => String(m || '').split('/').slice(1).join('/') || m;
+const modelLabel = m => (String(m || '').startsWith('codex/') ? 'Codex · ' : '') + (String(m || '').split('/').slice(1).join('/') || m);
 const firstLine = s => String(s || '').split('\n').find(l => l.trim()) || '';
 
 function runBody(r) {
@@ -668,6 +668,11 @@ $('#brain-list').addEventListener('submit', e => e.preventDefault());
 function showFeatures(f) {
   $('#f-awake').checked = f.keepAwake;
   $('#f-shot').checked = f.screenshot;
+  const cx = f.codex || {};
+  $('#f-codex-state').textContent = cx.busy ? `${cx.step}…` : cx.error ? cx.error : !cx.installed ? '' : !cx.loggedIn ? '没登录' : `${cx.models} 个模型`;
+  $('#f-codex-act').hidden = cx.busy || (cx.installed && cx.loggedIn);
+  $('#f-codex-act').textContent = !cx.installed ? '装 Codex' : '登录';
+  $('#f-codex-act').dataset.act = !cx.installed ? 'install' : 'login';
   $('#f-mcp').checked = f.mcp;
   $('#f-mcp-copy').hidden = !f.mcp || !!f.mcpError;
   $('#f-mcp-copy').dataset.command = f.mcpCommand || '';
@@ -692,6 +697,12 @@ async function setFeature(patch) {
 
 $('#f-awake').addEventListener('change', e => setFeature({ keepAwake: e.target.checked }));
 $('#f-browser').addEventListener('change', e => setFeature({ browser: e.target.checked }));
+$('#f-codex-act').addEventListener('click', async e => {
+  e.preventDefault();
+  if (e.target.dataset.act === 'install') await call(window.mass.installCodex());
+  else await call(window.mass.loginCodex());
+});
+window.addEventListener('focus', () => { if ($('#settings-dialog').open) window.mass.refreshCodex().then(r => r.ok && window.mass.features().then(f => f.ok && showFeatures(f.value))); });   // 登录完回来刷新
 $('#f-mcp').addEventListener('change', e => setFeature({ mcp: e.target.checked }));
 $('#f-mcp-copy').addEventListener('click', async e => {
   e.preventDefault();
