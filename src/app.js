@@ -721,14 +721,16 @@ function showFeatures(f) {
   $('#f-awake').checked = f.keepAwake;
   $('#f-shot').checked = f.screenshot;
   const cx = f.codex || {};
-  $('#f-codex-state').textContent = cx.busy ? `${cx.step}…` : cx.error ? cx.error : !cx.installed ? '' : !cx.loggedIn ? '没登录' : `${cx.models} 个模型`;
+  // 引擎两行一个样：中间是状态，右边一个动作（安装 / 登录）
+  $('#f-codex-state').textContent = cx.busy ? `${cx.step}…` : cx.error ? cx.error : !cx.installed ? '没装' : !cx.loggedIn ? '没登录' : `${cx.models} 个模型`;
   $('#f-codex-act').hidden = cx.busy || (cx.installed && cx.loggedIn);
-  $('#f-codex-act').textContent = !cx.installed ? '装 Codex' : '登录';
+  $('#f-codex-act').textContent = !cx.installed ? '安装' : '登录';
   $('#f-codex-act').dataset.act = !cx.installed ? 'install' : 'login';
   const cc = f.claude || {};
   $('#f-claude-state').textContent = !cc.installed ? '没装' : !cc.loggedIn ? '没登录' : '可以用';
-  $('#f-claude-act').hidden = !cc.installed || cc.loggedIn;
-  $('#f-claude-act').textContent = '登录';
+  $('#f-claude-act').hidden = cc.installed && cc.loggedIn;
+  $('#f-claude-act').textContent = !cc.installed ? '安装' : '登录';
+  $('#f-claude-act').dataset.act = !cc.installed ? 'install' : 'login';
   $('#f-mcp').checked = f.mcp;
   $('#f-mcp-copy').hidden = !f.mcp || !!f.mcpError;
   $('#f-mcp-copy').dataset.command = f.mcpCommand || '';
@@ -759,7 +761,10 @@ $('#f-codex-act').addEventListener('click', async e => {
   else await call(window.mass.loginCodex());
 });
 window.addEventListener('focus', () => { if (view === 'settings') Promise.all([window.mass.refreshCodex(), window.mass.refreshClaude()]).then(() => window.mass.features().then(f => f.ok && showFeatures(f.value))); });   // 登录完回来刷新
-$('#f-claude-act').addEventListener('click', async e => { e.preventDefault(); await call(window.mass.loginClaude()); });
+$('#f-claude-act').addEventListener('click', async e => {
+  e.preventDefault();
+  await call(e.target.dataset.act === 'install' ? window.mass.installClaude() : window.mass.loginClaude());
+});
 $('#f-mcp').addEventListener('change', e => setFeature({ mcp: e.target.checked }));
 $('#f-mcp-copy').addEventListener('click', async e => {
   e.preventDefault();

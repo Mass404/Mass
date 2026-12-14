@@ -1054,6 +1054,11 @@ handle('claude:login', () => {
   require('child_process').spawn('cmd.exe', ['/c', 'start', '"Claude Code 登录"', exe, 'auth', 'login'], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
   return true;
 });
+// 没装：开一个看得见的 PowerShell 跑 Anthropic 官方的安装脚本（装到 ~/.local/bin），装完回到 Mass 会自动认出来
+handle('claude:install', () => {
+  require('child_process').spawn('cmd.exe', ['/c', 'start', '"安装 Claude Code"', 'powershell', '-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-Command', 'irm https://claude.ai/install.ps1 | iex'], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
+  return true;
+});
 handle('claude:refresh', async () => { await engine.refreshClaude(); registerDevice(); return claudeFeature(); });
 
 const updateFeatures = () => { if (win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'features' }); };

@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('mass', {
   setVault: pass => ipcRenderer.invoke('settings:setVault', pass),
   devShot: file => ipcRenderer.invoke('dev:shot', file),
   loginClaude: () => ipcRenderer.invoke('claude:login'),
+  installClaude: () => ipcRenderer.invoke('claude:install'),
   refreshClaude: () => ipcRenderer.invoke('claude:refresh'),
   installCodex: () => ipcRenderer.invoke('codex:install'),
   loginCodex: () => ipcRenderer.invoke('codex:login'),
