@@ -212,3 +212,4 @@ dialog select { display: block; width: 100%; margin-top: 4px; padding: 8px 10px;
 #s-update { color: var(--accent); }
 #f-browser-login { margin-left: auto; }
 .features .check.sub { padding-left: 25px; }
+#f-mcp-copy { margin-left: auto; }

@@ -62,3 +62,9 @@ GPL-3.0，见 [LICENSE](LICENSE)。`tools/screenshot` 源自作者自己的工�
 - 浏览器配置目录是 Mass 自己的（userData/browser-profile），和用户的 Chrome 分开。设置里「登录网站」用这个配置开一个普通窗口，用户自己登录一次，之后 bot 都是登录状态。
 - 「显示窗口」：有的网站（比如 X）不接待无窗口的浏览器，打开后 bot 用看得见的 Chrome 窗口干活。
 - bot 不填账号密码、不过人机验证，遇到就叫用户。
+
+## 派活接口（MCP）
+
+Mass 在本机开一个 MCP 服务（`http://127.0.0.1:47821/mcp`，开发版 47822），Claude Code 这类 agent 用它给 bot 派活：`bots`、`task_send`、`task_status`（可等最多 50 秒）、`task_reply`、`task_stop`、`tasks`。派的活就是收件箱里的一次运行，结果和 bot 的问题照常进收件箱；要用别的文件夹这类权限只能用户在收件箱里点。
+
+只听 127.0.0.1，要带口令，别的网页借浏览器打不进来。口令和端口在这台电脑的 userData/mcp.json，不进同步仓库。设置里「复制连接命令」给出 `claude mcp add …` 整行。

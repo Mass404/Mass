@@ -289,6 +289,7 @@ function liveText(id) {
 
 window.mass.onEvent(e => {
   if (e.type === 'chatReset') { if (e.botId === current && view === 'chat') selectBot(current); return; }
+  if (e.type === 'features') { window.mass.features().then(r => r.ok && showFeatures(r.value)); return; }
   if (e.type === 'synced') { loadBots().then(() => { loadInbox(); if (current && view === 'chat' && panel) loadPanel(); }); return; }
   if (e.type === 'showInbox') { $('#inbox-link').click(); return; }
   if (e.type === 'changed') { loadInbox(); if (e.botId === current && panel) loadPanel(); return; }
@@ -667,6 +668,10 @@ $('#brain-list').addEventListener('submit', e => e.preventDefault());
 function showFeatures(f) {
   $('#f-awake').checked = f.keepAwake;
   $('#f-shot').checked = f.screenshot;
+  $('#f-mcp').checked = f.mcp;
+  $('#f-mcp-copy').hidden = !f.mcp || !!f.mcpError;
+  $('#f-mcp-copy').dataset.command = f.mcpCommand || '';
+  $('#f-mcp-state').textContent = f.mcp ? f.mcpError || '' : '';
   $('#f-browser').checked = f.browser && f.browserReady;
   $('#f-browser').disabled = !f.browserReady;
   $('#f-browser-login').hidden = !(f.browser && f.browserReady);
@@ -687,6 +692,12 @@ async function setFeature(patch) {
 
 $('#f-awake').addEventListener('change', e => setFeature({ keepAwake: e.target.checked }));
 $('#f-browser').addEventListener('change', e => setFeature({ browser: e.target.checked }));
+$('#f-mcp').addEventListener('change', e => setFeature({ mcp: e.target.checked }));
+$('#f-mcp-copy').addEventListener('click', async e => {
+  e.preventDefault();
+  await navigator.clipboard.writeText(e.target.dataset.command);
+  toast('已复制');
+});
 $('#f-headed').addEventListener('change', e => setFeature({ browserHeaded: e.target.checked }));
 $('#f-browser-login').addEventListener('click', e => { e.preventDefault(); call(window.mass.browserLogin('https://x.com/login')); });
 $('#f-shot').addEventListener('change', e => setFeature({ screenshot: e.target.checked }));

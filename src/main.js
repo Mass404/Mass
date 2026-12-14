@@ -581,6 +581,8 @@ async function openChat(botId, fresh) {
 // ---------------------------------------------------------------- 定时运行
 // 一个 bot 同一时间只跑一个定时运行；跑完（或问了用户）结果进 runs.json，收件箱从那里读。
 const active = new Map();   // bot 编号 → 正在跑的运行编号
+const live = new Map();     // 运行编号 → 正在跑的会话（停下、看进度用）
+const stopping = new Set(); // 被叫停的运行编号
 const notes = new Set();
 
 function lastAssistantText(messages) {
@@ -611,14 +613,17 @@ async function execRun(bot, run, prompt, { fresh }) {
     });
     run.sessionFile = session.sessionFile;
     store.saveRun(bot, run);
+    live.set(run.id, session);
     await session.prompt(prompt);
     const error = session.messages.findLast?.(m => m.role === 'assistant')?.errorMessage;
-    if (asked) Object.assign(run, { status: 'ask', question: asked.question, options: asked.options, access: asked.access || null });
+    if (stopping.delete(run.id)) Object.assign(run, { status: 'failed', text: '被停下了' });
+    else if (asked) Object.assign(run, { status: 'ask', question: asked.question, options: asked.options, access: asked.access || null });
     else if (error && !lastAssistantText(session.messages)) Object.assign(run, { status: 'failed', text: error });
     else Object.assign(run, { status: 'done', text: lastAssistantText(session.messages), question: null, options: [] });
   } catch (error) {
     Object.assign(run, { status: 'failed', text: error.message || String(error) });
   } finally {
+    live.delete(run.id);
     session?.dispose();
     active.delete(bot.id);
   }
@@ -850,7 +855,9 @@ handle('inbox:seen', (id, runId) => {
   notifyChanged(id);
   return true;
 });
-handle('inbox:reply', (id, runId, answer) => {
+handle('inbox:reply', (id, runId, answer) => replyRun(id, runId, answer));
+
+function replyRun(id, runId, answer) {
   const bot = store.get(dataDir(), id);
   if (active.has(id)) throw new Error('这个 bot 正在跑别的，等它跑完');
   needRun(bot);
@@ -864,7 +871,108 @@ handle('inbox:reply', (id, runId, answer) => {
   }
   execRun(store.get(dataDir(), id), run, prompt, { fresh: false });
   return true;
-});
+}
+
+// ---------------------------------------------------------------- 派活接口（MCP）
+// 别的 agent（Claude Code 等）给 bot 派活：就是收件箱里的一次运行，结果和问题照常进收件箱。
+// 口令和端口只存这台电脑（userData/mcp.json），不进同步仓库。开发版用下一个端口，免得和装好的撞。
+let mcpServer = null;
+const mcpState = { error: null };
+
+function mcpConfig() {
+  const file = path.join(app.getPath('userData'), 'mcp.json');
+  let c = readJson(file, null);
+  if (!c?.token) {
+    c = { port: 47821 + (app.isPackaged ? 0 : 1), token: crypto.randomBytes(24).toString('base64url') };
+    fs.writeFileSync(file, JSON.stringify(c, null, 2));
+  }
+  return c;
+}
+
+function findRun(runId) {
+  for (const bot of store.list(dataDir())) {
+    const run = store.runs(bot).find(r => r.id === String(runId));
+    if (run) return { bot, run };
+  }
+  throw new Error(`没有这件活：${runId}`);
+}
+
+function runView(bot, run) {
+  const v = { id: run.id, bot: bot.name, title: run.title, status: run.status, startedAt: run.startedAt, updatedAt: run.updatedAt };
+  if (run.status === 'ask') Object.assign(v, { question: run.question, options: run.options, needsUser: !!run.access });
+  else if (run.status === 'done' || run.status === 'failed') v.text = run.text;
+  const session = live.get(run.id);
+  if (session) {
+    v.steps = simplify(session.messages).filter(m => m.kind === 'tool').slice(-6).map(t => `${t.name} ${t.args}`.slice(0, 160));
+    const said = lastAssistantText(session.messages);
+    if (said) v.lastSaid = said.slice(-600);
+  }
+  return v;
+}
+
+const mcpApi = {
+  bots: () => store.list(dataDir()).map(b => ({ name: b.name, duty: b.duty || '', busy: active.has(b.id), folders: b.roots || [b.dir] })),
+  send: ({ bot: name, task, from }) => {
+    const bot = store.list(dataDir()).find(b => b.name === String(name || '').trim());
+    if (!bot) throw new Error(`没有叫「${name}」的 bot`);
+    if (!String(task || '').trim()) throw new Error('task 是空的');
+    needRun(bot);
+    if (active.has(bot.id)) throw new Error(`「${bot.name}」正在跑别的活，等它做完（tasks 能看到）`);
+    const who = String(from || '').trim().slice(0, 30) || '外部 agent';
+    const run = { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), via: who, scheduleId: null, title: `来自${who}：${String(task).split('\n')[0].slice(0, 30)}`, startedAt: new Date().toISOString(), sessionFile: null, seen: false };
+    execRun(bot, run, String(task), { fresh: true }).catch(e => console.error('派活失败', e.message));
+    return { id: run.id, bot: bot.name, status: 'running' };
+  },
+  status: async (id, wait) => {
+    let { bot, run } = findRun(id);
+    const start = run.status;
+    for (let t = 0; t < wait * 2 && run.status === start && (run.status === 'running' || active.get(bot.id) === run.id); t++) {
+      await new Promise(r => setTimeout(r, 500));
+      ({ bot, run } = findRun(id));
+    }
+    return runView(bot, run);
+  },
+  reply: (id, answer) => {
+    const { bot, run } = findRun(id);
+    if (run.status !== 'ask') throw new Error(`这件活不在等回答（${run.status}）`);
+    if (run.access) throw new Error('这是要用别的文件夹的权限问题，只能用户在 Mass 收件箱里点');
+    replyRun(bot.id, run.id, String(answer || ''));
+    return { id: run.id, status: 'running' };
+  },
+  stop: async id => {
+    const { bot, run } = findRun(id);
+    const session = live.get(run.id);
+    if (!session) throw new Error(`这件活没在跑（${run.status}）`);
+    stopping.add(run.id);
+    await session.abort();
+    return { id: run.id, status: 'stopping' };
+  },
+  list: ({ bot: name, n }) => {
+    const out = [];
+    for (const bot of store.list(dataDir())) {
+      if (name && bot.name !== name) continue;
+      for (const r of store.runs(bot)) out.push(runView(bot, r));
+    }
+    return out.sort((a, b) => (b.updatedAt || b.startedAt || '').localeCompare(a.updatedAt || a.startedAt || '')).slice(0, n)
+      .map(({ steps, lastSaid, ...v }) => ({ ...v, text: v.text ? v.text.slice(0, 200) : undefined }));
+  },
+};
+
+function applyMcp() {
+  if (mcpServer) { mcpServer.close(); mcpServer = null; }
+  mcpState.error = null;
+  if (!featureOn('mcp')) return;
+  const { port, token } = mcpConfig();
+  mcpServer = require('./mcp').start({ port, token, api: mcpApi, onError: e => { mcpState.error = e.code === 'EADDRINUSE' ? `端口 ${port} 被占了` : e.message; mcpServer = null; updateFeatures(); } });
+}
+
+function mcpInfo() {
+  const { port, token } = mcpConfig();
+  const url = `http://127.0.0.1:${port}/mcp`;
+  return { url, command: `claude mcp add --transport http --scope user mass ${url} --header "Authorization: Bearer ${token}"` };
+}
+
+const updateFeatures = () => { if (win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'features' }); };
 
 // ---------------------------------------------------------------- 窗口、托盘、自启
 // 关窗口只是藏到托盘，定时照跑；托盘菜单里「退出」才真的退出。
@@ -1006,17 +1114,19 @@ function featureState() {
     shotHotkey: s.shotHotkey || 'Alt+A', shotDir: s.shotDir || '',
     shotStatus: readJson(shotStatusPath(), null), shotReady: fs.existsSync(shotExe()),
     browser: featureOn('browser'), browserReady: browserReady(), browserHeaded: s.browserHeaded === true,
+    mcp: featureOn('mcp'), mcpError: mcpState.error, mcpCommand: featureOn('mcp') ? mcpInfo().command : '',
   };
 }
 
 function setFeature(patch) {
   const s = settings();
-  for (const k of ['keepAwake', 'screenshot', 'browser', 'browserHeaded']) if (k in patch) s[k] = !!patch[k];
+  for (const k of ['keepAwake', 'screenshot', 'browser', 'browserHeaded', 'mcp']) if (k in patch) s[k] = !!patch[k];
   if ('shotHotkey' in patch) s.shotHotkey = String(patch.shotHotkey || '').trim() || 'Alt+A';
   if ('shotDir' in patch) s.shotDir = String(patch.shotDir || '').trim();
   saveSettings(s);
   if ('keepAwake' in patch) applyKeepAwake();
   if ('browser' in patch || 'browserHeaded' in patch) applyBrowser();
+  if ('mcp' in patch) applyMcp();
   if (['screenshot', 'shotHotkey', 'shotDir'].some(k => k in patch)) applyScreenshot();
   updateTray();
 }
@@ -1079,6 +1189,7 @@ app.whenReady().then(async () => {
   applyKeepAwake();
   applyScreenshot();
   applyBrowser();
+  applyMcp();
   initUpdater();
   open();
   tray = new Tray(trayImage(false));
