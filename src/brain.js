@@ -11,19 +11,22 @@ const dirOf = dataDir => path.join(dataDir, 'brain');
 const fileOf = (dataDir, id) => path.join(dirOf(dataDir), `${id}.json`);
 
 // 读全部条目；按文件名 + 修改时间缓存，几百条每次重读也就几十毫秒，缓存省掉搜索时的重复读
-let cache = { key: '', list: [] };
+// 1.5 秒内再要就直接给（一次刷新里会连着要几十次，每次都 stat 几百个文件要 20 多毫秒）；自己写的时候立刻作废，同步拉下来的最多晚 1.5 秒
+let cache = { key: '', list: [], dir: '', at: 0 };
+const FRESH_MS = 1500;
 function list(dataDir) {
   const dir = dirOf(dataDir);
+  if (cache.dir === dir && Date.now() - cache.at < FRESH_MS) return cache.list;
   if (!fs.existsSync(dir)) return [];
   const files = fs.readdirSync(dir).filter(f => f.endsWith('.json'));
   const stamps = files.map(f => { try { return f + fs.statSync(path.join(dir, f)).mtimeMs; } catch { return f; } });
   const key = dir + '|' + stamps.join('|');
-  if (cache.key === key) return cache.list;
+  if (cache.key === key) { cache.at = Date.now(); cache.dir = dir; return cache.list; }
   const out = [];
   for (const f of files) {
     try { out.push(JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'))); } catch { /* 写到一半或者合并坏了：跳过这一条 */ }
   }
-  cache = { key, list: out };
+  cache = { key, list: out, dir, at: Date.now() };
   return out;
 }
 
@@ -38,6 +41,7 @@ function save(dataDir, entry) {
   const file = fileOf(dataDir, entry.id);
   fs.writeFileSync(file + '.tmp', JSON.stringify(entry, null, 2));
   fs.renameSync(file + '.tmp', file);
+  cache.at = 0;   // 自己写了：下次重新读
   return entry;
 }
 
@@ -244,30 +248,46 @@ function counts(dataDir) {
 
 module.exports = Object.assign(module.exports, { update, verify, supersede, browse, health, counts });
 
-/** 和这条意思相近的现行条目：两边词（按稀有度加权）的重合比例，标题算两份。只看自己以外的。 */
-function similar(dataDir, entry, { n = 3, min = 0.3 } = {}) {
-  const { docs, df } = buildIndex(dataDir);
+/** 和这条意思相近的现行条目：两边词（按稀有度加权）的重合比例，标题算两份。只看自己以外的。
+ *  每条现行条目的向量随索引缓存（条目没变就不重算），结果也按「索引版本 + 这条的内容」缓存：收件箱每次刷新都要算，原来要一秒 */
+const simCache = new Map();
+function docVectors(dataDir) {
+  const idx = buildIndex(dataDir);
+  if (idx.vecs) return idx;
+  const { docs, df } = idx;
   const N = docs.length || 1;
-  const w = t => STOP.has(t) ? 0 : Math.log(1 + N / (df.get(t) || 1));
-  const vec = (title, body) => {
+  idx.weight = t => STOP.has(t) ? 0 : Math.log(1 + N / (df.get(t) || 1));
+  idx.vecOf = (title, body) => {
     const v = new Map();
-    for (const t of terms(body)) v.set(t, w(t));
-    for (const t of terms(title)) v.set(t, 2 * w(t));
-    return v;
+    for (const t of terms(body)) v.set(t, idx.weight(t));
+    for (const t of terms(title)) v.set(t, 2 * idx.weight(t));
+    let n = 0;
+    for (const x of v.values()) n += x * x;
+    return { v, n: Math.sqrt(n) || 1 };
   };
-  const norm = v => Math.sqrt([...v.values()].reduce((s, x) => s + x * x, 0)) || 1;
-  const a = vec(`${entry.title} ${(entry.tags || []).join(' ')}`, entry.body);
-  const na = norm(a);
+  idx.vecs = docs.map(d => ({ e: d.e, ...idx.vecOf(`${d.e.title} ${(d.e.tags || []).join(' ')}`, d.e.body) }));
+  simCache.clear();
+  return idx;
+}
+
+function similar(dataDir, entry, { n = 3, min = 0.3 } = {}) {
+  const idx = docVectors(dataDir);
+  const key = `${idx.key}|${entry.id}|${entry.title}|${entry.body}|${(entry.tags || []).join(',')}|${n}|${min}`;
+  if (simCache.has(key)) return simCache.get(key);
+  const a = idx.vecOf(`${entry.title} ${(entry.tags || []).join(' ')}`, entry.body);
   const out = [];
-  for (const d of docs) {
+  for (const d of idx.vecs) {
     if (d.e.id === entry.id) continue;
-    const b = vec(`${d.e.title} ${(d.e.tags || []).join(' ')}`, d.e.body);
     let dot = 0;
-    for (const [t, x] of a) if (b.has(t)) dot += x * b.get(t);
-    const sim = dot / (na * norm(b));
+    const [small, big] = a.v.size < d.v.size ? [a.v, d.v] : [d.v, a.v];
+    for (const [t, x] of small) { const y = big.get(t); if (y) dot += x * y; }
+    const sim = dot / (a.n * d.n);
     if (sim >= min) out.push({ e: d.e, sim });
   }
-  return out.sort((x, y) => y.sim - x.sim).slice(0, n);
+  const res = out.sort((x, y) => y.sim - x.sim).slice(0, n);
+  if (simCache.size > 2000) simCache.clear();
+  simCache.set(key, res);
+  return res;
 }
 
 module.exports = Object.assign(module.exports, { similar });

@@ -57,7 +57,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
 /* 右边 */
 #main { display: flex; min-width: 0; min-height: 0; }
 .empty { flex: 1; display: grid; place-items: center; }
-#chat, .inbox, .brain, .settings { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+#chat, #inbox, #brain, #settings { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .chat-head { display: flex; align-items: center; gap: 6px; padding: 14px 24px 6px; }
 .who { flex: 1; min-width: 0; }
 .title { border: 0; background: none; padding: 0; font-size: 15px; font-weight: 600; cursor: pointer; }
@@ -384,3 +384,45 @@ dialog h2 { font-size: 16px; margin-bottom: 16px; }
 .chip-btn.primary { background: var(--accent); color: var(--accent-ink); }
 .chip-btn.primary:hover { background: var(--accent); color: var(--accent-ink); filter: brightness(1.08); }
 .list-head { margin: 0 12px 6px; }
+
+/* ================================================================ 动效：短、轻，只在有变化的地方动；系统关了动画就全关 */
+:root { --ease: cubic-bezier(.2, .7, .2, 1); }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes from-right { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
+@keyframes from-left { from { opacity: 0; transform: translateX(-28px); } to { opacity: 1; transform: none; } }
+@keyframes pop { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes slide-in { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
+@keyframes toast-in { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+
+/* 切页：整页淡入、微微上浮 */
+#chat, #inbox, #brain, #settings { animation: rise .18s var(--ease); }
+.chat-empty { animation: fade .3s var(--ease); }
+/* 新消息、新工具步骤 */
+.enter { animation: rise .18s var(--ease); }
+.msg.user.enter { animation: pop .16s var(--ease); transform-origin: right bottom; }
+/* 卡片翻页 */
+.card.enter-next { animation: from-right .2s var(--ease); }
+.card.enter-prev { animation: from-left .2s var(--ease); }
+.card.enter-fade { animation: rise .2s var(--ease); }
+/* 记忆 / 定时面板从右边滑出 */
+.memory:not([hidden]) { animation: slide-in .18s var(--ease); }
+/* 对话框 */
+dialog[open] { animation: pop .16s var(--ease); }
+dialog[open]::backdrop { animation: fade .16s linear; }
+/* 提示 */
+.toast { animation: toast-in .18s var(--ease); transition: opacity .2s, transform .2s; }
+.toast.leave { opacity: 0; transform: translate(-50%, 6px); }
+/* 悬停、选中：底色渐变，不是一下跳过去 */
+.nav-item, .bot-item, .run-row, .icon, .link-quiet, .chip-btn, .button, .set-row input, .composer-box, .reply { transition: background-color .12s, color .12s, filter .12s; }
+.chip-btn:active, .button:active, .send:active, .icon:active { transform: scale(.96); }
+.chip-btn, .button, .send, .icon { transition: background-color .12s, color .12s, transform .08s; }
+/* 头像：选中时轻轻放大一点 */
+.bot-item .avatar { transition: transform .15s var(--ease); }
+.bot-item:hover .avatar, .bot-item.active .avatar { transform: scale(1.06); }
+/* 展开的收件箱条目 */
+.run.open:not(.card) .run-body { animation: rise .16s var(--ease); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

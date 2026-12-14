@@ -14,6 +14,8 @@ let inbox = [];
 let showAll = false;
 let listMode = false;          // 收件箱：false = 一张张卡片看要处理的；true = 全部列表
 let cardIndex = 0;
+let lastCard = '';             // 上次画的是哪张：同一张重画（后台刷新）不再播动效
+let cardDir = '';              // 下一张卡片从哪边进：next | prev | ''（第一次打开，只淡入）
 let appState = null;          // 版本、本机、模型、设备
 const running = new Set();   // 正在跑定时的 bot
 const busy = new Set();      // 正在干活的 bot
@@ -30,7 +32,7 @@ function toast(text) {
   t.className = 'toast';
   t.textContent = text;
   document.body.append(t);
-  setTimeout(() => t.remove(), 4000);
+  setTimeout(() => { t.classList.add('leave'); setTimeout(() => t.remove(), 200); }, 3800);
 }
 
 // ---------------------------------------------------------------- 文字
@@ -267,12 +269,14 @@ function renderCard(queue) {
       <button class="icon" data-act="card-next" aria-label="下一张" ${cardIndex < queue.length - 1 ? '' : 'disabled'}>${ico('right')}</button>
       <button class="link-quiet card-all" data-act="list">全部</button>
     </div>
-    <article class="run card open ${r.status}" data-run="${esc(r.id)}" data-bot="${esc(r.botId)}">
+    <article class="run card open ${r.status} ${r.id === lastCard ? '' : `enter-${cardDir || 'fade'}`}" data-run="${esc(r.id)}" data-bot="${esc(r.botId)}">
       <header class="card-head">${who}<div class="card-meta"><div class="card-who">${esc(r.botName)}</div><div class="card-title">${esc(r.type === 'brain' ? r.title : r.title)}</div></div><span class="run-time">${when(r.updatedAt || r.startedAt)}</span></header>
       ${runBody(r)}
       ${ok ? `<div class="card-actions">${ok}</div>` : ''}
     </article>
   </div>`;
+  cardDir = '';
+  lastCard = r.id;
   const t = document.querySelector('.card .reply textarea');
   if (r.status === 'ask' && t) t.focus();
 }
@@ -316,6 +320,7 @@ async function loadRunLog(details) {
 
 async function replyRun(run, answer) {
   if (!answer.trim()) return;
+  cardDir = 'next';
   try { await call(window.mass.reply(run.dataset.bot, run.dataset.run, answer.trim())); }
   catch (error) { toast(error.message); }
 }
@@ -324,18 +329,18 @@ $('#inbox-list').addEventListener('click', async e => {
   const btn = e.target.closest('[data-act]');
   if (!btn) return;
   if (btn.dataset.act === 'all') { showAll = !showAll; renderInbox(); return; }
-  if (btn.dataset.act === 'card-prev') { cardIndex--; renderInbox(); return; }
-  if (btn.dataset.act === 'card-next') { cardIndex++; renderInbox(); return; }
+  if (btn.dataset.act === 'card-prev') { cardIndex--; cardDir = 'prev'; renderInbox(); return; }
+  if (btn.dataset.act === 'card-next') { cardIndex++; cardDir = 'next'; renderInbox(); return; }
   if (btn.dataset.act === 'list') { listMode = true; renderInbox(); return; }
   if (btn.dataset.act === 'cards') { listMode = false; cardIndex = 0; renderInbox(); return; }
-  if (btn.dataset.act === 'card-ok') { const run = btn.closest('.run'); await call(window.mass.seen(run.dataset.bot, run.dataset.run)); loadInbox(); return; }
+  if (btn.dataset.act === 'card-ok') { cardDir = 'next'; const run = btn.closest('.run'); await call(window.mass.seen(run.dataset.bot, run.dataset.run)); loadInbox(); return; }
   if (btn.dataset.act === 'brain-group') { brainGroupOpen = !brainGroupOpen; renderInbox(); return; }
   const run = btn.closest('.run');
   if (btn.dataset.act === 'option') { replyRun(run, btn.textContent); return; }
   if (['brain-ok', 'brain-no', 'brain-replace'].includes(btn.dataset.act)) {
     const id = run.dataset.run;
     const act = { 'brain-ok': () => window.mass.brainAccept(id), 'brain-no': () => window.mass.brainReject(id), 'brain-replace': () => window.mass.brainSupersede(id, btn.dataset.old) }[btn.dataset.act];
-    try { await call(act()); }
+    try { cardDir = 'next'; await call(act()); }
     catch (error) { toast(error.message); return; }
     expanded.delete(id);
     loadInbox();
@@ -393,7 +398,7 @@ window.mass.onEvent(e => {
   if (e.type === 'delta') {
     if (!state.text) {
       state.text = document.createElement('div');
-      state.text.className = 'msg bot';
+      state.text.className = 'msg bot enter';
       state.buffer = '';
       $('#log').append(state.text);
     }
@@ -402,6 +407,7 @@ window.mass.onEvent(e => {
   } else if (e.type === 'tool') {
     state.text = null;
     $('#log').insertAdjacentHTML('beforeend', toolHtml({ id: e.id, name: e.name, args: e.args, result: null }));
+    $('#log').lastElementChild?.classList.add('enter');
   } else if (e.type === 'toolDone') {
     const el = [...document.querySelectorAll('[data-tool]')].find(x => x.dataset.tool === e.id);
     if (el) {
@@ -420,6 +426,7 @@ async function sendMessage() {
   $('#composer').classList.remove('has-text');
   autosize();
   $('#log').insertAdjacentHTML('beforeend', itemHtml({ kind: 'user', text }));
+  $('#log').lastElementChild?.classList.add('enter');
   liveText(current).text = null;
   scrollDown();
   try { await call(window.mass.send(current, text)); }
@@ -601,7 +608,7 @@ $('#new-bot').addEventListener('click', () => openBotDialog(null));
 $('#bot-name').addEventListener('click', async () => { await loadBots(); openBotDialog(bots.find(b => b.id === current)); });
 $('#open-settings').addEventListener('click', () => (view === 'settings' ? closeSettings() : openSettings()));
 for (const b of document.querySelectorAll('[data-panel]')) b.addEventListener('click', () => { panel = panel === b.dataset.panel ? null : b.dataset.panel; loadPanel(); });
-$('#inbox-link').addEventListener('click', () => { current = null; expanded.clear(); showAll = false; listMode = false; cardIndex = 0; showView('inbox'); renderBots(); renderInbox(); });
+$('#inbox-link').addEventListener('click', () => { current = null; expanded.clear(); showAll = false; listMode = false; cardIndex = 0; lastCard = ''; showView('inbox'); renderBots(); renderInbox(); });
 $('#new-chat').addEventListener('click', async () => {
   if (!current || busy.has(current)) return;
   const { messages } = await call(window.mass.open(current, true));
