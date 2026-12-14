@@ -7,9 +7,10 @@
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "dist": "npm run build:shot && electron-builder --win nsis --publish never",
+    "dist": "npm run fetch:tools && npm run build:shot && electron-builder --win nsis --publish never",
     "build:shot": "dotnet publish tools/screenshot -c Release -o tools/screenshot/bin/publish --nologo",
-    "release": "node scripts/release.mjs"
+    "release": "node scripts/release.mjs",
+    "fetch:tools": "node scripts/fetch-tools.mjs"
   },
   "build": {
     "appId": "com.mass404.mass",
@@ -42,6 +43,20 @@
           "**/*",
           "!*.pdb"
         ]
+      },
+      {
+        "from": "node_modules/@agent-browser/cli-win32-x64-msvc/bin",
+        "to": "bin",
+        "filter": [
+          "agent-browser.exe"
+        ]
+      },
+      {
+        "from": "tools/bin",
+        "to": "bin",
+        "filter": [
+          "yt-dlp.exe"
+        ]
       }
     ],
     "publish": [
@@ -55,6 +70,7 @@
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "^1.10.0",
+    "agent-browser": "^0.45.0",
     "electron-updater": "^6.8.11",
     "typebox": "1.3.27"
   },

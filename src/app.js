@@ -667,6 +667,9 @@ $('#brain-list').addEventListener('submit', e => e.preventDefault());
 function showFeatures(f) {
   $('#f-awake').checked = f.keepAwake;
   $('#f-shot').checked = f.screenshot;
+  $('#f-browser').checked = f.browser && f.browserReady;
+  $('#f-browser').disabled = !f.browserReady;
+  $('#f-browser-login').hidden = !(f.browser && f.browserReady);
   $('#f-shot').disabled = !f.shotReady;
   $('#f-shot-more').hidden = !f.screenshot;
   $('#f-hotkey').value = f.shotHotkey;
@@ -681,6 +684,8 @@ async function setFeature(patch) {
 }
 
 $('#f-awake').addEventListener('change', e => setFeature({ keepAwake: e.target.checked }));
+$('#f-browser').addEventListener('change', e => setFeature({ browser: e.target.checked }));
+$('#f-browser-login').addEventListener('click', e => { e.preventDefault(); call(window.mass.browserLogin('https://x.com/login')); });
 $('#f-shot').addEventListener('change', e => setFeature({ screenshot: e.target.checked }));
 $('#f-dir-pick').addEventListener('click', async () => {
   const dir = await call(window.mass.chooseShotDir());

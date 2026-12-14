@@ -189,7 +189,58 @@ function machineText() {
     has.length ? `装了：${has.join('、')}` : '',
     missing.length ? `没有（别试）：${missing.join('、')}` : '',
     ...(d.notes || []).map(n => `- ${n}`),
+    browserText(),
   ].filter(Boolean).join('\n');
+}
+
+// ---------------------------------------------------------------- 浏览器（参考 Orca：agent-browser 命令行 + 本机的 Chrome/Edge）
+// bot 在 bash 里用 agent-browser 上网，用 yt-dlp 下视频。浏览器用这台电脑现成的 Chrome（没有就 Edge），
+// 配置目录是 Mass 自己的（userData/browser-profile），和用户自己的 Chrome 分开；网站登录由用户在「登录网站」里登一次，之后一直在。
+const toolDirs = () => app.isPackaged
+  ? [path.join(process.resourcesPath, 'bin')]
+  : [path.join(__dirname, '..', 'node_modules', '@agent-browser', 'cli-win32-x64-msvc', 'bin'), path.join(__dirname, '..', 'tools', 'bin')];
+const browserProfile = () => path.join(app.getPath('userData'), 'browser-profile');
+function browserExe() {
+  const local = process.env.LOCALAPPDATA || '';
+  return [
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    path.join(local, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+  ].find(p => fs.existsSync(p)) || '';
+}
+const browserReady = () => !!browserExe() && toolDirs().some(d => fs.existsSync(path.join(d, 'agent-browser.exe')));
+
+function applyBrowser() {
+  const dirs = toolDirs();
+  const rest = (process.env.PATH || '').split(';').filter(p => p && !dirs.includes(p));
+  const on = featureOn('browser') && browserReady();
+  process.env.PATH = (on ? [...dirs, ...rest] : rest).join(';');   // pi 的 bash 继承这个 PATH
+  for (const k of ['AGENT_BROWSER_PROFILE', 'AGENT_BROWSER_EXECUTABLE_PATH']) delete process.env[k];
+  if (on) {
+    process.env.AGENT_BROWSER_PROFILE = browserProfile();
+    process.env.AGENT_BROWSER_EXECUTABLE_PATH = browserExe();
+  }
+}
+
+function browserText() {
+  if (!featureOn('browser') || !browserReady()) return '';
+  return [
+    '浏览器：用 agent-browser 命令上网（真的 Chrome，用户在里面登录过的网站都是登录状态）。第一次用先跑 `agent-browser skills get core` 看用法。',
+    '每条命令都加 `--session <你的名字>`，免得和别的 bot 抢同一个页面；用完 `agent-browser --session <你的名字> close`。',
+    '遇到要登录、人机验证的页面：停下来告诉用户去 Mass 设置里点「登录网站」登一次，不要自己填账号密码。',
+    '下载视频用 yt-dlp（-o 指到你能用的文件夹）；它拿不到时，用 agent-browser 的 cookies 导出成 Netscape 格式文件，再给 yt-dlp --cookies。',
+  ].join('\n');
+}
+
+/** 「登录网站」：用 bot 的浏览器配置开一个普通窗口，用户自己登录，关掉后登录状态留在配置里 */
+async function openBrowserLogin(url) {
+  const ab = toolDirs().map(d => path.join(d, 'agent-browser.exe')).find(p => fs.existsSync(p));
+  if (ab) await new Promise(r => require('child_process').execFile(ab, ['close', '--all'], { windowsHide: true, timeout: 15000 }, () => r()));   // 配置目录不能两个浏览器同时用
+  const args = [`--user-data-dir=${browserProfile()}`, '--no-first-run', '--no-default-browser-check'];
+  if (url) args.push(url);
+  require('child_process').spawn(browserExe(), args, { detached: true, stdio: 'ignore' }).unref();
+  return true;
 }
 
 function devices() {
@@ -951,16 +1002,18 @@ function featureState() {
     keepAwake: featureOn('keepAwake'), screenshot: featureOn('screenshot'), awake: awakeId !== null && powerSaveBlocker.isStarted(awakeId),
     shotHotkey: s.shotHotkey || 'Alt+A', shotDir: s.shotDir || '',
     shotStatus: readJson(shotStatusPath(), null), shotReady: fs.existsSync(shotExe()),
+    browser: featureOn('browser'), browserReady: browserReady(),
   };
 }
 
 function setFeature(patch) {
   const s = settings();
-  for (const k of ['keepAwake', 'screenshot']) if (k in patch) s[k] = !!patch[k];
+  for (const k of ['keepAwake', 'screenshot', 'browser']) if (k in patch) s[k] = !!patch[k];
   if ('shotHotkey' in patch) s.shotHotkey = String(patch.shotHotkey || '').trim() || 'Alt+A';
   if ('shotDir' in patch) s.shotDir = String(patch.shotDir || '').trim();
   saveSettings(s);
   if ('keepAwake' in patch) applyKeepAwake();
+  if ('browser' in patch) applyBrowser();
   if (['screenshot', 'shotHotkey', 'shotDir'].some(k => k in patch)) applyScreenshot();
   updateTray();
 }
@@ -969,6 +1022,7 @@ function setFeature(patch) {
 if (!app.isPackaged) handle('dev:shot', async file => { const img = await win.webContents.capturePage(); fs.writeFileSync(file, img.toPNG()); return img.getSize(); });
 
 handle('features:get', () => featureState());
+handle('browser:login', url => openBrowserLogin(url));
 handle('features:set', async patch => {
   setFeature(patch || {});
   if ('screenshot' in (patch || {}) || 'shotHotkey' in (patch || {})) await new Promise(r => setTimeout(r, 1200));   // 等它把快捷键注册结果写出来
@@ -1021,6 +1075,7 @@ app.whenReady().then(async () => {
   if (app.isPackaged && settings().autoStart === undefined) setAutoStart(true);
   applyKeepAwake();
   applyScreenshot();
+  applyBrowser();
   initUpdater();
   open();
   tray = new Tray(trayImage(false));

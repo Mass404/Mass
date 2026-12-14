@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('mass', {
   installUpdate: () => ipcRenderer.invoke('update:install'),
   setVault: pass => ipcRenderer.invoke('settings:setVault', pass),
   devShot: file => ipcRenderer.invoke('dev:shot', file),
+  browserLogin: url => ipcRenderer.invoke('browser:login', url),
   features: () => ipcRenderer.invoke('features:get'),
   setFeature: patch => ipcRenderer.invoke('features:set', patch),
   chooseShotDir: () => ipcRenderer.invoke('features:chooseShotDir'),

@@ -18,5 +18,6 @@ const run = (cmd, args) => {
   const r = spawnSync(cmd, args, { cwd: root, env, stdio: 'inherit', shell: true });
   if (r.status !== 0) process.exit(r.status || 1);
 };
+run('npm', ['run', 'fetch:tools']);
 run('npm', ['run', 'build:shot']);
 run('npx', ['electron-builder', '--win', 'nsis', '--publish', 'always']);

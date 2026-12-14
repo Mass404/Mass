@@ -1,3 +1,4 @@
 node_modules/
 dist/
 .cache/
+tools/bin/
