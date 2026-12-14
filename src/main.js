@@ -216,10 +216,11 @@ function applyBrowser() {
   const rest = (process.env.PATH || '').split(';').filter(p => p && !dirs.includes(p));
   const on = featureOn('browser') && browserReady();
   process.env.PATH = (on ? [...dirs, ...rest] : rest).join(';');   // pi 的 bash 继承这个 PATH
-  for (const k of ['AGENT_BROWSER_PROFILE', 'AGENT_BROWSER_EXECUTABLE_PATH']) delete process.env[k];
+  for (const k of ['AGENT_BROWSER_PROFILE', 'AGENT_BROWSER_EXECUTABLE_PATH', 'AGENT_BROWSER_HEADED']) delete process.env[k];
   if (on) {
     process.env.AGENT_BROWSER_PROFILE = browserProfile();
     process.env.AGENT_BROWSER_EXECUTABLE_PATH = browserExe();
+    if (settings().browserHeaded === true) process.env.AGENT_BROWSER_HEADED = 'true';   // 有的网站不接待无窗口的浏览器：显示窗口跑
   }
 }
 
@@ -1002,18 +1003,18 @@ function featureState() {
     keepAwake: featureOn('keepAwake'), screenshot: featureOn('screenshot'), awake: awakeId !== null && powerSaveBlocker.isStarted(awakeId),
     shotHotkey: s.shotHotkey || 'Alt+A', shotDir: s.shotDir || '',
     shotStatus: readJson(shotStatusPath(), null), shotReady: fs.existsSync(shotExe()),
-    browser: featureOn('browser'), browserReady: browserReady(),
+    browser: featureOn('browser'), browserReady: browserReady(), browserHeaded: s.browserHeaded === true,
   };
 }
 
 function setFeature(patch) {
   const s = settings();
-  for (const k of ['keepAwake', 'screenshot', 'browser']) if (k in patch) s[k] = !!patch[k];
+  for (const k of ['keepAwake', 'screenshot', 'browser', 'browserHeaded']) if (k in patch) s[k] = !!patch[k];
   if ('shotHotkey' in patch) s.shotHotkey = String(patch.shotHotkey || '').trim() || 'Alt+A';
   if ('shotDir' in patch) s.shotDir = String(patch.shotDir || '').trim();
   saveSettings(s);
   if ('keepAwake' in patch) applyKeepAwake();
-  if ('browser' in patch) applyBrowser();
+  if ('browser' in patch || 'browserHeaded' in patch) applyBrowser();
   if (['screenshot', 'shotHotkey', 'shotDir'].some(k => k in patch)) applyScreenshot();
   updateTray();
 }

@@ -670,6 +670,8 @@ function showFeatures(f) {
   $('#f-browser').checked = f.browser && f.browserReady;
   $('#f-browser').disabled = !f.browserReady;
   $('#f-browser-login').hidden = !(f.browser && f.browserReady);
+  $('#f-headed-row').hidden = !(f.browser && f.browserReady);
+  $('#f-headed').checked = f.browserHeaded;
   $('#f-shot').disabled = !f.shotReady;
   $('#f-shot-more').hidden = !f.screenshot;
   $('#f-hotkey').value = f.shotHotkey;
@@ -685,6 +687,7 @@ async function setFeature(patch) {
 
 $('#f-awake').addEventListener('change', e => setFeature({ keepAwake: e.target.checked }));
 $('#f-browser').addEventListener('change', e => setFeature({ browser: e.target.checked }));
+$('#f-headed').addEventListener('change', e => setFeature({ browserHeaded: e.target.checked }));
 $('#f-browser-login').addEventListener('click', e => { e.preventDefault(); call(window.mass.browserLogin('https://x.com/login')); });
 $('#f-shot').addEventListener('change', e => setFeature({ screenshot: e.target.checked }));
 $('#f-dir-pick').addEventListener('click', async () => {
