@@ -361,3 +361,4 @@ dialog h2 { font-size: 16px; margin-bottom: 16px; }
 .group-items { margin: 2px 0 8px 22px; }
 .group-items .run-who { display: none; }
 .group-items .avatar { display: none; }
+#settings-close { margin-right: -6px; }

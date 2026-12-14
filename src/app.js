@@ -53,6 +53,7 @@ const ICONS = {
   send: '<path d="M10 15V5M5.5 9.5 10 5l4.5 4.5"/>',
   stop: '<rect x="6" y="6" width="8" height="8" rx="1.5" fill="currentColor" stroke="none"/>',
   search: '<circle cx="9" cy="9" r="5"/><path d="m13 13 3.5 3.5"/>',
+  close: '<path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/>',
 };
 const ico = name => `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 function paintIcons(root = document) { for (const el of root.querySelectorAll('i.ico[data-ico]')) if (!el.firstChild) el.innerHTML = ico(el.dataset.ico); }
@@ -479,8 +480,21 @@ async function openSettings() {
   $('#s-vault').placeholder = state.vault.remembered ? '已设（留空不改）' : state.vault.inRepo ? '仓库里有加密的 key' : '';
   showSyncState(state.sync, !!state.syncRemote);
   showFeatures(await call(window.mass.features()));
+  if (view !== 'settings') beforeSettings = { view, current };
   showView('settings');
 }
+
+// 关设置：回到打开前在看的地方
+let beforeSettings = { view: 'chat', current: null };
+function closeSettings() {
+  if (view !== 'settings') return;
+  const { view: v, current: id } = beforeSettings;
+  if (v === 'chat' && id && bots.some(b => b.id === id)) selectBot(id);
+  else if (v === 'brain') $('#brain-link').click();
+  else $('#inbox-link').click();
+}
+$('#settings-close').addEventListener('click', closeSettings);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && view === 'settings' && !document.querySelector('dialog[open]')) closeSettings(); });
 
 function showSyncState(st, on) {
   const at = st?.at ? new Date(st.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
@@ -545,7 +559,7 @@ $('#bots').addEventListener('click', e => { const b = e.target.closest('.bot-ite
 $('#empty').addEventListener('click', e => { if (e.target.id === 'empty-new') openBotDialog(null); });
 $('#new-bot').addEventListener('click', () => openBotDialog(null));
 $('#bot-name').addEventListener('click', async () => { await loadBots(); openBotDialog(bots.find(b => b.id === current)); });
-$('#open-settings').addEventListener('click', openSettings);
+$('#open-settings').addEventListener('click', () => (view === 'settings' ? closeSettings() : openSettings()));
 for (const b of document.querySelectorAll('[data-panel]')) b.addEventListener('click', () => { panel = panel === b.dataset.panel ? null : b.dataset.panel; loadPanel(); });
 $('#inbox-link').addEventListener('click', () => { current = null; expanded.clear(); showAll = false; showView('inbox'); renderBots(); renderInbox(); });
 $('#new-chat').addEventListener('click', async () => {

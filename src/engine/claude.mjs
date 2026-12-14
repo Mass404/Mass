@@ -27,6 +27,11 @@ export function find() {
     for (const pkg of fs.readdirSync(path.join(localApp, 'Packages')).filter(n => /^Claude_/i.test(n)))
       roots.push(path.join(localApp, 'Packages', pkg, 'LocalCache', 'Roaming', 'Claude', 'claude-code'));
   } catch { /* 没有 Packages */ }
+  // 新版桌面版把 Claude Code 放在 %LOCALAPPDATA%\Claude-Data\claude_<id>\claude-code\<版本>\<hash>\
+  try {
+    for (const d of fs.readdirSync(path.join(localApp, 'Claude-Data')).filter(n => /^claude_/i.test(n)))
+      roots.push(path.join(localApp, 'Claude-Data', d, 'claude-code'));
+  } catch { /* 没有 Claude-Data */ }
   let best = null;
   for (const desk of roots) {
     let vers = [];
