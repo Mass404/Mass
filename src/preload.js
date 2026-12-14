@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('mass', {
   chooseFolder: () => ipcRenderer.invoke('dialog:folder'),
   setSync: remote => ipcRenderer.invoke('settings:setSync', remote),
   installUpdate: () => ipcRenderer.invoke('update:install'),
+  checkUpdate: () => ipcRenderer.invoke('update:check'),
   setVault: pass => ipcRenderer.invoke('settings:setVault', pass),
   devShot: file => ipcRenderer.invoke('dev:shot', file),
   loginClaude: () => ipcRenderer.invoke('claude:login'),

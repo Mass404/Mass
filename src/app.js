@@ -6,6 +6,7 @@ let bots = [];
 let current = null;          // 选中的 bot 编号
 let editing = null;
 let allowDraft = [];          // 对话框里正在改的允许文件夹          // 编辑对话框里的 bot（null = 新建）
+let checkAsked = false;       // 点了版本号检查更新，等结果提示
 let view = 'chat';            // chat | inbox | brain | settings
 let panel = null;            // 对话右边：null | schedules | memory
 let inbox = [];
@@ -291,6 +292,7 @@ function liveText(id) {
 
 window.mass.onEvent(e => {
   if (e.type === 'chatReset') { if (e.botId === current && view === 'chat') selectBot(current); return; }
+  if (e.type === 'update') { refreshVersion(); return; }
   if (e.type === 'features') { window.mass.features().then(r => r.ok && showFeatures(r.value)); return; }
   if (e.type === 'synced') { loadBots().then(() => { loadInbox(); if (current && view === 'chat' && panel) loadPanel(); }); return; }
   if (e.type === 'showInbox') { $('#inbox-link').click(); return; }
@@ -436,9 +438,6 @@ async function openSettings() {
   $('#s-vault').value = '';
   $('#s-vault').placeholder = state.vault.remembered ? '已设（留空不改）' : state.vault.inRepo ? '仓库里有加密的 key' : '';
   showSyncState(state.sync, !!state.syncRemote);
-  $('#s-version').textContent = `Mass ${state.version}`;
-  $('#s-update').hidden = !state.update;
-  $('#s-update').textContent = state.update ? `更新到 ${state.update}` : '';
   showFeatures(await call(window.mass.features()));
   showView('settings');
 }
@@ -523,6 +522,7 @@ $('#stop').addEventListener('click', () => current && window.mass.abort(current)
 
 (async () => {
   appState = await call(window.mass.state());
+  showVersion(appState);
   await loadBots();
   await loadInbox();
   const state = await call(window.mass.state());
@@ -746,4 +746,22 @@ $('#f-hotkey').addEventListener('keydown', e => {
   setFeature({ shotHotkey: text });
 });
 
-$('#s-update').addEventListener('click', () => call(window.mass.installUpdate()));
+// 左下角版本号：平时是版本，点了检查更新；在下就显示进度；下好了变成「更新到 x」，点了装
+function showVersion(state) {
+  const u = state.update || {};
+  const el = $('#version');
+  el.classList.toggle('ready', !!u.ready);
+  el.textContent = u.ready ? `更新到 ${u.ready}` : u.downloading ? `${u.downloading} ${u.percent}%` : u.checking ? '检查中' : state.version;
+  if (checkAsked && !u.checking) {
+    if (u.latest && !u.downloading && !u.ready) toast('已是最新');
+    else if (u.error) toast(u.error);
+    checkAsked = false;
+  }
+}
+$('#version').addEventListener('click', async () => {
+  const u = appState?.update || {};
+  if (u.ready) return call(window.mass.installUpdate());
+  if (u.downloading || u.checking) return;
+  try { checkAsked = true; await call(window.mass.checkUpdate()); } catch (error) { checkAsked = false; toast(error.message); }
+});
+async function refreshVersion() { appState = await call(window.mass.state()); showVersion(appState); }

@@ -762,7 +762,7 @@ handle('app:state', () => ({
   version: app.getVersion(), dataDir: dataDir(), hasKey: !!readKey('ocgo'),
   device: device(), models: [...new Set([...engine.knownModels(), ...devices().flatMap(d => d.models || [])])], runnable: engine.runnableModels(), devices: devices(),
   syncRemote: settings().syncRemote || '', sync: syncState,
-  update: update.ready, packaged: app.isPackaged,
+  update: { ...update }, packaged: app.isPackaged,
   vault: { inRepo: vault.providers(dataDir()).length > 0, remembered: !!savedKey(VAULT) },
 }));
 handle('device:addNote', text => addDeviceNote(text));
@@ -1234,24 +1234,52 @@ handle('features:chooseShotDir', async () => {
 // ---------------------------------------------------------------- 自动更新
 // 只对装好的版本：启动时和之后每 6 小时去 GitHub Release（Mass404/Mass，公开）看有没有新版，有就后台下好；
 // 托盘和设置里出现「更新到 x」，点了才装（静默装完自动重启）。不点就等下次退出时装。
-const update = { ready: null, error: null };
+// 状态给左下角的版本号用：checking 正在问 / downloading 在下（percent）/ ready 下好了 / latest 刚问过、已是最新
+const update = { ready: null, downloading: null, percent: 0, checking: false, latest: false, error: null };
 let updater = null;
+const notes2 = new Set();
+
+function updateChanged() {
+  updateTray();
+  if (win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'update' });
+}
 
 function initUpdater() {
   if (!app.isPackaged) return;
   updater = require('electron-updater').autoUpdater;
   updater.autoDownload = true;
   updater.autoInstallOnAppQuit = true;
-  updater.on('update-downloaded', info => {
-    update.ready = info.version;
-    updateTray();
-    if (win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'update' });
+  updater.on('checking-for-update', () => { Object.assign(update, { checking: true, latest: false, error: null }); updateChanged(); });
+  updater.on('update-not-available', () => { Object.assign(update, { checking: false, latest: true }); updateChanged(); });
+  updater.on('update-available', info => { Object.assign(update, { checking: false, downloading: info.version, percent: 0 }); updateChanged(); });
+  updater.on('download-progress', p => {
+    const pct = Math.floor(p.percent || 0);
+    if (pct !== update.percent) { update.percent = pct; updateChanged(); }
   });
-  updater.on('error', e => { update.error = e.message; console.error('检查更新失败', e.message); });
-  const check = () => updater.checkForUpdates().catch(e => { update.error = e.message; });
-  setTimeout(check, 20000);
-  setInterval(check, 6 * 3600 * 1000);
+  updater.on('update-downloaded', info => {
+    Object.assign(update, { ready: info.version, downloading: null, checking: false });
+    updateChanged();
+    if (Notification.isSupported()) {   // 下好了提示一次，点通知就装
+      const note = new Notification({ title: `Mass ${info.version}`, body: '新版本下好了，点这里更新' });
+      notes2.add(note);
+      note.on('click', () => { notes2.delete(note); installUpdate(); });
+      note.on('close', () => notes2.delete(note));
+      note.show();
+    }
+  });
+  updater.on('error', e => { Object.assign(update, { checking: false, downloading: null, error: e.message }); console.error('检查更新失败', e.message); updateChanged(); });
+  setTimeout(checkUpdate, 20000);
+  setInterval(checkUpdate, 6 * 3600 * 1000);
 }
+
+function checkUpdate() {
+  if (!updater) throw new Error('开发版不更新');
+  if (update.ready || update.downloading || update.checking) return update;
+  updater.checkForUpdates().catch(e => { Object.assign(update, { checking: false, error: e.message }); updateChanged(); });
+  return update;
+}
+
+handle('update:check', () => checkUpdate());
 
 function installUpdate() {
   if (!updater || !update.ready) return false;
