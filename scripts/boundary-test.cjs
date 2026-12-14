@@ -1,6 +1,6 @@
 const { check } = require(process.argv[2] || '../src/boundary.js');
 const cwd = 'D:\\MassData\\bots\\b1';
-const ctx = { cwd, roots: [cwd, 'D:\\Notes'] };
+const ctx = { cwd, roots: [cwd, 'D:\\Notes', 'C:\\Users\\me\\Videos\\Astra 6.3'] };
 const cases = [
   ['read', { path: 'MEMORY.md' }, null],
   ['write', { path: 'sub/x.md' }, null],
@@ -28,6 +28,10 @@ const cases = [
   ['bash', { command: 'ls /c/Users' }, 'C:\\Users'],
   ['bash', { command: 'cd /d && ls' }, 'D:\\'],
   ['schedule_add', { what: 'D:/Mass' }, null],
+  ['bash', { command: 'yt-dlp -o "C:\\Users\\me\\Videos\\Astra 6.3\\a.mp4" https://x.com/a/status/1' }, null],
+  ['bash', { command: "ls '/c/Users/me/Videos/Astra 6.3/'" }, null],
+  ['bash', { command: 'cp a.mp4 "C:/Users/me/Videos/Astra 7/b.mp4"' }, 'C:\\Users\\me\\Videos\\Astra 7'],
+  ['bash', { command: 'cat "D:/Notes/x.md" "D:/Mass/y.md"' }, 'D:\\Mass'],
 ];
 let fail = 0;
 for (const [tool, input, want] of cases) {

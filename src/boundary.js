@@ -32,9 +32,14 @@ const PATH_TOKENS = [
   /(?<![\w/.])\.\.(?=$|[\s;|&)])/g,                      // 单独的 ..
 ];
 
+// 引号里整段就是一个路径（可以带空格）："C:\\Users\\x\\Astra 6.3"、'/d/My Docs'
+const QUOTED_PATH = /(["'])((?:[a-zA-Z]:[\\/]|\/[a-zA-Z]\/|~[\\/]|\.\.[\\/])[^"'\n|;&<>]*)\1/g;
+
 function commandPaths(command) {
   const found = new Set();
-  for (const re of PATH_TOKENS) for (const m of String(command).matchAll(re)) found.add(m[0]);
+  // 先把引号包着的整段路径取出来，再把它从命令里抹掉，免得下面按空格把它截成半截
+  const rest = String(command).replace(QUOTED_PATH, (_, q, p) => { found.add(p.replace(/[\\/]+$/, '')); return ' '; });
+  for (const re of PATH_TOKENS) for (const m of rest.matchAll(re)) found.add(m[0]);
   return [...found];
 }
 

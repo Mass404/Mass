@@ -54,3 +54,11 @@ GPL-3.0，见 [LICENSE](LICENSE)。`tools/screenshot` 源自作者自己的工�
 改好 package.json 的版本号，`npm run release`：编译截图程序、打安装包、传到 GitHub Release（Mass404/Mass）。用的是这台电脑上 git 已有的 GitHub 登录，不用另配 token。
 
 装好的 Mass 启动后和之后每 6 小时检查一次（electron-updater），有新版就在后台下好，托盘和设置里出现「更新到 x」，点了静默装完自动重启；不点就在下次退出时装。
+
+## 浏览器（bot 上网）
+
+参考 Orca：bot 在 bash 里用 [agent-browser](https://github.com/vercel-labs/agent-browser)（CDP 控制本机的 Chrome，没有就 Edge），下视频用 yt-dlp。两个都打进安装包（`resources/bin`），yt-dlp 由 `npm run fetch:tools` 按官方 SHA2-256SUMS 校验下载。
+
+- 浏览器配置目录是 Mass 自己的（userData/browser-profile），和用户的 Chrome 分开。设置里「登录网站」用这个配置开一个普通窗口，用户自己登录一次，之后 bot 都是登录状态。
+- 「显示窗口」：有的网站（比如 X）不接待无窗口的浏览器，打开后 bot 用看得见的 Chrome 窗口干活。
+- bot 不填账号密码、不过人机验证，遇到就叫用户。
