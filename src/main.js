@@ -230,6 +230,8 @@ function browserText() {
     '浏览器：用 agent-browser 命令上网（真的 Chrome，用户在里面登录过的网站都是登录状态）。第一次用先跑 `agent-browser skills get core` 看用法。',
     '每条命令都加 `--session <你的名字>`，免得和别的 bot 抢同一个页面；用完 `agent-browser --session <你的名字> close`。',
     '遇到要登录、人机验证的页面：停下来告诉用户去 Mass 设置里点「登录网站」登一次，不要自己填账号密码。',
+    '不要改浏览器的可视区域（set viewport）：窗口是用户看得见的，改大了页面底部的按钮会跑到屏幕外；要整页图用 screenshot --full。',
+    '要用户审核或确认的页面（发布、提交、付款这类）：填好就停，不点最后那个按钮，窗口留着给用户。',
     '下载视频用 yt-dlp（-o 指到你能用的文件夹）；它拿不到时，用 agent-browser 的 cookies 导出成 Netscape 格式文件，再给 yt-dlp --cookies。',
   ].join('\n');
 }
