@@ -1,0 +1,235 @@
+// Claude Code 引擎：把一个 bot 跑在这台电脑装好的 Claude Code 上（claude -p --output-format stream-json，一轮一个进程，--resume 接着同一段）。
+// Claude Code 不打进 Mass（许可证不允许）：用 Claude 桌面版自带的那份，或者用户自己装的 claude。登录用它自己的（claude auth login）。
+// 不读用户的 Claude Code 设置、钩子和 MCP（--setting-sources "" --strict-mcp-config）。
+// 文件边界和 pi 一样每一步都查：要权限的工具调用都经 --permission-prompt-tool 问 Mass，越界就拒。
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawn, execFile } from 'node:child_process';
+import { massTools, register } from './tools.mjs';
+
+let exePath = '';
+let auth = { loggedIn: false, checked: 0 };
+
+/** 找 Claude Code：PATH 上的 claude、~/.local/bin、Claude 桌面版自带的（取最新版本） */
+export function find() {
+  const home = os.homedir();
+  const onPath = (process.env.PATH || '').split(';').map(d => path.join(d, 'claude.exe')).find(p => { try { return fs.statSync(p).isFile(); } catch { return false; } });
+  if (onPath) return onPath;
+  const local = path.join(home, '.local', 'bin', 'claude.exe');
+  if (fs.existsSync(local)) return local;
+  const desk = path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'Claude', 'claude-code');
+  if (!fs.existsSync(desk)) return '';
+  const vers = fs.readdirSync(desk).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+  for (const v of vers) {
+    for (const sub of fs.readdirSync(path.join(desk, v))) {
+      const p = path.join(desk, v, sub, 'claude.exe');
+      if (fs.existsSync(p)) return p;
+    }
+  }
+  return '';
+}
+
+export function setExe(p) { exePath = p || ''; auth = { loggedIn: false, checked: 0 }; }
+export const exe = () => exePath;
+export const loggedIn = () => auth.loggedIn;
+export const ready = () => !!exePath && auth.loggedIn;
+
+/** 问 Claude Code 登录了没有（claude auth status），结果存着 */
+export function checkAuth() {
+  if (!exePath) { auth = { loggedIn: false, checked: Date.now() }; return Promise.resolve(false); }
+  return new Promise(resolve => execFile(exePath, ['auth', 'status'], { windowsHide: true, timeout: 30000 }, (_e, out) => {
+    let ok = false;
+    try { ok = !!JSON.parse(String(out)).loggedIn; } catch { ok = /"loggedIn":\s*true/.test(String(out)); }
+    auth = { loggedIn: ok, checked: Date.now() };
+    resolve(ok);
+  }));
+}
+
+export const models = () => ['claude/sonnet', 'claude/opus', 'claude/fable', 'claude/haiku'];
+
+// pi 的边界检查认的工具名和参数
+const GUARD = {
+  Read: ['read', 'file_path'], Write: ['write', 'file_path'], Edit: ['edit', 'file_path'], MultiEdit: ['edit', 'file_path'],
+  NotebookEdit: ['edit', 'notebook_path'], Glob: ['find', 'path'], Grep: ['grep', 'path'], LS: ['ls', 'path'],
+  Bash: ['bash', 'command'], PowerShell: ['powershell', 'command'],
+};
+
+function permissionTool(hooks, onStop) {
+  return {
+    def: { name: 'permission', description: 'Mass 的权限检查（Claude Code 用，bot 不要自己调）。', inputSchema: { type: 'object', properties: { tool_name: { type: 'string' }, input: { type: 'object' }, tool_use_id: { type: 'string' } }, required: ['tool_name', 'input'] } },
+    call: ({ tool_name: name, input = {} }) => {
+      const g = GUARD[name];
+      const r = g && input[g[1]] != null ? hooks?.guard?.(g[0], { [g[1] === 'command' ? 'command' : 'path']: input[g[1]] }) : null;
+      if (!r) return JSON.stringify({ behavior: 'allow', updatedInput: input });
+      if (r.terminate) onStop();
+      return JSON.stringify({ behavior: 'deny', message: r.reason });
+    },
+  };
+}
+
+function writeLine(file, entry) { fs.appendFileSync(file, JSON.stringify(entry) + '\n'); }
+
+function killTree(child) {
+  if (!child || child.exitCode !== null) return;
+  if (process.platform === 'win32') execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {});
+  else child.kill('SIGTERM');
+}
+
+const textOf = c => (typeof c === 'string' ? c : Array.isArray(c) ? c.map(x => x.text || '').join('') : '');
+
+class ClaudeSession {
+  constructor(bot, { mode, sessionFile, system, hooks, model }) {
+    this.bot = bot; this.mode = mode; this.system = system; this.hooks = hooks; this.model = model;
+    this.listeners = new Set(); this.queue = []; this.isStreaming = false; this.child = null;
+    this.messages = []; this.sessionId = null; this.started = false; this.asked = false;
+    if (sessionFile && fs.existsSync(sessionFile)) {
+      this.sessionFile = sessionFile;
+      for (const line of fs.readFileSync(sessionFile, 'utf8').split('\n').filter(Boolean)) {
+        try {
+          const e = JSON.parse(line);
+          if (e.type === 'claude') { this.sessionId = e.sessionId; this.started = true; }
+          else if (e.type === 'message') this.messages.push(e.message);
+        } catch { /* 坏行跳过 */ }
+      }
+    } else {
+      const dir = mode === 'run' ? bot.runsDir : bot.sessionsDir;
+      fs.mkdirSync(dir, { recursive: true });
+      this.sessionFile = path.join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}_claude_${crypto.randomBytes(4).toString('hex')}.jsonl`);
+      writeLine(this.sessionFile, { type: 'session', engine: 'claude', cwd: bot.workdir, timestamp: new Date().toISOString() });
+    }
+    if (!this.sessionId) this.sessionId = crypto.randomUUID();
+  }
+
+  subscribe(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
+  emit(e) { for (const fn of this.listeners) { try { fn(e); } catch { /* 界面出错不影响跑 */ } } }
+  push(message) { this.messages.push(message); writeLine(this.sessionFile, { type: 'message', message }); }
+
+  getLastAssistantText() {
+    for (let i = this.messages.length - 1; i >= 0; i--) {
+      const m = this.messages[i];
+      if (m.role === 'assistant') { const t = (m.content || []).filter(c => c.type === 'text').map(c => c.text).join(''); if (t) return t; }
+    }
+    return '';
+  }
+
+  async prompt(text) {
+    if (this.isStreaming) throw new Error('还在跑上一句');
+    this.isStreaming = true; this.aborted = false;
+    try {
+      let next = text;
+      while (next != null && !this.aborted && !this.asked) {
+        await this.turn(next);
+        next = this.queue.shift();
+      }
+    } finally {
+      this.isStreaming = false;
+      this.emit({ type: 'agent_settled' });
+    }
+  }
+
+  async followUp(text) { this.queue.push(text); }
+  async abort() { this.aborted = true; this.queue = []; killTree(this.child); }
+  dispose() { this.reg?.dispose(); if (this.isStreaming) this.abort(); }
+
+  args() {
+    const roots = [...new Set([...(this.bot.roots || [this.bot.dir]), os.tmpdir()])].filter(r => path.resolve(r) !== path.resolve(this.bot.workdir));
+    const mass = [...this.tools.keys()].filter(n => n !== 'permission').map(n => `mcp__mass__${n}`);
+    return [
+      '-p', '--output-format', 'stream-json', '--verbose', '--setting-sources', '', '--strict-mcp-config',
+      '--mcp-config', JSON.stringify({ mcpServers: { mass: { type: 'http', url: this.reg.url } } }),
+      '--permission-prompt-tool', 'mcp__mass__permission', '--allowedTools', mass.join(','),
+      '--model', this.model, '--append-system-prompt', this.system,
+      ...roots.flatMap(r => ['--add-dir', r]),
+      ...(this.started ? ['--resume', this.sessionId] : ['--session-id', this.sessionId]),
+    ];
+  }
+
+  async turn(text) {
+    this.push({ role: 'user', content: [{ type: 'text', text }], timestamp: Date.now() });
+    let input = text;
+    const found = this.hooks?.brainFor?.(text);
+    if (found) input = `${text}\n\n<mass-brain>\n大脑里可能相关的记忆（用不上就不管）：\n${found}\n</mass-brain>`;
+    const child = spawn(exePath, this.args(), { cwd: this.bot.workdir, windowsHide: true, env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: 'mass' } });
+    this.child = child;
+    child.stdin.end(input);
+    if (!this.started) { this.started = true; writeLine(this.sessionFile, { type: 'claude', sessionId: this.sessionId }); }
+    let buf = '', err = '', failed = null;
+    const names = new Map();
+    const onEvent = e => {
+      if (e.type === 'assistant') {
+        const content = [];
+        for (const c of e.message?.content || []) {
+          if (c.type === 'text' && c.text) {
+            content.push({ type: 'text', text: c.text });
+            this.emit({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: c.text } });
+          } else if (c.type === 'tool_use') {
+            const name = String(c.name).replace(/^mcp__mass__/, '');
+            names.set(c.id, name);
+            content.push({ type: 'toolCall', id: c.id, name, arguments: c.input || {} });
+            this.emit({ type: 'tool_execution_start', toolCallId: c.id, toolName: name, args: c.input || {} });
+          }
+        }
+        if (content.length) this.push({ role: 'assistant', content, timestamp: Date.now() });
+      } else if (e.type === 'user') {
+        for (const c of e.message?.content || []) {
+          if (c.type !== 'tool_result') continue;
+          const result = [{ type: 'text', text: textOf(c.content).slice(-4000) }];
+          this.push({ role: 'toolResult', toolCallId: c.tool_use_id, toolName: names.get(c.tool_use_id) || '', content: result, isError: !!c.is_error, timestamp: Date.now() });
+          this.emit({ type: 'tool_execution_end', toolCallId: c.tool_use_id, isError: !!c.is_error, result: { content: result } });
+          if (this.asked) killTree(child);   // 问了用户 / 要用户批准：这一轮到此为止
+        }
+      } else if (e.type === 'result' && e.is_error) failed = e.result || e.subtype || '出错了';
+    };
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', d => {
+      buf += d;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+        if (line) { try { onEvent(JSON.parse(line)); } catch { /* 非 JSON 行不管 */ } }
+      }
+    });
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', d => { err = (err + d).slice(-4000); });
+    const code = await new Promise(r => { child.on('close', r); child.on('error', e => { failed = e.message; r(-1); }); });
+    this.child = null;
+    if (this.aborted || this.asked) return;
+    if (!failed && code !== 0) failed = err.trim().split('\n').slice(-3).join('\n') || `Claude Code 退出码 ${code}`;
+    if (failed) this.push({ role: 'assistant', content: [], stopReason: 'error', errorMessage: failed, timestamp: Date.now() });
+  }
+}
+
+/** 打开 bot 的一段会话（接口和 pi.open 一样）。system 是拼好的系统提示 */
+export async function open(bot, { mode = 'chat', sessionFile = null, system, hooks }) {
+  if (!exePath) throw new Error('这台电脑没有 Claude Code');
+  if (!auth.loggedIn && !(await checkAuth())) throw new Error('这台电脑的 Claude Code 还没登录');
+  const s = new ClaudeSession(bot, { mode, sessionFile, system, hooks, model: bot.model.split('/').slice(1).join('/') });
+  s.tools = hooks ? massTools(hooks, mode, () => { s.asked = true; }) : new Map();
+  s.tools.set('permission', permissionTool(hooks, () => { s.asked = true; }));
+  s.reg = await register(s.tools);
+  return s;
+}
+
+/** 一次不带工具的单问单答：不留记录，要权限的一律拒 */
+export async function ask(bot, { system, prompt }) {
+  if (!ready()) throw new Error('这台电脑的 Claude Code 跑不了');
+  const cwd = fs.existsSync(bot.dir) ? bot.dir : os.tmpdir();
+  const args = ['-p', '--output-format', 'json', '--setting-sources', '', '--strict-mcp-config', '--tools', '', '--no-session-persistence',
+    '--model', bot.model.split('/').slice(1).join('/'), '--system-prompt', system];
+  return new Promise((resolve, reject) => {
+    const child = spawn(exePath, args, { cwd, windowsHide: true, env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: 'mass' } });
+    let out = '', err = '';
+    child.stdout.setEncoding('utf8'); child.stdout.on('data', d => { out += d; });
+    child.stderr.setEncoding('utf8'); child.stderr.on('data', d => { err = (err + d).slice(-2000); });
+    child.on('error', reject);
+    child.on('close', () => {
+      try {
+        const j = JSON.parse(out);
+        if (j.is_error) reject(new Error(j.result || 'Claude Code 出错了')); else resolve(String(j.result || ''));
+      } catch { reject(new Error(err.trim().split('\n').pop() || 'Claude Code 没有回答')); }
+    });
+    child.stdin.end(prompt);
+  });
+}

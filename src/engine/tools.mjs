@@ -1,0 +1,81 @@
+import http from 'node:http';
+
+// 外部引擎（Codex、Claude Code）用的 Mass 工具：一个只听本机的 MCP 服务，每段会话一个随机地址。
+export const sessions = new Map();   // 随机令牌 → { tools: Map(name → { def, call }) }
+let server = null;
+export let port = 0;
+
+export async function toolServer() {
+  if (server) return;
+  server = http.createServer((req, res) => {
+    const m = /^\/s\/([A-Za-z0-9_-]+)\/mcp$/.exec(req.url.split('?')[0]);
+    const s = m && sessions.get(m[1]);
+    const reply = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(body == null ? '' : JSON.stringify(body)); };
+    if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(req.headers.host || '') || req.headers.origin) return reply(403, null);
+    if (!s) return reply(404, null);
+    if (req.method !== 'POST') return reply(405, null);
+    let raw = '';
+    req.setEncoding('utf8');
+    req.on('data', c => { raw += c; });
+    req.on('end', async () => {
+      let msg;
+      try { msg = JSON.parse(raw); } catch { return reply(400, null); }
+      const one = async ({ id, method, params }) => {
+        if (id === undefined) return null;
+        const ok = result => ({ jsonrpc: '2.0', id, result });
+        if (method === 'initialize') return ok({ protocolVersion: params?.protocolVersion || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'mass', version: '1' } });
+        if (method === 'ping') return ok({});
+        if (method === 'tools/list') return ok({ tools: [...s.tools.values()].map(t => t.def) });
+        if (method === 'tools/call') {
+          const t = s.tools.get(params?.name);
+          if (!t) return { jsonrpc: '2.0', id, error: { code: -32602, message: `没有这个工具：${params?.name}` } };
+          try { return ok({ content: [{ type: 'text', text: String(await t.call(params.arguments || {})) }] }); }
+          catch (e) { return ok({ content: [{ type: 'text', text: e.message || String(e) }], isError: true }); }
+        }
+        return { jsonrpc: '2.0', id, error: { code: -32601, message: method } };
+      };
+      const out = (await Promise.all((Array.isArray(msg) ? msg : [msg]).map(one))).filter(Boolean);
+      if (!out.length) return reply(202, null);
+      reply(200, Array.isArray(msg) ? out : out[0]);
+    });
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  port = server.address().port;
+}
+
+const obj = (properties, required = []) => ({ type: 'object', properties, required });
+const str = description => ({ type: 'string', description });
+
+export function massTools(hooks, mode, onAsk) {
+  const tools = [
+    { def: { name: 'schedule_add', description: '给自己加一个定时任务：到点时你会在没人看着的情况下执行 what。用户说「每天/每周…帮我…」时用。',
+      inputSchema: obj({ name: str('短名字，2-8 个字'), what: str('到点要做的事，写成给你自己的完整指令'), every: { type: 'string', enum: ['hour', 'day', 'weekday', 'week'] }, at: str('时间 HH:MM（本机时间）；every=hour 时只看分钟'), day: { type: 'number', description: 'every=week 时周几，0=周日' } }, ['name', 'what', 'every', 'at']) },
+      call: a => { const s = hooks.scheduleAdd(a); return `已加：${s.id}，${s.when}，下次 ${s.next}`; } },
+    { def: { name: 'schedule_list', description: '列出自己的定时任务。', inputSchema: obj({}) },
+      call: () => { const l = hooks.scheduleList(); return l.length ? l.map(s => `${s.id}  ${s.name || ''}  ${s.when}  下次 ${s.next}\n  ${s.what}`).join('\n') : '没有定时任务'; } },
+    { def: { name: 'schedule_remove', description: '删掉自己的一个定时任务。', inputSchema: obj({ id: str('定时编号') }, ['id']) },
+      call: a => { hooks.scheduleRemove(a.id); return '已删'; } },
+    { def: { name: 'recall', description: '在大脑（所有 bot 和 agent 共用的长期记忆：规则、决定、教训、操作要点）里搜。动手做不熟的事之前先搜一下。', inputSchema: obj({ query: str('关键词或一句话') }, ['query']) },
+      call: a => hooks.recall(a.query) || '没搜到相关的' },
+    { def: { name: 'brain_propose', description: '把一条对谁都有用的经验交给大脑，用户验收后所有 bot 和 agent 都能用上。只交过几个月还成立的：用户的规则和偏好、定下的决定、踩过的坑、某件事的正确做法。',
+      inputSchema: obj({ kind: str('教训 / 规则 / 决定 / 操作要点'), title: str('一句话说清，单独读也能懂'), body: str('补充：为什么、怎么做、例子'), tags: { type: 'array', items: { type: 'string' } }, refs: { type: 'array', items: { type: 'string' }, description: '相关的已有大脑条目编号' } }, ['kind', 'title']) },
+      call: a => hooks.brainPropose(a) },
+    { def: { name: 'device_note', description: '记一条关于这台电脑的事实，这台电脑上所有 bot 以后都会看到。只记对谁都成立的：装了什么、没装什么、某个命令在这里怎么用才行。', inputSchema: obj({ text: str('一句话') }, ['text']) },
+      call: a => `记下了：${hooks.deviceNote(a.text)}` },
+    { def: { name: 'ask_bot', description: '把一件事交给另一个 bot 同事去做，等它做完把结果交回来。只在这件事明显属于对方职责、或者需要对方把关时用。', inputSchema: obj({ bot: str('同事的名字'), task: str('要它做的事，写完整：背景、要什么、交回什么') }, ['bot', 'task']) },
+      call: a => hooks.askBot(a.bot, a.task) },
+  ];
+  if (mode === 'run') tools.push({
+    def: { name: 'ask_user', description: '需要用户拍板或补充信息时用：问题放进用户的收件箱，这一轮随即结束；用户回复后你会带着回复接着做。不要为小事问。', inputSchema: obj({ question: str('要用户决定的事，带上做决定需要的信息'), options: { type: 'array', items: { type: 'string' }, description: '建议的回答，2-4 个' } }, ['question']) },
+    call: a => { hooks.ask(a.question, a.options || []); onAsk(); return '已放进收件箱。现在停下，不要再做别的。'; },
+  });
+  return new Map(tools.map(t => [t.def.name, t]));
+}
+
+/** 登记一段会话的工具，返回它的地址；用完 dispose */
+export async function register(tools) {
+  await toolServer();
+  const token = (await import('node:crypto')).randomBytes(18).toString('base64url');
+  sessions.set(token, { tools });
+  return { url: `http://127.0.0.1:${port}/s/${token}/mcp`, dispose: () => sessions.delete(token) };
+}

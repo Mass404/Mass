@@ -6,7 +6,7 @@ let bots = [];
 let current = null;          // 选中的 bot 编号
 let editing = null;
 let allowDraft = [];          // 对话框里正在改的允许文件夹          // 编辑对话框里的 bot（null = 新建）
-let view = 'chat';            // chat | inbox | brain
+let view = 'chat';            // chat | inbox | brain | settings
 let panel = null;            // 对话右边：null | schedules | memory
 let inbox = [];
 let showAll = false;
@@ -113,6 +113,8 @@ function showView(v) {
   view = v;
   $('#inbox').hidden = v !== 'inbox';
   $('#brain').hidden = v !== 'brain';
+  $('#settings').hidden = v !== 'settings';
+  $('#open-settings').classList.toggle('active', v === 'settings');
   $('#brain-link').classList.toggle('active', v === 'brain');
   $('#chat').hidden = v !== 'chat' || !current;
   $('#inbox-link').classList.toggle('active', v === 'inbox');
@@ -434,11 +436,11 @@ async function openSettings() {
   $('#s-vault').value = '';
   $('#s-vault').placeholder = state.vault.remembered ? '已设（留空不改）' : state.vault.inRepo ? '仓库里有加密的 key' : '';
   showSyncState(state.sync, !!state.syncRemote);
-  $('#s-version').textContent = 'v' + state.version;
+  $('#s-version').textContent = `Mass ${state.version}`;
   $('#s-update').hidden = !state.update;
   $('#s-update').textContent = state.update ? `更新到 ${state.update}` : '';
   showFeatures(await call(window.mass.features()));
-  $('#settings-dialog').showModal();
+  showView('settings');
 }
 
 function showSyncState(st, on) {
@@ -454,10 +456,14 @@ $('#s-sync-now').addEventListener('click', async () => {
   showSyncState(r.ok ? r.value : { error: r.error }, !!state.syncRemote);
 });
 
-$('#settings-form').addEventListener('submit', async event => {
-  if (event.submitter?.value !== 'save') return;
+for (const id of ['s-key', 's-sync', 's-vault']) {
+  $('#' + id).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
+  $('#' + id).addEventListener('change', () => saveSettings(id));
+}
+
+async function saveSettings(which) {
   const remote = $('#s-sync').value.trim();
-  if (remote !== (appState?.syncRemote || '')) {
+  if (which === 's-sync' && remote !== (appState?.syncRemote || '')) {
     $('#s-sync-state').textContent = '同步中…';
     const r = await window.mass.setSync(remote);
     if (!r.ok) { toast(r.error); }
@@ -470,6 +476,8 @@ $('#settings-form').addEventListener('submit', async event => {
     await call(window.mass.setKey(key));
     appState = await call(window.mass.state());
     if (current) selectBot(current);
+    $('#s-key').value = '';
+    $('#s-key').placeholder = '已保存（留空不改）';
     toast('key 已保存');
   }
   if (pass) {
@@ -477,10 +485,12 @@ $('#settings-form').addEventListener('submit', async event => {
       const r = await call(window.mass.setVault(pass));
       appState = await call(window.mass.state());
       if (r.imported && current) selectBot(current);
+      $('#s-vault').value = '';
+      $('#s-vault').placeholder = '已设（留空不改）';
       toast(r.imported ? 'key 已从仓库导入' : '口令已设');
     } catch (error) { toast(error.message); }
   }
-});
+}
 
 $('#s-data-pick').addEventListener('click', async () => {
   const dir = await call(window.mass.chooseDataDir());
@@ -673,6 +683,10 @@ function showFeatures(f) {
   $('#f-codex-act').hidden = cx.busy || (cx.installed && cx.loggedIn);
   $('#f-codex-act').textContent = !cx.installed ? '装 Codex' : '登录';
   $('#f-codex-act').dataset.act = !cx.installed ? 'install' : 'login';
+  const cc = f.claude || {};
+  $('#f-claude-state').textContent = !cc.installed ? '没装' : !cc.loggedIn ? '没登录' : '可以用';
+  $('#f-claude-act').hidden = !cc.installed || cc.loggedIn;
+  $('#f-claude-act').textContent = '登录';
   $('#f-mcp').checked = f.mcp;
   $('#f-mcp-copy').hidden = !f.mcp || !!f.mcpError;
   $('#f-mcp-copy').dataset.command = f.mcpCommand || '';
@@ -702,7 +716,8 @@ $('#f-codex-act').addEventListener('click', async e => {
   if (e.target.dataset.act === 'install') await call(window.mass.installCodex());
   else await call(window.mass.loginCodex());
 });
-window.addEventListener('focus', () => { if ($('#settings-dialog').open) window.mass.refreshCodex().then(r => r.ok && window.mass.features().then(f => f.ok && showFeatures(f.value))); });   // 登录完回来刷新
+window.addEventListener('focus', () => { if (view === 'settings') Promise.all([window.mass.refreshCodex(), window.mass.refreshClaude()]).then(() => window.mass.features().then(f => f.ok && showFeatures(f.value))); });   // 登录完回来刷新
+$('#f-claude-act').addEventListener('click', async e => { e.preventDefault(); await call(window.mass.loginClaude()); });
 $('#f-mcp').addEventListener('change', e => setFeature({ mcp: e.target.checked }));
 $('#f-mcp-copy').addEventListener('click', async e => {
   e.preventDefault();

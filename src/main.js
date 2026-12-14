@@ -1043,6 +1043,19 @@ handle('codex:install', () => { installCodex(); return true; });
 handle('codex:login', () => loginCodex());
 handle('codex:refresh', () => { registerDevice(); return codexFeature(); });
 
+// Claude Code：用这台电脑装好的那份（Claude 桌面版自带的也算），不打进 Mass。没登录就开 claude auth login。
+function claudeFeature() {
+  const s = engine?.claudeState?.() || {};
+  return { installed: !!s.exe, loggedIn: !!s.loggedIn, ready: !!s.ready };
+}
+handle('claude:login', () => {
+  const exe = engine.claudeState().exe;
+  if (!exe) throw new Error('这台电脑没有 Claude Code');
+  require('child_process').spawn('cmd.exe', ['/c', 'start', '"Claude Code 登录"', exe, 'auth', 'login'], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
+  return true;
+});
+handle('claude:refresh', async () => { await engine.refreshClaude(); registerDevice(); return claudeFeature(); });
+
 const updateFeatures = () => { if (win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'features' }); };
 
 // ---------------------------------------------------------------- 窗口、托盘、自启
@@ -1185,7 +1198,7 @@ function featureState() {
     shotHotkey: s.shotHotkey || 'Alt+A', shotDir: s.shotDir || '',
     shotStatus: readJson(shotStatusPath(), null), shotReady: fs.existsSync(shotExe()),
     browser: featureOn('browser'), browserReady: browserReady(), browserHeaded: s.browserHeaded === true,
-    codex: codexFeature(),
+    codex: codexFeature(), claude: claudeFeature(),
     mcp: featureOn('mcp'), mcpError: mcpState.error, mcpCommand: featureOn('mcp') ? mcpInfo().command : '',
   };
 }
