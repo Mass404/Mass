@@ -8,12 +8,12 @@
 </head>
 <body>
   <aside id="side">
-    <button id="inbox-link" class="nav-item">收件箱<span id="inbox-count" class="count" hidden></span></button>
-    <button id="brain-link" class="nav-item">大脑</button>
+    <button id="inbox-link" class="nav-item"><i class="ico" data-ico="inbox"></i><span class="nav-label">收件箱</span><span id="inbox-count" class="count" hidden></span></button>
+    <button id="brain-link" class="nav-item"><i class="ico" data-ico="brain"></i><span class="nav-label">大脑</span></button>
     <nav id="bots"></nav>
     <footer>
-      <button id="new-bot" class="icon" title="新建 bot" aria-label="新建 bot">＋</button>
-      <button id="open-settings" class="icon" title="设置" aria-label="设置">⚙</button>
+      <button id="new-bot" class="icon" title="新建 bot" aria-label="新建 bot"><i class="ico" data-ico="plus"></i></button>
+      <button id="open-settings" class="icon" title="设置" aria-label="设置"><i class="ico" data-ico="gear"></i></button>
       <button id="version" class="version"></button>
     </footer>
   </aside>
@@ -25,17 +25,17 @@
     </section>
     <section id="brain" class="brain" hidden>
       <header class="brain-head">
-        <input id="brain-q" autocomplete="off" spellcheck="false">
+        <span class="search"><i class="ico" data-ico="search"></i><input id="brain-q" autocomplete="off" spellcheck="false"></span>
         <nav id="brain-tabs"></nav>
       </header>
       <div id="brain-list" class="inbox-list"></div>
     </section>
     <section id="chat" hidden>
       <header class="chat-head">
-        <div class="who"><button id="bot-name" class="title" title="编辑"></button><span id="bot-note" class="muted small"></span></div>
-        <button class="link-quiet" data-panel="schedules">定时</button>
-        <button class="link-quiet" data-panel="memory">记忆</button>
-        <button id="new-chat" class="link-quiet">新对话</button>
+        <div class="who"><span id="bot-avatar" class="avatar"></span><button id="bot-name" class="title" title="编辑"></button><span id="bot-model" class="muted small"></span><span id="bot-note" class="small warn"></span></div>
+        <button class="icon" data-panel="schedules" title="定时" aria-label="定时"><i class="ico" data-ico="clock"></i></button>
+        <button class="icon" data-panel="memory" title="记忆" aria-label="记忆"><i class="ico" data-ico="book"></i></button>
+        <button id="new-chat" class="icon" title="新对话" aria-label="新对话"><i class="ico" data-ico="compose"></i></button>
       </header>
       <div class="chat-body">
         <div id="log" class="log"></div>
@@ -45,16 +45,18 @@
           </div>
           <div id="panel-memory">
             <div class="memory-head"><span id="upkeep-info"></span><button id="upkeep-now" class="link-quiet">整理</button></div>
-            <pre id="memory-text"></pre>
+            <ul id="memory-text" class="mem-list"></ul>
             <h3>最近</h3>
-            <pre id="recent-text"></pre>
+            <ul id="recent-text" class="mem-list recent"></ul>
           </div>
         </aside>
       </div>
       <form id="composer" class="composer">
-        <textarea id="input" rows="1"></textarea>
-        <button id="send" class="icon send" type="submit" title="发送" aria-label="发送">↑</button>
-        <button id="stop" class="icon send" type="button" title="停止" aria-label="停止" hidden>■</button>
+        <div class="composer-box">
+          <textarea id="input" rows="1"></textarea>
+          <button id="send" class="send" type="submit" title="发送" aria-label="发送"><i class="ico" data-ico="send"></i></button>
+          <button id="stop" class="send stop" type="button" title="停止" aria-label="停止" hidden><i class="ico" data-ico="stop"></i></button>
+        </div>
       </form>
     </section>
     <section id="settings" class="settings" hidden>

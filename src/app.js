@@ -6,6 +6,7 @@ let bots = [];
 let current = null;          // 选中的 bot 编号
 let editing = null;
 let allowDraft = [];          // 对话框里正在改的允许文件夹          // 编辑对话框里的 bot（null = 新建）
+let brainGroupOpen = false;    // 收件箱里大脑待验收那一行展开了没有
 let checkAsked = false;       // 点了版本号检查更新，等结果提示
 let view = 'chat';            // chat | inbox | brain | settings
 let panel = null;            // 对话右边：null | schedules | memory
@@ -40,10 +41,33 @@ function md(text) {
 }
 
 // ---------------------------------------------------------------- 列表
+// 线条图标（16px，跟字的颜色走）
+const ICONS = {
+  inbox: '<path d="M3 13h4l1.5 2h3L13 13h4"/><path d="M5 4h10l2 9v3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-3z"/>',
+  brain: '<path d="M8 4a2.5 2.5 0 0 0-2.5 2.5v.2A2.6 2.6 0 0 0 4 11a2.6 2.6 0 0 0 1.6 2.4A2.5 2.5 0 0 0 8 16.5h.5V4z"/><path d="M12 4a2.5 2.5 0 0 1 2.5 2.5v.2A2.6 2.6 0 0 1 16 11a2.6 2.6 0 0 1-1.6 2.4A2.5 2.5 0 0 1 12 16.5h-.5V4z"/>',
+  plus: '<path d="M10 4v12M4 10h12"/>',
+  gear: '<circle cx="10" cy="10" r="2.5"/><path d="M10 2.5v2M10 15.5v2M17.5 10h-2M4.5 10h-2M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4M15.3 15.3l-1.4-1.4M6.1 6.1 4.7 4.7"/>',
+  clock: '<circle cx="10" cy="10" r="6.5"/><path d="M10 6.5V10l2.5 1.5"/>',
+  book: '<path d="M4 4.5A1.5 1.5 0 0 1 5.5 3H15v12H5.5A1.5 1.5 0 0 0 4 16.5z"/><path d="M4 16.5A1.5 1.5 0 0 0 5.5 18H15v-3"/>',
+  compose: '<path d="M9 4H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-4"/><path d="M13.5 3.5l3 3L10 13H7v-3z"/>',
+  send: '<path d="M10 15V5M5.5 9.5 10 5l4.5 4.5"/>',
+  stop: '<rect x="6" y="6" width="8" height="8" rx="1.5" fill="currentColor" stroke="none"/>',
+  search: '<circle cx="9" cy="9" r="5"/><path d="m13 13 3.5 3.5"/>',
+};
+const ico = name => `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
+function paintIcons(root = document) { for (const el of root.querySelectorAll('i.ico[data-ico]')) if (!el.firstChild) el.innerHTML = ico(el.dataset.ico); }
+
+// 头像：名字第一个字，颜色按名字算（同名同色，换电脑也一样）
+function hue(name) { let h = 0; for (const c of String(name)) h = (h * 31 + c.codePointAt(0)) % 360; return h; }
+const avatar = (name, cls = '') => `<span class="avatar ${cls}" data-h="${hue(name)}">${esc([...String(name || '?')][0] || '?')}</span>`;
+// 页面不许内联 style（CSP），颜色用脚本设：新出现的头像都补上
+const paintAvatars = root => { for (const el of root.querySelectorAll('.avatar[data-h]')) el.style.setProperty('--h', el.dataset.h); };
+new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) { if (n.matches('.avatar[data-h]')) paintAvatars(n.parentNode); else paintAvatars(n); } }).observe(document.body, { childList: true, subtree: true });
+
 function renderBots() {
   $('#bots').innerHTML = bots.map(b => `
-    <button class="bot-item ${b.id === current ? 'active' : ''}" data-id="${esc(b.id)}">
-      <span class="bot-name">${esc(b.name)}${busy.has(b.id) || running.has(b.id) ? '<i class="dot"></i>' : ''}</span>
+    <button class="bot-item ${b.id === current ? 'active' : ''} ${busy.has(b.id) || running.has(b.id) ? 'working' : ''}" data-id="${esc(b.id)}">
+      ${avatar(b.name)}<span class="bot-name">${esc(b.name)}</span>
     </button>`).join('');
   $('#empty').innerHTML = bots.length ? '' : '<button id="empty-new" class="button primary">新建 bot</button>';
   $('#empty').hidden = !!current || view === 'inbox' || view === 'brain';
@@ -72,7 +96,9 @@ function itemHtml(m) {
 }
 
 function renderLog(messages) {
-  $('#log').innerHTML = messages.map(itemHtml).join('');
+  const bot = bots.find(b => b.id === current);
+  $('#log').innerHTML = messages.length ? messages.map(itemHtml).join('')
+    : bot ? `<div class="chat-empty">${avatar(bot.name, 'big')}<div class="chat-empty-name">${esc(bot.name)}</div><div class="chat-empty-duty">${esc(bot.duty || '')}</div></div>` : '';
   scrollDown();
 }
 
@@ -97,6 +123,8 @@ async function selectBot(id) {
   const bot = bots.find(b => b.id === id);
   $('#chat').hidden = false;
   $('#bot-name').textContent = bot.name;
+  $('#bot-avatar').outerHTML = avatar(bot.name).replace('class="avatar ', 'id="bot-avatar" class="avatar ');
+  $('#bot-model').textContent = modelLabel(bot.model);
   $('#bot-note').textContent = appState.runnable.includes(bot.model) ? '' : `本机跑不了 ${modelLabel(bot.model)}`;
   renderBots();
   loadPanel();
@@ -134,8 +162,9 @@ async function loadPanel() {
     if (id !== current) return;
     $('#upkeep-info').innerHTML = upkeep && !upkeep.undone
       ? `${when(upkeep.at)} ${esc(upkeep.summary)} <button class="link-quiet" data-undo="${esc(upkeep.id)}">撤销</button>` : '';
-    $('#memory-text').textContent = text.trim() || '（空）';
-    $('#recent-text').textContent = recent.split('\n').reverse().join('\n').replace(/^- /gm, '') || '（空）';
+    const items = t => t.map(l => l.replace(/^\s*-\s*/, '').trim()).filter(Boolean).map(l => `<li>${esc(l)}</li>`).join('');
+    $('#memory-text').innerHTML = items(text.split('\n')) || '<li class="muted">（空）</li>';
+    $('#recent-text').innerHTML = items(recent.split('\n').reverse()) || '<li class="muted">（空）</li>';
     return;
   }
   const list = await call(window.mass.schedules(id));
@@ -210,7 +239,7 @@ function runBody(r) {
   return `<div class="run-body">
     <div class="run-text ${r.status}">${md(main || '')}</div>
     ${r.status === 'ask' && (r.options || []).length ? `<div class="options">${r.options.map(o => `<button class="chip-btn" data-act="option">${esc(o)}</button>`).join('')}</div>` : ''}
-    <form class="reply"><textarea rows="1"></textarea></form>
+    <form class="reply"><textarea rows="1"></textarea><button class="send" type="submit" aria-label="发送">${ico('send')}</button></form>
     <details class="run-log"><summary>过程</summary><div class="log"></div></details>
   </div>`;
 }
@@ -218,14 +247,18 @@ function runBody(r) {
 function renderInbox() {
   const openLogs = new Set([...document.querySelectorAll('.run-log[open]')].map(x => x.closest('.run').dataset.run));
   const drafts = new Map([...document.querySelectorAll('.run textarea')].map(t => [t.closest('.run').dataset.run, t.value]));
-  const items = showAll ? inbox : inbox.filter(r => needsMe(r) || r.status === 'running' || r.status === 'waiting' || expanded.has(r.id));
-  const rest = inbox.length - items.length;
-  $('#inbox-list').innerHTML = items.map(r => {
+  const shown = showAll ? inbox : inbox.filter(r => needsMe(r) || r.status === 'running' || r.status === 'waiting' || expanded.has(r.id));
+  const rest = inbox.length - shown.length;
+  // 大脑待验收的收成一行，点开才列出来，免得挤掉 bot 的活
+  const brainItems = shown.filter(r => r.type === 'brain');
+  const items = shown.filter(r => r.type !== 'brain');
+  const group = brainItems.length ? `<article class="run group ${brainGroupOpen ? 'open-group' : ''} unread"><div class="run-row" data-act="brain-group"><span class="avatar brain">${ico('brain')}</span><span class="run-who">大脑</span><span class="run-preview">${brainItems.length} 条待验收</span><span class="run-time">${when(brainItems[0].updatedAt)}</span></div></article>` : '';
+  const row = r => {
     const open = expanded.has(r.id);
     const preview = r.status === 'running' ? '…' : r.status === 'waiting' ? `等能跑 ${modelLabel(r.need)} 的设备` : firstLine(r.status === 'ask' || r.type === 'brain' ? r.question : r.text);
     return `<article class="run ${r.status} ${needsMe(r) ? 'unread' : ''} ${open ? 'open' : ''}" data-run="${esc(r.id)}" data-bot="${esc(r.botId)}">
       <div class="run-row" data-act="toggle">
-        <i class="mark"></i>
+        ${r.type === 'brain' ? `<span class="avatar brain">${ico('brain')}</span>` : avatar(r.botName)}
         <span class="run-who">${esc(r.botName)}</span>
         <span class="run-title">${esc(r.title)}</span>
         <span class="run-preview">${open ? '' : esc(preview)}</span>
@@ -233,7 +266,8 @@ function renderInbox() {
       </div>
       ${open ? runBody(r) : ''}
     </article>`;
-  }).join('') + (rest || showAll ? `<button class="link-quiet more" data-act="all">${showAll ? '收起' : `已处理 ${rest}`}</button>` : '');
+  };
+  $('#inbox-list').innerHTML = items.map(row).join('') + group + (brainGroupOpen ? `<div class="group-items">${brainItems.map(row).join('')}</div>` : '') + (rest || showAll ? `<button class="link-quiet more" data-act="all">${showAll ? '收起' : `已处理 ${rest}`}</button>` : '');
   for (const [id, v] of drafts) { const t = document.querySelector(`.run[data-run="${CSS.escape(id)}"] textarea`); if (t) t.value = v; }
   for (const el of document.querySelectorAll('.run-log')) if (openLogs.has(el.closest('.run').dataset.run)) { el.open = true; loadRunLog(el); }
 }
@@ -254,6 +288,7 @@ $('#inbox-list').addEventListener('click', async e => {
   const btn = e.target.closest('[data-act]');
   if (!btn) return;
   if (btn.dataset.act === 'all') { showAll = !showAll; renderInbox(); return; }
+  if (btn.dataset.act === 'brain-group') { brainGroupOpen = !brainGroupOpen; renderInbox(); return; }
   const run = btn.closest('.run');
   if (btn.dataset.act === 'option') { replyRun(run, btn.textContent); return; }
   if (['brain-ok', 'brain-no', 'brain-replace'].includes(btn.dataset.act)) {
@@ -280,7 +315,11 @@ $('#inbox-list').addEventListener('keydown', e => {
     replyRun(e.target.closest('.run'), e.target.value);
   }
 });
-$('#inbox-list').addEventListener('submit', e => e.preventDefault());
+$('#inbox-list').addEventListener('submit', e => {
+  e.preventDefault();
+  const t = e.target.querySelector('textarea');
+  if (t?.value.trim()) replyRun(e.target.closest('.run'), t.value);
+});
 $('#inbox-list').addEventListener('toggle', e => { if (e.target.open) loadRunLog(e.target); }, true);
 
 // 这一轮的流式输出：文字接在最后一段 bot 消息上，工具一条一行
@@ -337,6 +376,7 @@ async function sendMessage() {
   const text = $('#input').value.trim();
   if (!text || !current) return;
   $('#input').value = '';
+  $('#composer').classList.remove('has-text');
   autosize();
   $('#log').insertAdjacentHTML('beforeend', itemHtml({ kind: 'user', text }));
   liveText(current).text = null;
@@ -518,6 +558,8 @@ $('#input').addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendMessage(); }
 });
 $('#input').addEventListener('input', autosize);
+$('#input').addEventListener('input', () => $('#composer').classList.toggle('has-text', !!$('#input').value.trim()));
+paintIcons();
 $('#stop').addEventListener('click', () => current && window.mass.abort(current));
 
 (async () => {
