@@ -53,7 +53,7 @@ GPL-3.0，见 [LICENSE](LICENSE)。`tools/screenshot` 源自作者自己的工�
 
 改好 package.json 的版本号，`npm run release`：编译截图程序、打安装包、传到 GitHub Release（Mass404/Mass）。用的是这台电脑上 git 已有的 GitHub 登录，不用另配 token。
 
-装好的 Mass 启动后和之后每 6 小时检查一次（electron-updater），有新版就在后台下好。左下角的版本号点一下就立即检查；在下时显示进度，下好后变成「更新到 x」并弹一条通知，点它或托盘里的同名项就静默装完自动重启；不点就在下次退出时装。
+装好的 Mass 启动后、之后每小时、电脑睡醒后各检查一次（electron-updater），有新版就在后台下好。左下角的版本号点一下就立即检查；在下时显示进度，下好后变成「更新到 x」并弹一条通知，点它或托盘里的同名项就静默装完自动重启；不点就在下次退出时装。
 
 ## 浏览器（bot 上网）
 

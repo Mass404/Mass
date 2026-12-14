@@ -1232,7 +1232,7 @@ handle('features:chooseShotDir', async () => {
 });
 
 // ---------------------------------------------------------------- 自动更新
-// 只对装好的版本：启动时和之后每 6 小时去 GitHub Release（Mass404/Mass，公开）看有没有新版，有就后台下好；
+// 只对装好的版本：启动时、之后每小时、电脑睡醒后去 GitHub Release（Mass404/Mass，公开）看有没有新版，有就后台下好；
 // 托盘和设置里出现「更新到 x」，点了才装（静默装完自动重启）。不点就等下次退出时装。
 // 状态给左下角的版本号用：checking 正在问 / downloading 在下（percent）/ ready 下好了 / latest 刚问过、已是最新
 const update = { ready: null, downloading: null, percent: 0, checking: false, latest: false, error: null };
@@ -1268,8 +1268,10 @@ function initUpdater() {
     }
   });
   updater.on('error', e => { Object.assign(update, { checking: false, downloading: null, error: e.message }); console.error('检查更新失败', e.message); updateChanged(); });
-  setTimeout(checkUpdate, 20000);
-  setInterval(checkUpdate, 6 * 3600 * 1000);
+  const quiet = () => { try { checkUpdate(); } catch { /* 开发版 */ } };
+  setTimeout(quiet, 20000);
+  setInterval(quiet, 3600 * 1000);   // 每小时问一次：只是读一个很小的 latest.yml
+  require('electron').powerMonitor.on('resume', () => setTimeout(quiet, 15000));   // 睡醒了也问
 }
 
 function checkUpdate() {
