@@ -78,3 +78,7 @@ bot 的模型选「Codex · …」就跑在 Codex 上（`src/engine/codex.mjs`�
 - Mass 的工具（大脑、同事、定时、问用户、设备备注）经一个只听本机的 MCP 服务给 Codex，每段会话一个随机地址，免审批。
 - 文件边界靠 Codex 的 Windows 沙盒（elevated）：只能写 bot 的文件夹和临时目录，能联网；读不拦。沙盒用户访问不了装在用户目录里的程序（比如 `py` 启动器）。
 - 会话记录照 pi 的格式写，界面、收件箱、收尾总结照常用；换引擎的 bot 下一段对话重新开。
+
+## Claude Code 引擎
+
+bot 的模型选「claude/…」就跑在这台电脑装好的 Claude Code 上（`src/engine/claude.mjs`，`claude -p --output-format stream-json`，`--resume` 接着同一段）。不打进 Mass：用 Claude 桌面版自带的那份或单独装的 `claude`。登录用 Claude Code 自己的（`claude auth login`，设置里「登录」），存在 ~/.claude，所有程序共用。不读用户的 Claude Code 设置、钩子和 MCP。文件边界经 `--permission-prompt-tool` 每步问 Mass，和 pi 一样。
