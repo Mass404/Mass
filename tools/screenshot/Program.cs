@@ -41,7 +41,13 @@ static class Program
         }
 
         using var single = new Mutex(true, "MassScreenshot.Single", out var first);
-        if (!first) { Signal(); return 0; }   // 已经有一个在跑：叫它截一张
+        if (!first)
+        {
+            // 已经有一个在跑：手动打开的（没有 --parent）叫它截一张；Mass 拉起的就安静退出，
+            // 不然另一个 Mass（比如开发版）一启动，已经在跑的那个就会莫名其妙弹出截图
+            if (Opt("--parent").Length == 0) Signal();
+            return 0;
+        }
 
         Process? parent = null;
         if (int.TryParse(Opt("--parent"), out var parentId))
