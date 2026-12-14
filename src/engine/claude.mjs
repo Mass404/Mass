@@ -19,16 +19,28 @@ export function find() {
   if (onPath) return onPath;
   const local = path.join(home, '.local', 'bin', 'claude.exe');
   if (fs.existsSync(local)) return local;
-  const desk = path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'Claude', 'claude-code');
-  if (!fs.existsSync(desk)) return '';
-  const vers = fs.readdirSync(desk).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
-  for (const v of vers) {
-    for (const sub of fs.readdirSync(path.join(desk, v))) {
-      const p = path.join(desk, v, sub, 'claude.exe');
-      if (fs.existsSync(p)) return p;
+  // Claude 桌面版自带的：它是 MSIX 包，%APPDATA%\Claude 只是它自己看得到的虚拟路径，
+  // 真实位置在 %LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Roaming\Claude\claude-code（别的程序要从这里找）
+  const localApp = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+  const roots = [path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'Claude', 'claude-code')];
+  try {
+    for (const pkg of fs.readdirSync(path.join(localApp, 'Packages')).filter(n => /^Claude_/i.test(n)))
+      roots.push(path.join(localApp, 'Packages', pkg, 'LocalCache', 'Roaming', 'Claude', 'claude-code'));
+  } catch { /* 没有 Packages */ }
+  let best = null;
+  for (const desk of roots) {
+    let vers = [];
+    try { vers = fs.readdirSync(desk); } catch { continue; }
+    for (const v of vers) {
+      let subs = [];
+      try { subs = fs.readdirSync(path.join(desk, v)); } catch { continue; }
+      for (const sub of subs) {
+        const p = path.join(desk, v, sub, 'claude.exe');
+        if (fs.existsSync(p) && (!best || v.localeCompare(best.v, undefined, { numeric: true }) > 0)) best = { v, p };
+      }
     }
   }
-  return '';
+  return best?.p || '';
 }
 
 export function setExe(p) { exePath = p || ''; auth = { loggedIn: false, checked: 0 }; }

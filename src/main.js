@@ -1003,7 +1003,21 @@ async function installCodex() {
     if (!fs.existsSync(codexBin(dir))) {
       codexJob.step = '下载';
       updateFeatures();
-      const buf = Buffer.from(await (await net.fetch(tarball)).arrayBuffer());
+      const res = await net.fetch(tarball);
+      if (!res.ok) throw new Error(`下载失败 ${res.status}`);
+      const total = Number(res.headers.get('content-length')) || 0;
+      const chunks = [];
+      let got = 0, shown = -1;
+      const reader = res.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        got += value.length;
+        const pct = total ? Math.floor(got / total * 100) : 0;
+        if (pct !== shown) { shown = pct; codexJob.step = total ? `下载 ${pct}%` : `下载 ${Math.round(got / 1048576)} MB`; updateFeatures(); }
+      }
+      const buf = Buffer.concat(chunks.map(c => Buffer.from(c)));
       if ('sha512-' + crypto.createHash('sha512').update(buf).digest('base64') !== integrity) throw new Error('下载的文件校验不过');
       codexJob.step = '解压';
       updateFeatures();
@@ -1026,12 +1040,19 @@ async function installCodex() {
   }
 }
 
+/** 开一个看得见的控制台窗口跑命令（登录、安装这类要用户在浏览器里点的） */
+function openConsole(exe, args) {
+  const child = require('child_process').spawn(exe, args, { detached: true, stdio: 'ignore', windowsHide: false });
+  child.on('error', e => console.error('开窗口失败', exe, e.message));
+  child.unref();
+  return true;
+}
+
 function loginCodex() {
   const exe = codexExe();
   if (!exe) throw new Error('还没装 Codex');
   // 开一个控制台窗口跑 codex login：它会打开浏览器，登录完窗口自己关
-  require('child_process').spawn('cmd.exe', ['/c', 'start', '"Codex 登录"', exe, 'login'], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
-  return true;
+  return openConsole(exe, ['login']);
 }
 
 function codexFeature() {
@@ -1051,13 +1072,11 @@ function claudeFeature() {
 handle('claude:login', () => {
   const exe = engine.claudeState().exe;
   if (!exe) throw new Error('这台电脑没有 Claude Code');
-  require('child_process').spawn('cmd.exe', ['/c', 'start', '"Claude Code 登录"', exe, 'auth', 'login'], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
-  return true;
+  return openConsole(exe, ['auth', 'login']);
 });
 // 没装：开一个看得见的 PowerShell 跑 Anthropic 官方的安装脚本（装到 ~/.local/bin），装完回到 Mass 会自动认出来
 handle('claude:install', () => {
-  require('child_process').spawn('cmd.exe', ['/c', 'start', '"安装 Claude Code"', 'powershell', '-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-Command', 'irm https://claude.ai/install.ps1 | iex'], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
-  return true;
+  return openConsole('powershell.exe', ['-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-Command', 'irm https://claude.ai/install.ps1 | iex']);
 });
 handle('claude:refresh', async () => { await engine.refreshClaude(); registerDevice(); return claudeFeature(); });
 

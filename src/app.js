@@ -722,7 +722,7 @@ function showFeatures(f) {
   $('#f-shot').checked = f.screenshot;
   const cx = f.codex || {};
   // 引擎两行一个样：中间是状态，右边一个动作（安装 / 登录）
-  $('#f-codex-state').textContent = cx.busy ? `${cx.step}…` : cx.error ? cx.error : !cx.installed ? '没装' : !cx.loggedIn ? '没登录' : `${cx.models} 个模型`;
+  $('#f-codex-state').textContent = cx.busy ? cx.step : cx.error ? cx.error : !cx.installed ? '没装' : !cx.loggedIn ? '没登录' : `${cx.models} 个模型`;
   $('#f-codex-act').hidden = cx.busy || (cx.installed && cx.loggedIn);
   $('#f-codex-act').textContent = !cx.installed ? '安装' : '登录';
   $('#f-codex-act').dataset.act = !cx.installed ? 'install' : 'login';
