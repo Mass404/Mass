@@ -436,3 +436,13 @@ dialog[open]::backdrop { animation: fade .16s linear; }
 .brain-rel > .brain-link-row, .brain-rel > .brain-link { grid-column: 2; }
 #brain-kinds { display: flex; gap: 12px; white-space: nowrap; flex-basis: 100%; padding-left: 2px; }
 #brain-kinds .on { color: var(--ink); }
+
+/* 谁交给谁：发起方 → bot */
+.avatar.sm { width: 22px; height: 22px; border-radius: 7px; font-size: 12px; }
+.avatar.sm svg { width: 14px; height: 14px; }
+.route { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; font-size: 15px; }
+.route-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.route-arrow { flex: none; display: inline-flex; color: var(--muted); }
+.route-arrow svg { width: 14px; height: 14px; stroke-width: 1.25; }
+.run-who .route-arrow { margin: 0 4px; vertical-align: -2px; }
+.card-meta .card-title { margin-top: 4px; }

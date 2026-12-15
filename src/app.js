@@ -60,6 +60,7 @@ const ICONS = {
   close: '<path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/>',
   left: '<path d="M12 5l-5 5 5 5"/>',
   right: '<path d="M8 5l5 5-5 5"/>',
+  arrow: '<path d="M3.5 10h13M12.5 6l4 4-4 4"/>',
 };
 const ico = name => `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 function paintIcons(root = document) { for (const el of root.querySelectorAll('i.ico[data-ico]')) if (!el.firstChild) el.innerHTML = ico(el.dataset.ico); }
@@ -70,6 +71,20 @@ const avatar = (name, cls = '') => `<span class="avatar ${cls}" data-h="${hue(na
 // 页面不许内联 style（CSP），颜色用脚本设：新出现的头像都补上
 const paintAvatars = root => { for (const el of root.querySelectorAll('.avatar[data-h]')) el.style.setProperty('--h', el.dataset.h); };
 new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) { if (n.matches('.avatar[data-h]')) paintAvatars(n.parentNode); else paintAvatars(n); } }).observe(document.body, { childList: true, subtree: true });
+
+// 谁交给谁：外部 agent 用 via，同事 bot 用 from，定时用 scheduleId；都没有就只显示 bot
+function runOrigin(r) {
+  if (r.type === 'brain') return null;
+  if (r.via) return { name: r.via, av: avatar(r.via, 'sm') };
+  if (r.from) return { name: r.from, av: avatar(r.from, 'sm') };
+  if (r.scheduleId) return { name: '定时', av: `<span class="avatar sm brain">${ico('clock')}</span>` };
+  return null;
+}
+const runTask = (r, max = 120) => {
+  const t = String(r.title || '').replace(/^来自[^：:\n]{1,40}[：:]\s*/, '').split('\n').map(s => s.trim()).find(Boolean) || '';
+  return t.length > max ? t.slice(0, max) + '…' : t;
+};
+const arrowIco = () => `<span class="route-arrow">${ico('arrow')}</span>`;
 
 function renderBots() {
   $('#bots').innerHTML = bots.map(b => `
@@ -268,7 +283,8 @@ function cardQueue() {
 function renderCard(queue) {
   cardIndex = Math.max(0, Math.min(cardIndex, queue.length - 1));
   const r = queue[cardIndex];
-  const who = r.type === 'brain' ? `<span class="avatar brain big-ish">${ico('brain')}</span>` : avatar(r.botName, 'big-ish');
+  const o = runOrigin(r);
+  const who = r.type === 'brain' ? `<span class="avatar brain big-ish">${ico('brain')}</span><div class="card-meta"><div class="card-who">${esc(r.botName)}</div><div class="card-title">${esc(r.title)}</div></div>` : `<div class="card-meta"><div class="route">${o ? `${o.av}<span class="route-name">${esc(o.name)}</span>${arrowIco()}` : ''}${avatar(r.botName, 'sm')}<span class="route-name">${esc(r.botName)}</span></div><div class="card-title">${esc(runTask(r))}</div></div>`;
   const ok = r.type !== 'brain' && r.status !== 'ask' ? '<button class="chip-btn primary" data-act="card-ok">知道了</button>' : '';
   $('#inbox-list').innerHTML = `<div class="card-wrap">
     <div class="card-nav">
@@ -278,7 +294,7 @@ function renderCard(queue) {
       <button class="link-quiet card-all" data-act="list">全部</button>
     </div>
     <article class="run card open ${r.status} ${r.id === lastCard ? '' : `enter-${cardDir || 'fade'}`}" data-run="${esc(r.id)}" data-bot="${esc(r.botId)}">
-      <header class="card-head">${who}<div class="card-meta"><div class="card-who">${esc(r.botName)}</div><div class="card-title">${esc(r.type === 'brain' ? r.title : r.title)}</div></div><span class="run-time">${when(r.updatedAt || r.startedAt)}</span>${usageText(r.usage) ? `<span class="run-usage">${usageText(r.usage)}</span>` : ''}</header>
+      <header class="card-head">${who}<span class="run-time">${when(r.updatedAt || r.startedAt)}</span>${usageText(r.usage) ? `<span class="run-usage">${usageText(r.usage)}</span>` : ''}</header>
       ${runBody(r)}
       ${ok ? `<div class="card-actions">${ok}</div>` : ''}
     </article>
@@ -302,12 +318,13 @@ function renderInbox() {
   const group = brainItems.length ? `<article class="run group ${brainGroupOpen ? 'open-group' : ''} unread"><div class="run-row" data-act="brain-group"><span class="avatar brain">${ico('brain')}</span><span class="run-who">大脑</span><span class="run-preview">${brainItems.length} 条待验收</span><span class="run-time">${when(brainItems[0].updatedAt)}</span></div></article>` : '';
   const row = r => {
     const open = expanded.has(r.id);
+    const o = runOrigin(r);
     const preview = r.status === 'running' ? '…' : r.status === 'waiting' ? `等能跑 ${modelLabel(r.need)} 的设备` : firstLine(r.status === 'ask' || r.type === 'brain' ? r.question : r.text);
     return `<article class="run ${r.status} ${needsMe(r) ? 'unread' : ''} ${open ? 'open' : ''}" data-run="${esc(r.id)}" data-bot="${esc(r.botId)}">
       <div class="run-row" data-act="toggle">
         ${r.type === 'brain' ? `<span class="avatar brain">${ico('brain')}</span>` : avatar(r.botName)}
-        <span class="run-who">${esc(r.botName)}</span>
-        <span class="run-title">${esc(r.title)}</span>
+        <span class="run-who">${o ? `${esc(o.name)}${arrowIco()}` : ''}${esc(r.botName)}</span>
+        <span class="run-title">${esc(r.type === 'brain' ? r.title : runTask(r, 60))}</span>
         <span class="run-preview">${open ? '' : esc(preview)}</span>
         <span class="run-time">${when(r.updatedAt || r.startedAt)}</span>
         ${open && usageText(r.usage) ? `<span class="run-usage">${usageText(r.usage)}</span>` : ''}
