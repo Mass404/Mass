@@ -446,3 +446,19 @@ dialog[open]::backdrop { animation: fade .16s linear; }
 .route-arrow svg { width: 14px; height: 14px; stroke-width: 1.25; }
 .run-who .route-arrow { margin: 0 4px; vertical-align: -2px; }
 .card-meta .card-title { margin-top: 4px; }
+
+/* 过程时间线（收件箱卡片里，结果上面） */
+#inbox-list .tl-box:empty { display: none; }
+#inbox-list .tl-box { margin: 2px 0 10px; display: flex; flex-direction: column; gap: 5px; }
+#inbox-list .tl-line { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--soft); min-width: 0; }
+#inbox-list .tl-who { flex: none; color: var(--muted); }
+#inbox-list .tl-who::after { content: ' ·'; }
+#inbox-list .tl-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#inbox-list .avatar.xs { width: 16px; height: 16px; border-radius: 5px; font-size: 10px; }
+#inbox-list .tl-sub > summary { cursor: pointer; list-style: none; }
+#inbox-list .tl-sub > summary::-webkit-details-marker { display: none; }
+#inbox-list .tl-sub > summary .tl-line::after { content: '›'; flex: none; color: var(--muted); transition: transform .15s; }
+#inbox-list .tl-sub[open] > summary .tl-line::after { transform: rotate(90deg); }
+#inbox-list .tl-sub > summary:hover .tl-text { color: var(--ink); }
+#inbox-list .tl-in { margin: 5px 0 0 8px; padding-left: 14px; display: flex; flex-direction: column; gap: 5px; }
+#inbox-list .route-plus { flex: none; color: var(--muted); font-weight: 400; }

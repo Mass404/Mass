@@ -332,25 +332,28 @@ function colleaguesText(botId) {
   return store.list(dataDir()).filter(b => b.id !== botId).map(b => `- ${b.name}：${b.duty || '（没写职责）'}`).join('\n');
 }
 
-async function delegate(from, name, task, depth) {
+async function delegate(from, name, task, depth, parentRunId) {
   if (depth >= MAX_DEPTH) throw new Error('已经是转交来的活了，不能再往下转，自己做完');
   const target = store.list(dataDir()).find(b => b.name === String(name).trim());
   if (!target) throw new Error(`没有叫「${name}」的同事`);
   if (target.id === from.id) throw new Error('不能找自己');
   needRun(target);
   if (active.has(target.id)) throw new Error(`「${target.name}」正在忙别的，过会儿再找或者自己做`);
-  const run = { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), from: from.name, depth: depth + 1, scheduleId: null, title: `来自${from.name}：${String(task).split('\n')[0].slice(0, 30)}`, startedAt: new Date().toISOString(), sessionFile: null, seen: true };
+  const run = { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), from: from.name, depth: depth + 1, parent: parentRunId ? { bot: from.id, run: parentRunId } : null, scheduleId: null, title: `来自${from.name}：${String(task).split('\n')[0].slice(0, 30)}`, startedAt: new Date().toISOString(), sessionFile: null, seen: true };
   const prompt = `同事「${from.name}」请你帮忙：\n\n${task}\n\n做完后把要交回的结果完整写在最后一条消息里，它会原样交给「${from.name}」。最后一条消息第一行先用一句话写结论，再写细节；只写对方用得上的，别铺开。`;
+  // 父活记下子活：改的是 execRun 手里那份对象，不然它收尾时会把 children 覆盖掉
+  const mine = parentRunId && running.get(parentRunId);
+  if (mine) { (mine.run.children ||= []).push({ bot: target.id, run: run.id, name: target.name }); store.saveRun(mine.bot, mine.run); }
   const done = await execRun(target, run, prompt, { fresh: true });
   if (done.status === 'ask') return `「${target.name}」需要用户拍板，已放进收件箱：${done.question}`;
   if (done.status === 'failed') throw new Error(`「${target.name}」出错了：${done.text}`);
   return `「${target.name}」的回复：\n${done.text}`;
 }
 
-function hooksFor(botId, onAsk, depth = 0) {
+function hooksFor(botId, onAsk, depth = 0, runId = null) {
   const bot = () => store.get(dataDir(), botId);
   return {
-    askBot: (name, task) => delegate(bot(), name, task, depth),
+    askBot: (name, task) => delegate(bot(), name, task, depth, runId),
     recall: query => {
       const found = brain.search(dataDir(), query, { n: 8 });
       brain.logUse(dataDir(), device().id, bot().name, 'recall', found.map(r => r.e.id));
@@ -596,6 +599,7 @@ async function openChat(botId, fresh) {
 // 一个 bot 同一时间只跑一个定时运行；跑完（或问了用户）结果进 runs.json，收件箱从那里读。
 const active = new Map();   // bot 编号 → 正在跑的运行编号
 const live = new Map();     // 运行编号 → 正在跑的会话（停下、看进度用）
+const running = new Map();  // 运行编号 → { bot, run }，execRun 手里那份记录（子活要往父活上记 children）
 const stopping = new Set(); // 被叫停的运行编号
 const notes = new Set();
 
@@ -609,6 +613,7 @@ function lastAssistantText(messages) {
 
 async function execRun(bot, run, prompt, { fresh }) {
   active.set(bot.id, run.id);
+  running.set(run.id, { bot, run });
   let asked = null;
   run.status = 'running';
   run.updatedAt = new Date().toISOString();
@@ -623,7 +628,7 @@ async function execRun(bot, run, prompt, { fresh }) {
       hooks: hooksFor(bot.id, (question, options, access) => {
         if (access && (run.denied || run.from)) return false;   // 被拒过，或是同事交来的活：不问你，直接拦
         asked = { question, options, access };
-      }, run.depth || 0),
+      }, run.depth || 0, run.id),
     });
     run.sessionFile = session.sessionFile;
     store.saveRun(bot, run);
@@ -638,6 +643,7 @@ async function execRun(bot, run, prompt, { fresh }) {
     Object.assign(run, { status: 'failed', text: error.message || String(error) });
   } finally {
     live.delete(run.id);
+    running.delete(run.id);
     if (session?.usage) {
       // 接着跑（回复后）累加；会话对象的 usage 只算这一段
       const was = run.usage || {}, u = session.usage;
@@ -987,11 +993,78 @@ function findRun(runId) {
   throw new Error(`没有这件活：${runId}`);
 }
 
+function childRun(c) {
+  try { const bot = store.get(dataDir(), c.bot); return { bot, run: store.getRun(bot, c.run) }; } catch { return null; }
+}
+const firstLineOf = t => String(t || '').split('\n').map(l => l.trim()).find(Boolean) || '';
+function conclusionOf(run) {
+  if (run.status === 'ask') return `问你：${firstLineOf(run.question)}`;
+  if (run.status === 'failed') return `出错：${firstLineOf(run.text)}`;
+  return firstLineOf(run.text);
+}
+
+// 过程时间线：从会话文件里的工具调用整理成一步一行；找同事那步带上同事自己的步骤
+const baseName = p => String(p || '').trim().replace(/^(add|update|delete) /, '').split(/[\\/]/).filter(Boolean).pop() || String(p || '');
+const clip = (t, n = 80) => { t = firstLineOf(t); return t.length > n ? t.slice(0, n) + '…' : t; };
+function stepText(name, a = {}) {
+  const n = String(name).toLowerCase();
+  const file = a.path ?? a.file_path ?? a.notebook_path;
+  if (n === 'recall') return `查大脑：${clip(a.query)}`;
+  if (n === 'read') return `读了 ${baseName(file)}`;
+  if (n === 'edit' || n === 'notebookedit') return `改了 ${baseName(file)}`;
+  if (n === 'write') return `写了 ${baseName(file)}`;
+  if (n === 'bash' || n === 'shell' || n === 'powershell') return `跑了命令 ${clip(a.command, 70)}`;
+  if (n === 'grep' || n === 'glob' || n === 'find') return `搜了 ${clip(a.pattern ?? a.query ?? a.path, 60)}`;
+  if (n === 'ask_user') return `问你：${clip(a.question)}`;
+  if (n === 'web_search' || n === 'websearch') return `上网查：${clip(a.query)}`;
+  if (n === 'webfetch') return `上网看了 ${clip(a.url, 70)}`;
+  if (n === 'brain_propose') return `交给大脑：${clip(a.title)}`;
+  if (n === 'device_note') return `记了电脑的事：${clip(a.text)}`;
+  if (n === 'schedule_add') return `加了定时：${clip(a.name)}`;
+  if (n === 'schedule_remove') return '删了一个定时';
+  if (n === 'schedule_list') return '看了定时列表';
+  return `用了 ${name} ${clip(briefArgs(a), 60)}`.trim();
+}
+
+function traceRun(bot, run, level = 0) {
+  const steps = [];
+  const used = new Set();
+  let task = '';
+  for (const m of engine.readMessages(run.sessionFile)) {
+    if (m.role === 'user' && !task) { task = firstLineOf(textOf(m.content).replace(/^同事「[^」]*」请你帮忙：\s*/, '')); continue; }
+    if (m.role !== 'assistant') continue;
+    for (const c of m.content || []) {
+      if (c.type !== 'toolCall') continue;
+      const a = c.arguments || {};
+      const who = bot.name;
+      if (String(c.name).toLowerCase() === 'toolsearch') continue;   // 加载工具说明，不是干活
+      if (String(c.name) !== 'ask_bot') { steps.push({ who, text: stepText(c.name, a) }); continue; }
+      const target = String(a.bot || '').trim();
+      const i = (run.children || []).findIndex((k, j) => !used.has(j) && (childRun(k)?.bot.name || k.name) === target);
+      const kid = i >= 0 && level < 3 ? childRun(run.children[i]) : null;
+      if (i >= 0) used.add(i);
+      const step = { who, text: `找了 ${target}：${clip(a.task)}` };
+      if (kid) { const sub = traceRun(kid.bot, kid.run, level + 1); step.child = { who: kid.bot.name, task: clip(a.task), steps: sub.steps, result: conclusionOf(kid.run) || (kid.run.status === 'running' ? '' : kid.run.status) }; }
+      steps.push(step);
+    }
+  }
+  return { task, steps };
+}
+handle('inbox:trace', (id, runId) => {
+  const bot = store.get(dataDir(), id), run = store.getRun(bot, runId);
+  const t = traceRun(bot, run);
+  return { origin: run.via || run.from || (run.scheduleId ? '定时' : ''), task: t.task, steps: t.steps.slice(0, 120) };
+});
+
 function runView(bot, run) {
   const v = { id: run.id, bot: bot.name, title: run.title, status: run.status, startedAt: run.startedAt, updatedAt: run.updatedAt };
   if (run.status === 'ask') Object.assign(v, { question: run.question, options: run.options, needsUser: !!run.access });
   else if (run.status === 'done' || run.status === 'failed') v.text = run.text;
   if (run.usage) v.usage = run.usage;
+  if (run.children?.length) v.children = run.children.map(c => {
+    const kid = childRun(c);
+    return { bot: kid?.bot.name || c.name || c.bot, status: kid?.run.status || '未知', conclusion: kid ? conclusionOf(kid.run) : '' };
+  });
   const session = live.get(run.id);
   if (session) {
     v.steps = simplify(session.messages).filter(m => m.kind === 'tool').slice(-6).map(t => `${t.name} ${t.args}`.slice(0, 160));

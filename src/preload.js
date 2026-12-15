@@ -54,6 +54,7 @@ contextBridge.exposeInMainWorld('mass', {
   runNow: (id, scheduleId) => ipcRenderer.invoke('schedules:runNow', id, scheduleId),
   inbox: () => ipcRenderer.invoke('inbox:list'),
   runLog: (id, runId) => ipcRenderer.invoke('inbox:log', id, runId),
+  runTrace: (id, runId) => ipcRenderer.invoke('inbox:trace', id, runId),
   seen: (id, runId) => ipcRenderer.invoke('inbox:seen', id, runId),
   reply: (id, runId, answer) => ipcRenderer.invoke('inbox:reply', id, runId, answer),
   onEvent: fn => ipcRenderer.on('chat:event', (_e, data) => fn(data)),

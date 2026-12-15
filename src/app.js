@@ -84,6 +84,12 @@ const runTask = (r, max = 120) => {
   const t = String(r.title || '').replace(/^来自[^：:\n]{1,40}[：:]\s*/, '').split('\n').map(s => s.trim()).find(Boolean) || '';
   return t.length > max ? t.slice(0, max) + '…' : t;
 };
+// 这件活拉了哪些同事：小头像，名字放在 title 里
+function kidsHtml(r) {
+  const seen = new Set();
+  const kids = (r.children || []).map(c => bots.find(b => b.id === c.bot)?.name || c.name || '').filter(n => n && n !== r.botName && !seen.has(n) && seen.add(n));
+  return kids.length ? `<span class="route-plus">＋</span>${kids.map(n => `<span title="${esc(n)}">${avatar(n, 'sm')}</span>`).join('')}` : '';
+}
 const arrowIco = () => `<span class="route-arrow">${ico('arrow')}</span>`;
 
 function renderBots() {
@@ -258,6 +264,35 @@ function usageText(u) {
   return `${t} token${u.cost > 0 ? ` · $${u.cost.toFixed(u.cost < 0.01 ? 4 : 2)}` : ''}`;
 }
 
+// 过程时间线：谁做了什么；找同事那步收起一块，点开看同事自己的步骤和交回的结论
+const traceCache = new Map();
+const traceKey = r => `${r.id}:${r.updatedAt}`;
+const openSubs = new Set();
+const tlLine = (who, text) => `<div class="tl-line">${avatar(who, 'xs')}<span class="tl-who">${esc(who)}</span><span class="tl-text">${esc(text)}</span></div>`;
+function tlSteps(steps, key) {
+  return steps.map((st, i) => {
+    if (!st.child) return tlLine(st.who, st.text);
+    const k = `${key}/${i}`, c = st.child;
+    return `<details class="tl-sub" data-k="${esc(k)}" ${openSubs.has(k) ? 'open' : ''}><summary>${tlLine(st.who, st.text)}</summary>
+      <div class="tl-in">${tlSteps(c.steps, k)}${c.result ? tlLine(c.who, '交回：' + c.result) : ''}</div></details>`;
+  }).join('');
+}
+function traceHtml(r, t) {
+  return tlSteps(t.steps, r.id);
+}
+async function loadTraces() {
+  for (const box of document.querySelectorAll('.tl-box[data-tl]')) {
+    const run = box.closest('.run');
+    const r = inbox.find(x => x.id === run?.dataset.run);
+    if (!r || traceCache.has(traceKey(r))) continue;
+    try {
+      const t = await call(window.mass.runTrace(r.botId, r.id));
+      traceCache.set(traceKey(r), t);
+      if (box.isConnected) box.innerHTML = traceHtml(r, t);
+    } catch { /* 没有记录就不显示 */ }
+  }
+}
+
 function runBody(r) {
   if (r.status === 'running' || r.status === 'waiting') return '';
   if (r.type === 'brain') return `<div class="run-body">
@@ -267,10 +302,11 @@ function runBody(r) {
   </div>`;
   const main = r.status === 'ask' ? r.question : r.text;
   return `<div class="run-body">
+    <div class="tl-box" data-tl="${esc(r.id)}">${traceCache.has(traceKey(r)) ? traceHtml(r, traceCache.get(traceKey(r))) : ''}</div>
     <div class="run-text ${r.status}">${md(main || '')}</div>
     ${r.status === 'ask' && (r.options || []).length ? `<div class="options">${r.options.map(o => `<button class="chip-btn" data-act="option">${esc(o)}</button>`).join('')}</div>` : ''}
     <form class="reply"><textarea rows="1"></textarea><button class="send" type="submit" aria-label="发送">${ico('send')}</button></form>
-    <details class="run-log"><summary>过程</summary><div class="log"></div></details>
+    <details class="run-log"><summary>完整记录</summary><div class="log"></div></details>
   </div>`;
 }
 
@@ -284,7 +320,7 @@ function renderCard(queue) {
   cardIndex = Math.max(0, Math.min(cardIndex, queue.length - 1));
   const r = queue[cardIndex];
   const o = runOrigin(r);
-  const who = r.type === 'brain' ? `<span class="avatar brain big-ish">${ico('brain')}</span><div class="card-meta"><div class="card-who">${esc(r.botName)}</div><div class="card-title">${esc(r.title)}</div></div>` : `<div class="card-meta"><div class="route">${o ? `${o.av}<span class="route-name">${esc(o.name)}</span>${arrowIco()}` : ''}${avatar(r.botName, 'sm')}<span class="route-name">${esc(r.botName)}</span></div><div class="card-title">${esc(runTask(r))}</div></div>`;
+  const who = r.type === 'brain' ? `<span class="avatar brain big-ish">${ico('brain')}</span><div class="card-meta"><div class="card-who">${esc(r.botName)}</div><div class="card-title">${esc(r.title)}</div></div>` : `<div class="card-meta"><div class="route">${o ? `${o.av}<span class="route-name">${esc(o.name)}</span>${arrowIco()}` : ''}${avatar(r.botName, 'sm')}<span class="route-name">${esc(r.botName)}</span>${kidsHtml(r)}</div><div class="card-title">${esc(runTask(r))}</div></div>`;
   const ok = r.type !== 'brain' && r.status !== 'ask' ? '<button class="chip-btn primary" data-act="card-ok">知道了</button>' : '';
   $('#inbox-list').innerHTML = `<div class="card-wrap">
     <div class="card-nav">
@@ -301,6 +337,7 @@ function renderCard(queue) {
   </div>`;
   cardDir = '';
   lastCard = r.id;
+  loadTraces();
   const t = document.querySelector('.card .reply textarea');
   if (r.status === 'ask' && t) t.focus();
 }
@@ -336,6 +373,7 @@ function renderInbox() {
   $('#inbox-list').innerHTML = back + items.map(row).join('') + group + (brainGroupOpen ? `<div class="group-items">${brainItems.map(row).join('')}</div>` : '') + (rest || showAll ? `<button class="link-quiet more" data-act="all">${showAll ? '收起' : `已处理 ${rest}`}</button>` : '');
   for (const [id, v] of drafts) { const t = document.querySelector(`.run[data-run="${CSS.escape(id)}"] textarea`); if (t) t.value = v; }
   for (const el of document.querySelectorAll('.run-log')) if (openLogs.has(el.closest('.run').dataset.run)) { el.open = true; loadRunLog(el); }
+  loadTraces();
 }
 
 async function loadRunLog(details) {
@@ -392,7 +430,14 @@ $('#inbox-list').addEventListener('submit', e => {
   const t = e.target.querySelector('textarea');
   if (t?.value.trim()) replyRun(e.target.closest('.run'), t.value);
 });
-$('#inbox-list').addEventListener('toggle', e => { if (e.target.open) loadRunLog(e.target); }, true);
+$('#inbox-list').addEventListener('toggle', e => {
+  if (e.target.matches('.tl-sub')) {
+    const k = e.target.dataset.k;
+    if (e.target.open) openSubs.add(k); else openSubs.delete(k);
+    return;
+  }
+  if (e.target.open) loadRunLog(e.target);
+}, true);
 
 // 这一轮的流式输出：文字接在最后一段 bot 消息上，工具一条一行
 function liveText(id) {
