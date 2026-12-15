@@ -661,14 +661,14 @@ async function execRun(bot, run, prompt, { fresh }) {
     session?.dispose();
     active.delete(bot.id);
   }
-  run.seen = !!run.from && run.status === 'done';   // 同事之间做完的活不算你的未读
+  run.seen = !!run.via || (!!run.from && run.status === 'done');   // 外部 agent 派的活由它自己收，同事之间做完的活也不算你的未读
   run.updatedAt = new Date().toISOString();
   store.saveRun(bot, run);
   reportWork(bot, run, usageBefore);
   if (run.status !== 'ask' && run.sessionFile) wrapUp(bot, run.sessionFile, { run });
   store.addActivity(bot, 'run', `「${run.title}」${run.status === 'ask' ? `问你：${run.question}` : run.status === 'failed' ? `出错：${run.text}` : (run.text || '').split('\n').find(l => l.trim()) || '完成'}`);
   notifyChanged(bot.id);
-  if (Notification.isSupported() && (app.isPackaged || process.env.MASS_DEV_NOTIFY) && (!run.from || run.status === 'ask')) {   // 同事之间的活不打扰你，除非要你拍板
+  if (Notification.isSupported() && (app.isPackaged || process.env.MASS_DEV_NOTIFY) && !run.via && (!run.from || run.status === 'ask')) {   // 同事之间的活不打扰你，除非要你拍板
     const body = run.status === 'ask' ? run.question : run.text;
     const note = new Notification({ title: `${bot.name}${run.status === 'ask' ? ' 需要你' : run.status === 'failed' ? ' 出错了' : ''}`, body: String(body || run.title).slice(0, 200) });
     notes.add(note);   // 留着引用，不然点通知时它可能已经被回收
@@ -695,7 +695,7 @@ function logWork(work, event, waiting) {
 function reportWork(bot, run, usageBefore) {
   if (!run.work) return;
   const ref = { run: run.id, bot: bot.name };
-  if (run.status === 'ask') return logWork(run.work, { who: bot.name, kind: '问', text: firstLineOf(run.question), ref }, '你');
+  if (run.status === 'ask') return logWork(run.work, { who: bot.name, kind: '问', text: firstLineOf(run.question), ref }, run.via || '你');
   const u = run.usage, was = usageBefore || {};
   const usage = u ? { input: (u.input || 0) - (was.input || 0), output: (u.output || 0) - (was.output || 0), cost: (u.cost || 0) - (was.cost || 0), model: u.model } : undefined;
   logWork(run.work, { who: bot.name, kind: '交回', text: conclusionOf(run) || run.status, ref, status: run.status, usage }, run.from || run.via || '你');
@@ -800,7 +800,7 @@ function inboxItems() {
     return title && names.has(w.project) ? { project: w.project, id: w.id, projectName: names.get(w.project), title } : w;
   };
   for (const bot of store.list(dataDir())) {
-    for (const r of store.runs(bot)) items.push({ ...r, botId: bot.id, botName: bot.name, sessionFile: undefined, ...(r.work ? { work: workInfo(r.work) } : {}) });
+    for (const r of store.runs(bot)) items.push({ ...r, seen: r.seen || !!r.via, botId: bot.id, botName: bot.name, sessionFile: undefined, ...(r.work ? { work: workInfo(r.work) } : {}) });
   }
   return items.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
 }
@@ -1456,7 +1456,7 @@ function trayImage(filled) {
 
 function pendingCount() {
   let n = 0;
-  for (const bot of store.list(dataDir())) n += store.runs(bot).filter(r => r.status === 'ask' || (r.status !== 'running' && !r.seen)).length;
+  for (const bot of store.list(dataDir())) n += store.runs(bot).filter(r => !r.via && (r.status === 'ask' || (r.status !== 'running' && !r.seen))).length;
   n += brain.pending(dataDir()).length;
   return n;
 }

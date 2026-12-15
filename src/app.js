@@ -234,7 +234,7 @@ $('#schedule-list').addEventListener('click', async e => {
 });
 
 // ---------------------------------------------------------------- 收件箱
-const needsMe = r => r.status === 'ask' || (r.status !== 'running' && !r.seen);
+const needsMe = r => (r.status === 'ask' && !r.via) || (r.status !== 'running' && !r.seen);   // 外部 agent 派的活有问题也由它来答
 const expanded = new Set();   // 点开的条目（看完也留在列表里，直到切走）
 
 async function loadInbox() {
