@@ -785,9 +785,69 @@ handle('brain:unlink', (a, b) => { const n = brain.removeLinks(dataDir(), { from
 handle('brain:update', (id, patch) => brain.update(dataDir(), id, patch || {}));
 handle('brain:verify', id => brain.verify(dataDir(), id));
 handle('brain:retire', id => { brain.setStatus(dataDir(), id, '已废弃', '用户废弃'); return true; });
-handle('brain:restore', id => { brain.setStatus(dataDir(), id, '现行', ''); return true; });
-handle('brain:supersede', (newId, oldId) => { brain.supersede(dataDir(), newId, oldId); updateTray(); return true; });
-handle('brain:accept', id => { brain.setStatus(dataDir(), id, '现行'); updateTray(); return true; });
+handle('brain:restore', id => { brain.setStatus(dataDir(), id, '现行', ''); autoLink(id); return true; });
+handle('brain:supersede', (newId, oldId) => { brain.supersede(dataDir(), newId, oldId); updateTray(); autoLink(newId); return true; });
+handle('brain:accept', id => { brain.setStatus(dataDir(), id, '现行'); updateTray(); autoLink(id); return true; });
+
+// ---------------------------------------------------------------- 大脑自动连线
+// 一条记忆变成「现行」时，在后台找最相近的几条，交给模型判关系（补充/例外/前提/同类/无），连上真有关系的。
+// 和第一次整批跑的筛法一样：模型偏爱说「有关」，所以补充、同类还要相似度够才算。排队一条一条来，出错就算了（不影响通过）。
+const LINK_SYSTEM = `你在整理一个团队的长期记忆库（规则、决定、教训、操作要点）。给你若干对条目，判断每一对之间有没有值得连起来的关系。
+关系只有这几种（从 A 的角度说）：
+- 补充：A 给 B 补了具体做法、细节或数字（同一件事，A 更细）
+- 例外：A 是 B 的例外或限制条件
+- 前提：要做 B 之前得先知道/做到 A
+- 同类：说的是同一类问题的不同情况，看了一条应该也看另一条
+- 无：只是用词像，实际没关系，或关系太弱不值得连
+宁缺毋滥：拿不准就选「无」。
+只回 JSON：{"results":[{"i":序号,"rel":"补充|例外|前提|同类|无","from":"A 或 B（关系从哪条出发；同类随便填 A）","why":"一句话，≤30字"}]}`;
+const linkQueue = [];
+let linking = false;
+
+function autoLink(id) {
+  if (!linkQueue.includes(id)) linkQueue.push(id);
+  if (!linking) runLinkQueue();
+}
+
+async function runLinkQueue() {
+  linking = true;
+  while (linkQueue.length) {
+    const id = linkQueue.shift();
+    try { const n = await linkOne(id); if (n) console.log('自动连线', id, n); }
+    catch (e) { console.error('自动连线失败', id, e.message); }
+  }
+  linking = false;
+}
+
+async function linkOne(id) {
+  const key = readKey('ocgo');
+  if (!key) return 0;
+  const d = dataDir();
+  const e = brain.get(d, id);
+  if (e.status !== '现行') return 0;
+  const cands = brain.similar(d, e, { n: 6, min: 0.1 });
+  if (!cands.length) return 0;
+  const fmt = x => `【${x.kind}·${x.scope}】${x.title}\n${String(x.body || '').slice(0, 350)}`;
+  const user = cands.map((c, i) => `### ${i}\nA: ${fmt(e)}\nB: ${fmt(c.e)}`).join('\n\n');
+  const { net } = require('electron');
+  const r = await net.fetch('https://opencode.ai/zen/go/v1/chat/completions', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'User-Agent': 'Mass/0.1', 'x-opencode-session': crypto.randomUUID() },
+    body: JSON.stringify({ model: 'deepseek-v4.1-flash', temperature: 0.1, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: LINK_SYSTEM }, { role: 'user', content: user }] }),
+  });
+  if (!r.ok) throw new Error(`${r.status}`);
+  const results = JSON.parse((await r.json()).choices[0].message.content.match(/\{[\s\S]*\}/)[0]).results || [];
+  const items = [];
+  for (const x of results) {
+    const c = cands[x.i];
+    if (!c) continue;
+    const keep = x.rel === '例外' || x.rel === '前提' || (x.rel === '补充' && c.sim >= 0.12) || (x.rel === '同类' && c.sim >= 0.15);
+    if (!keep) continue;
+    const fromA = String(x.from || 'A').toUpperCase() !== 'B';
+    items.push({ from: fromA ? e.id : c.e.id, to: fromA ? c.e.id : e.id, rel: x.rel, why: x.why });
+  }
+  return items.length ? brain.addLinks(d, items, '自动') : 0;
+}
 handle('brain:reject', (id, reason) => { brain.setStatus(dataDir(), id, '已废弃', reason || '用户不要'); updateTray(); return true; });
 handle('settings:setSync', async remote => {
   const s = settings();
