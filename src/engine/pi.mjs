@@ -84,7 +84,7 @@ function massTools(hooks, mode) {
   tools.push(defineTool({
     name: 'recall',
     label: '查大脑',
-    description: '在大脑（所有 bot 和 agent 共用的长期记忆：规则、决定、教训、操作要点）里搜。动手做不熟的事之前先搜一下。',
+    description: '在大脑（所有 bot 和 agent 共用的长期记忆：约定、规范、经验）里搜。动手做不熟的事之前先搜一下。',
     parameters: Type.Object({ query: Type.String({ description: '关键词或一句话，中文英文都行' }) }),
     async execute(_id, params) {
       return text(hooks.recall(params.query) || '没搜到相关的');
@@ -95,7 +95,7 @@ function massTools(hooks, mode) {
     label: '交给大脑',
     description: '把一条对谁都有用的经验交给大脑，用户验收后所有 bot 和 agent 都能用上。只交过几个月还成立的：用户的规则和偏好、定下的决定、踩过的坑、某件事的正确做法。只和你自己怎么干活有关的写你自己的记忆，不交这里。',
     parameters: Type.Object({
-      kind: Type.String({ description: '教训 / 规则 / 决定 / 操作要点' }),
+      kind: Type.String({ description: '约定（用户和 bot 怎么合作：偏好、红线、做事方式，做什么都要守）/ 规范（某个项目必须照做的标准和定下的决定）/ 经验（踩过的坑、实测的做法）' }),
       title: Type.String({ description: '一句话说清，单独读也能懂' }),
       body: Type.Optional(Type.String({ description: '补充：为什么、怎么做、例子' })),
       tags: Type.Optional(Type.Array(Type.String(), { description: '几个标签，比如 Steam、翻译、Godot' })),
@@ -156,7 +156,7 @@ ${[...(bot.roots || [bot.dir]), os.tmpdir()].map(r => '- ' + r).join('\n')}
 只能读写这些文件夹里的东西，以这里为准（记忆里关于权限的说法不算数）。要用别的文件夹，跟用户说清楚要哪个、为什么。
 临时脚本、抓下来的中间数据放临时目录（${os.tmpdir()}）里你自己的子文件夹，用完删掉；你自己的 bot 文件夹会同步到所有电脑，只放要留下的东西。`,
   ];
-  parts.push(`## 大脑\n大脑是所有 bot 和 agent 共用的长期记忆（用户的规则、定下的决定、踩过的坑、做事的正确方法），用户验收过的才算数。每次用户发话，相关的几条会自动带给你；做不熟的事之前可以用 recall 再搜。大脑里的规则和你的记忆冲突时，以大脑为准。\n学到对谁都有用的经验，用 brain_propose 交上去（用户验收后生效；是某条已有记忆的例外或补充时，把它的编号写进 refs）；只关于你自己怎么干活的，写你自己的记忆。${pinned ? `\n\n常驻（每次都要守）：\n${pinned}` : ''}`);
+  parts.push(`## 大脑\n大脑是所有 bot 和 agent 共用的长期记忆，用户验收过的才算数。分三类：约定（你和用户怎么合作，下面全列着，每次都要守）、规范（某个项目必须照做的，说到那个项目时会带给你最相关的几条）、经验（踩过的坑、实测的做法，和这次相关的会自动带给你）。做不熟的事之前可以用 recall 再搜。大脑里的规则和你的记忆冲突时，以大脑为准。\n学到对谁都有用的经验，用 brain_propose 交上去（用户验收后生效；是某条已有记忆的例外或补充时，把它的编号写进 refs）；只关于你自己怎么干活的，写你自己的记忆。${pinned ? `\n\n跟用户的约定（每次都要守）：\n${pinned}` : ''}`);
   if (machine) parts.push(`## 这台电脑\n${machine}\n\n发现这台电脑上别的 bot 也该知道的事（装了什么、没装什么、某个命令的坑），用 device_note 记下来；只和你的职责有关的放你自己的记忆。`);
   parts.push(`## 同事\n${colleagues || '（没有）'}\n\n需要时用 ask_bot 找他们。`);
   parts.push(`## 最近做过的事\n${recent || '（还没有）'}\n\n更早的对话不在这里；要紧的都在记忆里。`);

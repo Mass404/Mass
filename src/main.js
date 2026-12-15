@@ -180,7 +180,8 @@ function withLinks(entries, skip = new Set()) {
   ].join('\n');
 }
 
-const pinnedText = () => brain.pinned(dataDir()).map(brain.line).join('\n');
+// 跟用户的约定：每个 bot 每次都带（只带标题，要细节可以 recall 编号）
+const pinnedText = () => brain.always(dataDir()).map(e => `- ${e.title}（${e.id}）`).join('\n');
 
 /** 给 bot 看的「这台电脑」 */
 function machineText() {
@@ -368,9 +369,18 @@ function hooksFor(botId, onAsk, depth = 0) {
     brainFor: (() => {
       const shown = new Set();   // 这一段对话里带过的不再带
       return prompt => {
-        const found = brain.search(dataDir(), prompt, { n: 4, minHits: 2, exclude: shown, maxDf: 0.12 }).filter(r => r.score >= 12);
-        for (const r of found) shown.add(r.e.id);
-        brain.logUse(dataDir(), device().id, bot().name, 'auto', found.map(r => r.e.id));
+        const d = dataDir();
+        const topic = brain.withoutScopeWords(prompt);   // 项目名只用来定项目，不拿来比内容
+        // 这次说到了哪个项目（或 bot 就在那个项目里干活）：规范只带这个项目的；经验也只在这个项目和通用的里面找，免得别的项目碰巧同词的混进来
+        const b = bot();
+        const scopes = brain.scopesIn(b.workdir !== b.dir ? `${prompt}\n${b.workdir}` : prompt);   // 自己的 bot 文件夹路径里带 Mass，不算
+        const inScope = e => !scopes.length || scopes.includes(e.scope) || ['通用', '本机', 'mass'].includes(e.scope);
+        const exp = brain.search(d, topic, { n: 4, minHits: 2, exclude: shown, maxDf: 0.12, where: e => e.kind !== '约定' && inScope(e) }).filter(r => r.score >= 12);
+        for (const r of exp) shown.add(r.e.id);
+        const rules = scopes.length ? brain.search(d, topic, { n: 5, minHits: 2, exclude: shown, where: e => e.kind === '规范' && scopes.includes(e.scope) }) : [];
+        for (const r of rules) shown.add(r.e.id);
+        const found = [...rules, ...exp];
+        brain.logUse(d, device().id, bot().name, 'auto', found.map(r => r.e.id));
         return withLinks(found.map(r => r.e), shown);
       };
     })(),
@@ -443,7 +453,7 @@ async function wrapUp(bot, file, { run = null } = {}) {
       system: `你是「${bot.name}」，职责：${bot.duty || '（没写）'}。${run ? `一次活「${run.title}」刚做完` : '一段和用户的对话刚结束'}，原文过几天会删掉，只有记忆和一行流水会长期留下。`,
       prompt: `## 现在的记忆（编号）\n${lines.map((l, i) => `${i + 1}. ${l.replace(/^- /, '')}`).join('\n') || '（空）'}\n\n## 刚结束的${run ? '活' : '对话'}\n${transcript(messages)}\n\n` +
         '1. add：从这里找出过几个月还成立、记忆里还没有的、只关于你自己怎么干活的经验（你的做法、你踩过的坑）。不要：这件事做到哪了、还差什么、在等用户回什么；能用哪些文件夹、有什么权限；只对这一次成立的事。\n' +
-        '   brain：对谁都有用的（用户明确说的规则和偏好、定下的决定、某件事的正确做法），而且这段里没有用 brain_propose 交过的，最多 2 条，宁缺勿滥：[{"kind":"教训|规则|决定|操作要点","title":"一句话","body":"补充"}]。\n' +
+        '   brain：对谁都有用的（用户明确说的规则和偏好、定下的决定、某件事的正确做法），而且这段里没有用 brain_propose 交过的，最多 2 条，宁缺勿滥：[{"kind":"约定|规范|经验","title":"一句话","body":"补充"}]。\n' +
         '2. drop：现在的记忆里哪些条目要删（给编号）。这几类一律删，不管内容对不对：讲某件活做到哪了、没做完、在等用户的；讲能用哪些文件夹、有没有权限、被批准了什么的。另外删：被这段证明是错的；和别的条目说反了的旧说法（留新的）。用户的偏好和定下的做法拿不准就别删。\n' +
         (run ? '' : '3. log：用一句话写这段做了什么（给以后的你看，带上关键结果）。\n') +
         (shown.length ? `4. used：这段里带给你的大脑记忆如下，哪些真的影响了你的做法或回答（给编号；只是看到、没起作用的不算）：\n${shown.map(id => `- ${id}：${known.get(id).title}`).join('\n')}\n` : '') +
@@ -773,7 +783,12 @@ handle('device:addNote', text => addDeviceNote(text));
 handle('device:removeNote', i => { removeDeviceNote(Number(i)); return true; });
 // 大脑页面
 const withUse = list => { const u = brain.usage(dataDir()); return list.map(e => ({ ...e, use: u.get(e.id) || null })); };
-handle('brain:browse', ({ status, q } = {}) => ({ items: withUse(brain.browse(dataDir(), { status, q }).slice(0, 300)), counts: brain.counts(dataDir()) }));
+handle('brain:browse', ({ status, q, kind } = {}) => {
+  const all = brain.browse(dataDir(), { status, q });
+  const kinds = {};
+  for (const e of all) kinds[e.kind] = (kinds[e.kind] || 0) + 1;
+  return { items: withUse((kind ? all.filter(e => e.kind === kind) : all).slice(0, 300)), counts: brain.counts(dataDir()), kinds };
+});
 handle('brain:health', () => {
   const h = brain.health(dataDir());
   const broken = brain.brokenLinks(dataDir()).map(b => ({ ...b.e, broken: b.bad }));
@@ -792,7 +807,7 @@ handle('brain:accept', id => { brain.setStatus(dataDir(), id, '现行'); updateT
 // ---------------------------------------------------------------- 大脑自动连线
 // 一条记忆变成「现行」时，在后台找最相近的几条，交给模型判关系（补充/例外/前提/同类/无），连上真有关系的。
 // 和第一次整批跑的筛法一样：模型偏爱说「有关」，所以补充、同类还要相似度够才算。排队一条一条来，出错就算了（不影响通过）。
-const LINK_SYSTEM = `你在整理一个团队的长期记忆库（规则、决定、教训、操作要点）。给你若干对条目，判断每一对之间有没有值得连起来的关系。
+const LINK_SYSTEM = `你在整理一个团队的长期记忆库（约定、规范、经验）。给你若干对条目，判断每一对之间有没有值得连起来的关系。
 关系只有这几种（从 A 的角度说）：
 - 补充：A 给 B 补了具体做法、细节或数字（同一件事，A 更细）
 - 例外：A 是 B 的例外或限制条件

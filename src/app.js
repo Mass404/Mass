@@ -635,6 +635,7 @@ $('#stop').addEventListener('click', () => current && window.mass.abort(current)
 })();
 
 // ---------------------------------------------------------------- 大脑
+let brainKind = '';            // 约定 | 规范 | 经验 | ''（全部）
 let brainTab = '现行';          // 现行 | 待验收 | 已废弃 | 体检
 let brainItems = [];
 let brainOpen = null;           // 点开的条目
@@ -678,7 +679,7 @@ function brainDetail(e) {
 
 function brainEditor(e) {
   return `<form class="run-body brain-edit">
-    <div class="row"><select name="kind">${['教训', '规则', '决定', '操作要点'].map(k => `<option ${k === e.kind ? 'selected' : ''}>${k}</option>`).join('')}</select><input name="scope" value="${esc(e.scope || '')}"></div>
+    <div class="row"><select name="kind">${['约定', '规范', '经验'].map(k => `<option ${k === e.kind ? 'selected' : ''}>${k}</option>`).join('')}</select><input name="scope" value="${esc(e.scope || '')}"></div>
     <input name="title" value="${esc(e.title)}">
     <textarea name="body" rows="6">${esc(e.body || '')}</textarea>
     <input name="tags" value="${esc((e.tags || []).join('、'))}">
@@ -713,7 +714,7 @@ function relBlock() {
 async function loadBrain() {
   const q = $('#brain-q').value.trim();
   brainRel = brainOpen ? await call(window.mass.brainRelated(brainOpen)) : null;
-  let counts;
+  let counts, kinds = null;
   if (brainTab === '体检') {
     const h = await call(window.mass.brainHealth());
     counts = h.counts;
@@ -721,8 +722,9 @@ async function loadBrain() {
     const group = (title, list) => list.length ? `<h3>${title} ${list.length}</h3>` + list.slice(0, 100).map(brainRow).join('') : '';
     $('#brain-list').innerHTML = group('链接断了', h.broken) + group('用得最多', h.top) + group('很久没核实', h.stale) + group('没用上过', h.idle);
   } else {
-    const r = await call(window.mass.brainBrowse({ status: brainTab, q }));
+    const r = await call(window.mass.brainBrowse({ status: brainTab, q, kind: brainKind }));
     counts = r.counts;
+    kinds = r.kinds;
     brainItems = r.items;
     if (brainFocus) {
       const f = brainItems.find(x => x.id === brainFocus) || await call(window.mass.brainGet(brainFocus));
@@ -731,8 +733,18 @@ async function loadBrain() {
     $('#brain-list').innerHTML = brainItems.map(brainRow).join('');
   }
   $('#brain-tabs').innerHTML = ['现行', '待验收', '已废弃', '体检'].map(t => `<button class="link-quiet ${t === brainTab ? 'on' : ''}" data-tab="${t}">${t}${counts && t in counts ? ` ${counts[t]}` : ''}</button>`).join('');
+  $('#brain-kinds').hidden = !kinds;
+  if (kinds) $('#brain-kinds').innerHTML = [['', '全部'], ['约定', '约定'], ['规范', '规范'], ['经验', '经验']]
+    .map(([k, name]) => `<button class="link-quiet ${k === brainKind ? 'on' : ''}" data-kind="${k}">${name}${k && kinds[k] ? ` ${kinds[k]}` : ''}</button>`).join('');
   $('#brain-list').querySelector('.brain-edit [name=title]')?.focus();
 }
+
+$('#brain-kinds').addEventListener('click', e => {
+  const b = e.target.closest('[data-kind]');
+  if (!b) return;
+  brainKind = b.dataset.kind; brainOpen = null; brainEditing = null; brainFocus = null;
+  loadBrain();
+});
 
 $('#brain-link').addEventListener('click', () => { current = null; brainOpen = null; brainEditing = null; showView('brain'); renderBots(); loadBrain(); $('#brain-q').focus(); });
 $('#brain-tabs').addEventListener('click', e => {

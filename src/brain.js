@@ -6,7 +6,11 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const KINDS = ['教训', '规则', '决定', '操作要点'];
+// 三类：约定（用户和 bot 怎么合作，每次都带）/ 规范（某个项目必须照做的，按项目带）/ 经验（坑和做法，按需搜）。
+// 旧的四类交上来照样收：规则、决定 → 规范，教训、操作要点 → 经验（原来的写进 was）。
+const KINDS = ['约定', '规范', '经验'];
+const OLD_KINDS = { 规则: '规范', 决定: '规范', 教训: '经验', 操作要点: '经验' };
+const kindOf = k => (KINDS.includes(k) ? k : OLD_KINDS[k] || '经验');
 const dirOf = dataDir => path.join(dataDir, 'brain');
 const fileOf = (dataDir, id) => path.join(dirOf(dataDir), `${id}.json`);
 
@@ -51,7 +55,7 @@ const clip = (s, n) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
 function propose(dataDir, input, source) {
   const title = clip(input.title, 120);
   if (!title) throw new Error('标题不能空');
-  const kind = KINDS.includes(input.kind) ? input.kind : '教训';
+  const kind = kindOf(input.kind);
   const now = new Date().toISOString();
   // 和现行或待验收里的标题一样就不重复交
   const dup = list(dataDir).find(e => e.status !== '已废弃' && e.title === title);
@@ -106,14 +110,14 @@ function buildIndex(dataDir) {
 }
 
 /** 按问题找现行记忆。minHits：至少对上几个词才算相关；maxDf：出现在超过这个比例条目里的词不算（自动带时要严，自己搜时放开） */
-function search(dataDir, query, { n = 5, minHits = 1, exclude = new Set(), maxDf = 1 } = {}) {
+function search(dataDir, query, { n = 5, minHits = 1, exclude = new Set(), maxDf = 1, where = null } = {}) {
   const { docs, df } = buildIndex(dataDir);
   const N = docs.length || 1;
   const q = [...terms(query)].filter(t => !STOP.has(t) && (df.get(t) || 0) > 0 && (df.get(t) || 0) <= Math.max(3, N * maxDf));
   if (!q.length) return [];
   const scored = [];
   for (const d of docs) {
-    if (exclude.has(d.e.id) || d.e.pinned) continue;
+    if (exclude.has(d.e.id) || d.e.pinned || (where && !where(d.e))) continue;
     let score = 0, hits = 0;
     for (const t of q) {
       if (!d.all.has(t)) continue;
@@ -132,7 +136,32 @@ const pending = dataDir => list(dataDir).filter(e => e.status === '待验收').s
 /** 给 bot 看的一条 */
 const line = e => `- [${e.kind}·${e.scope}] ${e.title}${e.body ? `：${clip(e.body, 300)}` : ''}（${e.id}）`;
 
-module.exports = { list, get, propose, setStatus, search, pinned, pending, line, KINDS };
+/** 跟用户的约定（现行的全部）加上手动设了常驻的：每个 bot 每次都带 */
+function always(dataDir) {
+  return list(dataDir).filter(e => e.status === '现行' && (e.kind === '约定' || e.pinned));
+}
+
+// 一段话/工作目录说的是哪个项目：按项目带规范用
+const SCOPE_WORDS = {
+  hvz: [/hvz/i, /荒诞日常/, /NothingUnusual/i, /5198040/, /5522560/],
+  crawler: [/crawler/i, /桌宠/, /web ?buddy/i, /网友/, /5662250/],
+  宣发: [/宣发/, /小红书/, /小黑盒/, /公众号/, /B站|bilibili/i, /抖音/, /reddit/i, /外联/, /KOL/i, /商店页/, /发帖/, /文案/],
+  workbench: [/工作台/, /workbench/i, /GameDesignNotebook/i, /待办/],
+  sol: [/\bsol\b/i],
+  mass: [/\bmass\b/i],
+};
+/** 去掉项目名（荒诞日常、桌宠…）：项目已经靠它定了，再拿它比内容会把这个项目的所有条目都算成相关 */
+function withoutScopeWords(text) {
+  let t = String(text);
+  for (const res of Object.values(SCOPE_WORDS)) for (const re of res) t = t.replace(new RegExp(re.source, re.flags.includes("g") ? re.flags : re.flags + "g"), " ");
+  return t;
+}
+
+function scopesIn(text) {
+  return Object.entries(SCOPE_WORDS).filter(([, res]) => res.some(re => re.test(text))).map(([s]) => s);
+}
+
+module.exports = { list, get, propose, setStatus, search, pinned, pending, line, KINDS, always, scopesIn, withoutScopeWords };
 
 // ---------------------------------------------------------------- 使用记录
 // brain-use/<设备>.jsonl：每台设备只往自己的文件追加，同步时不会冲突。
@@ -181,7 +210,7 @@ function update(dataDir, id, patch) {
   const e = get(dataDir, id);
   const next = { ...e };
   for (const k of EDITABLE) if (k in patch) next[k] = patch[k];
-  next.kind = KINDS.includes(next.kind) ? next.kind : e.kind;
+  next.kind = next.kind ? kindOf(next.kind) : e.kind;
   next.title = clip(next.title, 120) || e.title;
   next.scope = clip(next.scope, 20);
   next.body = String(next.body || '').trim().slice(0, 4000);
