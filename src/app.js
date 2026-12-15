@@ -637,7 +637,7 @@ function workHtml(p, w) {
     return `<div class="ev ${open ? 'open' : ''}" data-key="${esc(key)}">
       <div class="ev-row ${e.local ? 'has-run' : ''}" ${e.local ? `data-act="p-ev" data-bot="${esc(e.local)}" data-run="${esc(e.ref.run)}"` : ''}>
         ${avatar(e.who, 'xs')}<span class="ev-who">${esc(nameOf(e.who))}</span><span class="ev-kind">${esc(e.kind)}</span>
-        <span class="ev-text">${esc(String(e.text).replace(/\*\*/g, ''))}${ref ? ` <span class="ev-ref">${esc(ref)}</span>` : ''}${u ? ` <span class="ev-ref">${esc(u)}</span>` : ''}</span>
+        <span class="ev-text ${e.kind === '提交' ? 'keep-lines' : ''}">${esc(String(e.text).replace(/\*\*/g, ''))}${ref ? ` <span class="ev-ref">${esc(ref)}</span>` : ''}${u ? ` <span class="ev-ref">${esc(u)}</span>` : ''}</span>
         <span class="run-time">${when(e.at)}</span>${e.local ? '<span class="ev-more">›</span>' : ''}
       </div>
       ${open && e.local ? `<div class="tl-box ev-trace" data-bot="${esc(e.local)}" data-run="${esc(e.ref.run)}"></div>` : ''}

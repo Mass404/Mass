@@ -642,7 +642,15 @@ async function execRun(bot, run, prompt, { fresh }) {
       machine: machineText(), pinned: pinnedText(),
       hooks: hooksFor(bot.id, (question, options, access) => {
         if (access && (run.denied || run.from || run.via)) return false;   // 被拒过，或是同事 / 外部 agent 交来的活（有人在盯）：不问你，直接拦，bot 绕开接着做
-        asked = { question, options, access };
+        // 事上有还没放行的提交：把原文附在问题后面，用户审的就是之后放行的那版
+        let q = question;
+        if (run.work && !access) {
+          try {
+            const body = projects.pendingSubmitText(projects.find(dataDir(), run.work.id).work);
+            if (body && !String(question).includes(body)) q = `${question}\n\n─── 待审原文 ───\n${body}`;
+          } catch { /* 附不上就照原样问 */ }
+        }
+        asked = { question: q, options, access };
       }, run.depth || 0, run.id),
     });
     run.sessionFile = session.sessionFile;
@@ -1090,7 +1098,12 @@ function replyRun(id, runId, answer) {
     else { run.denied = true; prompt = `用户没有允许用 ${run.access}（回复：${answer}）。不要再碰它，也不要碰别的不在你文件夹里的路径，不要找同事去拿。只用你自己文件夹里的东西做；做不了就说明做到哪了、缺什么。`; }
     run.access = null;
   }
-  if (run.work) logWork(run.work, { who: '你', kind: '答', text: answer, ref: { run: run.id, bot: bot.name } }, bot.name);
+  if (run.work) {
+    // 回答的是 bot 的提问（不是权限问题）时顺带记放行：Mass 自己算，不靠 bot
+    let approval = {};
+    if (run.status === 'ask' && !run.access) { try { approval = projects.approvalRef(projects.find(dataDir(), run.work.id).work, answer); } catch { /* 找不到事就不记 */ } }
+    logWork(run.work, { who: '你', kind: '答', text: answer, ref: { run: run.id, bot: bot.name, ...approval } }, bot.name);
+  }
   execRun(store.get(dataDir(), id), run, prompt, { fresh: false });
   return true;
 }
@@ -1268,6 +1281,7 @@ const mcpApi = {
   },
   workLog: a => workOps.log(a),
   workDone: a => workOps.done(a),
+  pieceStatus: a => workOps.pieceStatus(a),
   works: a => workOps.works(a),
   workRename: a => workOps.rename(a),
   work: a => workOps.work(a),

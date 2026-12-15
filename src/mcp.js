@@ -73,6 +73,11 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { work: { type: 'string' }, who: { type: 'string', description: '谁做的' }, kind: { type: 'string' }, text: { type: 'string' }, ref: { type: 'object' } }, required: ['work', 'who', 'kind', 'text'] },
   },
   {
+    name: 'piece_status',
+    description: '一件事里稿件 / 互动的放行状态：{ approved, hash, posted, items }；approved 只在用户通过了最新一版提交时为真。',
+    inputSchema: { type: 'object', properties: { work: { type: 'string' } }, required: ['work'] },
+  },
+  {
     name: 'work_rename',
     description: '改一件事的标题。',
     inputSchema: { type: 'object', properties: { work: { type: 'string' }, title: { type: 'string' } }, required: ['work', 'title'] },
@@ -107,6 +112,7 @@ function start({ port, token, api, onError }) {
     projects: () => api.projects(),
     work_start: a => api.workStart(a),
     work_log: a => api.workLog(a),
+    piece_status: a => api.pieceStatus(a),
     work_rename: a => api.workRename(a),
     work_done: a => api.workDone(a),
     works: a => api.works(a),

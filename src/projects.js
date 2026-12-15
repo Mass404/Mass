@@ -36,6 +36,7 @@ const SEED = [
   { name: 'Mass', dirs: ['D:\\Mass'], scope: 'mass' },
   { name: '荒诞日常', dirs: [], scope: 'hvz' },
   { name: '桌宠', dirs: [], scope: 'crawler' },
+  { name: '厂牌', dirs: [], scope: '宣发' },
 ];
 
 function projects(dataDir) {
@@ -75,7 +76,8 @@ function removeProject(dataDir, id) {
   writeList(projectsFile(dataDir), all.filter(p => p.id !== id));
 }
 
-const norm = p => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+const PROMO_RE = /稿件|发一条|写一条.*(稿|帖)|写.{0,3}稿|\bx\b|推特|twitter/i;
+const norm = p =>String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 
 /** 一段话 / 一个工作目录属于哪个项目：目录在项目目录里，或话里提到项目目录、项目名。目录只认存在的。 */
 function match(dataDir, { text = '', dir = '' } = {}) {
@@ -84,6 +86,11 @@ function match(dataDir, { text = '', dir = '' } = {}) {
   // 目录比名字准：先看所有项目的目录，再看名字（路径里碰巧带着别的项目名不算）
   const byDir = all.find(p => live(p).some(x => (d && (d === x || d.startsWith(x + '/'))) || (t && t.includes(x))));
   if (byDir) return byDir;
+  // 发帖、写稿这类需求归厂牌（scope 宣发），哪怕话里带着游戏名
+  if (PROMO_RE.test(String(text)) || brain.SCOPE_WORDS.宣发.some(re => re.test(String(text)))) {
+    const promo = all.find(p => p.scope === '宣发');
+    if (promo) return promo;
+  }
   return all.find(p => {
     const name = p.name.toLowerCase();
     if (!t) return false;
@@ -114,11 +121,67 @@ function update(dataDir, projectId, workId, fn) {
   return all[i];
 }
 
+// 提交的正文要完整留着（稿件各平台版本、互动原文），其他事件一句话就够
+const textLimit = kind => (kind === '提交' ? 8000 : 2000);
+
+/** 一条提交的内容指纹：正文加上互动的平台、目标、动作；用户通过时认的是它，改了任何一处就对不上 */
+const submitHash = (text, ref) => crypto.createHash('sha1').update(JSON.stringify([text, ref?.platform || '', ref?.target || '', ref?.action || ''])).digest('hex').slice(0, 16);
+
 function makeEvent(who, kind, text, extra = {}) {
   if (!KINDS.includes(kind)) throw new Error(`事件类型不对：${kind}（可用：${KINDS.join('、')}）`);
-  const e = { id: newId(), at: new Date().toISOString(), who: String(who || '').trim() || '未署名', kind, text: clip(text, 2000) };
+  const e = { id: newId(), at: new Date().toISOString(), who: String(who || '').trim() || '未署名', kind, text: clip(text, textLimit(kind)) };
   for (const [k, v] of Object.entries(extra)) if (v != null && v !== '') e[k] = v;
+  if (kind === '提交') e.ref = { ...(e.ref || {}), hash: submitHash(e.text, e.ref) };
   return e;
+}
+
+// ---------------------------------------------------------------- 放行（对外的东西只认用户的通过）
+const submits = w => (w.events || []).filter(e => e.kind === '提交' && e.ref?.hash);
+
+/**
+ * 用户回答一个问题时顺带记的放行：只有在这件事上有提交、且回答是「通过 / 全通过」才放行。
+ * approved = 当时最新一条提交的指纹；approvedAll = 当时所有提交的指纹（一批互动一次放行）。
+ * 其他回答记 approved 为空串，把更早的放行作废。
+ */
+function approvalRef(work, answer) {
+  const subs = submits(work);
+  if (!subs.length) return {};
+  const ok = /^(全)?通过$/.test(String(answer || '').trim());
+  return ok ? { approved: subs[subs.length - 1].ref.hash, approvedAll: [...new Set(subs.map(e => e.ref.hash))] } : { approved: '' };
+}
+
+/** 稿件放行状态：最后一条提交的指纹 == 最近一次用户回答记下的 approved 才算放行；items 是每条提交各自的状态（互动批量用） */
+function pieceStatus(w) {
+  const subs = submits(w);
+  const hash = subs.length ? subs[subs.length - 1].ref.hash : '';
+  const mine = (w.events || []).filter(e => e.who === '你' && e.ref && 'approved' in e.ref);
+  const last = mine[mine.length - 1]?.ref;
+  const all = new Set(last?.approvedAll || []);
+  const posted = [...new Set((w.events || []).filter(e => e.kind === '动手' && e.ref?.url && e.ref?.platform).map(e => String(e.ref.platform)))];
+  return {
+    approved: !!hash && !!last && last.approved === hash,
+    hash,
+    posted,
+    items: subs.filter(e => e.ref.action).map(e => ({ id: e.id, platform: e.ref.platform || '', action: e.ref.action, approved: !!last?.approved && all.has(e.ref.hash) })),
+  };
+}
+
+/**
+ * ask_user 发起时要附给用户看的提交原文：最新一条提交还没放行才附。
+ * 批量互动（有 action 的提交）附所有没放行的，带编号；稿件只附最新一条。没有就返回空串。
+ */
+function pendingSubmitText(w) {
+  const subs = submits(w);
+  if (!subs.length) return '';
+  const st = pieceStatus(w);
+  if (st.approved) return '';
+  const batch = subs.filter(e => e.ref.action);
+  if (batch.length && subs[subs.length - 1].ref.action) {
+    const open = batch.filter(e => !st.items.find(i => i.id === e.id)?.approved);
+    if (!open.length) return '';
+    return open.map((e, i) => `${i + 1}. ${[e.ref.platform, e.ref.action, e.ref.target].filter(Boolean).join(' · ')}\n${e.text}`).join('\n\n');
+  }
+  return subs[subs.length - 1].text;
 }
 
 /** 开一件事，记一条「提出」 */
@@ -274,4 +337,4 @@ function projectList(dataDir) {
   return projects(dataDir).map(p => ({ ...p, open: works(dataDir, p.id).filter(w => w.status !== 'done').length }));
 }
 
-module.exports = { importWorkbench, KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, rename, autoTitle, interventions, interventionStats, summary, projectList };
+module.exports = { approvalRef, pieceStatus, pendingSubmitText, importWorkbench, KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, rename, autoTitle, interventions, interventionStats, summary, projectList };

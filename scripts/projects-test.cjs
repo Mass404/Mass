@@ -9,8 +9,8 @@ const real = fs.mkdtempSync(path.join(os.tmpdir(), 'projdir-'));   // 一个真�
 const missing = path.join(os.tmpdir(), 'projects-test-no-such-dir');   // 另一台电脑上才有的目录
 
 const seeded = projects.projects(dir);
-ok('首次种 3 个项目', seeded.map(p => p.name).join() === 'Mass,荒诞日常,桌宠');
-ok('再读不重种', projects.projects(dir).length === 3 && projects.projects(dir)[0].id === seeded[0].id);
+ok('首次种 4 个项目', seeded.map(p => p.name).join() === 'Mass,荒诞日常,桌宠,厂牌');
+ok('再读不重种', projects.projects(dir).length === 4 && projects.projects(dir)[0].id === seeded[0].id);
 
 const p = projects.saveProject(dir, { name: '测试项目', dirs: [real, missing], scope: 'hvz' });
 ok('建项目', projects.getProject(dir, '测试项目').id === p.id);
@@ -23,6 +23,9 @@ ok('按工作目录匹配（子目录也算）', projects.match(dir, { dir: path
 ok('话里写了目录', projects.match(dir, { text: `去 ${real} 里改` })?.id === p.id);
 ok('不存在的目录不参与匹配', projects.match(dir, { dir: path.join(missing, 'a') }) === null);
 ok('话里写了项目名', projects.match(dir, { text: '给桌宠加个功能' })?.name === '桌宠');
+ok('发帖稿件挂厂牌，不挂游戏名项目', projects.match(dir, { text: '给荒诞日常写一条 x 和小红书的稿' })?.name === '厂牌');
+ok('游戏内问题仍挂荒诞日常', projects.match(dir, { text: '荒诞日常的 boss 太难' })?.name === '荒诞日常');
+ok('目录命中仍最优先', projects.match(dir, { text: '写一条 x 的稿', dir: path.join(real, 'a') })?.id === p.id);
 ok('Mass 要整词，massive 不算', projects.match(dir, { text: 'a massive change' }) === null);
 ok('不相干不挂', projects.match(dir, { text: '今天天气不错', dir: os.tmpdir() }) === null);
 
@@ -162,6 +165,67 @@ ok('窗口有焦点不装', !shouldAutoInstall({ ...base0, focused: true }));
   const again = projects.importWorkbench(wd, tasks);
   ok('重复导入跳过', again.created === 0 && again.skipped === 3 && projects.works(wd, sol.id).length === 1);
   fs.rmSync(wd, { recursive: true, force: true });
+}
+
+// ---- 稿件 / 互动放行
+{
+  const workops = require('../src/workops.js');
+  const ops = workops.make(dir), bot = workops.forBot(ops, '写手');
+  const brand = projects.projects(dir).find(x => x.name === '厂牌');
+  fs.mkdirSync(path.join(dir, 'brand'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'brand', 'brand.json'), '{"name":"测试厂牌"}');
+  const b = ops.brand();
+  ok('brand 读到文件、缺的给空', b.brand.name === '测试厂牌' && JSON.stringify(b.rules) === '{}' && JSON.stringify(b.games) === '{}' && b.guide === '');
+  const w = projects.start(dir, brand.id, { title: '稿件', by: '主管' });
+  const st0 = ops.pieceStatus({ work: w.id });
+  ok('没提交时不放行', st0.approved === false && st0.hash === '' && st0.posted.length === 0);
+  const sub1 = bot.log({ work: w.id, kind: '提交', text: 'X：第一版\n小红书：第一版' });
+  const hash1 = projects.find(dir, w.id).work.events.find(e => e.id === sub1.id).ref.hash;
+  ok('提交记正文哈希', /^[0-9a-f]{16}$/.test(hash1) && ops.pieceStatus({ work: w.id }).hash === hash1);
+  ok('长正文不截到 2000', (bot.log({ work: w.id, kind: '提交', text: '长'.repeat(5000) }), projects.find(dir, w.id).work.events.at(-1).text.length === 5000));
+  bot.log({ work: w.id, kind: '提交', text: 'X：第一版\n小红书：第一版' });
+  const approve = answer => projects.log(dir, brand.id, w.id, { who: '你', kind: '答', text: answer, ref: projects.approvalRef(projects.find(dir, w.id).work, answer) });
+  approve('要改');
+  ok('用户说要改不放行', ops.pieceStatus({ work: w.id }).approved === false);
+  approve('通过');
+  let st = ops.pieceStatus({ work: w.id });
+  ok('用户通过后放行', st.approved === true && st.hash === hash1);
+  bot.log({ work: w.id, kind: '提交', text: 'X：第二版' });
+  ok('审后再提交变回未放行', ops.pieceStatus({ work: w.id }).approved === false);
+  approve('通过');
+  ok('通过新版又放行', ops.pieceStatus({ work: w.id }).approved === true);
+  approve('搁置');
+  ok('通过后又说搁置，放行作废', ops.pieceStatus({ work: w.id }).approved === false);
+  // bot 和外部 agent 都不能伪造放行
+  const w2 = projects.start(dir, brand.id, { title: '伪造', by: '主管' });
+  bot.log({ work: w2.id, kind: '提交', text: '稿' });
+  const h2 = ops.pieceStatus({ work: w2.id }).hash;
+  bot.log({ work: w2.id, kind: '答', text: '通过', ref: { approved: h2 } });
+  ok('bot 记的答不算', ops.pieceStatus({ work: w2.id }).approved === false);
+  ops.log({ work: w2.id, who: '你', kind: '答', text: '通过', ref: { approved: h2, approvedAll: [h2] } });
+  ok('冒充「你」写 approved 也不算', ops.pieceStatus({ work: w2.id }).approved === false);
+  ok('提交的 hash 不能自带', (ops.log({ work: w2.id, who: '写手', kind: '提交', text: '另一稿', ref: { hash: h2 } }), ops.pieceStatus({ work: w2.id }).hash !== h2));
+  // 登记手动发出
+  bot.log({ work: w.id, kind: '动手', text: 'X 发了', ref: { platform: 'x', url: 'https://x.com/a/1' } });
+  ok('posted 记已发平台', ops.pieceStatus({ work: w.id }).posted.join() === 'x');
+  // 一批互动：一次全通过，每条放行；改了一条再提交就不放行
+  const w3 = projects.start(dir, brand.id, { title: '互动 12-16', by: '主管' });
+  for (const [i, t] of ['好看', '同感', '哈哈'].entries()) bot.log({ work: w3.id, kind: '提交', text: t, ref: { platform: 'x', target: 'https://x.com/p/' + i, action: '回复' } });
+  let it = ops.pieceStatus({ work: w3.id }).items;
+  ok('互动每条各自一项、未放行', it.length === 3 && it.every(x => !x.approved));
+  projects.log(dir, brand.id, w3.id, { who: '你', kind: '答', text: '全通过', ref: projects.approvalRef(projects.find(dir, w3.id).work, '全通过') });
+  st = ops.pieceStatus({ work: w3.id });
+  ok('全通过后每条都放行', st.approved && st.items.every(x => x.approved));
+  bot.log({ work: w3.id, kind: '提交', text: '新的一条', ref: { platform: 'x', target: 'https://x.com/p/9', action: '评论' } });
+  it = ops.pieceStatus({ work: w3.id }).items;
+  ok('后加的互动不放行', it.length === 4 && it.slice(0, 3).every(x => x.approved) && !it[3].approved);
+  // 待审原文：ask 时附给用户
+  ok('批量：附没放行的一条，带编号', projects.pendingSubmitText(projects.find(dir, w3.id).work).startsWith('1. x · 评论') && projects.pendingSubmitText(projects.find(dir, w3.id).work).includes('新的一条') && !projects.pendingSubmitText(projects.find(dir, w3.id).work).includes('好看'));
+  ok('稿件：附最新提交原文', projects.pendingSubmitText(projects.find(dir, w2.id).work) === '另一稿');
+  ok('已放行不附', (approve('通过'), projects.pendingSubmitText(projects.find(dir, w.id).work) === ''));
+  ok('没提交不附', projects.pendingSubmitText(projects.find(dir, projects.start(dir, brand.id, { title: '空', by: '主管' }).id).work) === '');
+  projects.log(dir, brand.id, w3.id, { who: '你', kind: '答', text: '都不要', ref: projects.approvalRef(projects.find(dir, w3.id).work, '都不要') });
+  ok('都不要全部不放行', ops.pieceStatus({ work: w3.id }).items.every(x => !x.approved));
 }
 
 projects.removeProject(dir, p.id);
