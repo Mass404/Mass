@@ -41,6 +41,7 @@ class CodexSession {
     this.bot = bot; this.mode = mode; this.system = system; this.hooks = hooks; this.model = model;
     this.listeners = new Set(); this.queue = []; this.isStreaming = false; this.child = null; this.turnNo = 0;
     this.messages = []; this.threadId = null;
+    this.usage = { input: 0, output: 0, cacheRead: 0, cost: 0 };   // 这个会话对象跑过的累计；input 不含缓存命中的
     this.asked = false;
     if (sessionFile && fs.existsSync(sessionFile)) {
       this.sessionFile = sessionFile;
@@ -120,6 +121,12 @@ class CodexSession {
     const id = itemId => `${turn}:${itemId}`;
     const onEvent = e => {
       if (e.type === 'thread.started' && !this.threadId) { this.threadId = e.thread_id; writeLine(this.sessionFile, { type: 'codex', threadId: e.thread_id }); }
+      else if (e.type === 'turn.completed' && e.usage) {
+        const u = e.usage, cached = u.cached_input_tokens || 0;
+        this.usage.input += Math.max(0, (u.input_tokens || 0) - cached);
+        this.usage.cacheRead += cached;
+        this.usage.output += u.output_tokens || 0;   // 已含 reasoning_output_tokens
+      }
       else if (e.type === 'turn.failed') failed = e.error?.message || '出错了';
       else if (e.type === 'error' && e.message) failed = e.message;
       else if (e.type === 'item.started' || e.type === 'item.completed') {

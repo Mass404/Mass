@@ -106,6 +106,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
 .run-title { flex: none; max-width: 30%; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .run-preview { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .run-time { flex: none; color: var(--muted); font-size: 12px; }
+.run-usage { flex: none; color: var(--muted); font-size: 11px; opacity: 0.6; }
 .run-body { padding: 0 12px 12px 26px; }
 .run-text { white-space: pre-wrap; word-wrap: break-word; }
 .run-text.failed { color: var(--danger); }

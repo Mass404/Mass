@@ -100,6 +100,7 @@ class ClaudeSession {
   constructor(bot, { mode, sessionFile, system, hooks, model }) {
     this.bot = bot; this.mode = mode; this.system = system; this.hooks = hooks; this.model = model;
     this.listeners = new Set(); this.queue = []; this.isStreaming = false; this.child = null;
+    this.usage = { input: 0, output: 0, cacheRead: 0, cost: 0 };   // 这个会话对象跑过的累计；input 不含缓存命中的
     this.messages = []; this.sessionId = null; this.started = false; this.asked = false;
     if (sessionFile && fs.existsSync(sessionFile)) {
       this.sessionFile = sessionFile;
@@ -197,7 +198,14 @@ class ClaudeSession {
           this.emit({ type: 'tool_execution_end', toolCallId: c.tool_use_id, isError: !!c.is_error, result: { content: result } });
           if (this.asked) killTree(child);   // 问了用户 / 要用户批准：这一轮到此为止
         }
-      } else if (e.type === 'result' && e.is_error) failed = e.result || e.subtype || '出错了';
+      } else if (e.type === 'result') {
+        const u = e.usage || {};
+        this.usage.input += (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0);
+        this.usage.cacheRead += u.cache_read_input_tokens || 0;
+        this.usage.output += u.output_tokens || 0;
+        this.usage.cost += e.total_cost_usd || 0;
+        if (e.is_error) failed = e.result || e.subtype || '出错了';
+      }
     };
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', d => {

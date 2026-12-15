@@ -638,6 +638,16 @@ async function execRun(bot, run, prompt, { fresh }) {
     Object.assign(run, { status: 'failed', text: error.message || String(error) });
   } finally {
     live.delete(run.id);
+    if (session?.usage) {
+      // 接着跑（回复后）累加；会话对象的 usage 只算这一段
+      const was = run.usage || {}, u = session.usage;
+      const [head] = bot.model.split('/');
+      run.usage = {
+        engine: head === 'codex' || head === 'claude' ? head : 'pi', model: bot.model,
+        input: (was.input || 0) + (u.input || 0), output: (was.output || 0) + (u.output || 0),
+        cacheRead: (was.cacheRead || 0) + (u.cacheRead || 0), cost: (was.cost || 0) + (u.cost || 0),
+      };
+    }
     session?.dispose();
     active.delete(bot.id);
   }
@@ -981,6 +991,7 @@ function runView(bot, run) {
   const v = { id: run.id, bot: bot.name, title: run.title, status: run.status, startedAt: run.startedAt, updatedAt: run.updatedAt };
   if (run.status === 'ask') Object.assign(v, { question: run.question, options: run.options, needsUser: !!run.access });
   else if (run.status === 'done' || run.status === 'failed') v.text = run.text;
+  if (run.usage) v.usage = run.usage;
   const session = live.get(run.id);
   if (session) {
     v.steps = simplify(session.messages).filter(m => m.kind === 'tool').slice(-6).map(t => `${t.name} ${t.args}`.slice(0, 160));

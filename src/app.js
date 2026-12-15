@@ -235,6 +235,14 @@ function when(iso) {
 const modelLabel = m => (String(m || '').startsWith('codex/') ? 'Codex · ' : '') + (String(m || '').split('/').slice(1).join('/') || m);
 const firstLine = s => String(s || '').split('\n').find(l => l.trim()) || '';
 
+// 一次运行的用量：「1.2 万 token · $0.03」，没花费就不带花费
+function usageText(u) {
+  const n = (u?.input || 0) + (u?.output || 0);
+  if (!n) return '';
+  const t = n >= 10000 ? `${(n / 10000).toFixed(1)} 万` : String(n);
+  return `${t} token${u.cost > 0 ? ` · $${u.cost.toFixed(u.cost < 0.01 ? 4 : 2)}` : ''}`;
+}
+
 function runBody(r) {
   if (r.status === 'running' || r.status === 'waiting') return '';
   if (r.type === 'brain') return `<div class="run-body">
@@ -270,7 +278,7 @@ function renderCard(queue) {
       <button class="link-quiet card-all" data-act="list">全部</button>
     </div>
     <article class="run card open ${r.status} ${r.id === lastCard ? '' : `enter-${cardDir || 'fade'}`}" data-run="${esc(r.id)}" data-bot="${esc(r.botId)}">
-      <header class="card-head">${who}<div class="card-meta"><div class="card-who">${esc(r.botName)}</div><div class="card-title">${esc(r.type === 'brain' ? r.title : r.title)}</div></div><span class="run-time">${when(r.updatedAt || r.startedAt)}</span></header>
+      <header class="card-head">${who}<div class="card-meta"><div class="card-who">${esc(r.botName)}</div><div class="card-title">${esc(r.type === 'brain' ? r.title : r.title)}</div></div><span class="run-time">${when(r.updatedAt || r.startedAt)}</span>${usageText(r.usage) ? `<span class="run-usage">${usageText(r.usage)}</span>` : ''}</header>
       ${runBody(r)}
       ${ok ? `<div class="card-actions">${ok}</div>` : ''}
     </article>
@@ -302,6 +310,7 @@ function renderInbox() {
         <span class="run-title">${esc(r.title)}</span>
         <span class="run-preview">${open ? '' : esc(preview)}</span>
         <span class="run-time">${when(r.updatedAt || r.startedAt)}</span>
+        ${open && usageText(r.usage) ? `<span class="run-usage">${usageText(r.usage)}</span>` : ''}
       </div>
       ${open ? runBody(r) : ''}
     </article>`;

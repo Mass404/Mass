@@ -206,7 +206,24 @@ export async function open(bot, { agentDir, mode = 'chat', fresh = false, sessio
     cwd, agentDir, model, modelRuntime: runtime, resourceLoader: loader, sessionManager,
     customTools: hooks ? massTools(hooks, mode) : [],
   });
+  // 接着旧记录开的会话，先前的消息不算这一段
+  const from = session.messages.length;
+  Object.defineProperty(session, 'usage', { get: () => sumUsage(session.messages.slice(from)) });
   return session;
+}
+
+// 把 assistant 消息带的 usage 加起来；input 含缓存写入、不含缓存命中
+function sumUsage(messages) {
+  const t = { input: 0, output: 0, cacheRead: 0, cost: 0 };
+  for (const m of messages) {
+    const u = m.role === 'assistant' && m.usage;
+    if (!u) continue;
+    t.input += (u.input || 0) + (u.cacheWrite || 0);
+    t.output += u.output || 0;
+    t.cacheRead += u.cacheRead || 0;
+    t.cost += u.cost?.total || 0;
+  }
+  return t;
 }
 
 /** 读一个会话文件里的消息（看定时运行的过程用，不打开会话） */
