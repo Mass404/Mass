@@ -11,7 +11,7 @@ let checkAsked = false;       // 点了版本号检查更新，等结果提示
 let view = 'chat';            // chat | inbox | brain | project | settings
 let panel = null;            // 对话右边：null | schedules | memory
 let inbox = [];
-let nowInfo = { open: [], done: [], loose: [], busy: {}, today: { input: 0, output: 0, cost: 0 } };   // 「现在」页的数据（main 的 now:get）
+let nowInfo = { open: [], done: [], loose: [], busy: {}, today: { input: 0, output: 0, cost: 0 }, intervene: { today: { count: 0, works: 0 }, week: { count: 0, works: 0, perWork: 0 } } };   // 「现在」页的数据（main 的 now:get）
 let showAll = false;
 let listMode = false;          // 收件箱：false = 一张张卡片看要处理的；true = 全部列表
 let cardIndex = 0;
@@ -363,7 +363,9 @@ function nowHtml(withCard) {
   });
   const processed = inbox.filter(r => !needsMe(r) && r.status !== 'running' && r.status !== 'waiting').length;
   const sum = usageText(today);
-  const foot = sum || processed ? `<div class="now-foot">${sum ? `<span>今天 ${sum}</span>` : ''}${processed ? `<button class="link-quiet" data-act="processed">已处理 ${processed}</button>` : ''}</div>` : '';
+  const iv = nowInfo.intervene;
+  const ivText = iv && (iv.week.works || iv.today.count) ? `<span>你介入 ${iv.today.count} 次</span>${iv.week.works ? `<span>近 7 天 ${iv.week.perWork.toFixed(1)} 次/件</span>` : ''}` : '';
+  const foot = sum || processed || ivText ? `<div class="now-foot">${sum ? `<span>今天 ${sum}</span>` : ''}${ivText}${processed ? `<button class="link-quiet" data-act="processed">已处理 ${processed}</button>` : ''}</div>` : '';
   const html = (openRows.length + looseRows.length ? `<h3>进行中</h3>${[...openRows, ...looseRows].join('')}` : '')
     + (doneRows.length ? `<h3>今天做完的</h3>${doneRows.join('')}` : '') + foot;
   return html ? `<div class="now-wrap ${withCard ? '' : 'solo'}">${html}</div>` : '';
@@ -542,6 +544,8 @@ async function renderProject() {
   const input = box.querySelector('.pw-note input');
   if (input && draft) input.value = draft;
   if (proj.editing) box.querySelector('.proj-edit [name=name]')?.focus();
+  const field = box.querySelector('.work-title-input, .new-work');
+  if (field) { field.focus(); field.select(); }
   if (work) loadEvTraces();
   else if (proj.rulesOpen) loadRules(p);
 }
@@ -556,7 +560,7 @@ function projectHtml(p) {
   }).join('');
   return `${p.id && proj.editing ? projectEditHtml(p) : `<div class="proj-title"><h1>${esc(p.name)}</h1><button class="link-quiet proj-act" data-act="p-edit">改</button></div>`}
     ${ppl ? `<h3>参与的人</h3>${ppl}` : ''}
-    ${open.length ? `<h3>进行中</h3>${open.map(row).join('')}` : ''}
+    <h3>进行中<button class="link-quiet h3-add" data-act="p-add" aria-label="新开一件事">＋</button></h3>${proj.adding ? '<input class="new-work" autocomplete="off" aria-label="新事">' : ''}${open.map(row).join('')}
     ${done.length ? `<h3><button class="link-quiet fold ${proj.doneOpen ? 'open' : ''}" data-act="p-done">已完成 ${done.length}</button></h3>${proj.doneOpen ? done.map(row).join('') : ''}` : ''}
     ${p.scope ? `<h3><button class="link-quiet fold ${proj.rulesOpen ? 'open' : ''}" data-act="p-rules">这个项目的规范</button></h3><div id="proj-rules"></div>` : ''}`;
 }
@@ -597,8 +601,8 @@ function workHtml(p, w) {
     </div>`;
   }).join('');
   return `<div class="proj-title"><button class="link-quiet" data-act="p-back">‹ ${esc(p.name)}</button></div>
-    <h1 class="work-title">${esc(w.title)}</h1>
-    <div class="work-meta">${avatar(w.by, 'xs')}<span>${esc(nameOf(w.by))} 提出</span>${total ? `<span>${esc(total)}</span>` : ''}<span>${w.status === 'done' ? '已完成' : w.waiting ? `进行中 · 等 ${esc(nameOf(w.waiting))}` : '进行中'}</span></div>
+    ${proj.titleEditing ? `<input class="work-title work-title-input" value="${esc(w.title)}" autocomplete="off" aria-label="标题">` : `<h1 class="work-title" data-act="p-title">${esc(w.title)}</h1>`}
+    <div class="work-meta">${avatar(w.by, 'xs')}<span>${esc(nameOf(w.by))} 提出</span>${total ? `<span>${esc(total)}</span>` : ''}<span>${w.status === 'done' ? '已完成' : w.waiting ? `进行中 · 等 ${esc(nameOf(w.waiting))}` : '进行中'}</span><span>你 ${w.interventions || 0} 次</span></div>
     <div class="ev-list">${ev}</div>
     <form class="pw-note" data-work="${esc(w.id)}"><input autocomplete="off" aria-label="备注"><button class="link-quiet" type="button" data-act="${w.status === 'done' ? 'p-reopen' : 'p-finish'}">${w.status === 'done' ? '重开' : '完成'}</button></form>`;
 }
@@ -652,7 +656,9 @@ $('#project').addEventListener('click', async e => {
       return;
     }
     if (act === 'p-work') { proj.work = b.dataset.work; await renderProject(); $('#project').scrollTop = 0; return; }
-    if (act === 'p-back') { proj.work = null; return renderProject(); }
+    if (act === 'p-back') { proj.work = null; proj.titleEditing = false; return renderProject(); }
+    if (act === 'p-title') { proj.titleEditing = true; return renderProject(); }
+    if (act === 'p-add') { proj.adding = !proj.adding; return renderProject(); }
     if (act === 'p-ev') {
       const key = b.closest('.ev').dataset.key;
       if (evOpen.has(key)) evOpen.delete(key); else evOpen.add(key);
@@ -674,6 +680,28 @@ $('#project').addEventListener('submit', async e => {
   } catch (error) { toast(error.message); }
 });
 $('#project').addEventListener('keydown', async e => {
+  if (e.key === 'Escape' && e.target.matches('.work-title-input, .new-work')) { proj.titleEditing = false; proj.adding = false; renderProject(); return; }
+  if (e.key === 'Enter' && !e.isComposing && e.target.matches('.work-title-input')) {
+    e.preventDefault();
+    const title = e.target.value.trim();
+    proj.titleEditing = false;
+    try { if (title) await call(window.mass.renameWork(proj.id, proj.work, title)); await loadProjects(); }
+    catch (error) { toast(error.message); }
+    return;
+  }
+  if (e.key === 'Enter' && !e.isComposing && e.target.matches('.new-work')) {
+    e.preventDefault();
+    const title = e.target.value.trim();
+    if (!title) return;
+    proj.adding = false;
+    try {
+      const w = await call(window.mass.startWork(proj.id, { title, by: '你' }));
+      proj.work = w.id;
+      await loadProjects();
+      $('#project').scrollTop = 0;
+    } catch (error) { toast(error.message); }
+    return;
+  }
   if (e.target.matches('.pw-note input') && e.key === 'Enter' && !e.isComposing) {
     e.preventDefault();
     const text = e.target.value.trim();

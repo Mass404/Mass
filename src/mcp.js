@@ -69,8 +69,13 @@ const TOOLS = [
   },
   {
     name: 'work_log',
-    description: '往一件事里记一条自己做的事：kind 是 审查 / 返工 / 动手 / 提交 / 发版 / 备注（也可以是 提出 / 派活 / 交回 / 问 / 答 / 完成）。text 写一句话；ref 可选：{commit} / {version} / {files:[…]} / {run, bot}。派给 bot 的部分 Mass 自己会记，不用重复报。',
+    description: '往一件事里记一条自己做的事：kind 是 审查 / 返工 / 动手 / 提交 / 发版 / 备注 / 纠正（也可以是 提出 / 派活 / 交回 / 问 / 答 / 完成）。用户在对话里纠正你、要你返工、亲自动手时，用 who 为「你」记 纠正/返工/动手。text 写一句话；ref 可选：{commit} / {version} / {files:[…]} / {run, bot}。派给 bot 的部分 Mass 自己会记，不用重复报。',
     inputSchema: { type: 'object', properties: { work: { type: 'string' }, who: { type: 'string', description: '谁做的' }, kind: { type: 'string' }, text: { type: 'string' }, ref: { type: 'object' } }, required: ['work', 'who', 'kind', 'text'] },
+  },
+  {
+    name: 'work_rename',
+    description: '改一件事的标题。',
+    inputSchema: { type: 'object', properties: { work: { type: 'string' }, title: { type: 'string' } }, required: ['work', 'title'] },
   },
   {
     name: 'work_done',
@@ -79,7 +84,7 @@ const TOOLS = [
   },
   {
     name: 'works',
-    description: '一个项目里的事：状态、谁提出、现在等谁、最近一条事件的时间。',
+    description: '一个项目里的事（interventions 是用户介入的次数）：状态、谁提出、现在等谁、最近一条事件的时间。',
     inputSchema: { type: 'object', properties: { project: { type: 'string' }, status: { type: 'string', description: 'open 或 done，不填就都列' } }, required: ['project'] },
   },
   {
@@ -102,6 +107,7 @@ function start({ port, token, api, onError }) {
     projects: () => api.projects(),
     work_start: a => api.workStart(a),
     work_log: a => api.workLog(a),
+    work_rename: a => api.workRename(a),
     work_done: a => api.workDone(a),
     works: a => api.works(a),
     work: a => api.work(a),

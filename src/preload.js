@@ -57,6 +57,7 @@ contextBridge.exposeInMainWorld('mass', {
   removeProject: id => ipcRenderer.invoke('projects:remove', id),
   works: projectId => ipcRenderer.invoke('works:list', projectId),
   work: (projectId, workId) => ipcRenderer.invoke('works:get', projectId, workId),
+  renameWork: (projectId, workId, title) => ipcRenderer.invoke('works:rename', projectId, workId, title),
   startWork: (projectId, input) => ipcRenderer.invoke('works:start', projectId, input),
   logWork: (projectId, workId, event) => ipcRenderer.invoke('works:log', projectId, workId, event),
   reopenWork: (projectId, workId, input) => ipcRenderer.invoke('works:reopen', projectId, workId, input),

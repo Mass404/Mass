@@ -478,6 +478,12 @@ dialog[open]::backdrop { animation: fade .16s linear; }
 .proj-title:hover .proj-act, .proj-act:focus-visible { opacity: 1; }
 .project h3 { margin: 26px 0 6px; font-size: 12px; font-weight: 400; color: var(--muted); }
 .project h3 .fold { padding: 0; font-size: 12px; }
+.project h3 .h3-add { margin-left: 8px; padding: 0 4px; font-size: 14px; opacity: 0; transition: opacity .12s; }
+.project h3:hover .h3-add, .project h3 .h3-add:focus-visible { opacity: 1; }
+.work-title[data-act] { cursor: text; }
+.work-title-input, .new-work { width: 100%; box-sizing: border-box; font: inherit; color: inherit; background: var(--hover); border: 0; border-radius: 8px; padding: 6px 8px; outline: none; }
+.work-title-input { margin: 6px 0 8px; font-size: 20px; font-weight: 600; }
+.new-work { margin: 2px 0 6px; font-size: 14px; }
 .project h3 .fold::after { content: '›'; display: inline-block; margin-left: 5px; transition: transform .15s; }
 .project h3 .fold.open::after { transform: rotate(90deg); }
 .pp-row, .pw-row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; }

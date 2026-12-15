@@ -11,6 +11,7 @@ const sync = require('./sync');
 const brain = require('./brain');
 const vault = require('./vault');
 const projects = require('./projects');
+const { shouldAutoInstall } = require('./autoinstall');
 
 // 只开一个：再双击时把已有的窗口拿到前面
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -713,7 +714,8 @@ let lastSync = 0;
 
 function runSync() {
   const remote = settings().syncRemote;
-  if (!remote) return Promise.resolve({ pulled: false });
+  // 开发版不同步：测试造的项目、事、运行不能混进真实数据（要同步就设 MASS_DEV_SYNC）
+  if (!remote || (!app.isPackaged && !process.env.MASS_DEV_SYNC)) return Promise.resolve({ pulled: false });
   const job = syncChain.then(async () => {
     try {
       const r = await sync.syncUntilPushed(dataDir(), { remote, deviceName: device().name });
@@ -980,11 +982,12 @@ handle('works:list', projectId => projects.works(dataDir(), projectId).map(proje
 handle('works:get', (projectId, workId) => {
   const w = projects.works(dataDir(), projectId).find(x => x.id === workId);
   if (!w) throw new Error('没有这件事');
-  return { ...w, events: w.events.map(e => {
+  return { ...w, interventions: projects.interventions(w), events: w.events.map(e => {
     if (!e.ref?.run) return e;
     try { return { ...e, local: findRun(e.ref.run).bot.id }; } catch { return e; }
   }) };
 });
+handle('works:rename', (projectId, workId, title) => projects.rename(dataDir(), projectId, workId, title));
 handle('works:start', (projectId, input) => projects.start(dataDir(), projectId, input || {}));
 handle('works:log', (projectId, workId, event) => projects.log(dataDir(), projectId, workId, event || {}));
 handle('works:reopen', (projectId, workId, input) => projects.reopen(dataDir(), projectId, workId, input || {}));
@@ -1022,7 +1025,8 @@ function nowData() {
       if (!r.work) loose.push({ id: r.id, botId: bot.id, botName: bot.name, title: r.title || '', startedAt: r.startedAt });
     }
   }
-  return { open: open.sort(byTime('lastEventAt')), done: done.sort(byTime('at')), loose, busy, today };
+  const intervene = { today: projects.interventionStats(d, start.toISOString()), week: projects.interventionStats(d, new Date(start.getTime() - 6 * 86400000).toISOString()) };
+  return { open: open.sort(byTime('lastEventAt')), done: done.sort(byTime('at')), loose, busy, today, intervene };
 }
 handle('inbox:log', (id, runId) => simplify(engine.readMessages(store.getRun(store.get(dataDir(), id), runId).sessionFile)));
 handle('inbox:seen', (id, runId) => {
@@ -1176,7 +1180,7 @@ function attachWork({ project, work, task, bot, who, title }) {
   if (work) { const f = projects.find(d, String(work)); return { project: f.project.id, id: f.work.id }; }
   const p = project ? projects.getProject(d, project) : projects.match(d, { text: task, dir: bot.workdir !== bot.dir ? bot.workdir : '' });
   if (!p) return null;
-  return { project: p.id, id: projects.start(d, p.id, { title, by: who, text: task }).id };
+  return { project: p.id, id: projects.start(d, p.id, { title: projects.autoTitle(title) || title, by: who, text: task }).id };
 }
 
 const mcpApi = {
@@ -1236,7 +1240,11 @@ const mcpApi = {
     const p = projects.getProject(dataDir(), project);
     return projects.works(dataDir(), p.id).filter(w => !status || w.status === status).map(projects.summary);
   },
-  work: ({ id }) => { const f = projects.find(dataDir(), String(id)); return { project: f.project.name, ...f.work }; },
+  workRename: ({ work, title }) => {
+    const f = projects.find(dataDir(), String(work));
+    return projects.summary(projects.rename(dataDir(), f.project.id, f.work.id, title));
+  },
+  work: ({ id }) => { const f = projects.find(dataDir(), String(id)); return { project: f.project.name, interventions: projects.interventions(f.work), ...f.work }; },
   list: ({ bot: name, n }) => {
     const out = [];
     for (const bot of store.list(dataDir())) {
@@ -1601,12 +1609,11 @@ handle('features:chooseShotDir', async () => {
 });
 
 // ---------------------------------------------------------------- 自动更新
-// 只对装好的版本：启动时、之后每小时、电脑睡醒后去 GitHub Release（Mass404/Mass，公开）看有没有新版，有就后台下好；
-// 托盘和设置里出现「更新到 x」，点了才装（静默装完自动重启）。不点就等下次退出时装。
+// 只对装好的版本：启动时、之后每 15 分钟、电脑睡醒后去 GitHub Release（Mass404/Mass，公开）看有没有新版，有就后台下好；
+// 托盘和左下角出现「更新到 x」，点了就装（静默装完自动重启）；不点，空闲够久也会自动装，再不然等下次退出时装。
 // 状态给左下角的版本号用：checking 正在问 / downloading 在下（percent）/ ready 下好了 / latest 刚问过、已是最新
 const update = { ready: null, downloading: null, percent: 0, checking: false, latest: false, error: null };
 let updater = null;
-const notes2 = new Set();
 
 function updateChanged() {
   updateTray();
@@ -1627,19 +1634,15 @@ function initUpdater() {
   });
   updater.on('update-downloaded', info => {
     Object.assign(update, { ready: info.version, downloading: null, checking: false });
-    updateChanged();
-    if (Notification.isSupported()) {   // 下好了提示一次，点通知就装
-      const note = new Notification({ title: `Mass ${info.version}`, body: '新版本下好了，点这里更新' });
-      notes2.add(note);
-      note.on('click', () => { notes2.delete(note); installUpdate(); });
-      note.on('close', () => notes2.delete(note));
-      note.show();
-    }
+    updateChanged();   // 不弹通知：左下角出现「更新到 x」，空闲时自动装
   });
   updater.on('error', e => { Object.assign(update, { checking: false, downloading: null, error: e.message }); console.error('检查更新失败', e.message); updateChanged(); });
   const quiet = () => { try { checkUpdate(); } catch { /* 开发版 */ } };
   setTimeout(quiet, 20000);
-  setInterval(quiet, 3600 * 1000);   // 每小时问一次：只是读一个很小的 latest.yml
+  setInterval(quiet, 15 * 60 * 1000);   // 每 15 分钟问一次：只是读一个很小的 latest.yml
+  setInterval(() => {   // 每分钟看一眼：人走开了、没有 bot 在跑，就把下好的新版装上
+    if (shouldAutoInstall({ ready: update.ready, idleSeconds: require('electron').powerMonitor.getSystemIdleTime(), activeCount: active.size, focused: !!win && !win.isDestroyed() && win.isFocused() })) installUpdate();
+  }, 60 * 1000);
   require('electron').powerMonitor.on('resume', () => setTimeout(quiet, 15000));   // 睡醒了也问
 }
 

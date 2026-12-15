@@ -54,6 +54,45 @@ const me = merged.find(x => x.id === w.id).events.map(e => e.id);
 ok('合并后两边事件都在', me.includes('e-a') && me.includes('e-b') && me.length === base[0].events.length + 2);
 ok('合并后新事也在', merged.some(x => x.id === 'w-new'));
 
+// 介入计数：你的 答/返工/动手/纠正/备注 算；提出、完成、别人的不算
+const w5 = projects.start(dir, p.id, { title: '数介入', by: '你' });
+ok('提出不算介入', projects.interventions(projects.find(dir, w5.id).work) === 0);
+for (const kind of ['答', '返工', '动手', '纠正', '备注']) projects.log(dir, p.id, w5.id, { who: '你', kind, text: kind });
+ok('五种都算', projects.interventions(projects.find(dir, w5.id).work) === 5);
+projects.log(dir, p.id, w5.id, { who: 'Claude Code', kind: '纠正', text: '别人的不算' });
+projects.log(dir, p.id, w5.id, { who: '你', kind: '审查', text: '审查不算' });
+projects.done(dir, p.id, w5.id, { who: '你' });
+const w5got = projects.find(dir, w5.id).work;
+ok('别人、审查、完成不算', projects.interventions(w5got) === 5 && projects.summary(w5got).interventions === 5);
+const st = projects.interventionStats(dir, '2000-01-01T00:00:00.000Z');
+ok('统计：次数和事数', st.count >= 5 && st.works >= 1 && Math.abs(st.perWork - st.count / st.works) < 1e-9);
+const stFuture = projects.interventionStats(dir, '2999-01-01T00:00:00.000Z');
+ok('统计：时间之后没有就是 0', stFuture.count === 0 && stFuture.works === 0 && stFuture.perWork === 0);
+
+// 改标题
+projects.rename(dir, p.id, w5.id, '  新标题\n第二行');
+ok('改标题取第一行', projects.find(dir, w5.id).work.title === '新标题');
+let rb = false; try { projects.rename(dir, p.id, w5.id, '  '); } catch { rb = true; }
+ok('空标题拒绝', rb);
+
+// 自动标题
+ok('截到句号前', projects.autoTitle('修好登录页的按钮。然后再看看别的') === '修好登录页的按钮');
+ok('截到冒号前', projects.autoTitle('来自X：做点事') === '来自X');
+ok('截到括号前', projects.autoTitle('加个功能（细节很多）') === '加个功能');
+ok('超长按 30 个字截', [...projects.autoTitle('甲'.repeat(50))].length === 30);
+ok('取第一行', projects.autoTitle('\n  第一行\n第二行') === '第一行');
+ok('开头就是标点不截空', projects.autoTitle('：只有冒号开头') !== '');
+
+// 空闲自动装更新
+const { shouldAutoInstall } = require('../src/autoinstall');
+const base0 = { ready: '1.2.3', idleSeconds: 700, activeCount: 0, focused: false };
+ok('都满足就装', shouldAutoInstall(base0));
+ok('没下好不装', !shouldAutoInstall({ ...base0, ready: null }));
+ok('空闲不够不装', !shouldAutoInstall({ ...base0, idleSeconds: 599 }));
+ok('刚好 10 分钟装', shouldAutoInstall({ ...base0, idleSeconds: 600 }));
+ok('有 bot 在跑不装', !shouldAutoInstall({ ...base0, activeCount: 1 }));
+ok('窗口有焦点不装', !shouldAutoInstall({ ...base0, focused: true }));
+
 projects.removeProject(dir, p.id);
 ok('删项目', projects.projects(dir).every(x => x.id !== p.id));
 fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(real, { recursive: true, force: true });

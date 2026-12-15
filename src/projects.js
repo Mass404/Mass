@@ -8,7 +8,12 @@ const path = require('path');
 const crypto = require('crypto');
 const brain = require('./brain');
 
-const KINDS = ['提出', '派活', '交回', '问', '答', '审查', '返工', '动手', '提交', '发版', '完成', '备注'];
+const KINDS = ['提出', '派活', '交回', '问', '答', '审查', '返工', '动手', '提交', '发版', '完成', '备注', '纠正'];
+
+// 算作「用户介入」的事件：who 为「你」且是这几种（提出、完成不算）
+const INTERVENE = new Set(['答', '返工', '动手', '纠正', '备注']);
+const isIntervene = e => e.who === '你' && INTERVENE.has(e.kind);
+const interventions = w => (w.events || []).filter(isIntervene).length;
 
 const newId = () => Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
 const projectsFile = dataDir => path.join(dataDir, 'projects.json');
@@ -148,13 +153,44 @@ function reopen(dataDir, projectId, workId, { who } = {}) {
   return update(dataDir, projectId, workId, w => { w.events.push(e); w.status = 'open'; });
 }
 
+/** 自动开的事的标题：取第一行，截到第一个句号/冒号/括号前，最多 30 个字 */
+function autoTitle(text) {
+  let t = firstLine(text);
+  const cut = t.search(/[。：:（(]/);
+  if (cut > 0) t = t.slice(0, cut);
+  t = t.trim();
+  const chars = [...t];
+  return chars.length > 30 ? chars.slice(0, 30).join('') : t;
+}
+
+/** 改事的标题 */
+function rename(dataDir, projectId, workId, title) {
+  const t = clip(firstLine(title), 120);
+  if (!t) throw new Error('标题不能空');
+  return update(dataDir, projectId, workId, w => { w.title = t; });
+}
+
+/** 从 since（ISO 时间）起的介入统计：总次数、这段时间有动静的事数、平均每件事几次（没人介入的事也算进分母，才看得出变少） */
+function interventionStats(dataDir, since) {
+  let count = 0, nWorks = 0;
+  for (const p of projects(dataDir)) {
+    for (const w of works(dataDir, p.id)) {
+      const recent = (w.events || []).filter(e => !since || e.at >= since);
+      if (!recent.length) continue;
+      count += recent.filter(isIntervene).length;
+      nWorks++;
+    }
+  }
+  return { count, works: nWorks, perWork: nWorks ? count / nWorks : 0 };
+}
+
 function summary(w) {
   const last = w.events[w.events.length - 1];
-  return { id: w.id, title: w.title, status: w.status, by: w.by, waiting: w.waiting || '', createdAt: w.createdAt, updatedAt: w.updatedAt, lastEventAt: last?.at || w.updatedAt, events: w.events.length };
+  return { id: w.id, title: w.title, status: w.status, by: w.by, waiting: w.waiting || '', createdAt: w.createdAt, updatedAt: w.updatedAt, lastEventAt: last?.at || w.updatedAt, events: w.events.length, interventions: interventions(w) };
 }
 
 function projectList(dataDir) {
   return projects(dataDir).map(p => ({ ...p, open: works(dataDir, p.id).filter(w => w.status !== 'done').length }));
 }
 
-module.exports = { KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, summary, projectList };
+module.exports = { KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, rename, autoTitle, interventions, interventionStats, summary, projectList };
