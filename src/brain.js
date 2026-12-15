@@ -321,6 +321,24 @@ function similar(dataDir, entry, { n = 3, min = 0.3 } = {}) {
 
 module.exports = Object.assign(module.exports, { similar });
 
+// ---------------------------------------------------------------- 外部 agent（MCP）用
+/** 外部 agent 搜大脑：和 bot 的 recall 同一套搜索，给结构化结果；scope 可选，只看这个范围 */
+function recallList(dataDir, query, scope = '') {
+  const sc = clip(scope, 20);
+  return search(dataDir, query, { n: 8, where: sc ? e => e.scope === sc : null })
+    .map(r => ({ id: r.e.id, title: r.e.title, body: r.e.body, kind: r.e.kind, scope: r.e.scope, status: r.e.status }));
+}
+
+/** 外部 agent 交一条经验：进待验收，source 记 who */
+function proposeFrom(dataDir, { title, text, kind, scope }, who) {
+  const w = clip(who, 30);
+  if (!w) throw new Error('who 不能空：写你是谁，比如 Claude Code');
+  const e = propose(dataDir, { title, body: text, kind, scope }, `agent:${w}`);
+  return { id: e.id, status: e.status, duplicate: !!e.duplicate };
+}
+
+module.exports = Object.assign(module.exports, { recallList, proposeFrom });
+
 // ---------------------------------------------------------------- 链接
 // 正文里出现的条目编号就是链接（「参 xxx」「见 xxx」或直接写编号都算）。
 // 指向已废弃且被取代的条目时，顺着取代链落到现行的那条。

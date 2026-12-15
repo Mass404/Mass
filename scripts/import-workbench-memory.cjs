@@ -12,10 +12,14 @@ for (const f of fs.readdirSync(src).filter(f => f.endsWith('.json'))) {
   delete e.intake;
   e.pinned = false;   // 工作台的常驻是给工作台派活用的；在 Mass 里不每次都带，靠搜索带出来
   e.source = e.source || '工作台导入';
+  // 状态原样带过来：待验收导进来还是待验收；认不得的状态也按待验收，宁可让用户再看一眼，不能悄悄变成现行
+  if (!['现行', '待验收', '已废弃'].includes(e.status)) e.status = '待验收';
   const target = path.join(out, `${e.id}.json`);
   if (fs.existsSync(target)) {
     const old = JSON.parse(fs.readFileSync(target, 'utf8'));
     if ((old.updatedAt || '') >= (e.updatedAt || '')) { same++; continue; }
+    // Mass 里已经验收（或废弃）的，工作台那边还是待验收就不要倒退回去
+    if (e.status === '待验收' && old.status !== '待验收') e.status = old.status;
     updated++;
   } else added++;
   fs.writeFileSync(target, JSON.stringify(e, null, 2));

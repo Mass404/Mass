@@ -97,6 +97,22 @@ const TOOLS = [
     description: '看一件事的全貌：标题、状态、等谁，以及全部事件（谁、什么时候、做了什么、交回的用量）。',
     inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
   },
+  {
+    name: 'recall',
+    description: '搜 Mass 的大脑（所有 bot 和 agent 共用的长期记忆：约定、规范、经验，只有用户验收过的「现行」才搜得到）。动手做不熟的事之前先搜一下。返回 [{ id, title, body, kind, scope, status }]。',
+    inputSchema: { type: 'object', properties: { query: { type: 'string', description: '关键词或一句话' }, scope: { type: 'string', description: '只看某个范围（项目 scope，如 hvz / crawler / workbench / mass），不填就全搜' } }, required: ['query'] },
+  },
+  {
+    name: 'brain_propose',
+    description: '把一条经验交给大脑，状态是「待验收」，用户在 Mass 大脑页验收后才生效。只记页面和代码里看不出来的经验（用户的规则和偏好、定下的决定、踩过的坑、某件事的正确做法），过几个月还成立的；一条一个事实。不要记做到哪了、还差什么。返回 id。',
+    inputSchema: { type: 'object', properties: {
+      title: { type: 'string', description: '一句话标题（把结论写进标题）' },
+      text: { type: 'string', description: '正文：情况、做法、为什么' },
+      kind: { type: 'string', description: '约定（用户和 agent 怎么合作）/ 规范（某个项目必须照做）/ 经验（坑和做法），默认经验' },
+      scope: { type: 'string', description: '范围：项目 scope（hvz / crawler / workbench / mass…），默认 mass' },
+      who: { type: 'string', description: '你是谁，比如 Claude Code；记进来源' },
+    }, required: ['title', 'text', 'who'] },
+  },
 ];
 
 /**
@@ -117,6 +133,8 @@ function start({ port, token, api, onError }) {
     work_done: a => api.workDone(a),
     works: a => api.works(a),
     work: a => api.work(a),
+    recall: a => api.recall(a),
+    brain_propose: a => api.brainPropose(a),
     tasks: a => api.list({ bot: a.bot, n: Math.max(1, Math.min(50, Number(a.n) || 10)) }),
   };
 
@@ -127,7 +145,7 @@ function start({ port, token, api, onError }) {
     const fail = (code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
     if (method === 'initialize') {
       return ok({ protocolVersion: PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: 'mass', version: '1' },
-        instructions: 'Mass 的 bot 能替你做事（上网、下载、写东西）。先用 bots 看有谁，用 task_send 派活，再用 task_status 等结果。' });
+        instructions: 'Mass 的 bot 能替你做事（上网、下载、写东西）。先用 bots 看有谁，用 task_send 派活，再用 task_status 等结果。动手前先用 recall 找大脑里的经验；做完把学到的、页面和代码里看不出来的经验用 brain_propose 交上来（待用户验收）。' });
     }
     if (method === 'ping') return ok({});
     if (method === 'tools/list') return ok({ tools: TOOLS });

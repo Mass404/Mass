@@ -1275,6 +1275,16 @@ const mcpApi = {
     return { id: run.id, status: 'stopping' };
   },
   projects: () => workOps.projects(),
+  recall: ({ query, scope }) => {
+    const found = brain.recallList(dataDir(), String(query || ''), scope);
+    brain.logUse(dataDir(), device().id, 'mcp', 'recall', found.map(x => x.id));
+    return found;
+  },
+  brainPropose: a => {
+    const r = brain.proposeFrom(dataDir(), a, a.who);
+    updateTray();
+    return r.duplicate ? { ...r, note: '大脑里已有同标题的一条，没重复交' } : r;
+  },
   workStart: ({ project, title, from }) => {
     const { id, project: name } = workOps.start({ project, title, who: String(from || '').trim() || '外部 agent' });
     return { id, project: name };
