@@ -530,6 +530,10 @@ dialog .lead-row { display: flex; align-items: center; justify-content: space-be
 .now-who { flex: none; display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12.5px; }
 .now-who.first { order: -1; flex: 0 0 5.5em; overflow: hidden; white-space: nowrap; }
 .now-wrap .avatar.xs { width: 16px; height: 16px; border-radius: 5px; font-size: 10px; }
+.now-wrap .fold { display: block; padding: 6px 8px; font-size: 12.5px; }
+.now-wrap .fold::after { content: '›'; display: inline-block; margin-left: 5px; transition: transform .15s; }
+.now-wrap .fold.open::after { transform: rotate(90deg); }
+.project h3.grp { margin: 14px 0 4px; }
 .now-foot { display: flex; align-items: center; gap: 10px; margin-top: 28px; padding: 0 8px; color: var(--muted); font-size: 12px; }
 .now-foot .link-quiet { font-size: 12px; padding: 0; }
 .bot-item .bot-name { gap: 6px; }

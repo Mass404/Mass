@@ -13,6 +13,8 @@ let panel = null;            // 对话右边：null | schedules | memory
 let inbox = [];
 let nowInfo = { open: [], done: [], loose: [], busy: {}, today: { input: 0, output: 0, cost: 0 }, intervene: { today: { count: 0, works: 0 }, week: { count: 0, works: 0, perWork: 0 } } };   // 「现在」页的数据（main 的 now:get）
 let showAll = false;
+let olderOpen = false;       // 「现在」页里更早的事是否展开
+const RECENT_MS = 7 * 86400000;
 let listMode = false;          // 收件箱：false = 一张张卡片看要处理的；true = 全部列表
 let cardIndex = 0;
 let lastCard = '';             // 上次画的是哪张：同一张重画（后台刷新）不再播动效
@@ -379,7 +381,10 @@ function renderCard(queue) {
 function nowHtml(withCard) {
   const { open, done, loose, today } = nowInfo;
   const tag = w => `<span class="now-proj">${esc(w.projectName)}</span>`;
-  const openRows = open.map(w => `<div class="now-row" data-act="now-work" data-project="${esc(w.projectId)}" data-work="${esc(w.id)}">${tag(w)}<span class="now-title">${esc(w.title)}</span>${w.waiting ? `<span class="now-who">${avatar(w.waiting, 'xs')}${esc(w.waiting)}</span>` : ''}<span class="run-time">${ago(w.lastEventAt)}</span></div>`);
+  const cutoff = new Date(Date.now() - RECENT_MS).toISOString();
+  const rowOf = w => `<div class="now-row" data-act="now-work" data-project="${esc(w.projectId)}" data-work="${esc(w.id)}">${tag(w)}<span class="now-title">${esc(w.title)}</span>${w.waiting ? `<span class="now-who">${avatar(w.waiting, 'xs')}${esc(w.waiting)}</span>` : ''}<span class="run-time">${ago(w.lastEventAt)}</span></div>`;
+  const recent = open.filter(w => (w.lastEventAt || '') >= cutoff), older = open.filter(w => (w.lastEventAt || '') < cutoff);
+  const openRows = recent.map(rowOf).concat(older.length ? [`<button class="link-quiet fold ${olderOpen ? 'open' : ''}" data-act="now-older">更早 ${older.length} 件</button>`] : [], olderOpen ? older.map(rowOf) : []);
   const looseRows = loose.map(r => `<div class="now-row" data-act="now-run" data-run="${esc(r.id)}"><span class="now-who first">${avatar(r.botName, 'xs')}${esc(r.botName)}</span><span class="now-title">${esc(runTask(r, 60))}</span><span class="run-time">${ago(r.startedAt)}</span></div>`);
   const doneRows = done.map(w => {
     const u = usageText(w.usage);
@@ -454,6 +459,7 @@ $('#inbox-list').addEventListener('click', async e => {
   if (btn.dataset.act === 'card-next') { cardIndex++; cardDir = 'next'; renderInbox(); return; }
   if (btn.dataset.act === 'list') { listMode = true; renderInbox(); return; }
   if (btn.dataset.act === 'processed') { listMode = true; showAll = true; renderInbox(); return; }
+  if (btn.dataset.act === 'now-older') { olderOpen = !olderOpen; renderInbox(); return; }
   if (btn.dataset.act === 'now-work') { jumpToWork(btn.dataset.project, btn.dataset.work); return; }
   if (btn.dataset.act === 'now-run') {
     listMode = true; expanded.add(btn.dataset.run); renderInbox();
@@ -574,6 +580,19 @@ async function renderProject() {
   else if (proj.rulesOpen) loadRules(p);
 }
 
+// 进行中的事按 group 分组：没有 group 的放最前，组内按 order（有的话）再按最近动静排
+function openGroups(open, row) {
+  const groups = new Map();
+  for (const w of open) {
+    const g = w.group || '';
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(w);
+  }
+  const byOrder = (a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || lastAt(b).localeCompare(lastAt(a));
+  const names = [...groups.keys()].sort((a, b) => (a === '') ? -1 : (b === '') ? 1 : a.localeCompare(b, 'zh'));
+  return names.map(g => (g ? `<h3 class="grp">${esc(g)}</h3>` : '') + groups.get(g).sort(byOrder).map(row).join('')).join('');
+}
+
 function projectHtml(p) {
   const open = projData.filter(w => w.status !== 'done').sort((a, b) => lastAt(b).localeCompare(lastAt(a)));
   const done = projData.filter(w => w.status === 'done').sort((a, b) => lastAt(b).localeCompare(lastAt(a)));
@@ -584,7 +603,7 @@ function projectHtml(p) {
   }).join('');
   return `${p.id && proj.editing ? projectEditHtml(p) : `<div class="proj-title"><h1>${esc(p.name)}</h1><button class="link-quiet proj-act" data-act="p-edit">改</button></div>`}
     ${ppl ? `<h3>参与的人</h3>${ppl}` : ''}
-    <h3>进行中<button class="link-quiet h3-add" data-act="p-add" aria-label="新开一件事">＋</button></h3>${proj.adding ? '<input class="new-work" autocomplete="off" aria-label="新事">' : ''}${open.map(row).join('')}
+    <h3>进行中<button class="link-quiet h3-add" data-act="p-add" aria-label="新开一件事">＋</button></h3>${proj.adding ? '<input class="new-work" autocomplete="off" aria-label="新事">' : ''}${openGroups(open, row)}
     ${done.length ? `<h3><button class="link-quiet fold ${proj.doneOpen ? 'open' : ''}" data-act="p-done">已完成 ${done.length}</button></h3>${proj.doneOpen ? done.map(row).join('') : ''}` : ''}
     ${p.scope ? `<h3><button class="link-quiet fold ${proj.rulesOpen ? 'open' : ''}" data-act="p-rules">这个项目的规范</button></h3><div id="proj-rules"></div>` : ''}`;
 }

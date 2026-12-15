@@ -184,13 +184,94 @@ function interventionStats(dataDir, since) {
   return { count, works: nWorks, perWork: nWorks ? count / nWorks : 0 };
 }
 
+// ---------------------------------------------------------------- 从工作台导入
+const WB_PROJECTS = { crawler: '桌宠', hvz: '荒诞日常', notebook: '工作台', sol: 'SOL' };
+const WB_SCOPES = { crawler: 'crawler', hvz: 'hvz', notebook: 'workbench', sol: 'sol' };
+
+const toIso = v => { const t = new Date(v); return v && !isNaN(t) ? t.toISOString() : null; };
+
+/** 「月-日 时:分」补上年份：取原待办创建时间的年份，早于创建时间一天以上就算下一年 */
+function recordTime(mo, d, h, mi, createdAt, fallback) {
+  const base = new Date(createdAt);
+  if (isNaN(base)) return fallback;
+  const t = new Date(base.getFullYear(), mo - 1, d, h, mi);
+  if (isNaN(t) || t.getMonth() !== mo - 1) return fallback;
+  if (t < base - 86400000) t.setFullYear(t.getFullYear() + 1);
+  return t.toISOString();
+}
+
+/** 把 body 拆成正文和执行记录；记录行「- 月-日 时:分 谁：内容」，不是这个格式的行接在上一条后面，没有上一条就单独成条 */
+function splitBody(body, createdAt, fallback) {
+  const parts = String(body || '').split(/^## 执行记录[ \t]*$/m);
+  const text = (parts[0] || '').trim();
+  const records = [];
+  let unparsed = 0;
+  for (const raw of (parts[1] || '').split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    const m = /^-\s*(\d{1,2})-(\d{1,2})\s+(\d{1,2}):(\d{2})\s+([^\s：:（(「]{1,8})[：:]\s*([\s\S]*)$/.exec(line);
+    if (m) { records.push({ at: recordTime(+m[1], +m[2], +m[3], +m[4], createdAt, fallback), who: m[5], text: m[6] }); continue; }
+    unparsed++;
+    const t = /^-\s*(\d{1,2})-(\d{1,2})\s+(\d{1,2}):(\d{2})\s+([\s\S]*)$/.exec(line);
+    if (t) { records.push({ at: recordTime(+t[1], +t[2], +t[3], +t[4], createdAt, fallback), who: '工作台', text: t[5] }); continue; }
+    if (records.length) records[records.length - 1].text += '\n' + line.replace(/^-\s*/, '');
+    else records.push({ at: fallback, who: '工作台', text: line.replace(/^-\s*/, '') });
+  }
+  return { text, records, unparsed };
+}
+
+/** 把工作台的待办导成「事」：一条提出 + 每行执行记录一条备注。同一个工作台编号只导一次。 */
+function importWorkbench(dataDir, tasks, { projectMap = {}, dry = false } = {}) {
+  const map = { ...WB_PROJECTS, ...projectMap };
+  const all = projects(dataDir);
+  const made = new Map();      // 项目名 → 项目；dry 时先不写
+  const result = { created: 0, skipped: 0, projectsCreated: 0, unparsed: 0, byProject: {} };
+  const batches = new Map();   // 项目名 → { project, list, seen }
+  const now = new Date().toISOString();
+  for (const t of tasks) {
+    const name = map[t.project] || t.project;
+    if (!name) continue;
+    let b = batches.get(name);
+    if (!b) {
+      let p = all.find(x => x.name === name) || made.get(name);
+      if (!p) {
+        const scope = WB_SCOPES[t.project] && WB_SCOPES[t.project] in brain.SCOPE_WORDS ? WB_SCOPES[t.project] : null;
+        p = dry ? { id: '(新)', name, dirs: [], scope } : saveProject(dataDir, { name, dirs: [], scope });
+        made.set(name, p);
+        result.projectsCreated++;
+      }
+      const list = p.id === '(新)' ? [] : works(dataDir, p.id);
+      b = { project: p, list, seen: new Set(list.map(w => w.source?.workbench).filter(Boolean)) };
+      batches.set(name, b);
+    }
+    if (b.seen.has(t.id)) { result.skipped++; continue; }
+    b.seen.add(t.id);
+    const created = toIso(t.createdAt) || now;
+    const fallback = toIso(t.updatedAt) || created;
+    const { text, records, unparsed } = splitBody(t.body, created, fallback);
+    result.unparsed += unparsed;
+    const events = [{ ...makeEvent('你', '提出', text || t.title, { at: created }), text: text || t.title }];
+    for (const r of records) events.push({ ...makeEvent(r.who, '备注', r.text, { at: r.at }), text: r.text });
+    const last = events.reduce((m, e) => (e.at > m ? e.at : m), fallback);
+    const work = { id: newId(), title: String(t.title || '').trim() || '（无标题）', status: 'open', createdAt: created, updatedAt: last, by: '你', waiting: '', source: { workbench: t.id }, events };
+    if (t.group) work.group = t.group;
+    if (t.kind) work.kind = t.kind;
+    if (t.order != null) work.order = t.order;
+    b.list.push(work);
+    result.created++;
+    result.byProject[name] = (result.byProject[name] || 0) + 1;
+  }
+  if (!dry) for (const b of batches.values()) writeList(worksFile(dataDir, b.project.id), b.list);
+  return result;
+}
+
 function summary(w) {
   const last = w.events[w.events.length - 1];
-  return { id: w.id, title: w.title, status: w.status, by: w.by, waiting: w.waiting || '', createdAt: w.createdAt, updatedAt: w.updatedAt, lastEventAt: last?.at || w.updatedAt, events: w.events.length, interventions: interventions(w) };
+  return { id: w.id, title: w.title, status: w.status, group: w.group || '', order: w.order ?? null, by: w.by, waiting: w.waiting || '', createdAt: w.createdAt, updatedAt: w.updatedAt, lastEventAt: last?.at || w.updatedAt, events: w.events.length, interventions: interventions(w) };
 }
 
 function projectList(dataDir) {
   return projects(dataDir).map(p => ({ ...p, open: works(dataDir, p.id).filter(w => w.status !== 'done').length }));
 }
 
-module.exports = { KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, rename, autoTitle, interventions, interventionStats, summary, projectList };
+module.exports = { importWorkbench, KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, rename, autoTitle, interventions, interventionStats, summary, projectList };
