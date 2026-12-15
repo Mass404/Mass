@@ -197,7 +197,7 @@ function interruptRuns(bot, deviceId) {
   const hit = [];
   for (const r of list) {
     if (r.status !== 'running' || (r.device && r.device !== deviceId)) continue;
-    Object.assign(r, { status: 'failed', text: 'Mass 重启，这件活被打断了', updatedAt: new Date().toISOString(), seen: false });
+    Object.assign(r, { status: 'failed', text: 'Mass 重启，这件活被打断了', updatedAt: new Date().toISOString(), seen: !!(r.via || r.from) });   // 别人派的活由派活的去收
     hit.push(r);
   }
   if (hit.length) writeList(runsFile(bot), list);

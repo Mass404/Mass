@@ -991,6 +991,39 @@ handle('works:reopen', (projectId, workId, input) => projects.reopen(dataDir(), 
 handle('projects:scopes', () => Object.keys(brain.SCOPE_WORDS));
 handle('works:done', (projectId, workId, input) => projects.done(dataDir(), projectId, workId, input || {}));
 handle('inbox:list', () => inboxItems());
+handle('now:get', () => nowData());
+
+// 「现在」页要的一切，一次取齐：没做完的事（跨项目）、今天做完的事、没挂在事上的运行、忙着的 bot、今天的用量
+function nowData() {
+  const d = dataDir();
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const isToday = iso => !!iso && new Date(iso) >= start;
+  const byTime = key => (a, b) => (b[key] || '').localeCompare(a[key] || '');
+  const open = [], done = [], loose = [], busy = {};
+  const today = { input: 0, output: 0, cost: 0 };
+  for (const p of projects.projects(d)) {
+    for (const w of projects.works(d, p.id)) {
+      const events = w.events || [];
+      const base = { projectId: p.id, projectName: p.name, id: w.id, title: w.title };
+      if (w.status !== 'done') { open.push({ ...base, waiting: w.waiting || '', lastEventAt: events[events.length - 1]?.at || w.updatedAt }); continue; }
+      const fin = events.findLast(e => e.kind === '完成');
+      if (!isToday(fin?.at)) continue;
+      const back = events.filter(e => e.kind === '交回');
+      const usage = back.reduce((s, e) => ({ input: s.input + (e.usage?.input || 0), output: s.output + (e.usage?.output || 0), cost: s.cost + (e.usage?.cost || 0) }), { input: 0, output: 0, cost: 0 });
+      done.push({ ...base, at: fin.at, conclusion: firstLineOf(back[back.length - 1]?.text), usage });
+    }
+  }
+  for (const bot of store.list(d)) {
+    for (const r of store.runs(bot)) {
+      if (isToday(r.updatedAt) && r.usage) { today.input += r.usage.input || 0; today.output += r.usage.output || 0; today.cost += r.usage.cost || 0; }
+      if (r.status !== 'running') continue;
+      busy[bot.id] = r.title || '';
+      if (!r.work) loose.push({ id: r.id, botId: bot.id, botName: bot.name, title: r.title || '', startedAt: r.startedAt });
+    }
+  }
+  return { open: open.sort(byTime('lastEventAt')), done: done.sort(byTime('at')), loose, busy, today };
+}
 handle('inbox:log', (id, runId) => simplify(engine.readMessages(store.getRun(store.get(dataDir(), id), runId).sessionFile)));
 handle('inbox:seen', (id, runId) => {
   const bot = store.get(dataDir(), id);

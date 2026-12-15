@@ -63,6 +63,7 @@ contextBridge.exposeInMainWorld('mass', {
   projectScopes: () => ipcRenderer.invoke('projects:scopes'),
   doneWork: (projectId, workId, input) => ipcRenderer.invoke('works:done', projectId, workId, input),
   inbox: () => ipcRenderer.invoke('inbox:list'),
+  now: () => ipcRenderer.invoke('now:get'),
   runLog: (id, runId) => ipcRenderer.invoke('inbox:log', id, runId),
   runTrace: (id, runId) => ipcRenderer.invoke('inbox:trace', id, runId),
   seen: (id, runId) => ipcRenderer.invoke('inbox:seen', id, runId),

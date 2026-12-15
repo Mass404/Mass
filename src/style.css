@@ -507,5 +507,23 @@ dialog[open]::backdrop { animation: fade .16s linear; }
 #project .ev-trace { margin: 2px 0 8px 32px; }
 .pw-note { display: flex; align-items: center; gap: 8px; margin-top: 18px; }
 .pw-note input { flex: 1; border: 0; border-radius: 8px; padding: 8px 12px; background: var(--field); outline: none; }
+/* 「现在」页：进行中 / 今天做完的 / 页底用量 */
+.now-wrap { max-width: 720px; margin: 0 auto 40px; }
+.now-wrap.solo { margin-top: 5vh; }
+.now-wrap h3 { margin: 26px 0 6px; font-size: 12px; font-weight: 400; color: var(--muted); }
+.now-wrap h3:first-child { margin-top: 0; }
+.now-row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; cursor: pointer; font-size: 14px; }
+.now-row:hover { background: var(--hover); }
+.now-proj { flex: 0 0 5.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12.5px; }
+.now-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.now-note { flex: 1.4; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12.5px; }
+.now-who { flex: none; display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12.5px; }
+.now-who.first { order: -1; flex: 0 0 5.5em; overflow: hidden; white-space: nowrap; }
+.now-wrap .avatar.xs { width: 16px; height: 16px; border-radius: 5px; font-size: 10px; }
+.now-foot { display: flex; align-items: center; gap: 10px; margin-top: 28px; padding: 0 8px; color: var(--muted); font-size: 12px; }
+.now-foot .link-quiet { font-size: 12px; padding: 0; }
+.bot-item .bot-name { gap: 6px; }
+.bot-nm { flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; }
+.bot-doing { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 12px; }
 .card-work { display: block; margin-top: 3px; padding: 0; border: 0; background: none; cursor: pointer; color: var(--muted); font-size: 12px; text-align: left; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-work:hover { color: var(--ink); }

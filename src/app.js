@@ -11,6 +11,7 @@ let checkAsked = false;       // 点了版本号检查更新，等结果提示
 let view = 'chat';            // chat | inbox | brain | project | settings
 let panel = null;            // 对话右边：null | schedules | memory
 let inbox = [];
+let nowInfo = { open: [], done: [], loose: [], busy: {}, today: { input: 0, output: 0, cost: 0 } };   // 「现在」页的数据（main 的 now:get）
 let showAll = false;
 let listMode = false;          // 收件箱：false = 一张张卡片看要处理的；true = 全部列表
 let cardIndex = 0;
@@ -47,7 +48,7 @@ function md(text) {
 // ---------------------------------------------------------------- 列表
 // 线条图标（16px，跟字的颜色走）
 const ICONS = {
-  inbox: '<path d="M3 13h4l1.5 2h3L13 13h4"/><path d="M5 4h10l2 9v3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-3z"/>',
+  now: '<circle cx="10" cy="10" r="6.5"/><circle cx="10" cy="10" r="2" fill="currentColor" stroke="none"/>',
   brain: '<path d="M8 4a2.5 2.5 0 0 0-2.5 2.5v.2A2.6 2.6 0 0 0 4 11a2.6 2.6 0 0 0 1.6 2.4A2.5 2.5 0 0 0 8 16.5h.5V4z"/><path d="M12 4a2.5 2.5 0 0 1 2.5 2.5v.2A2.6 2.6 0 0 1 16 11a2.6 2.6 0 0 1-1.6 2.4A2.5 2.5 0 0 1 12 16.5h-.5V4z"/>',
   plus: '<path d="M10 4v12M4 10h12"/>',
   gear: '<circle cx="10" cy="10" r="2.5"/><path d="M10 2.5v2M10 15.5v2M17.5 10h-2M4.5 10h-2M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4M15.3 15.3l-1.4-1.4M6.1 6.1 4.7 4.7"/>',
@@ -95,7 +96,7 @@ const arrowIco = () => `<span class="route-arrow">${ico('arrow')}</span>`;
 function renderBots() {
   $('#bots').innerHTML = bots.map(b => `
     <button class="bot-item ${b.id === current ? 'active' : ''} ${busy.has(b.id) || running.has(b.id) ? 'working' : ''}" data-id="${esc(b.id)}">
-      ${avatar(b.name)}<span class="bot-name">${esc(b.name)}</span>
+      ${avatar(b.name)}<span class="bot-name"><span class="bot-nm">${esc(b.name)}</span>${nowInfo.busy[b.id] ? `<span class="bot-doing">${esc(runTask({ title: nowInfo.busy[b.id] }, 16))}</span>` : ''}</span>
     </button>`).join('');
   $('#empty').innerHTML = bots.length ? '' : '<button id="empty-new" class="button primary">新建 bot</button>';
   $('#empty').hidden = !!current || view === 'inbox' || view === 'brain' || view === 'project';
@@ -238,7 +239,7 @@ const needsMe = r => (r.status === 'ask' && !r.via) || (r.status !== 'running' &
 const expanded = new Set();   // 点开的条目（看完也留在列表里，直到切走）
 
 async function loadInbox() {
-  inbox = await call(window.mass.inbox());
+  [inbox, nowInfo] = await Promise.all([call(window.mass.inbox()), call(window.mass.now())]);
   running.clear();
   for (const r of inbox) if (r.status === 'running') running.add(r.botId);
   const n = inbox.filter(needsMe).length;
@@ -253,6 +254,12 @@ function when(iso) {
   const p = x => String(x).padStart(2, '0');
   const today = new Date().toDateString() === d.toDateString();
   return today ? `${p(d.getHours())}:${p(d.getMinutes())}` : `${d.getMonth() + 1}-${p(d.getDate())}`;
+}
+
+// 多久了：刚刚 / N 分钟 / N 小时 / N 天
+function ago(iso) {
+  const m = Math.max(0, (Date.now() - new Date(iso)) / 60000);
+  return m < 1 ? '刚刚' : m < 60 ? `${Math.floor(m)} 分钟` : m < 1440 ? `${Math.floor(m / 60)} 小时` : `${Math.floor(m / 1440)} 天`;
 }
 
 const modelLabel = m => (String(m || '').startsWith('codex/') ? 'Codex · ' : '') + (String(m || '').split('/').slice(1).join('/') || m);
@@ -336,7 +343,7 @@ function renderCard(queue) {
       ${runBody(r)}
       ${ok ? `<div class="card-actions">${ok}</div>` : ''}
     </article>
-  </div>`;
+  </div>${nowHtml(true)}`;
   cardDir = '';
   lastCard = r.id;
   loadTraces();
@@ -344,9 +351,31 @@ function renderCard(queue) {
   if (r.status === 'ask' && t) t.focus();
 }
 
+// 「现在」页下半：进行中 / 今天做完的 / 页底用量（有等你的卡片时接在卡片下面）
+function nowHtml(withCard) {
+  const { open, done, loose, today } = nowInfo;
+  const tag = w => `<span class="now-proj">${esc(w.projectName)}</span>`;
+  const openRows = open.map(w => `<div class="now-row" data-act="now-work" data-project="${esc(w.projectId)}" data-work="${esc(w.id)}">${tag(w)}<span class="now-title">${esc(w.title)}</span>${w.waiting ? `<span class="now-who">${avatar(w.waiting, 'xs')}${esc(w.waiting)}</span>` : ''}<span class="run-time">${ago(w.lastEventAt)}</span></div>`);
+  const looseRows = loose.map(r => `<div class="now-row" data-act="now-run" data-run="${esc(r.id)}"><span class="now-who first">${avatar(r.botName, 'xs')}${esc(r.botName)}</span><span class="now-title">${esc(runTask(r, 60))}</span><span class="run-time">${ago(r.startedAt)}</span></div>`);
+  const doneRows = done.map(w => {
+    const u = usageText(w.usage);
+    return `<div class="now-row" data-act="now-work" data-project="${esc(w.projectId)}" data-work="${esc(w.id)}">${tag(w)}<span class="now-title">${esc(w.title)}</span><span class="now-note">${esc(w.conclusion)}</span>${u ? `<span class="run-usage">${u}</span>` : ''}</div>`;
+  });
+  const processed = inbox.filter(r => !needsMe(r) && r.status !== 'running' && r.status !== 'waiting').length;
+  const sum = usageText(today);
+  const foot = sum || processed ? `<div class="now-foot">${sum ? `<span>今天 ${sum}</span>` : ''}${processed ? `<button class="link-quiet" data-act="processed">已处理 ${processed}</button>` : ''}</div>` : '';
+  const html = (openRows.length + looseRows.length ? `<h3>进行中</h3>${[...openRows, ...looseRows].join('')}` : '')
+    + (doneRows.length ? `<h3>今天做完的</h3>${doneRows.join('')}` : '') + foot;
+  return html ? `<div class="now-wrap ${withCard ? '' : 'solo'}">${html}</div>` : '';
+}
+
 function renderInbox() {
   const queue = cardQueue();
-  if (!listMode && queue.length) { renderCard(queue); return; }
+  if (!listMode) {
+    if (queue.length) renderCard(queue);
+    else $('#inbox-list').innerHTML = nowHtml(false);
+    return;
+  }
   const openLogs = new Set([...document.querySelectorAll('.run-log[open]')].map(x => x.closest('.run').dataset.run));
   const drafts = new Map([...document.querySelectorAll('.run textarea')].map(t => [t.closest('.run').dataset.run, t.value]));
   const shown = showAll ? inbox : inbox.filter(r => needsMe(r) || r.status === 'running' || r.status === 'waiting' || expanded.has(r.id));
@@ -371,7 +400,7 @@ function renderInbox() {
       ${open ? runBody(r) : ''}
     </article>`;
   };
-  const back = queue.length ? `<div class="list-head"><button class="link-quiet" data-act="cards">${queue.length} 件要处理</button></div>` : '';
+  const back = `<div class="list-head"><button class="link-quiet" data-act="cards">${queue.length ? `${queue.length} 件要处理` : '现在'}</button></div>`;
   $('#inbox-list').innerHTML = back + items.map(row).join('') + group + (brainGroupOpen ? `<div class="group-items">${brainItems.map(row).join('')}</div>` : '') + (rest || showAll ? `<button class="link-quiet more" data-act="all">${showAll ? '收起' : `已处理 ${rest}`}</button>` : '');
   for (const [id, v] of drafts) { const t = document.querySelector(`.run[data-run="${CSS.escape(id)}"] textarea`); if (t) t.value = v; }
   for (const el of document.querySelectorAll('.run-log')) if (openLogs.has(el.closest('.run').dataset.run)) { el.open = true; loadRunLog(el); }
@@ -398,6 +427,13 @@ $('#inbox-list').addEventListener('click', async e => {
   if (btn.dataset.act === 'card-prev') { cardIndex--; cardDir = 'prev'; renderInbox(); return; }
   if (btn.dataset.act === 'card-next') { cardIndex++; cardDir = 'next'; renderInbox(); return; }
   if (btn.dataset.act === 'list') { listMode = true; renderInbox(); return; }
+  if (btn.dataset.act === 'processed') { listMode = true; showAll = true; renderInbox(); return; }
+  if (btn.dataset.act === 'now-work') { jumpToWork(btn.dataset.project, btn.dataset.work); return; }
+  if (btn.dataset.act === 'now-run') {
+    listMode = true; expanded.add(btn.dataset.run); renderInbox();
+    document.querySelector(`.run[data-run="${CSS.escape(btn.dataset.run)}"]`)?.scrollIntoView({ block: 'nearest' });
+    return;
+  }
   if (btn.dataset.act === 'cards') { listMode = false; cardIndex = 0; renderInbox(); return; }
   if (btn.dataset.act === 'card-ok') { cardDir = 'next'; const run = btn.closest('.run'); await call(window.mass.seen(run.dataset.bot, run.dataset.run)); loadInbox(); return; }
   if (btn.dataset.act === 'to-work') { jumpToWork(btn.dataset.project, btn.dataset.work); return; }
@@ -921,8 +957,7 @@ $('#stop').addEventListener('click', () => current && window.mass.abort(current)
   loadProjects();
   const state = await call(window.mass.state());
   if (!state.hasKey) openSettings();
-  else if (inbox.some(needsMe)) { showView('inbox'); renderBots(); renderInbox(); }
-  else if (bots.length) selectBot(bots[0].id);
+  else $('#inbox-link').click();
 })();
 
 // ---------------------------------------------------------------- 大脑
