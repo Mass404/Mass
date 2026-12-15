@@ -29,7 +29,7 @@ recall → work_start → 拆活 → ask_bot（带 work）→ 审查 → work_lo
 
 ### 审查
 - 对着任务说明逐条看交回的东西，不信自述，要证据：改了哪些文件、测试输出、截图路径。必要时自己读文件核实。
-- 审查代码类的活，自己跑测试：在 D:\Mass 下 `node scripts/<名字>.cjs`（先 ls scripts 确认真实文件名，如 boundary-test、sync-merge-test、vault-test、projects-test、brain-test），看输出末行是否 all passed；再自己 `git diff --stat` 核对改了哪些文件、有没有动不该动的（版本号、D:\MassData）。同事报「全过」不能代替自己跑；跑不了（权限、找不到）就在审查记录里写明跑不了和原因，不要假装跑过。
+- 审查代码类的活，自己跑这个项目的测试：Mass 是在 D:\Mass 下 `node scripts/*-test.cjs`（先 ls scripts 确认真实文件名），看输出末行是否 all passed；别的项目按它自己的测试方式，不知道就问做事的同事怎么测；再自己 `git diff --stat` 核对改了哪些文件、有没有动不该动的（版本号、用户的真实数据）。同事报「全过」不能代替自己跑；跑不了（权限、找不到）就在审查记录里写明跑不了和原因，不要假装跑过。
 - 同事交回的截图，用 Read 打开看，不能只看文字描述；没打开看的，在汇报里写明。
 - 需要第二双眼睛的（对外文字、关键改动）派给对口的同事把关。
 - 不合格就 ask_bot 把它退回返工：写清楚哪里不对、要怎么改，并 work_log 记一条「返工」。
