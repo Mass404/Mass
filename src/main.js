@@ -619,6 +619,7 @@ async function execRun(bot, run, prompt, { fresh }) {
   const usageBefore = { ...(run.usage || {}) };
   let asked = null;
   run.status = 'running';
+  run.device = device().id;   // 重启时只中断本机留下的 running
   run.updatedAt = new Date().toISOString();
   store.saveRun(bot, run);
   notifyChanged(bot.id);
@@ -629,7 +630,7 @@ async function execRun(bot, run, prompt, { fresh }) {
       colleagues: colleaguesText(bot.id),
       machine: machineText(), pinned: pinnedText(),
       hooks: hooksFor(bot.id, (question, options, access) => {
-        if (access && (run.denied || run.from)) return false;   // 被拒过，或是同事交来的活：不问你，直接拦
+        if (access && (run.denied || run.from || run.via)) return false;   // 被拒过，或是同事 / 外部 agent 交来的活（有人在盯）：不问你，直接拦，bot 绕开接着做
         asked = { question, options, access };
       }, run.depth || 0, run.id),
     });
@@ -1002,8 +1003,8 @@ handle('inbox:reply', (id, runId, answer) => replyRun(id, runId, answer));
 function replyRun(id, runId, answer) {
   const bot = store.get(dataDir(), id);
   const run = store.getRun(bot, runId);
-  // 权限问题回答「不允许」：直接把这件活收掉，不续跑（bot 正忙时旧问题也能关掉）
-  if (run.status === 'ask' && run.access && answer !== '允许这个文件夹') {
+  // bot 正在跑别的：旧的权限问题点「不允许」就直接收掉（续跑不了）；平常的「不允许」照样让它绕开接着做
+  if (active.has(id) && run.status === 'ask' && run.access && answer !== '允许这个文件夹') {
     Object.assign(run, { status: 'done', text: '没允许，已收掉', question: null, options: [], access: null, denied: true, seen: true, updatedAt: new Date().toISOString() });
     store.saveRun(bot, run);
     if (run.work) logWork(run.work, { who: '你', kind: '答', text: answer, ref: { run: run.id, bot: bot.name } }, '');
@@ -1658,6 +1659,15 @@ app.whenReady().then(async () => {
   engine = await import(pathToFileURL(path.join(__dirname, 'engine', 'index.mjs')).href);
   await engine.init({ agentDir: agentDir(), keys: { ocgo: readKey('ocgo') }, codexExe: codexExe() });
   registerDevice();
+  // 上次退出时还在跑的运行：进程早没了，标成失败，挂在事上的记一条交回
+  try {
+    for (const bot of store.list(dataDir())) {
+      for (const run of store.interruptRuns(bot, device().id)) {
+        reportWork(bot, run);
+        store.addActivity(bot, 'run', `「${run.title}」出错：${run.text}`);
+      }
+    }
+  } catch (e) { console.error('清理中断的运行失败', e.message); }
   probeTools().catch(e => console.error('探测工具失败', e.message));
   if (app.isPackaged && settings().autoStart === undefined) setAutoStart(true);
   applyKeepAwake();

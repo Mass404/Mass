@@ -32,6 +32,20 @@ const cases = [
   ['bash', { command: "ls '/c/Users/me/Videos/Astra 6.3/'" }, null],
   ['bash', { command: 'cp a.mp4 "C:/Users/me/Videos/Astra 7/b.mp4"' }, 'C:\\Users\\me\\Videos\\Astra 7'],
   ['bash', { command: 'cat "D:/Notes/x.md" "D:/Mass/y.md"' }, 'D:\\Mass'],
+  // 误报放行：盘符不存在、正则片段、heredoc 里的文本
+  // 盘符用运行时找出的第一个不存在的（Z: 在有些机器上是真盘）
+  ['bash', { command: `ls ${'ZYXWVUTSRQPONMLKJIHGFE'.split('').find(c => !require('fs').existsSync(c + ':\\')) || 'Z'}:\\不存在\\x` }, null],
+  ['bash', { command: 'grep -E "~\\/[^\\s]+\\$\\.test" a.js' }, null],
+  ['bash', { command: "grep -E '~\\/[^\\s]+\\$\\.test' a.js" }, null],
+  ['bash', { command: 'cat > p.cjs <<\'EOF\'\nconst s = "C:\\\\Users\\\\secrets"; t.replace(/~\\/[^\\s]+\\$\\.test/, "")\n// 约 ~ 左右\nEOF\nnode p.cjs' }, null],
+  ['bash', { command: 'cat > p.cjs <<\'EOF\'\nx = "~/a/b";\nEOF' }, null],
+  ['bash', { command: 'echo a~b' }, null],
+  // 仍要拦
+  ['bash', { command: 'cat ~' }, require('os').homedir()],
+  ['bash', { command: 'cat > p.cjs <<\'EOF\'\nfs.readFileSync("D:/Secret/a.txt")\nEOF' }, 'D:\\Secret'],
+  ['bash', { command: 'node - <<\'EOF\'\nconsole.log("D:/Secret/a.txt")\nEOF' }, 'D:\\Secret'],
+  ['bash', { command: 'python - <<EOF\nopen("C:/Windows/x.ini").read()\nEOF' }, 'C:\\Windows'],
+  ['bash', { command: 'node -e "fs.readFileSync(\'D:/x/a.txt\')"' }, 'D:\\x'],
 ];
 let fail = 0;
 for (const [tool, input, want] of cases) {

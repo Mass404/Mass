@@ -190,7 +190,21 @@ function getRun(bot, id) {
   return r;
 }
 
-module.exports = Object.assign(module.exports, { schedules, addSchedule, removeSchedule, markScheduleRun, claimSchedule, nextRun, describe, runs, saveRun, getRun });
+// Mass 启动时调用：这时不可能还有真在跑的运行，status 仍是 running 的都是上次退出（更新、重启、崩溃）留下的，改成 failed。
+// 运行记了 device 且不是本机的，可能是别的电脑正在跑（runs.json 会同步），不动。返回被改的运行。
+function interruptRuns(bot, deviceId) {
+  const list = runs(bot);
+  const hit = [];
+  for (const r of list) {
+    if (r.status !== 'running' || (r.device && r.device !== deviceId)) continue;
+    Object.assign(r, { status: 'failed', text: 'Mass 重启，这件活被打断了', updatedAt: new Date().toISOString(), seen: false });
+    hit.push(r);
+  }
+  if (hit.length) writeList(runsFile(bot), list);
+  return hit;
+}
+
+module.exports = Object.assign(module.exports, { schedules, addSchedule, removeSchedule, markScheduleRun, claimSchedule, nextRun, describe, runs, saveRun, getRun, interruptRuns });
 
 // ---------------------------------------------------------------- 最近做过的事
 // bots/<编号>/activity.json：一次对话或一次定时一行，进每段会话开头。完整记录只在本机留几天，这里是长期留的。
