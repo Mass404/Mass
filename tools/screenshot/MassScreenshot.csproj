@@ -9,5 +9,6 @@
     <RootNamespace>MassScreenshot</RootNamespace>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
+    <ApplicationIcon>..\..\build\icon.ico</ApplicationIcon>
   </PropertyGroup>
 </Project>

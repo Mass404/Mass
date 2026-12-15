@@ -1210,6 +1210,7 @@ const startHidden = process.argv.includes('--hidden');   // 开机自启时带�
 function open() {
   Menu.setApplicationMenu(null);   // 不要 File / Edit 那排菜单
   win = new BrowserWindow({
+    ...(app.isPackaged ? {} : { icon: path.join(__dirname, '..', 'build', 'icon.png') }),   // 装好的用 exe 自己的图标
     width: 1180,
     height: 780,
     minWidth: 760,
