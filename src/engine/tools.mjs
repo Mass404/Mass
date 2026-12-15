@@ -5,6 +5,14 @@ export const sessions = new Map();   // 随机令牌 → { tools: Map(name → {
 let server = null;
 export let port = 0;
 
+/** 每 ms 毫秒调一次 send(notifications/progress)；返回清掉定时器的函数（成功、失败、超时、连接断开都要调） */
+export function progressTimer(send, token, ms = 30000) {
+  let n = 0;
+  const t = setInterval(() => send({ jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken: token, progress: ++n, message: '还在等同事做完' } }), ms);
+  t.unref?.();
+  return () => clearInterval(t);
+}
+
 export async function toolServer() {
   if (server) return;
   server = http.createServer((req, res) => {
@@ -34,6 +42,16 @@ export async function toolServer() {
         }
         return { jsonrpc: '2.0', id, error: { code: -32601, message: method } };
       };
+      // 带 progressToken 的工具调用：改用 SSE，等待期间每 30 秒发一次 notifications/progress，免得客户端按「没动静」掐断（ask_bot 要等同事做完）
+      const token = !Array.isArray(msg) && msg?.method === 'tools/call' ? msg.params?._meta?.progressToken : undefined;
+      if (token !== undefined && token !== null && msg.id !== undefined) {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+        const send = m => { if (!res.writableEnded && !res.destroyed) res.write(`event: message\ndata: ${JSON.stringify(m)}\n\n`); };
+        const stop = progressTimer(send, token);
+        res.on('close', stop);
+        try { send(await one(msg)); } finally { stop(); }
+        return res.end();
+      }
       const out = (await Promise.all((Array.isArray(msg) ? msg : [msg]).map(one))).filter(Boolean);
       if (!out.length) return reply(202, null);
       reply(200, Array.isArray(msg) ? out : out[0]);

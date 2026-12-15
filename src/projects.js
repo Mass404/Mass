@@ -195,6 +195,13 @@ function start(dataDir, projectId, { title, by, text }) {
   return work;
 }
 
+/** 一件事的总用量：所有带 usage 的事件相加（每个运行段只记一条事件：交回或问，同事、嵌套的 ask_bot 各是自己的运行，所以不重复） */
+function workUsage(events) {
+  const s = { input: 0, output: 0, cost: 0 };
+  for (const e of events || []) if (e.usage) { s.input += e.usage.input || 0; s.output += e.usage.output || 0; s.cost += e.usage.cost || 0; }
+  return s;
+}
+
 /** 记一条事件；opts.waiting 给了就同时改现在等谁（空串 = 没人等） */
 function log(dataDir, projectId, workId, { who, kind, text, ref, ...extra }, opts = {}) {
   const e = makeEvent(who, kind, text, { ref, ...extra });
@@ -337,4 +344,9 @@ function projectList(dataDir) {
   return projects(dataDir).map(p => ({ ...p, open: works(dataDir, p.id).filter(w => w.status !== 'done').length }));
 }
 
-module.exports = { approvalRef, pieceStatus, pendingSubmitText, importWorkbench, KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, rename, autoTitle, interventions, interventionStats, summary, projectList };
+/** 给主管的提示尾巴：这个需求已经替它开成事了，别再 work_start（lead:ask 和 MCP task_send 共用） */
+function leadOpenedNote(workId, projectName) {
+  return `（这个需求已经开成事 ${workId}，项目「${projectName}」。直接用这件事，不要再 work_start；标题不合适就 work_rename。）`;
+}
+
+module.exports = { leadOpenedNote, workUsage, approvalRef, pieceStatus, pendingSubmitText, importWorkbench, KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, rename, autoTitle, interventions, interventionStats, summary, projectList };

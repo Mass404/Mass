@@ -337,6 +337,13 @@ function colleaguesText(botId) {
   return store.list(dataDir()).filter(b => b.id !== botId).map(b => `- ${b.name}：${b.duty || '（没写职责）'}`).join('\n');
 }
 
+// ask_bot 结果末尾的用量行，让主管汇报时有数
+function usageLine(u) {
+  if (!u) return '\n\n用量：未知';
+  const n = (u.input || 0) + (u.output || 0);
+  return `\n\n用量：${u.engine || '?'}/${String(u.model || '').split('/').slice(1).join('/') || u.model || '?'}，${n} token，${u.cost > 0 ? '$' + u.cost.toFixed(4) : '花费未计（该引擎不报价）'}`;
+}
+
 async function delegate(from, name, task, depth, parentRunId, workId) {
   if (depth >= MAX_DEPTH) throw new Error('已经是转交来的活了，不能再往下转，自己做完');
   const target = store.list(dataDir()).find(b => b.name === String(name).trim());
@@ -355,7 +362,7 @@ async function delegate(from, name, task, depth, parentRunId, workId) {
   const done = await execRun(target, run, prompt, { fresh: true });
   if (done.status === 'ask') return `「${target.name}」需要用户拍板，已放进收件箱：${done.question}`;
   if (done.status === 'failed') throw new Error(`「${target.name}」出错了：${done.text}`);
-  return `「${target.name}」的回复：\n${done.text}`;
+  return `「${target.name}」的回复：\n${done.text}${usageLine(done.usage)}`;
 }
 
 function hooksFor(botId, onAsk, depth = 0, runId = null) {
@@ -714,9 +721,10 @@ function logWork(work, event, waiting) {
 function reportWork(bot, run, usageBefore) {
   if (!run.work) return;
   const ref = { run: run.id, bot: bot.name };
-  if (run.status === 'ask') return logWork(run.work, { who: bot.name, kind: '问', text: firstLineOf(run.question), ref }, run.via || '你');
   const u = run.usage, was = usageBefore || {};
-  const usage = u ? { input: (u.input || 0) - (was.input || 0), output: (u.output || 0) - (was.output || 0), cost: (u.cost || 0) - (was.cost || 0), model: u.model } : undefined;
+  const usage = u ? { engine: u.engine, input: (u.input || 0) - (was.input || 0), output: (u.output || 0) - (was.output || 0), cost: (u.cost || 0) - (was.cost || 0), model: u.model } : undefined;
+  // 问时进程可能被掐掉：token 照记，花费有多少记多少（别因为没 result 就把已有的抹掉）
+  if (run.status === 'ask') return logWork(run.work, { who: bot.name, kind: '问', text: firstLineOf(run.question), ref, usage }, run.via || '你');
   // 事已经标了完成（主管收尾后自己的最后一条交回）：不再有人等
   let waiting = run.from || run.via || '你';
   try { if (projects.find(dataDir(), run.work.id).work.status === 'done') waiting = ''; } catch { /* 找不到就照常 */ }
@@ -1003,7 +1011,7 @@ handle('works:list', projectId => projects.works(dataDir(), projectId).map(proje
 handle('works:get', (projectId, workId) => {
   const w = projects.works(dataDir(), projectId).find(x => x.id === workId);
   if (!w) throw new Error('没有这件事');
-  return { ...w, interventions: projects.interventions(w), events: w.events.map(e => {
+  return { ...w, interventions: projects.interventions(w), usage: projects.workUsage(w.events), events: w.events.map(e => {
     if (!e.ref?.run) return e;
     try { return { ...e, local: findRun(e.ref.run).bot.id }; } catch { return e; }
   }) };
@@ -1029,7 +1037,7 @@ handle('lead:ask', text => {
   if (p) {
     const w = projects.start(dataDir(), p.id, { title: projects.autoTitle(task), by: '你', text: task });
     run.work = { project: p.id, id: w.id };
-    prompt = `${task}\n\n（这个需求已经开成事 ${w.id}，项目「${p.name}」。直接用这件事，不要再 work_start；标题不合适就 work_rename。）`;
+    prompt = `${task}\n\n${projects.leadOpenedNote(w.id, p.name)}`;
   }
   execRun(lead, run, prompt, { fresh: true }).catch(e => console.error('主管出错', e.message));
   return run.id;
@@ -1054,7 +1062,7 @@ function nowData() {
       const fin = events.findLast(e => e.kind === '完成');
       if (!isToday(fin?.at)) continue;
       const back = events.filter(e => e.kind === '交回');
-      const usage = back.reduce((s, e) => ({ input: s.input + (e.usage?.input || 0), output: s.output + (e.usage?.output || 0), cost: s.cost + (e.usage?.cost || 0) }), { input: 0, output: 0, cost: 0 });
+      const usage = projects.workUsage(events);
       done.push({ ...base, at: fin.at, conclusion: firstLineOf(back[back.length - 1]?.text), usage });
     }
   }
@@ -1247,7 +1255,10 @@ const mcpApi = {
     const first = firstLineOf(task);
     const at = attachWork({ project, work, task: String(task), bot, who, title: first });
     if (at) { run.work = at; logWork(at, { who, kind: '派活', text: first, ref: { run: run.id, bot: bot.name } }, bot.name); }
-    execRun(bot, run, String(task), { fresh: true }).catch(e => console.error('派活失败', e.message));
+    // 派给主管且事已开好：和 lead:ask 一样告诉它，免得它再 work_start 开第二件
+    let prompt = String(task);
+    if (bot.lead && at) prompt += `\n\n${projects.leadOpenedNote(at.id, projects.getProject(dataDir(), at.project)?.name || at.project)}`;
+    execRun(bot, run, prompt, { fresh: true }).catch(e => console.error('派活失败', e.message));
     return { id: run.id, bot: bot.name, status: 'running', work: run.work?.id };
   },
   status: async (id, wait) => {

@@ -228,8 +228,37 @@ ok('窗口有焦点不装', !shouldAutoInstall({ ...base0, focused: true }));
   ok('都不要全部不放行', ops.pieceStatus({ work: w3.id }).items.every(x => !x.approved));
 }
 
+// 事的总花费 = 所有 run 的用量之和：主管自己、同事、同事再找的同事（嵌套 ask_bot）、被问中断的段，各记一条，不重复
+{
+  const wu = projects.start(dir, p.id, { title: '算花费', by: '你', text: 'x' });
+  const L = (who, kind, usage, ref) => projects.log(dir, p.id, wu.id, { who, kind, text: 't', ref, usage });
+  L('主管', '问', { engine: 'claude', input: 100, output: 10, cost: 0 }, { run: 'a' });                 // 主管被打断：token 有，cost 拿不到
+  L('主管', '交回', { engine: 'claude', input: 50, output: 5, cost: 0.05 }, { run: 'a' });                // 接着跑，result 里有 cost（只算这一段）
+  L('老克', '交回', { engine: 'claude', input: 1000, output: 200, cost: 0.2 }, { run: 'b' });            // 同事
+  L('码农', '交回', { engine: 'pi', input: 30, output: 20, cost: 0 }, { run: 'c' });                     // 同事的同事（嵌套）
+  projects.log(dir, p.id, wu.id, { who: '主管', kind: '备注', text: '无用量事件不影响' });
+  const t = projects.workUsage(projects.find(dir, wu.id).work.events);
+  ok('事总用量 = 所有 run 之和（含嵌套、含问）', t.input === 1180 && t.output === 235 && Math.abs(t.cost - 0.25) < 1e-9);
+  ok('问事件的 token 保住且不抹掉 cost', projects.find(dir, wu.id).work.events[1].usage.input === 100 && t.cost === 0.25);
+  ok('没事件 / 没用量得 0', projects.workUsage([]).input === 0 && projects.workUsage(undefined).cost === 0);
+}
+
 projects.removeProject(dir, p.id);
 ok('删项目', projects.projects(dir).every(x => x.id !== p.id));
 fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(real, { recursive: true, force: true });
-console.log(fail ? `${fail} failed` : 'all passed');
-process.exit(fail ? 1 : 0);
+const note = projects.leadOpenedNote('w123', '荒诞日常');
+ok('主管提示：带事 id、项目名、不要再 work_start', note.includes('w123') && note.includes('「荒诞日常」') && note.includes('不要再 work_start'));
+// ask_bot 等待期间的进度心跳：按间隔发 notifications/progress，清掉后不再发
+import('../src/engine/tools.mjs').then(async ({ progressTimer }) => {
+  const got = [];
+  const stop = progressTimer(m => got.push(m), 'tok1', 20);
+  await new Promise(r => setTimeout(r, 90));
+  stop();
+  const n = got.length;
+  await new Promise(r => setTimeout(r, 60));
+  ok('进度心跳：发了 notifications/progress 且带 token、progress 递增', n >= 2 && got.every(m => m.method === 'notifications/progress' && m.params.progressToken === 'tok1') && got[1].params.progress === 2);
+  ok('进度心跳：清掉定时器后不再发', got.length === n);
+  fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(real, { recursive: true, force: true });
+  console.log(fail ? `${fail} failed` : 'all passed');
+  process.exit(fail ? 1 : 0);
+});

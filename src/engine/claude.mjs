@@ -169,7 +169,7 @@ class ClaudeSession {
     let input = text;
     const found = this.hooks?.brainFor?.(text);
     if (found) input = `${text}\n\n<mass-brain>\n大脑里可能相关的记忆（用不上就不管）：\n${found}\n</mass-brain>`;
-    const child = spawn(exePath, this.args(), { cwd: this.bot.workdir, windowsHide: true, env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: 'mass', MCP_TOOL_TIMEOUT: '3600000', MCP_TIMEOUT: '60000' } });   // 找同事（ask_bot）要等对方做完，工具调用的超时放到 1 小时
+    const child = spawn(exePath, this.args(), { cwd: this.bot.workdir, windowsHide: true, env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: 'mass', MCP_TOOL_TIMEOUT: '3600000', CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: '3600000', MCP_TIMEOUT: '60000' } });   // 找同事（ask_bot）要等对方做完，工具调用的超时放到 1 小时
     this.child = child;
     child.stdin.end(input);
     if (!this.started) { this.started = true; writeLine(this.sessionFile, { type: 'claude', sessionId: this.sessionId }); }

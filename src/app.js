@@ -552,14 +552,14 @@ function people(works) {
       if (!m.has(e.who)) m.set(e.who, { who: e.who, works: new Set(), input: 0, output: 0, cost: 0 });
       const x = m.get(e.who);
       x.works.add(w.id);
-      if (e.kind === '交回' && e.usage) { x.input += e.usage.input || 0; x.output += e.usage.output || 0; x.cost += e.usage.cost || 0; }
+      if (e.usage) { x.input += e.usage.input || 0; x.output += e.usage.output || 0; x.cost += e.usage.cost || 0; }
     }
   }
   return [...m.values()].sort((a, b) => b.works.size - a.works.size);
 }
 const nameOf = who => (who === '你' ? '你' : who);
 const lastAt = w => w.events[w.events.length - 1]?.at || w.updatedAt;
-const sumUsage = events => events.reduce((s, e) => (e.kind === '交回' && e.usage ? { input: s.input + (e.usage.input || 0), output: s.output + (e.usage.output || 0), cost: s.cost + (e.usage.cost || 0) } : s), { input: 0, output: 0, cost: 0 });
+const sumUsage = events => events.reduce((s, e) => (e.usage ? { input: s.input + (e.usage.input || 0), output: s.output + (e.usage.output || 0), cost: s.cost + (e.usage.cost || 0) } : s), { input: 0, output: 0, cost: 0 });   // 与 projects.workUsage 同口径：所有带用量的事件（交回、问）相加
 
 async function renderProject() {
   const box = $('#project');
@@ -632,7 +632,7 @@ function workHtml(p, w) {
   const ev = w.events.map((e, i) => {
     const key = `${w.id}/${e.id}`;
     const open = evOpen.has(key);
-    const u = e.kind === '交回' ? usageText(e.usage) : '';
+    const u = e.usage ? [e.usage.model ? modelLabel(e.usage.model) : '', usageText(e.usage)].filter(Boolean).join(' · ') : '';
     const ref = EV_REF(e);
     return `<div class="ev ${open ? 'open' : ''}" data-key="${esc(key)}">
       <div class="ev-row ${e.local ? 'has-run' : ''}" ${e.local ? `data-act="p-ev" data-bot="${esc(e.local)}" data-run="${esc(e.ref.run)}"` : ''}>
