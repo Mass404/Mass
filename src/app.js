@@ -656,7 +656,9 @@ async function loadEvTraces() {
     try {
       let t = traceByRun.get(key);
       if (!t) { t = await call(window.mass.runTrace(box.dataset.bot, box.dataset.run)); traceByRun.set(key, t); }
-      if (box.isConnected) box.innerHTML = t.steps.length ? tlSteps(t.steps, key) : '';
+      // 交回的全文（只有一行时事件里已经是全文，不重复）
+      const full = String(t.text || '').trim().includes('\n') ? `<div class="ev-full">${esc(t.text.trim().replace(/\*\*/g, ''))}</div>` : '';
+      if (box.isConnected) box.innerHTML = full + (t.steps.length ? tlSteps(t.steps, key) : '');
     } catch { /* 没有记录就不显示 */ }
   }
 }

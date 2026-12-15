@@ -1204,7 +1204,7 @@ function traceRun(bot, run, level = 0) {
 handle('inbox:trace', (id, runId) => {
   const bot = store.get(dataDir(), id), run = store.getRun(bot, runId);
   const t = traceRun(bot, run);
-  return { origin: run.via || run.from || (run.scheduleId ? '定时' : ''), task: t.task, steps: t.steps.slice(0, 120) };
+  return { origin: run.via || run.from || (run.scheduleId ? '定时' : ''), task: t.task, steps: t.steps.slice(0, 120), text: run.status === 'done' ? String(run.text || '') : '' };
 });
 
 function runView(bot, run) {

@@ -515,6 +515,7 @@ dialog[open]::backdrop { animation: fade .16s linear; }
 .ev-more { flex: none; color: var(--muted); transition: transform .15s; }
 .ev.open .ev-more { transform: rotate(90deg); }
 #project .ev-trace { margin: 2px 0 8px 32px; }
+.ev-full { white-space: pre-wrap; color: var(--ink); line-height: 1.6; max-height: 420px; overflow-y: auto; overflow-wrap: anywhere; margin-bottom: 10px; }
 .pw-note { display: flex; align-items: center; gap: 8px; margin-top: 18px; }
 .pw-note input { flex: 1; border: 0; border-radius: 8px; padding: 8px 12px; background: var(--field); outline: none; }
 /* 「现在」页：进行中 / 今天做完的 / 页底用量 */
