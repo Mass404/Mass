@@ -175,8 +175,11 @@ class ClaudeSession {
     if (!this.started) { this.started = true; writeLine(this.sessionFile, { type: 'claude', sessionId: this.sessionId }); }
     let buf = '', err = '', failed = null;
     const names = new Map();
+    // 问人时进程被掐掉，收不到 result：先按每条 assistant 消息自带的 usage 累计（同一条消息只算最新一次），拿到 result 就以 result 为准
+    const seen = new Map();
     const onEvent = e => {
       if (e.type === 'assistant') {
+        if (e.message?.usage) seen.set(e.message.id || `#${seen.size}`, e.message.usage);
         const content = [];
         for (const c of e.message?.content || []) {
           if (c.type === 'text' && c.text) {
@@ -199,6 +202,7 @@ class ClaudeSession {
           if (this.asked) killTree(child);   // 问了用户 / 要用户批准：这一轮到此为止
         }
       } else if (e.type === 'result') {
+        seen.clear();
         const u = e.usage || {};
         this.usage.input += (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0);
         this.usage.cacheRead += u.cache_read_input_tokens || 0;
@@ -220,6 +224,11 @@ class ClaudeSession {
     child.stderr.on('data', d => { err = (err + d).slice(-4000); });
     const code = await new Promise(r => { child.on('close', r); child.on('error', e => { failed = e.message; r(-1); }); });
     this.child = null;
+    for (const u of seen.values()) {   // 没等到 result 的这一轮（问人 / 被停）：用量不丢，花费无从得知
+      this.usage.input += (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0);
+      this.usage.cacheRead += u.cache_read_input_tokens || 0;
+      this.usage.output += u.output_tokens || 0;
+    }
     if (this.aborted || this.asked) return;
     if (!failed && code !== 0) failed = err.trim().split('\n').slice(-3).join('\n') || `Claude Code 退出码 ${code}`;
     if (failed) this.push({ role: 'assistant', content: [], stopReason: 'error', errorMessage: failed, timestamp: Date.now() });

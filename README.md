@@ -69,6 +69,15 @@ Mass 在本机开一个 MCP 服务（`http://127.0.0.1:47821/mcp`，开发版 47
 
 只听 127.0.0.1，要带口令，别的网页借浏览器打不进来。口令和端口在这台电脑的 userData/mcp.json，不进同步仓库。设置里「复制连接命令」给出 `claude mcp add …` 整行。
 
+## 项目
+
+一件事从提出到交付的全过程（谁提出、交给谁、卡在谁手上、产出了什么、花了多少）记在项目里，左栏的「项目」点进去看。
+
+- 数据文件：数据目录/projects.json（项目：名字、目录、规范范围），数据目录/works/<项目编号>.json（这个项目的事，每件事带一串事件）。都随同步仓库走，按 id 三方合并。
+- 事件类型：提出、派活、交回、问、答、审查、返工、动手、提交、发版、完成、备注。交回事件带 status 和 usage（这一段的 token 和花费）；ref 可带 run / bot / commit / version / files。
+- 派给 bot 的活，Mass 自己记派活、交回、问、答；收件箱卡片会显示「项目 · 事」，点了跳到那件事。
+- 外部 agent 走上面的 MCP：先 `work_start`（项目名 + 标题）开事，`task_send` 带上 `work` 派活，自己做的那部分用 `work_log` 报（审查、返工、动手、提交、发版…），做完 `work_done`。`projects` / `works` / `work` 可以查。
+
 ## Codex 引擎
 
 bot 的模型选「Codex · …」就跑在 Codex 上（`src/engine/codex.mjs`，`codex exec --json`，一轮一个进程，用 resume 接着同一个线程）；别的还在内嵌的 pi 上，`src/engine/index.mjs` 按模型分。

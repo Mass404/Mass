@@ -161,7 +161,7 @@ function scopesIn(text) {
   return Object.entries(SCOPE_WORDS).filter(([, res]) => res.some(re => re.test(text))).map(([s]) => s);
 }
 
-module.exports = { list, get, propose, setStatus, search, pinned, pending, line, KINDS, always, scopesIn, withoutScopeWords };
+module.exports = { list, get, propose, setStatus, search, pinned, pending, line, KINDS, always, scopesIn, withoutScopeWords, SCOPE_WORDS };
 
 // ---------------------------------------------------------------- 使用记录
 // brain-use/<设备>.jsonl：每台设备只往自己的文件追加，同步时不会冲突。

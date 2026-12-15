@@ -10,6 +10,8 @@
   <aside id="side">
     <button id="inbox-link" class="nav-item"><i class="ico" data-ico="inbox"></i><span class="nav-label">收件箱</span><span id="inbox-count" class="count" hidden></span></button>
     <button id="brain-link" class="nav-item"><i class="ico" data-ico="brain"></i><span class="nav-label">大脑</span></button>
+    <div class="side-group"><span>项目</span><button id="new-project" class="icon" title="新建项目" aria-label="新建项目"><i class="ico" data-ico="plus"></i></button></div>
+    <nav id="projects"></nav>
     <nav id="bots"></nav>
     <footer>
       <button id="new-bot" class="icon" title="新建 bot" aria-label="新建 bot"><i class="ico" data-ico="plus"></i></button>
@@ -31,6 +33,7 @@
       </header>
       <div id="brain-list" class="inbox-list"></div>
     </section>
+    <section id="project" class="project" hidden></section>
     <section id="chat" hidden>
       <header class="chat-head">
         <div class="who"><span id="bot-avatar" class="avatar"></span><button id="bot-name" class="title" title="编辑"></button><span id="bot-model" class="muted small"></span><span id="bot-note" class="small warn"></span></div>

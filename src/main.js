@@ -10,6 +10,7 @@ const boundary = require('./boundary');
 const sync = require('./sync');
 const brain = require('./brain');
 const vault = require('./vault');
+const projects = require('./projects');
 
 // 只开一个：再双击时把已有的窗口拿到前面
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -343,6 +344,7 @@ async function delegate(from, name, task, depth, parentRunId) {
   const prompt = `同事「${from.name}」请你帮忙：\n\n${task}\n\n做完后把要交回的结果完整写在最后一条消息里，它会原样交给「${from.name}」。最后一条消息第一行先用一句话写结论，再写细节；只写对方用得上的，别铺开。`;
   // 父活记下子活：改的是 execRun 手里那份对象，不然它收尾时会把 children 覆盖掉
   const mine = parentRunId && running.get(parentRunId);
+  if (mine?.run.work) { run.work = mine.run.work; logWork(run.work, { who: from.name, kind: '派活', text: firstLineOf(task), ref: { run: run.id, bot: target.name } }, target.name); }
   if (mine) { (mine.run.children ||= []).push({ bot: target.id, run: run.id, name: target.name }); store.saveRun(mine.bot, mine.run); }
   const done = await execRun(target, run, prompt, { fresh: true });
   if (done.status === 'ask') return `「${target.name}」需要用户拍板，已放进收件箱：${done.question}`;
@@ -614,6 +616,7 @@ function lastAssistantText(messages) {
 async function execRun(bot, run, prompt, { fresh }) {
   active.set(bot.id, run.id);
   running.set(run.id, { bot, run });
+  const usageBefore = { ...(run.usage || {}) };
   let asked = null;
   run.status = 'running';
   run.updatedAt = new Date().toISOString();
@@ -660,10 +663,11 @@ async function execRun(bot, run, prompt, { fresh }) {
   run.seen = !!run.from && run.status === 'done';   // 同事之间做完的活不算你的未读
   run.updatedAt = new Date().toISOString();
   store.saveRun(bot, run);
+  reportWork(bot, run, usageBefore);
   if (run.status !== 'ask' && run.sessionFile) wrapUp(bot, run.sessionFile, { run });
   store.addActivity(bot, 'run', `「${run.title}」${run.status === 'ask' ? `问你：${run.question}` : run.status === 'failed' ? `出错：${run.text}` : (run.text || '').split('\n').find(l => l.trim()) || '完成'}`);
   notifyChanged(bot.id);
-  if (Notification.isSupported() && (!run.from || run.status === 'ask')) {   // 同事之间的活不打扰你，除非要你拍板
+  if (Notification.isSupported() && (app.isPackaged || process.env.MASS_DEV_NOTIFY) && (!run.from || run.status === 'ask')) {   // 同事之间的活不打扰你，除非要你拍板
     const body = run.status === 'ask' ? run.question : run.text;
     const note = new Notification({ title: `${bot.name}${run.status === 'ask' ? ' 需要你' : run.status === 'failed' ? ' 出错了' : ''}`, body: String(body || run.title).slice(0, 200) });
     notes.add(note);   // 留着引用，不然点通知时它可能已经被回收
@@ -678,6 +682,22 @@ function startRun(bot, schedule, waiting) {
   const run = waiting || { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), scheduleId: schedule?.id || null, title: schedule?.name || schedule?.what || '', startedAt: new Date().toISOString(), sessionFile: null, seen: false };
   delete run.need;
   return execRun(bot, run, schedule.what, { fresh: true });
+}
+
+// 一次运行挂在某件事上（run.work = { project, id }）：派出去、交回来、问你都记进那件事。记不上也不能拖垮运行。
+function logWork(work, event, waiting) {
+  try { projects.log(dataDir(), work.project, work.id, event, waiting === undefined ? {} : { waiting }); }
+  catch (e) { console.error('记事件失败', e.message); }
+}
+
+// 这次运行结束：交回（done/failed）或问（ask）。接着跑的运行每次结束各记一条，用量只算这一段。
+function reportWork(bot, run, usageBefore) {
+  if (!run.work) return;
+  const ref = { run: run.id, bot: bot.name };
+  if (run.status === 'ask') return logWork(run.work, { who: bot.name, kind: '问', text: firstLineOf(run.question), ref }, '你');
+  const u = run.usage, was = usageBefore || {};
+  const usage = u ? { input: (u.input || 0) - (was.input || 0), output: (u.output || 0) - (was.output || 0), cost: (u.cost || 0) - (was.cost || 0), model: u.model } : undefined;
+  logWork(run.work, { who: bot.name, kind: '交回', text: conclusionOf(run) || run.status, ref, status: run.status, usage }, run.from || run.via || '你');
 }
 
 // 每半分钟看一次哪些定时到点了。Mass 关着时错过的，下次打开补跑一次。
@@ -770,8 +790,16 @@ function inboxItems() {
     similar: brain.similar(dataDir(), e, { n: 2, min: 0.25 }).map(r => ({ id: r.e.id, title: r.e.title, body: r.e.body })),
     text: [`**${e.title}**`, e.body, [e.scope, ...(e.tags || [])].filter(Boolean).join(' · ') + (e.source ? ` · ${e.source}` : '')].filter(Boolean).join('\n\n'),
   }));
+  // 挂在事上的运行带上项目名和事的标题（同一项目的事只读一次）
+  const names = new Map(projects.projects(dataDir()).map(p => [p.id, p.name]));
+  const titles = new Map();
+  const workInfo = w => {
+    if (!titles.has(w.project)) titles.set(w.project, new Map(projects.works(dataDir(), w.project).map(x => [x.id, x.title])));
+    const title = titles.get(w.project).get(w.id);
+    return title && names.has(w.project) ? { project: w.project, id: w.id, projectName: names.get(w.project), title } : w;
+  };
   for (const bot of store.list(dataDir())) {
-    for (const r of store.runs(bot)) items.push({ ...r, botId: bot.id, botName: bot.name, sessionFile: undefined });
+    for (const r of store.runs(bot)) items.push({ ...r, botId: bot.id, botName: bot.name, sessionFile: undefined, ...(r.work ? { work: workInfo(r.work) } : {}) });
   }
   return items.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
 }
@@ -943,6 +971,24 @@ handle('schedules:runNow', (id, scheduleId) => {
   startRun(bot, s);
   return true;
 });
+handle('projects:list', () => projects.projectList(dataDir()));
+handle('projects:save', p => projects.saveProject(dataDir(), p));
+handle('projects:remove', id => { projects.removeProject(dataDir(), id); return true; });
+handle('works:list', projectId => projects.works(dataDir(), projectId).map(projects.summary));
+// 取一件事的详情；事件里的运行在本机找得到的，带上 bot 编号（界面据此展开过程）
+handle('works:get', (projectId, workId) => {
+  const w = projects.works(dataDir(), projectId).find(x => x.id === workId);
+  if (!w) throw new Error('没有这件事');
+  return { ...w, events: w.events.map(e => {
+    if (!e.ref?.run) return e;
+    try { return { ...e, local: findRun(e.ref.run).bot.id }; } catch { return e; }
+  }) };
+});
+handle('works:start', (projectId, input) => projects.start(dataDir(), projectId, input || {}));
+handle('works:log', (projectId, workId, event) => projects.log(dataDir(), projectId, workId, event || {}));
+handle('works:reopen', (projectId, workId, input) => projects.reopen(dataDir(), projectId, workId, input || {}));
+handle('projects:scopes', () => Object.keys(brain.SCOPE_WORDS));
+handle('works:done', (projectId, workId, input) => projects.done(dataDir(), projectId, workId, input || {}));
 handle('inbox:list', () => inboxItems());
 handle('inbox:log', (id, runId) => simplify(engine.readMessages(store.getRun(store.get(dataDir(), id), runId).sessionFile)));
 handle('inbox:seen', (id, runId) => {
@@ -955,9 +1001,17 @@ handle('inbox:reply', (id, runId, answer) => replyRun(id, runId, answer));
 
 function replyRun(id, runId, answer) {
   const bot = store.get(dataDir(), id);
+  const run = store.getRun(bot, runId);
+  // 权限问题回答「不允许」：直接把这件活收掉，不续跑（bot 正忙时旧问题也能关掉）
+  if (run.status === 'ask' && run.access && answer !== '允许这个文件夹') {
+    Object.assign(run, { status: 'done', text: '没允许，已收掉', question: null, options: [], access: null, denied: true, seen: true, updatedAt: new Date().toISOString() });
+    store.saveRun(bot, run);
+    if (run.work) logWork(run.work, { who: '你', kind: '答', text: answer, ref: { run: run.id, bot: bot.name } }, '');
+    notifyChanged(bot.id);
+    return true;
+  }
   if (active.has(id)) throw new Error('这个 bot 正在跑别的，等它跑完');
   needRun(bot);
-  const run = store.getRun(bot, runId);
   if (!run.sessionFile) throw new Error('这次运行没有记录，接不上');
   let prompt = `用户回复：${answer}`;
   if (run.access) {   // 越界请求：用户点「允许这个文件夹」就加进它能用的文件夹
@@ -965,6 +1019,7 @@ function replyRun(id, runId, answer) {
     else { run.denied = true; prompt = `用户没有允许用 ${run.access}（回复：${answer}）。不要再碰它，也不要碰别的不在你文件夹里的路径，不要找同事去拿。只用你自己文件夹里的东西做；做不了就说明做到哪了、缺什么。`; }
     run.access = null;
   }
+  if (run.work) logWork(run.work, { who: '你', kind: '答', text: answer, ref: { run: run.id, bot: bot.name } }, bot.name);
   execRun(store.get(dataDir(), id), run, prompt, { fresh: false });
   return true;
 }
@@ -996,7 +1051,14 @@ function findRun(runId) {
 function childRun(c) {
   try { const bot = store.get(dataDir(), c.bot); return { bot, run: store.getRun(bot, c.run) }; } catch { return null; }
 }
-const firstLineOf = t => String(t || '').split('\n').map(l => l.trim()).find(Boolean) || '';
+// 一段话第一行有实质文字的：去掉标题 #、引用 >、列表 - 和 **；只剩一个「：」结尾的短标签（≤10 字）就把下一行接上
+function firstLineOf(t) {
+  const lines = String(t || '').split('\n')
+    .map(l => l.trim().replace(/^(?:#{1,6}\s+|>\s*|[-*+]\s+)+/, '').replace(/\*\*/g, '').trim())
+    .filter(l => l && !/^[-*_=~\s]+$/.test(l));
+  const first = lines[0] || '';
+  return lines.length > 1 && [...first].length <= 10 && /[：:]$/.test(first) ? first + lines[1] : first;
+}
 function conclusionOf(run) {
   if (run.status === 'ask') return `问你：${firstLineOf(run.question)}`;
   if (run.status === 'failed') return `出错：${firstLineOf(run.text)}`;
@@ -1074,9 +1136,18 @@ function runView(bot, run) {
   return v;
 }
 
+// 派活挂到哪件事：给了 work 就挂上；只给 project 就在那个项目里新开一件；都没给就按 bot 的工作目录和任务文字找项目，找到才新开
+function attachWork({ project, work, task, bot, who, title }) {
+  const d = dataDir();
+  if (work) { const f = projects.find(d, String(work)); return { project: f.project.id, id: f.work.id }; }
+  const p = project ? projects.getProject(d, project) : projects.match(d, { text: task, dir: bot.workdir !== bot.dir ? bot.workdir : '' });
+  if (!p) return null;
+  return { project: p.id, id: projects.start(d, p.id, { title, by: who, text: task }).id };
+}
+
 const mcpApi = {
   bots: () => store.list(dataDir()).map(b => ({ name: b.name, duty: b.duty || '', busy: active.has(b.id), folders: b.roots || [b.dir] })),
-  send: ({ bot: name, task, from }) => {
+  send: ({ bot: name, task, from, project, work }) => {
     const bot = store.list(dataDir()).find(b => b.name === String(name || '').trim());
     if (!bot) throw new Error(`没有叫「${name}」的 bot`);
     if (!String(task || '').trim()) throw new Error('task 是空的');
@@ -1084,8 +1155,11 @@ const mcpApi = {
     if (active.has(bot.id)) throw new Error(`「${bot.name}」正在跑别的活，等它做完（tasks 能看到）`);
     const who = String(from || '').trim().slice(0, 30) || '外部 agent';
     const run = { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), via: who, scheduleId: null, title: `来自${who}：${String(task).split('\n')[0].slice(0, 30)}`, startedAt: new Date().toISOString(), sessionFile: null, seen: false };
+    const first = firstLineOf(task);
+    const at = attachWork({ project, work, task: String(task), bot, who, title: first });
+    if (at) { run.work = at; logWork(at, { who, kind: '派活', text: first, ref: { run: run.id, bot: bot.name } }, bot.name); }
     execRun(bot, run, String(task), { fresh: true }).catch(e => console.error('派活失败', e.message));
-    return { id: run.id, bot: bot.name, status: 'running' };
+    return { id: run.id, bot: bot.name, status: 'running', work: run.work?.id };
   },
   status: async (id, wait) => {
     let { bot, run } = findRun(id);
@@ -1111,6 +1185,24 @@ const mcpApi = {
     await session.abort();
     return { id: run.id, status: 'stopping' };
   },
+  projects: () => projects.projectList(dataDir()).map(p => ({ name: p.name, dirs: p.dirs, open: p.open })),
+  workStart: ({ project, title, from }) => {
+    const p = projects.getProject(dataDir(), project);
+    return { id: projects.start(dataDir(), p.id, { title, by: String(from || '').trim() || '外部 agent' }).id, project: p.name };
+  },
+  workLog: ({ work, who, kind, text, ref }) => {
+    const f = projects.find(dataDir(), String(work));
+    return { id: projects.log(dataDir(), f.project.id, f.work.id, { who, kind, text, ref }).id };
+  },
+  workDone: ({ work, who, text }) => {
+    const f = projects.find(dataDir(), String(work));
+    return projects.summary(projects.done(dataDir(), f.project.id, f.work.id, { who, text }));
+  },
+  works: ({ project, status }) => {
+    const p = projects.getProject(dataDir(), project);
+    return projects.works(dataDir(), p.id).filter(w => !status || w.status === status).map(projects.summary);
+  },
+  work: ({ id }) => { const f = projects.find(dataDir(), String(id)); return { project: f.project.name, ...f.work }; },
   list: ({ bot: name, n }) => {
     const out = [];
     for (const bot of store.list(dataDir())) {
@@ -1561,7 +1653,8 @@ async function applySystemProxy() {
 app.whenReady().then(async () => {
   await applySystemProxy();
   setInterval(applySystemProxy, 5 * 60 * 1000);   // 换了代理也跟上
-  app.setAppUserModelId('com.mass404.mass');   // Windows 通知要
+  // Windows 通知要；开发版用另一个身份，点它的通知不会被当成正式版
+  app.setAppUserModelId(app.isPackaged ? 'com.mass404.mass' : 'com.mass404.mass.dev');
   engine = await import(pathToFileURL(path.join(__dirname, 'engine', 'index.mjs')).href);
   await engine.init({ agentDir: agentDir(), keys: { ocgo: readKey('ocgo') }, codexExe: codexExe() });
   registerDevice();

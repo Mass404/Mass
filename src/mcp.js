@@ -16,13 +16,15 @@ const TOOLS = [
   },
   {
     name: 'task_send',
-    description: '给一个 bot 派一件活。它在后台开新的一段去做，马上返回活的编号；用 task_status 看进度和结果。bot 正在跑别的活时会被拒。',
+    description: '给一个 bot 派一件活。派活前先 work_start 开一件事，task_send 带上 work；不带时 Mass 会按任务文字和 bot 的工作目录猜项目。它在后台开新的一段去做，马上返回活的编号；用 task_status 看进度和结果。bot 正在跑别的活时会被拒。',
     inputSchema: {
       type: 'object',
       properties: {
         bot: { type: 'string', description: 'bot 的名字' },
         task: { type: 'string', description: '要做的事，写全：目标、要求、做完交什么' },
         from: { type: 'string', description: '派活的是谁（显示在收件箱里），比如 Claude Code' },
+        project: { type: 'string', description: '属于哪个项目（项目名，projects 能看到）；没带 work 时会在这个项目里新开一件事' },
+        work: { type: 'string', description: '挂在哪件事上（work_start 返回的 id）；带了就记一条「派活」，bot 做完、提问都会记进这件事' },
       },
       required: ['bot', 'task'],
     },
@@ -55,10 +57,40 @@ const TOOLS = [
     description: '最近的活（收件箱里的运行），新的在前。',
     inputSchema: { type: 'object', properties: { bot: { type: 'string', description: '只看这个 bot' }, n: { type: 'number', description: '最多几条，默认 10' } } },
   },
+  {
+    name: 'projects',
+    description: '项目列表：名字、目录、没完成的事有几件。一件事 = 从提出到交付的全过程，按项目记。',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'work_start',
+    description: '在项目里开一件事，返回它的 id。派活前先调用；之后 task_send 带上 work，自己做的那部分用 work_log 报。',
+    inputSchema: { type: 'object', properties: { project: { type: 'string', description: '项目名' }, title: { type: 'string', description: '这件事要做成什么' }, from: { type: 'string', description: '你是谁，比如 Claude Code' } }, required: ['project', 'title'] },
+  },
+  {
+    name: 'work_log',
+    description: '往一件事里记一条自己做的事：kind 是 审查 / 返工 / 动手 / 提交 / 发版 / 备注（也可以是 提出 / 派活 / 交回 / 问 / 答 / 完成）。text 写一句话；ref 可选：{commit} / {version} / {files:[…]} / {run, bot}。派给 bot 的部分 Mass 自己会记，不用重复报。',
+    inputSchema: { type: 'object', properties: { work: { type: 'string' }, who: { type: 'string', description: '谁做的' }, kind: { type: 'string' }, text: { type: 'string' }, ref: { type: 'object' } }, required: ['work', 'who', 'kind', 'text'] },
+  },
+  {
+    name: 'work_done',
+    description: '这件事做完了：标记完成，不再等任何人。',
+    inputSchema: { type: 'object', properties: { work: { type: 'string' }, who: { type: 'string' }, text: { type: 'string', description: '一句话交代结果' } }, required: ['work'] },
+  },
+  {
+    name: 'works',
+    description: '一个项目里的事：状态、谁提出、现在等谁、最近一条事件的时间。',
+    inputSchema: { type: 'object', properties: { project: { type: 'string' }, status: { type: 'string', description: 'open 或 done，不填就都列' } }, required: ['project'] },
+  },
+  {
+    name: 'work',
+    description: '看一件事的全貌：标题、状态、等谁，以及全部事件（谁、什么时候、做了什么、交回的用量）。',
+    inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
+  },
 ];
 
 /**
- * api: { bots(), send({bot, task, from}), status(id, wait), reply(id, answer), stop(id), list({bot, n}) }，都可以是 async，出错就 throw
+ * api: { bots(), send({bot, task, from, project, work}), projects(), workStart / workLog / workDone / works / work, status(id, wait), reply(id, answer), stop(id), list({bot, n}) }，都可以是 async，出错就 throw
  */
 function start({ port, token, api, onError }) {
   const calls = {
@@ -67,6 +99,12 @@ function start({ port, token, api, onError }) {
     task_status: a => api.status(a.id, Math.max(0, Math.min(50, Number(a.wait) || 0))),
     task_reply: a => api.reply(a.id, a.answer),
     task_stop: a => api.stop(a.id),
+    projects: () => api.projects(),
+    work_start: a => api.workStart(a),
+    work_log: a => api.workLog(a),
+    work_done: a => api.workDone(a),
+    works: a => api.works(a),
+    work: a => api.work(a),
     tasks: a => api.list({ bot: a.bot, n: Math.max(1, Math.min(50, Number(a.n) || 10)) }),
   };
 

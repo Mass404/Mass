@@ -8,7 +8,7 @@ let editing = null;
 let allowDraft = [];          // 对话框里正在改的允许文件夹          // 编辑对话框里的 bot（null = 新建）
 let brainGroupOpen = false;    // 收件箱里大脑待验收那一行展开了没有
 let checkAsked = false;       // 点了版本号检查更新，等结果提示
-let view = 'chat';            // chat | inbox | brain | settings
+let view = 'chat';            // chat | inbox | brain | project | settings
 let panel = null;            // 对话右边：null | schedules | memory
 let inbox = [];
 let showAll = false;
@@ -98,7 +98,8 @@ function renderBots() {
       ${avatar(b.name)}<span class="bot-name">${esc(b.name)}</span>
     </button>`).join('');
   $('#empty').innerHTML = bots.length ? '' : '<button id="empty-new" class="button primary">新建 bot</button>';
-  $('#empty').hidden = !!current || view === 'inbox' || view === 'brain';
+  $('#empty').hidden = !!current || view === 'inbox' || view === 'brain' || view === 'project';
+  renderProjects();
 }
 
 async function loadBots() {
@@ -170,6 +171,7 @@ function showView(v) {
   view = v;
   $('#inbox').hidden = v !== 'inbox';
   $('#brain').hidden = v !== 'brain';
+  $('#project').hidden = v !== 'project';
   $('#settings').hidden = v !== 'settings';
   $('#open-settings').classList.toggle('active', v === 'settings');
   $('#brain-link').classList.toggle('active', v === 'brain');
@@ -320,7 +322,7 @@ function renderCard(queue) {
   cardIndex = Math.max(0, Math.min(cardIndex, queue.length - 1));
   const r = queue[cardIndex];
   const o = runOrigin(r);
-  const who = r.type === 'brain' ? `<span class="avatar brain big-ish">${ico('brain')}</span><div class="card-meta"><div class="card-who">${esc(r.botName)}</div><div class="card-title">${esc(r.title)}</div></div>` : `<div class="card-meta"><div class="route">${o ? `${o.av}<span class="route-name">${esc(o.name)}</span>${arrowIco()}` : ''}${avatar(r.botName, 'sm')}<span class="route-name">${esc(r.botName)}</span>${kidsHtml(r)}</div><div class="card-title">${esc(runTask(r))}</div></div>`;
+  const who = r.type === 'brain' ? `<span class="avatar brain big-ish">${ico('brain')}</span><div class="card-meta"><div class="card-who">${esc(r.botName)}</div><div class="card-title">${esc(r.title)}</div></div>` : `<div class="card-meta"><div class="route">${o ? `${o.av}<span class="route-name">${esc(o.name)}</span>${arrowIco()}` : ''}${avatar(r.botName, 'sm')}<span class="route-name">${esc(r.botName)}</span>${kidsHtml(r)}</div><div class="card-title">${esc(runTask(r))}</div>${r.work?.title ? `<button class="card-work" data-act="to-work" data-project="${esc(r.work.project)}" data-work="${esc(r.work.id)}">${esc(r.work.projectName)} · ${esc(r.work.title)}</button>` : ''}</div>`;
   const ok = r.type !== 'brain' && r.status !== 'ask' ? '<button class="chip-btn primary" data-act="card-ok">知道了</button>' : '';
   $('#inbox-list').innerHTML = `<div class="card-wrap">
     <div class="card-nav">
@@ -398,6 +400,7 @@ $('#inbox-list').addEventListener('click', async e => {
   if (btn.dataset.act === 'list') { listMode = true; renderInbox(); return; }
   if (btn.dataset.act === 'cards') { listMode = false; cardIndex = 0; renderInbox(); return; }
   if (btn.dataset.act === 'card-ok') { cardDir = 'next'; const run = btn.closest('.run'); await call(window.mass.seen(run.dataset.bot, run.dataset.run)); loadInbox(); return; }
+  if (btn.dataset.act === 'to-work') { jumpToWork(btn.dataset.project, btn.dataset.work); return; }
   if (btn.dataset.act === 'brain-group') { brainGroupOpen = !brainGroupOpen; renderInbox(); return; }
   const run = btn.closest('.run');
   if (btn.dataset.act === 'option') { replyRun(run, btn.textContent); return; }
@@ -439,6 +442,221 @@ $('#inbox-list').addEventListener('toggle', e => {
   if (e.target.open) loadRunLog(e.target);
 }, true);
 
+// ---------------------------------------------------------------- 项目
+// 左栏列表、项目页（人 / 进行中 / 已完成 / 规范）、一件事的详情（时间线）
+let projects = [];
+let proj = { id: null, work: null, editing: false, doneOpen: false, rulesOpen: false, confirmDel: false };
+let projData = null;           // 当前项目的事（带事件）
+let projScopes = [];
+const evOpen = new Set();      // 点开过程的事件
+const traceByRun = new Map();
+
+async function loadProjects() {
+  projects = await call(window.mass.projects());
+  renderProjects();
+  if (view === 'project') renderProject();
+}
+
+function renderProjects() {
+  $('#projects').innerHTML = projects.map(p => `<button class="bot-item proj-item ${view === 'project' && p.id === proj.id ? 'active' : ''}" data-id="${esc(p.id)}"><span class="bot-name">${esc(p.name)}</span>${p.open ? `<span class="count">${p.open}</span>` : ''}</button>`).join('');
+}
+
+async function openProject(id, workId = null, editing = false) {
+  current = null;
+  proj = { id, work: workId, editing, doneOpen: false, rulesOpen: false, confirmDel: false };
+  showView('project');
+  renderBots();
+  renderProjects();
+  await renderProject();
+  $('#project').scrollTop = 0;
+}
+
+async function fetchProjData(p) {
+  const list = await call(window.mass.works(p.id));
+  return Promise.all(list.map(w => call(window.mass.work(p.id, w.id))));
+}
+
+// 谁参与了：每人参与的事数、交回的用量合计
+function people(works) {
+  const m = new Map();
+  for (const w of works) {
+    for (const e of w.events) {
+      if (!m.has(e.who)) m.set(e.who, { who: e.who, works: new Set(), input: 0, output: 0, cost: 0 });
+      const x = m.get(e.who);
+      x.works.add(w.id);
+      if (e.kind === '交回' && e.usage) { x.input += e.usage.input || 0; x.output += e.usage.output || 0; x.cost += e.usage.cost || 0; }
+    }
+  }
+  return [...m.values()].sort((a, b) => b.works.size - a.works.size);
+}
+const nameOf = who => (who === '你' ? '你' : who);
+const lastAt = w => w.events[w.events.length - 1]?.at || w.updatedAt;
+const sumUsage = events => events.reduce((s, e) => (e.kind === '交回' && e.usage ? { input: s.input + (e.usage.input || 0), output: s.output + (e.usage.output || 0), cost: s.cost + (e.usage.cost || 0) } : s), { input: 0, output: 0, cost: 0 });
+
+async function renderProject() {
+  const box = $('#project');
+  const p = projects.find(x => x.id === proj.id);
+  if (!p) { box.innerHTML = ''; return; }
+  const draft = box.querySelector('.pw-note input')?.value || '';
+  const id = p.id;
+  projData = await fetchProjData(p);
+  if (view !== 'project' || proj.id !== id) return;
+  const work = proj.work && projData.find(w => w.id === proj.work);
+  box.innerHTML = `<div class="proj-body">${work ? workHtml(p, work) : projectHtml(p)}</div>`;
+  const input = box.querySelector('.pw-note input');
+  if (input && draft) input.value = draft;
+  if (proj.editing) box.querySelector('.proj-edit [name=name]')?.focus();
+  if (work) loadEvTraces();
+  else if (proj.rulesOpen) loadRules(p);
+}
+
+function projectHtml(p) {
+  const open = projData.filter(w => w.status !== 'done').sort((a, b) => lastAt(b).localeCompare(lastAt(a)));
+  const done = projData.filter(w => w.status === 'done').sort((a, b) => lastAt(b).localeCompare(lastAt(a)));
+  const row = w => `<div class="pw-row" data-act="p-work" data-work="${esc(w.id)}"><span class="pw-title">${esc(w.title)}</span>${w.waiting ? `<span class="pw-wait">等 ${avatar(w.waiting, 'xs')}${esc(nameOf(w.waiting))}</span>` : ''}<span class="run-time">${when(lastAt(w))}</span></div>`;
+  const ppl = people(projData).map(x => {
+    const u = usageText({ input: x.input, output: x.output, cost: x.cost });
+    return `<div class="pp-row">${avatar(x.who, 'sm')}<span class="pp-name">${esc(nameOf(x.who))}</span><span class="pp-n">${x.works.size} 件事</span>${u ? `<span class="run-usage">${u}</span>` : ''}</div>`;
+  }).join('');
+  return `${p.id && proj.editing ? projectEditHtml(p) : `<div class="proj-title"><h1>${esc(p.name)}</h1><button class="link-quiet proj-act" data-act="p-edit">改</button></div>`}
+    ${ppl ? `<h3>参与的人</h3>${ppl}` : ''}
+    ${open.length ? `<h3>进行中</h3>${open.map(row).join('')}` : ''}
+    ${done.length ? `<h3><button class="link-quiet fold ${proj.doneOpen ? 'open' : ''}" data-act="p-done">已完成 ${done.length}</button></h3>${proj.doneOpen ? done.map(row).join('') : ''}` : ''}
+    ${p.scope ? `<h3><button class="link-quiet fold ${proj.rulesOpen ? 'open' : ''}" data-act="p-rules">这个项目的规范</button></h3><div id="proj-rules"></div>` : ''}`;
+}
+
+function projectEditHtml(p) {
+  return `<form class="proj-edit" data-id="${esc(p.id)}">
+    <input name="name" value="${esc(p.name)}" autocomplete="off">
+    <textarea name="dirs" rows="3" spellcheck="false">${esc((p.dirs || []).join('\n'))}</textarea>
+    <select name="scope"><option value="">无</option>${projScopes.map(s => `<option ${s === p.scope ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
+    <div class="proj-acts"><button class="link-quiet" type="submit">保存</button><button class="link-quiet" type="button" data-act="p-cancel">取消</button><button class="link-quiet danger" type="button" data-act="p-del">${proj.confirmDel ? '再点一次删除' : '删除'}</button></div>
+  </form>`;
+}
+
+async function loadRules(p) {
+  const r = await call(window.mass.brainBrowse({ status: '现行', kind: '规范' }));
+  const list = r.items.filter(e => e.scope === p.scope);
+  const el = $('#proj-rules');
+  if (el && proj.rulesOpen) el.innerHTML = list.map(e => `<div class="pw-row rule" data-act="p-rule" data-id="${esc(e.id)}"><span class="pw-title">${esc(e.title)}</span></div>`).join('') || '';
+}
+
+// ---- 一件事
+const EV_REF = e => [e.ref?.commit ? `提交 ${String(e.ref.commit).slice(0, 8)}` : '', e.ref?.version ? `版本 ${e.ref.version}` : '', e.ref?.files ? `${[].concat(e.ref.files).join('、')}` : ''].filter(Boolean).join(' · ');
+
+function workHtml(p, w) {
+  const total = usageText(sumUsage(w.events));
+  const ev = w.events.map((e, i) => {
+    const key = `${w.id}/${e.id}`;
+    const open = evOpen.has(key);
+    const u = e.kind === '交回' ? usageText(e.usage) : '';
+    const ref = EV_REF(e);
+    return `<div class="ev ${open ? 'open' : ''}" data-key="${esc(key)}">
+      <div class="ev-row ${e.local ? 'has-run' : ''}" ${e.local ? `data-act="p-ev" data-bot="${esc(e.local)}" data-run="${esc(e.ref.run)}"` : ''}>
+        ${avatar(e.who, 'xs')}<span class="ev-who">${esc(nameOf(e.who))}</span><span class="ev-kind">${esc(e.kind)}</span>
+        <span class="ev-text">${esc(String(e.text).replace(/\*\*/g, ''))}${ref ? ` <span class="ev-ref">${esc(ref)}</span>` : ''}${u ? ` <span class="ev-ref">${esc(u)}</span>` : ''}</span>
+        <span class="run-time">${when(e.at)}</span>${e.local ? '<span class="ev-more">›</span>' : ''}
+      </div>
+      ${open && e.local ? `<div class="tl-box ev-trace" data-bot="${esc(e.local)}" data-run="${esc(e.ref.run)}"></div>` : ''}
+    </div>`;
+  }).join('');
+  return `<div class="proj-title"><button class="link-quiet" data-act="p-back">‹ ${esc(p.name)}</button></div>
+    <h1 class="work-title">${esc(w.title)}</h1>
+    <div class="work-meta">${avatar(w.by, 'xs')}<span>${esc(nameOf(w.by))} 提出</span>${total ? `<span>${esc(total)}</span>` : ''}<span>${w.status === 'done' ? '已完成' : w.waiting ? `进行中 · 等 ${esc(nameOf(w.waiting))}` : '进行中'}</span></div>
+    <div class="ev-list">${ev}</div>
+    <form class="pw-note" data-work="${esc(w.id)}"><input autocomplete="off" aria-label="备注"><button class="link-quiet" type="button" data-act="${w.status === 'done' ? 'p-reopen' : 'p-finish'}">${w.status === 'done' ? '重开' : '完成'}</button></form>`;
+}
+
+async function loadEvTraces() {
+  for (const box of document.querySelectorAll('#project .ev-trace')) {
+    const key = `${box.dataset.bot}:${box.dataset.run}`;
+    try {
+      let t = traceByRun.get(key);
+      if (!t) { t = await call(window.mass.runTrace(box.dataset.bot, box.dataset.run)); traceByRun.set(key, t); }
+      if (box.isConnected) box.innerHTML = t.steps.length ? tlSteps(t.steps, key) : '';
+    } catch { /* 没有记录就不显示 */ }
+  }
+}
+
+$('#projects').addEventListener('click', e => { const b = e.target.closest('.proj-item'); if (b) openProject(b.dataset.id); });
+$('#new-project').addEventListener('click', async () => {
+  try {
+    let name = '新项目', n = 1;
+    while (projects.some(p => p.name === name)) name = `新项目 ${++n}`;
+    const p = await call(window.mass.saveProject({ name, dirs: [], scope: null }));
+    await loadProjects();
+    openProject(p.id, null, true);
+  } catch (error) { toast(error.message); }
+});
+
+$('#project').addEventListener('click', async e => {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  const act = b.dataset.act;
+  const p = projects.find(x => x.id === proj.id);
+  try {
+    if (act === 'p-edit') { projScopes = await call(window.mass.projectScopes()); proj.editing = true; return renderProject(); }
+    if (act === 'p-cancel') { proj.editing = false; proj.confirmDel = false; return renderProject(); }
+    if (act === 'p-del') {
+      if (!proj.confirmDel) { proj.confirmDel = true; return renderProject(); }
+      await call(window.mass.removeProject(p.id));
+      proj = { id: null, work: null, editing: false, doneOpen: false, rulesOpen: false, confirmDel: false };
+      await loadProjects();
+      $('#inbox-link').click();
+      return;
+    }
+    if (act === 'p-done') { proj.doneOpen = !proj.doneOpen; return renderProject(); }
+    if (act === 'p-rules') { proj.rulesOpen = !proj.rulesOpen; return renderProject(); }
+    if (act === 'p-rule') {
+      brainTab = '现行'; brainKind = ''; brainOpen = b.dataset.id; brainFocus = b.dataset.id; brainEditing = null;
+      $('#brain-q').value = '';
+      current = null; showView('brain'); renderBots(); renderProjects();
+      await loadBrain();
+      $('#brain-list').scrollTop = 0;
+      return;
+    }
+    if (act === 'p-work') { proj.work = b.dataset.work; await renderProject(); $('#project').scrollTop = 0; return; }
+    if (act === 'p-back') { proj.work = null; return renderProject(); }
+    if (act === 'p-ev') {
+      const key = b.closest('.ev').dataset.key;
+      if (evOpen.has(key)) evOpen.delete(key); else evOpen.add(key);
+      return renderProject();
+    }
+    if (act === 'p-finish') { await call(window.mass.doneWork(p.id, proj.work, { who: '你' })); await loadProjects(); return; }
+    if (act === 'p-reopen') { await call(window.mass.reopenWork(p.id, proj.work, { who: '你' })); await loadProjects(); return; }
+  } catch (error) { toast(error.message); }
+});
+$('#project').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    if (f.matches('.proj-edit')) {
+      await call(window.mass.saveProject({ id: f.dataset.id, name: f.name.value, dirs: f.dirs.value.split('\n'), scope: f.scope.value || null }));
+      proj.editing = false;
+      await loadProjects();
+    }
+  } catch (error) { toast(error.message); }
+});
+$('#project').addEventListener('keydown', async e => {
+  if (e.target.matches('.pw-note input') && e.key === 'Enter' && !e.isComposing) {
+    e.preventDefault();
+    const text = e.target.value.trim();
+    if (!text) return;
+    e.target.value = '';
+    try { await call(window.mass.logWork(proj.id, proj.work, { who: '你', kind: '备注', text })); await loadProjects(); }
+    catch (error) { toast(error.message); }
+  }
+});
+$('#project').addEventListener('toggle', e => {
+  if (e.target.matches('.tl-sub')) { const k = e.target.dataset.k; if (e.target.open) openSubs.add(k); else openSubs.delete(k); }
+}, true);
+
+// 收件箱卡片上的「项目 · 事」点进那件事
+async function jumpToWork(projectId, workId) {
+  if (!projects.some(p => p.id === projectId)) await loadProjects();
+  openProject(projectId, workId);
+}
+
 // 这一轮的流式输出：文字接在最后一段 bot 消息上，工具一条一行
 function liveText(id) {
   let state = live.get(id);
@@ -450,9 +668,9 @@ window.mass.onEvent(e => {
   if (e.type === 'chatReset') { if (e.botId === current && view === 'chat') selectBot(current); return; }
   if (e.type === 'update') { refreshVersion(); return; }
   if (e.type === 'features') { window.mass.features().then(r => r.ok && showFeatures(r.value)); return; }
-  if (e.type === 'synced') { loadBots().then(() => { loadInbox(); if (current && view === 'chat' && panel) loadPanel(); }); return; }
+  if (e.type === 'synced') { loadProjects(); loadBots().then(() => { loadInbox(); if (current && view === 'chat' && panel) loadPanel(); }); return; }
   if (e.type === 'showInbox') { $('#inbox-link').click(); return; }
-  if (e.type === 'changed') { loadInbox(); if (e.botId === current && panel) loadPanel(); return; }
+  if (e.type === 'changed') { loadInbox(); loadProjects(); if (e.botId === current && panel) loadPanel(); return; }
   if (e.type === 'busy') { setBusy(e.botId, true); return; }
   if (e.type === 'idle') {
     setBusy(e.botId, false);
@@ -609,6 +827,7 @@ function closeSettings() {
   const { view: v, current: id } = beforeSettings;
   if (v === 'chat' && id && bots.some(b => b.id === id)) selectBot(id);
   else if (v === 'brain') $('#brain-link').click();
+  else if (v === 'project' && proj.id) openProject(proj.id, proj.work);
   else $('#inbox-link').click();
 }
 $('#settings-close').addEventListener('click', closeSettings);
@@ -679,7 +898,7 @@ $('#new-bot').addEventListener('click', () => openBotDialog(null));
 $('#bot-name').addEventListener('click', async () => { await loadBots(); openBotDialog(bots.find(b => b.id === current)); });
 $('#open-settings').addEventListener('click', () => (view === 'settings' ? closeSettings() : openSettings()));
 for (const b of document.querySelectorAll('[data-panel]')) b.addEventListener('click', () => { panel = panel === b.dataset.panel ? null : b.dataset.panel; loadPanel(); });
-$('#inbox-link').addEventListener('click', () => { current = null; expanded.clear(); showAll = false; listMode = false; cardIndex = 0; lastCard = ''; showView('inbox'); renderBots(); renderInbox(); });
+$('#inbox-link').addEventListener('click', () => { current = null; renderProjects(); expanded.clear(); showAll = false; listMode = false; cardIndex = 0; lastCard = ''; showView('inbox'); renderBots(); renderInbox(); });
 $('#new-chat').addEventListener('click', async () => {
   if (!current || busy.has(current)) return;
   const { messages } = await call(window.mass.open(current, true));
@@ -699,6 +918,7 @@ $('#stop').addEventListener('click', () => current && window.mass.abort(current)
   showVersion(appState);
   await loadBots();
   await loadInbox();
+  loadProjects();
   const state = await call(window.mass.state());
   if (!state.hasKey) openSettings();
   else if (inbox.some(needsMe)) { showView('inbox'); renderBots(); renderInbox(); }
@@ -817,7 +1037,7 @@ $('#brain-kinds').addEventListener('click', e => {
   loadBrain();
 });
 
-$('#brain-link').addEventListener('click', () => { current = null; brainOpen = null; brainEditing = null; showView('brain'); renderBots(); loadBrain(); $('#brain-q').focus(); });
+$('#brain-link').addEventListener('click', () => { current = null; renderProjects(); brainOpen = null; brainEditing = null; showView('brain'); renderBots(); loadBrain(); $('#brain-q').focus(); });
 $('#brain-tabs').addEventListener('click', e => {
   const t = e.target.closest('[data-tab]');
   if (!t) return;
