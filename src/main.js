@@ -11,6 +11,9 @@ const sync = require('./sync');
 const brain = require('./brain');
 const vault = require('./vault');
 const projects = require('./projects');
+const workops = require('./workops');
+const workOps = workops.make(() => dataDir());
+const workForBot = (name, onStart) => workops.forBot(workOps, name, onStart);
 const { shouldAutoInstall } = require('./autoinstall');
 
 // 只开一个：再双击时把已有的窗口拿到前面
@@ -334,7 +337,7 @@ function colleaguesText(botId) {
   return store.list(dataDir()).filter(b => b.id !== botId).map(b => `- ${b.name}：${b.duty || '（没写职责）'}`).join('\n');
 }
 
-async function delegate(from, name, task, depth, parentRunId) {
+async function delegate(from, name, task, depth, parentRunId, workId) {
   if (depth >= MAX_DEPTH) throw new Error('已经是转交来的活了，不能再往下转，自己做完');
   const target = store.list(dataDir()).find(b => b.name === String(name).trim());
   if (!target) throw new Error(`没有叫「${name}」的同事`);
@@ -345,7 +348,9 @@ async function delegate(from, name, task, depth, parentRunId) {
   const prompt = `同事「${from.name}」请你帮忙：\n\n${task}\n\n做完后把要交回的结果完整写在最后一条消息里，它会原样交给「${from.name}」。最后一条消息第一行先用一句话写结论，再写细节；只写对方用得上的，别铺开。`;
   // 父活记下子活：改的是 execRun 手里那份对象，不然它收尾时会把 children 覆盖掉
   const mine = parentRunId && running.get(parentRunId);
-  if (mine?.run.work) { run.work = mine.run.work; logWork(run.work, { who: from.name, kind: '派活', text: firstLineOf(task), ref: { run: run.id, bot: target.name } }, target.name); }
+  // 挂在哪件事：明说了 work 就用它，否则沿用父活挂的
+  const at = workId ? workOps.ref(workId) : mine?.run.work;
+  if (at) { run.work = at; logWork(at, { who: from.name, kind: '派活', text: firstLineOf(task), ref: { run: run.id, bot: target.name } }, target.name); }
   if (mine) { (mine.run.children ||= []).push({ bot: target.id, run: run.id, name: target.name }); store.saveRun(mine.bot, mine.run); }
   const done = await execRun(target, run, prompt, { fresh: true });
   if (done.status === 'ask') return `「${target.name}」需要用户拍板，已放进收件箱：${done.question}`;
@@ -356,7 +361,12 @@ async function delegate(from, name, task, depth, parentRunId) {
 function hooksFor(botId, onAsk, depth = 0, runId = null) {
   const bot = () => store.get(dataDir(), botId);
   return {
-    askBot: (name, task) => delegate(bot(), name, task, depth, runId),
+    askBot: (name, task, work) => delegate(bot(), name, task, depth, runId, work),
+    // 管事的工具：who 固定是这个 bot；开了新事而这次运行还没挂事，就挂上去
+    work: workForBot(bot().name, ref => {
+      const mine = runId && running.get(runId);
+      if (mine && !mine.run.work) { mine.run.work = ref; store.saveRun(mine.bot, mine.run); }
+    }),
     recall: query => {
       const found = brain.search(dataDir(), query, { n: 8 });
       brain.logUse(dataDir(), device().id, bot().name, 'recall', found.map(r => r.e.id));
@@ -699,7 +709,10 @@ function reportWork(bot, run, usageBefore) {
   if (run.status === 'ask') return logWork(run.work, { who: bot.name, kind: '问', text: firstLineOf(run.question), ref }, run.via || '你');
   const u = run.usage, was = usageBefore || {};
   const usage = u ? { input: (u.input || 0) - (was.input || 0), output: (u.output || 0) - (was.output || 0), cost: (u.cost || 0) - (was.cost || 0), model: u.model } : undefined;
-  logWork(run.work, { who: bot.name, kind: '交回', text: conclusionOf(run) || run.status, ref, status: run.status, usage }, run.from || run.via || '你');
+  // 事已经标了完成（主管收尾后自己的最后一条交回）：不再有人等
+  let waiting = run.from || run.via || '你';
+  try { if (projects.find(dataDir(), run.work.id).work.status === 'done') waiting = ''; } catch { /* 找不到就照常 */ }
+  logWork(run.work, { who: bot.name, kind: '交回', text: conclusionOf(run) || run.status, ref, status: run.status, usage }, waiting);
 }
 
 // 每半分钟看一次哪些定时到点了。Mass 关着时错过的，下次打开补跑一次。
@@ -816,7 +829,7 @@ function handle(channel, fn) {
 }
 
 function publicBot(b) {
-  return { id: b.id, name: b.name, duty: b.duty, model: b.model, workdir: b.workdir, ownDir: b.workdir === b.dir, allow: b.allow };
+  return { id: b.id, name: b.name, duty: b.duty, model: b.model, workdir: b.workdir, ownDir: b.workdir === b.dir, allow: b.allow, lead: !!b.lead };
 }
 
 handle('app:state', () => ({
@@ -993,6 +1006,26 @@ handle('works:log', (projectId, workId, event) => projects.log(dataDir(), projec
 handle('works:reopen', (projectId, workId, input) => projects.reopen(dataDir(), projectId, workId, input || {}));
 handle('projects:scopes', () => Object.keys(brain.SCOPE_WORDS));
 handle('works:done', (projectId, workId, input) => projects.done(dataDir(), projectId, workId, input || {}));
+// 用户在「现在」页提需求：当作用户亲自发给主管的一件活；主管忙就拒（先不排队）
+handle('lead:ask', text => {
+  const task = String(text || '').trim();
+  if (!task) throw new Error('需求是空的');
+  const lead = store.list(dataDir()).find(b => b.lead);
+  if (!lead) throw new Error('没有主管');
+  if (active.has(lead.id)) throw new Error('主管在忙，等它做完');
+  needRun(lead);
+  const run = { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), scheduleId: null, title: firstLineOf(task).slice(0, 30), startedAt: new Date().toISOString(), sessionFile: null, seen: false };
+  // 认得出项目就先替主管开好这件事（提出的是你），不靠它记得 work_start；认不出由主管自己判断
+  let prompt = task;
+  const p = projects.match(dataDir(), { text: task });
+  if (p) {
+    const w = projects.start(dataDir(), p.id, { title: projects.autoTitle(task), by: '你', text: task });
+    run.work = { project: p.id, id: w.id };
+    prompt = `${task}\n\n（这个需求已经开成事 ${w.id}，项目「${p.name}」。直接用这件事，不要再 work_start；标题不合适就 work_rename。）`;
+  }
+  execRun(lead, run, prompt, { fresh: true }).catch(e => console.error('主管出错', e.message));
+  return run.id;
+});
 handle('inbox:list', () => inboxItems());
 handle('now:get', () => nowData());
 
@@ -1123,6 +1156,11 @@ function stepText(name, a = {}) {
   if (n === 'schedule_add') return `加了定时：${clip(a.name)}`;
   if (n === 'schedule_remove') return '删了一个定时';
   if (n === 'schedule_list') return '看了定时列表';
+  if (n === 'work_start') return `开了事：${clip(a.title)}`;
+  if (n === 'work_log') return `记了${a.kind || '一条'}：${clip(a.text)}`;
+  if (n === 'work_done') return `标了完成：${clip(a.text)}`;
+  if (n === 'work_rename') return `改了事的标题：${clip(a.title)}`;
+  if (n === 'works' || n === 'work' || n === 'projects') return `看了${n === 'projects' ? '项目' : '事'}`;
   return `用了 ${name} ${clip(briefArgs(a), 60)}`.trim();
 }
 
@@ -1223,28 +1261,16 @@ const mcpApi = {
     await session.abort();
     return { id: run.id, status: 'stopping' };
   },
-  projects: () => projects.projectList(dataDir()).map(p => ({ name: p.name, dirs: p.dirs, open: p.open })),
+  projects: () => workOps.projects(),
   workStart: ({ project, title, from }) => {
-    const p = projects.getProject(dataDir(), project);
-    return { id: projects.start(dataDir(), p.id, { title, by: String(from || '').trim() || '外部 agent' }).id, project: p.name };
+    const { id, project: name } = workOps.start({ project, title, who: String(from || '').trim() || '外部 agent' });
+    return { id, project: name };
   },
-  workLog: ({ work, who, kind, text, ref }) => {
-    const f = projects.find(dataDir(), String(work));
-    return { id: projects.log(dataDir(), f.project.id, f.work.id, { who, kind, text, ref }).id };
-  },
-  workDone: ({ work, who, text }) => {
-    const f = projects.find(dataDir(), String(work));
-    return projects.summary(projects.done(dataDir(), f.project.id, f.work.id, { who, text }));
-  },
-  works: ({ project, status }) => {
-    const p = projects.getProject(dataDir(), project);
-    return projects.works(dataDir(), p.id).filter(w => !status || w.status === status).map(projects.summary);
-  },
-  workRename: ({ work, title }) => {
-    const f = projects.find(dataDir(), String(work));
-    return projects.summary(projects.rename(dataDir(), f.project.id, f.work.id, title));
-  },
-  work: ({ id }) => { const f = projects.find(dataDir(), String(id)); return { project: f.project.name, interventions: projects.interventions(f.work), ...f.work }; },
+  workLog: a => workOps.log(a),
+  workDone: a => workOps.done(a),
+  works: a => workOps.works(a),
+  workRename: a => workOps.rename(a),
+  work: a => workOps.work(a),
   list: ({ bot: name, n }) => {
     const out = [];
     for (const bot of store.list(dataDir())) {

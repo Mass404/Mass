@@ -84,8 +84,8 @@ const TOOLS = [
   },
   {
     name: 'works',
-    description: '一个项目里的事（interventions 是用户介入的次数）：状态、谁提出、现在等谁、最近一条事件的时间。',
-    inputSchema: { type: 'object', properties: { project: { type: 'string' }, status: { type: 'string', description: 'open 或 done，不填就都列' } }, required: ['project'] },
+    description: '事的列表（interventions 是用户介入的次数）：状态、谁提出、现在等谁、最近一条事件的时间。不填 project 就列所有项目的。',
+    inputSchema: { type: 'object', properties: { project: { type: 'string' }, status: { type: 'string', description: 'open 或 done，不填就都列' } } },
   },
   {
     name: 'work',

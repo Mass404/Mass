@@ -46,6 +46,22 @@ export async function toolServer() {
 const obj = (properties, required = []) => ({ type: 'object', properties, required });
 const str = description => ({ type: 'string', description });
 
+// 管事的工具：谁做的由主进程按 bot 名字填，不用（也不能）自己报
+const json = v => (typeof v === 'string' ? v : JSON.stringify(v, null, 2));
+export function workTools(w) {
+  if (!w) return [];
+  const t = (name, description, inputSchema, call) => ({ def: { name, description, inputSchema }, call: async a => json(await call(a || {})) });
+  return [
+    t('projects', '项目列表：名字、目录、没做完的事有几件。', obj({}), () => w.projects()),
+    t('work_start', '在项目里开一件事，返回它的 id。如果你这次运行还没挂事，就挂到这件上。', obj({ project: str('项目名（projects 能看到）'), title: str('这件事要做成什么，30 字内'), text: str('提出时的原话或背景，可不填') }, ['project', 'title']), a => w.start(a)),
+    t('work_log', '往一件事里记一条自己做的事。kind：审查 / 返工 / 动手 / 备注 / 问 / 答 / 提交 / 发版。派活、交回 Mass 自己会记，不用报。', obj({ work: str('事的 id'), kind: str('类型'), text: str('一句话'), ref: { type: 'object', description: '可选：{files:[…]} / {commit} / {run, bot}' } }, ['work', 'kind', 'text']), a => w.log(a)),
+    t('work_done', '这件事做完了：标记完成，不再等任何人。', obj({ work: str('事的 id'), text: str('一句话交代结果') }, ['work']), a => w.done(a)),
+    t('work_rename', '改一件事的标题。', obj({ work: str('事的 id'), title: str('新标题') }, ['work', 'title']), a => w.rename(a)),
+    t('works', '看事的列表：状态、谁提出、现在等谁。不填 project 就列所有项目的。', obj({ project: str('项目名，可不填'), status: { type: 'string', enum: ['open', 'done'], description: '可不填' } }), a => w.works(a)),
+    t('work', '看一件事的全貌：全部事件（谁、做了什么、交回的用量）。', obj({ id: str('事的 id') }, ['id']), a => w.work(a)),
+  ];
+}
+
 export function massTools(hooks, mode, onAsk) {
   const tools = [
     { def: { name: 'schedule_add', description: '给自己加一个定时任务：到点时你会在没人看着的情况下执行 what。用户说「每天/每周…帮我…」时用。',
@@ -62,8 +78,9 @@ export function massTools(hooks, mode, onAsk) {
       call: a => hooks.brainPropose(a) },
     { def: { name: 'device_note', description: '记一条关于这台电脑的事实，这台电脑上所有 bot 以后都会看到。只记对谁都成立的：装了什么、没装什么、某个命令在这里怎么用才行。', inputSchema: obj({ text: str('一句话') }, ['text']) },
       call: a => `记下了：${hooks.deviceNote(a.text)}` },
-    { def: { name: 'ask_bot', description: '把一件事交给另一个 bot 同事去做，等它做完把结果交回来。只在这件事明显属于对方职责、或者需要对方把关时用。', inputSchema: obj({ bot: str('同事的名字'), task: str('要它做的事，写完整：背景、要什么、交回什么') }, ['bot', 'task']) },
-      call: a => hooks.askBot(a.bot, a.task) },
+    { def: { name: 'ask_bot', description: '把一件事交给另一个 bot 同事去做，等它做完把结果交回来。只在这件事明显属于对方职责、或者需要对方把关时用。', inputSchema: obj({ bot: str('同事的名字'), task: str('要它做的事，写完整：背景、要什么、交回什么'), work: str('挂在哪件事上（work_start 返回的 id）；不填就沿用你这次运行挂的事') }, ['bot', 'task']) },
+      call: a => hooks.askBot(a.bot, a.task, a.work) },
+    ...workTools(hooks.work),
   ];
   if (mode === 'run') tools.push({
     def: { name: 'ask_user', description: '需要用户拍板或补充信息时用：问题放进用户的收件箱，这一轮随即结束；用户回复后你会带着回复接着做。不要为小事问。', inputSchema: obj({ question: str('要用户决定的事，带上做决定需要的信息'), options: { type: 'array', items: { type: 'string' }, description: '建议的回答，2-4 个' } }, ['question']) },

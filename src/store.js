@@ -46,7 +46,20 @@ function clean(input) {
   const model = String(input.model || '').trim();
   if (!model) throw new Error('bot 要选一个模型');
   const allow = [...new Set((Array.isArray(input.allow) ? input.allow : []).map(p => String(p).trim()).filter(Boolean))];
-  return { name, duty: String(input.duty || '').trim(), workdir, model, allow };
+  const out = { name, duty: String(input.duty || '').trim(), workdir, model, allow };
+  if (input.lead) out.lead = true;
+  return out;
+}
+
+// 主管同一时间只有一个：谁被设成主管，别的 bot 的主管就关掉
+function clearOtherLeads(dataDir, keepId) {
+  for (const b of list(dataDir)) {
+    if (b.id === keepId || !b.lead) continue;
+    const file = path.join(b.dir, 'bot.json');
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    delete raw.lead;
+    fs.writeFileSync(file, JSON.stringify(raw, null, 2));
+  }
 }
 
 function create(dataDir, input) {
@@ -55,6 +68,7 @@ function create(dataDir, input) {
   fs.mkdirSync(path.join(dir, 'sessions'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'bot.json'), JSON.stringify(raw, null, 2));
   fs.writeFileSync(path.join(dir, 'MEMORY.md'), '');
+  if (raw.lead) clearOtherLeads(dataDir, raw.id);
   return expand(dataDir, raw);
 }
 
@@ -64,6 +78,7 @@ function update(dataDir, id, input) {
   // 换模型等于换了脑子：记进它自己的记忆，它下次就知道
   if (raw.model !== old.model) fs.appendFileSync(old.memoryPath, `\n- ${new Date().toISOString().slice(0, 10)} 模型从 ${old.model} 换成 ${raw.model}`);
   fs.writeFileSync(path.join(old.dir, 'bot.json'), JSON.stringify(raw, null, 2));
+  if (raw.lead) clearOtherLeads(dataDir, id);
   return expand(dataDir, raw);
 }
 

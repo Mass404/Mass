@@ -93,6 +93,49 @@ ok('刚好 10 分钟装', shouldAutoInstall({ ...base0, idleSeconds: 600 }));
 ok('有 bot 在跑不装', !shouldAutoInstall({ ...base0, activeCount: 1 }));
 ok('窗口有焦点不装', !shouldAutoInstall({ ...base0, focused: true }));
 
+// bot 管事的工具：who 固定是 bot 名字；开事挂运行；ask_bot 带 work 能挂对
+{
+  const workops = require('../src/workops.js');
+  const ops = workops.make(dir);
+  let started = null;
+  const lead = workops.forBot(ops, '主管', r => { started = r; });
+  const r1 = lead.start({ project: '测试项目', title: '主管开的事', who: '冒充者' });
+  ok('work_start 的 who 是 bot 名', projects.find(dir, r1.id).work.by === '主管' && projects.find(dir, r1.id).work.events[0].who === '主管');
+  ok('work_start 通知挂运行', started && started.id === r1.id && started.project === p.id);
+  lead.log({ work: r1.id, kind: '审查', text: '看过了', who: '冒充者' });
+  ok('work_log 的 who 是 bot 名', projects.find(dir, r1.id).work.events.at(-1).who === '主管');
+  let badKind = false; try { lead.log({ work: r1.id, kind: '乱写', text: 'x' }); } catch { badKind = true; }
+  ok('work_log 类型不对拒', badKind);
+  ok('ref 能解出 ask_bot 要挂的事', JSON.stringify(lead.ref(r1.id)) === JSON.stringify({ project: p.id, id: r1.id }));
+  let noWork = false; try { lead.ref('没有这件事'); } catch { noWork = true; }
+  ok('ask_bot 给了不存在的 work 就拒', noWork);
+  lead.rename({ work: r1.id, title: '改了名' });
+  ok('work_rename', projects.find(dir, r1.id).work.title === '改了名');
+  ok('works 不给 project 列全部项目', lead.works({}).some(x => x.id === r1.id && x.project === '测试项目'));
+  ok('works 按状态筛', lead.works({ project: '测试项目', status: 'done' }).every(x => x.status === 'done'));
+  ok('work 看全貌', lead.work({ id: r1.id }).events.length === 2 && lead.projects().some(x => x.name === '测试项目'));
+  lead.done({ work: r1.id, text: '收了', who: '冒充者' });
+  const fin = projects.find(dir, r1.id).work;
+  ok('work_done 的 who 是 bot 名', fin.status === 'done' && fin.events.at(-1).who === '主管');
+  ok('主管的事不算用户介入', projects.interventions(fin) === 0);
+}
+
+// 主管同一时间只能有一个
+{
+  const store = require('../src/store.js');
+  const sd = fs.mkdtempSync(path.join(os.tmpdir(), 'lead-'));
+  const mk = (name, lead) => store.create(sd, { name, model: 'claude/sonnet', lead });
+  const a = mk('甲', true), b = mk('乙', false);
+  ok('建主管', store.get(sd, a.id).lead === true && !store.get(sd, b.id).lead);
+  store.update(sd, b.id, { name: '乙', model: 'claude/sonnet', lead: true });
+  ok('设乙为主管后甲的关了', !store.get(sd, a.id).lead && store.get(sd, b.id).lead === true);
+  const c = mk('丙', true);
+  ok('新建丙为主管后只剩丙', store.list(sd).filter(x => x.lead).map(x => x.name).join() === '丙' && c.lead === true);
+  store.update(sd, c.id, { name: '丙', model: 'claude/sonnet' });
+  ok('关掉开关后没有主管', store.list(sd).every(x => !x.lead));
+  fs.rmSync(sd, { recursive: true, force: true });
+}
+
 projects.removeProject(dir, p.id);
 ok('删项目', projects.projects(dir).every(x => x.id !== p.id));
 fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(real, { recursive: true, force: true });

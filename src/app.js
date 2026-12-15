@@ -105,8 +105,32 @@ function renderBots() {
 
 async function loadBots() {
   bots = await call(window.mass.bots());
+  $('#lead-form').hidden = !bots.some(b => b.lead);   // 没有主管就不显示提需求的输入框
   renderBots();
 }
+
+// 「现在」页提需求：回车发给主管，发出后清空；主管忙就把拒绝的话显示在下面
+async function sendLead() {
+  const input = $('#lead-input'), text = input.value.trim();
+  if (!text) return;
+  $('#lead-error').textContent = '';
+  try { await call(window.mass.askLead(text)); }
+  catch (error) { $('#lead-error').textContent = error.message; return; }
+  input.value = '';
+  $('#lead-form').classList.remove('has-text');
+  input.style.height = 'auto';
+  loadInbox();
+}
+$('#lead-form').addEventListener('submit', e => { e.preventDefault(); sendLead(); });
+$('#lead-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendLead(); }
+});
+$('#lead-input').addEventListener('input', () => {
+  const t = $('#lead-input');
+  $('#lead-form').classList.toggle('has-text', !!t.value.trim());
+  t.style.height = 'auto';
+  t.style.height = Math.min(t.scrollHeight, 200) + 'px';
+});
 
 // ---------------------------------------------------------------- 对话
 function toolHtml(t) {
@@ -803,6 +827,7 @@ function openBotDialog(bot) {
   allowDraft = [...(bot?.allow || [])];
   renderAllow();
   const chosen = bot?.model || appState.runnable[0] || appState.models[0];
+  $('#f-lead').checked = !!bot?.lead;
   $('#f-model').innerHTML = appState.models.map(m => `<option value="${esc(m)}" ${m === chosen ? 'selected' : ''}>${esc(modelLabel(m))}</option>`).join('');
   $('#bot-error').textContent = '';
   $('#bot-dialog').showModal();
@@ -812,7 +837,7 @@ function openBotDialog(bot) {
 $('#bot-form').addEventListener('submit', async event => {
   if (event.submitter?.value !== 'save') return;
   event.preventDefault();
-  const input = { name: $('#f-name').value, duty: $('#f-duty').value, workdir: $('#f-workdir').value, model: $('#f-model').value, allow: allowDraft };
+  const input = { name: $('#f-name').value, duty: $('#f-duty').value, workdir: $('#f-workdir').value, model: $('#f-model').value, allow: allowDraft, lead: $('#f-lead').checked };
   try {
     const bot = editing ? await call(window.mass.updateBot(editing.id, input)) : await call(window.mass.createBot(input));
     $('#bot-dialog').close();

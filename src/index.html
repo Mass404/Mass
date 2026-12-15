@@ -23,6 +23,13 @@
   <main id="main">
     <div id="empty" class="empty"></div>
     <section id="inbox" class="inbox" hidden>
+      <form id="lead-form" class="composer lead-composer" hidden>
+        <div class="composer-box">
+          <textarea id="lead-input" rows="1" aria-label="需求"></textarea>
+          <button id="lead-send" class="send" type="submit" title="发给主管" aria-label="发给主管"><i class="ico" data-ico="send"></i></button>
+        </div>
+        <div id="lead-error" class="lead-error"></div>
+      </form>
       <div id="inbox-list" class="inbox-list"></div>
     </section>
     <section id="brain" class="brain" hidden>
@@ -104,6 +111,7 @@
       </label>
       <label>允许的文件夹<div id="f-allow" class="allow-list"></div><button type="button" id="f-allow-add" class="link-quiet">加…</button></label>
       <label>模型<select id="f-model"></select></label>
+      <label class="lead-row"><span>主管</span><input type="checkbox" class="switch" id="f-lead"></label>
       <p id="bot-error" class="error"></p>
       <menu><button value="cancel" formnovalidate class="button subtle">取消</button><button id="bot-save" value="save" class="button primary">保存</button></menu>
     </form>
