@@ -298,18 +298,76 @@ module.exports = Object.assign(module.exports, { similar });
 const ID_RE = /\b[0-9a-f]{10}\b/g;
 const REF_RE = /(?:参|见|相关[：:]?)\s*([0-9a-f]{10})\b/g;
 
+// 连线（不写进正文的关系）：数据目录 brain-links.json，{ "从>到": { rel: 补充|例外|前提|同类, why, by: auto|用户, at } }
+// 一个文件按键合并，两台电脑各加各的不打架。正文里写编号的「引用」照旧算，rel 记为「引用」。
+const RELS = ['补充', '例外', '前提', '同类'];
+const linksFile = dataDir => path.join(dataDir, 'brain-links.json');
+let linksCache = { file: '', mtime: 0, map: {} };
+function links(dataDir) {
+  const f = linksFile(dataDir);
+  let mtime = 0;
+  try { mtime = fs.statSync(f).mtimeMs; } catch { return {}; }
+  if (linksCache.file === f && linksCache.mtime === mtime) return linksCache.map;
+  let map = {};
+  try { map = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { /* 坏了当没有 */ }
+  linksCache = { file: f, mtime, map };
+  return map;
+}
+function saveLinks(dataDir, map) {
+  const f = linksFile(dataDir);
+  fs.writeFileSync(f + '.tmp', JSON.stringify(map, null, 2));
+  fs.renameSync(f + '.tmp', f);
+  linksCache = { file: '', mtime: 0, map: {} };
+}
+/** 加连线：[{ from, to, rel, why }]，by 记是谁连的 */
+function addLinks(dataDir, items, by) {
+  const map = { ...links(dataDir) };
+  let n = 0;
+  for (const x of items) {
+    if (!x.from || !x.to || x.from === x.to || !RELS.includes(x.rel)) continue;
+    if (map[`${x.to}>${x.from}`] && x.rel === '同类') continue;   // 同类不分方向，有一条就够
+    map[`${x.from}>${x.to}`] = { rel: x.rel, why: String(x.why || '').slice(0, 60), by, at: new Date().toISOString() };
+    n++;
+  }
+  saveLinks(dataDir, map);
+  return n;
+}
+/** 去掉连线：给 from/to 就去掉这两条之间的；给 by 就去掉这个来源连的全部 */
+function removeLinks(dataDir, { from, to, by } = {}) {
+  const map = { ...links(dataDir) };
+  let n = 0;
+  for (const k of Object.keys(map)) {
+    const [a, b] = k.split('>');
+    if ((from && to && ((a === from && b === to) || (a === to && b === from))) || (by && map[k].by === by)) { delete map[k]; n++; }
+  }
+  saveLinks(dataDir, map);
+  return n;
+}
+
 let linkCache = { key: '', out: new Map(), back: new Map() };
 function linkIndex(dataDir) {
   const all = list(dataDir);
-  if (linkCache.key === cache.key && linkCache.out.size + linkCache.back.size) return linkCache;
+  const lm = links(dataDir);
+  const key = cache.key + '|' + linksCache.mtime;
+  if (linkCache.key === key && linkCache.out.size + linkCache.back.size) return linkCache;
   const byId = new Map(all.map(e => [e.id, e]));
-  const out = new Map(), back = new Map();
+  const out = new Map(), back = new Map(), rel = new Map();
+  const add = (a, b, r) => {
+    if (!out.has(a)) out.set(a, []);
+    if (out.get(a).includes(b)) return;
+    out.get(a).push(b);
+    if (!back.has(b)) back.set(b, []);
+    back.get(b).push(a);
+    rel.set(`${a}>${b}`, r);
+  };
   for (const e of all) {
-    const ids = [...new Set((e.body || '').match(ID_RE) || [])].filter(id => id !== e.id && byId.has(id));
-    out.set(e.id, ids);
-    for (const id of ids) { if (!back.has(id)) back.set(id, []); back.get(id).push(e.id); }
+    for (const id of new Set((e.body || '').match(ID_RE) || [])) if (id !== e.id && byId.has(id)) add(e.id, id, { rel: '引用' });
   }
-  linkCache = { key: cache.key, out, back, byId };
+  for (const [k, v] of Object.entries(lm)) {
+    const [a, b] = k.split('>');
+    if (byId.has(a) && byId.has(b)) add(a, b, v);
+  }
+  linkCache = { key, out, back, byId, rel };
   return linkCache;
 }
 
@@ -326,25 +384,28 @@ function related(dataDir, id) {
   const { out, back, byId } = linkIndex(dataDir);
   const e = byId.get(id);
   if (!e) return { out: [], back: [], near: [] };
-  const brief = x => ({ id: x.id, title: x.title, status: x.status, ref: x.ref || x.id });
-  const outs = (out.get(id) || []).map(ref => { const x = resolve(dataDir, ref); return x && x.id !== id ? { ...x, ref } : null; }).filter(Boolean);
-  const backs = (back.get(id) || []).map(x => byId.get(x)).filter(x => x.status !== '已废弃');
+  const { rel } = linkIndex(dataDir);
+  const brief = (x, r) => ({ id: x.id, title: x.title, status: x.status, ref: x.ref || x.id, rel: r?.rel || '引用', why: r?.why || '', by: r?.by || '' });
+  const outs = (out.get(id) || []).map(ref => { const x = resolve(dataDir, ref); return x && x.id !== id ? brief({ ...x, ref }, rel.get(`${id}>${ref}`)) : null; }).filter(Boolean);
+  const backs = (back.get(id) || []).map(x => byId.get(x)).filter(x => x && x.status !== '已废弃').map(x => brief(x, rel.get(`${x.id}>${id}`)));
   const seen = new Set([...outs, ...backs].map(x => x.id));
   const near = e.status === '已废弃' ? [] : similar(dataDir, e, { n: 5, min: 0.2 }).map(r => r.e).filter(x => !seen.has(x.id));
-  return { out: outs.map(brief), back: backs.map(brief), near: near.map(brief) };
+  return { out: outs, back: backs, near: near.map(x => brief(x)) };
 }
 
 /** 这些条目链出去的现行条目（不含已有的），给自动带 / recall 顺带一层 */
 function linkedFrom(dataDir, entries, { n = 4 } = {}) {
-  const { out } = linkIndex(dataDir);
+  const { out, back, rel } = linkIndex(dataDir);
   const have = new Set(entries.map(e => e.id));
   const res = [];
-  for (const e of entries) for (const id of out.get(e.id) || []) {
+  const take = (e, id, r, dir) => {
     const x = resolve(dataDir, id);
-    if (!x || x.status !== '现行' || have.has(x.id)) continue;
+    if (!x || x.status !== '现行' || have.has(x.id)) return;
     have.add(x.id);
-    res.push({ from: e, e: x });
-  }
+    res.push({ from: e, e: x, rel: r?.rel || '引用', dir });
+  };
+  for (const e of entries) for (const id of out.get(e.id) || []) take(e, id, rel.get(`${e.id}>${id}`), 'out');
+  for (const e of entries) for (const id of back.get(e.id) || []) { const r = rel.get(`${id}>${e.id}`); if (r?.rel !== '引用') take(e, id, r, 'back'); }
   return res.slice(0, n);
 }
 
@@ -369,4 +430,4 @@ function brokenLinks(dataDir) {
   return res;
 }
 
-module.exports = Object.assign(module.exports, { related, linkedFrom, brokenLinks, resolve });
+module.exports = Object.assign(module.exports, { related, linkedFrom, brokenLinks, resolve, links, addLinks, removeLinks, RELS });

@@ -82,3 +82,7 @@ bot 的模型选「Codex · …」就跑在 Codex 上（`src/engine/codex.mjs`�
 ## Claude Code 引擎
 
 bot 的模型选「claude/…」就跑在这台电脑装好的 Claude Code 上（`src/engine/claude.mjs`，`claude -p --output-format stream-json`，`--resume` 接着同一段）。不打进 Mass：用 Claude 桌面版自带的那份或单独装的 `claude`。登录用 Claude Code 自己的（`claude auth login`，设置里「登录」），存在 ~/.claude，所有程序共用。不读用户的 Claude Code 设置、钩子和 MCP。文件边界经 `--permission-prompt-tool` 每步问 Mass，和 pi 一样。
+
+## 大脑的连线
+
+条目之间的关系存在数据目录的 `brain-links.json`（`{"从>到": {rel, why, by, at}}`），不改条目正文，按键合并同步。关系：补充（从这条看是「细化了」，从那条看是「细节见」）、例外、前提、同类；正文里写编号的仍算「引用」。大脑页打开一条按关系分组显示，连线悬停出 × 可去掉。自动带给 bot 时，搜到的条目会顺带两头相连的条目。2026-12-15 跑过一遍自动连线：按相似度找候选对，deepseek 判关系，保留 220 条（`by: 自动`，可用 `removeLinks({by:'自动'})` 整批撤）。

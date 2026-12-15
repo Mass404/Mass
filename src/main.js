@@ -168,11 +168,15 @@ function removeDeviceNote(i) {
 }
 
 /** 条目全文，后面顺带它们引用的条目标题（要看全文用 recall 搜标题） */
+// 「A —补充→ B」：从 A 看是「细化了 B」，从 B 看是「细节见 A」
+const LINK_WORDS = { 引用: ['引用了', '被引用于'], 补充: ['细化了', '细节见'], 例外: ['是这条的例外', '例外见'], 前提: ['是这条的前提', '先看'], 同类: ['同类', '同类'] };
+const linkWords = l => (LINK_WORDS[l.rel] || LINK_WORDS.引用)[l.dir === 'back' ? 1 : 0];
+
 function withLinks(entries, skip = new Set()) {
   const linked = brain.linkedFrom(dataDir(), entries).filter(l => !skip.has(l.e.id));
   return [
     ...entries.map(brain.line),
-    ...linked.map(l => `  ↳ 「${l.from.title.slice(0, 20)}」引用了：${l.e.title}（${l.e.id}）`),
+    ...linked.map(l => `  ↳ 「${l.from.title.slice(0, 20)}」${linkWords(l)}：${l.e.title}（${l.e.id}）`),
   ].join('\n');
 }
 
@@ -777,6 +781,7 @@ handle('brain:health', () => {
 });
 handle('brain:get', id => { const e = brain.get(dataDir(), id); return { ...e, use: brain.usage(dataDir()).get(id) || null }; });
 handle('brain:related', id => brain.related(dataDir(), id));
+handle('brain:unlink', (a, b) => { const n = brain.removeLinks(dataDir(), { from: a, to: b }); return n; });
 handle('brain:update', (id, patch) => brain.update(dataDir(), id, patch || {}));
 handle('brain:verify', id => brain.verify(dataDir(), id));
 handle('brain:retire', id => { brain.setStatus(dataDir(), id, '已废弃', '用户废弃'); return true; });

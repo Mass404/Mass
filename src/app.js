@@ -696,10 +696,18 @@ function linkify(html) {
   });
 }
 
+const REL_OUT = { 引用: '引用', 补充: '细化了', 例外: '例外于', 前提: '前提于', 同类: '同类' };
+const REL_BACK = { 引用: '被引用', 补充: '细节见', 例外: '例外见', 前提: '先看', 同类: '同类' };
 function relBlock() {
   if (!brainRel) return '';
-  const group = (name, list) => list.length ? `<div class="brain-rel"><span class="muted small">${name}</span>${list.map(x => `<a class="brain-link" data-act="b-goto" data-goto="${esc(x.id)}">${esc(x.title)}</a>`).join('')}</div>` : '';
-  return group('引用', brainRel.out) + group('被引用', brainRel.back) + group('相近', brainRel.near);
+  const groups = new Map();
+  const put = (name, x) => { if (!groups.has(name)) groups.set(name, []); groups.get(name).push(x); };
+  for (const x of brainRel.out) put(REL_OUT[x.rel] || '引用', x);
+  for (const x of brainRel.back) put(REL_BACK[x.rel] || '被引用', x);
+  const order = ['先看', '前提于', '细化了', '细节见', '例外于', '例外见', '同类', '引用', '被引用'];
+  const link = x => `<span class="brain-link-row"><a class="brain-link" data-act="b-goto" data-goto="${esc(x.id)}" title="${esc(x.why || '')}">${esc(x.title)}</a>${x.rel !== '引用' ? `<button class="link-quiet unlink" data-act="b-unlink" data-other="${esc(x.id)}" aria-label="去掉连线">×</button>` : ''}</span>`;
+  const group = (name, list) => list.length ? `<div class="brain-rel"><span class="muted small">${name}</span>${list.map(link).join('')}</div>` : '';
+  return order.map(k => group(k, groups.get(k) || [])).join('') + group('相近', brainRel.near);
 }
 
 async function loadBrain() {
@@ -750,6 +758,7 @@ $('#brain-list').addEventListener('click', async ev => {
     return;
   }
   if (act === 'b-toggle') { brainOpen = brainOpen === id ? null : id; brainEditing = null; return loadBrain(); }
+  if (act === 'b-unlink') { await call(window.mass.brainUnlink(id, btn.dataset.other)); return loadBrain(); }
   if (act === 'b-edit') { brainEditing = id; return loadBrain(); }
   if (act === 'b-cancel') { brainEditing = null; return loadBrain(); }
   if (act === 'b-save') {

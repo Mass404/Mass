@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('mass', {
   brainHealth: () => ipcRenderer.invoke('brain:health'),
   brainGet: id => ipcRenderer.invoke('brain:get', id),
   brainRelated: id => ipcRenderer.invoke('brain:related', id),
+  brainUnlink: (a, b) => ipcRenderer.invoke('brain:unlink', a, b),
   brainUpdate: (id, patch) => ipcRenderer.invoke('brain:update', id, patch),
   brainVerify: id => ipcRenderer.invoke('brain:verify', id),
   brainRetire: id => ipcRenderer.invoke('brain:retire', id),

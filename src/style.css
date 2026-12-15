@@ -426,3 +426,10 @@ dialog[open]::backdrop { animation: fade .16s linear; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+.brain-rel .muted { width: 4em; }
+.brain-link-row { display: inline-flex; align-items: baseline; gap: 2px; }
+.brain-link-row .unlink { opacity: 0; padding: 0 4px; font-size: 13px; }
+.brain-link-row:hover .unlink { opacity: 1; }
+.brain-rel { display: grid; grid-template-columns: 4em minmax(0, 1fr); column-gap: 14px; row-gap: 2px; align-items: baseline; }
+.brain-rel > .muted { grid-column: 1; grid-row: 1; width: auto; }
+.brain-rel > .brain-link-row, .brain-rel > .brain-link { grid-column: 2; }
