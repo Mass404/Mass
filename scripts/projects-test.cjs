@@ -265,6 +265,119 @@ ok('窗口有焦点不装', !shouldAutoInstall({ ...base0, focused: true }));
   ok('没事件 / 没用量得 0', projects.workUsage([]).input === 0 && projects.workUsage(undefined).cost === 0);
 }
 
+// ask_bot 派活和「停」（src/delegation.js）。execRun 用假的：只接 begin / prompt / end，会话挂着不返回，直到被 abort
+async function delegationTests() {
+  const { make } = require('../src/delegation.js');
+  const { massTools } = await import('../src/engine/tools.mjs');
+  const bots = ['甲', '乙', '丙', '丁'].map(n => ({ id: n, name: n }));
+  const [A, B, C, D] = bots;
+  const active = new Map(), saved = [], logged = [], execs = [], prompts = [], aborted = [];
+  const gates = new Map();   // bot 编号 → 卡住「打开会话」的 promise
+  let ctl;
+  const execRun = async (bot, run, text) => {
+    execs.push(run);
+    active.set(bot.id, run.id);
+    const entry = ctl.begin(bot, run);
+    await gates.get(bot.id);   // 相当于 engine.open
+    let finish;
+    const session = {
+      prompt: () => { prompts.push(bot.name); return new Promise(r => { finish = r; }); },
+      abort: async () => { aborted.push(bot.name); finish?.(); },
+    };
+    try { await ctl.prompt(entry, session, text); }
+    finally { ctl.end(entry); active.delete(bot.id); }
+    return Object.assign(run, entry.stopped ? { status: 'failed', text: '被停下了' } : { status: 'done', text: 'ok' });
+  };
+  ctl = make({
+    store: { list: () => bots, saveRun: (bot, run) => saved.push(run.id) }, dataDir: () => '', active, needRun: () => {}, execRun,
+    workRef: id => ({ project: 'p', id }), logWork: (...a) => logged.push(a), firstLineOf: t => t, usageLine: () => '',
+  });
+  const tick = () => new Promise(r => setTimeout(r, 10));
+  const call = (from, to, by, depth = 0, task = '干活') => ctl.delegate(from, to.name, task, depth, by).then(t => t, e => e.message);
+  const entryOf = bot => ctl.running.get(active.get(bot.id));
+
+  // (b) 空 task
+  const parent = ctl.begin(A, { id: 'parent', work: { project: 'p', id: 'w' } });
+  for (const [label, task] of [['undefined', undefined], ['null', null], ['空串', ''], ['纯空白', ' \n\t '], ['数字', 123], ['对象', { text: 'x' }]]) {
+    const msg = await ctl.delegate(A, '乙', task, 0, parent, 'w').then(() => '没报错', e => e.message);
+    ok(`ask_bot task ${label}：报「task 不能空」`, msg === 'task 不能空');
+  }
+  ok('ask_bot 空 task：没开 run、没记 children、没记派活事件、没存盘', execs.length === 0 && !parent.run.children && logged.length === 0 && saved.length === 0 && ctl.running.size === 1);
+
+  // MCP 入口的字段名：那次真实调用是 { bot, work, message }
+  const seen = [];
+  const tool = massTools({ askBot: (bot, task) => { seen.push(task); return 'x'; }, work: null }, 'chat').get('ask_bot');
+  for (const a of [{ message: '正文甲' }, { prompt: '正文乙' }, { task: '正文丙', message: '别的' }, { task: '', message: '别的' }, {}]) await tool.call({ bot: '乙', ...a });
+  ok('ask_bot MCP：task 写成 message / prompt 时正文不丢', seen[0] === '正文甲' && seen[1] === '正文乙');
+  ok('ask_bot MCP：有 task 就用 task（空串也不换别的），都没有给 undefined', seen[2] === '正文丙' && seen[3] === '' && seen[4] === undefined);
+
+  // (a) 停父，子和孙一起停
+  const kid = call(A, B, parent);
+  await tick();
+  const b = entryOf(B);
+  const grand = call(B, C, b, 1);
+  await tick();
+  ok('派出去的记在这一段的 kids 里（含嵌套）', parent.kids.has(b.run.id) && b.kids.has(entryOf(C).run.id) && prompts.join() === '乙,丙');
+  await ctl.stop(parent);
+  ok('停父 run：子 run 停了', (await kid).includes('被停下了'));
+  ok('停父 run：孙 run 也停了', (await grand).includes('被停下了') && aborted.sort().join() === ['丙', '乙'].sort().join());
+  ok('停完没有残留', ctl.running.size === 1 && ctl.live.size === 0 && parent.kids.size === 0 && b.kids.size === 0 && active.size === 0);
+
+  // 父已停之后 ask_bot 才到
+  let n = execs.length;
+  ok('父已被停后到达的 ask_bot 不派', (await call(A, B, parent)).includes('不再派活') && execs.length === n);
+  ctl.end(parent);
+  const gone = ctl.begin(A, { id: 'gone' }); ctl.end(gone);
+  ok('父已收工后到达的 ask_bot 不派', (await call(A, B, gone)).includes('不再派活') && execs.length === n);
+  const again = ctl.begin(A, { id: 'gone' });
+  ok('同编号接着跑了新一段，上一段的 ask_bot 不派', (await call(A, B, gone)).includes('不再派活') && execs.length === n);
+  ctl.end(again);
+
+  // 子 run 的会话还没开好时父被停
+  let open; gates.set('乙', new Promise(r => { open = r; }));
+  const p2 = ctl.begin(A, { id: 'p2' });
+  const early = call(A, B, p2);
+  await tick();
+  const b2 = entryOf(B);
+  ok('会话没开好：在 running、不在 live', !!b2 && !ctl.live.has(b2.run.id));
+  n = prompts.length;
+  await ctl.stop(p2);
+  open();
+  ok('会话没开好时父被停：开好后不跑，记成被停下', (await early).includes('被停下了') && prompts.length === n);
+  gates.delete('乙'); ctl.end(p2);
+
+  // 从 ask 回复后接着跑：children 里的旧 run 不按它停
+  const other = ctl.owner();
+  const old = call(A, D, other);
+  await tick();
+  const d = entryOf(D);
+  const p3 = ctl.begin(A, { id: 'p3', children: [{ bot: '丁', run: d.run.id }, { bot: '丁', run: 'finished' }] });
+  await ctl.stop(p3);
+  ok('children 里不是这一段派的 run 不被误停', !d.stopped && ctl.running.get(d.run.id) === d);
+  ctl.end(p3);
+  await ctl.stop(other);
+  await old;
+
+  // (c) 聊天的「停」
+  let chatAborted = 0;
+  const chat = ctl.owner();
+  const fromChat = call(A, B, chat);
+  await tick();
+  const b3 = entryOf(B);
+  const fromChat2 = call(B, C, b3, 1);
+  await tick();
+  ok('聊天派的 run 记在聊天名下', chat.kids.has(b3.run.id) && b3.run.parent === null);
+  await ctl.stop(chat, { abort: async () => { chatAborted++; } });
+  ok('聊天「停」：聊天会话、派出的 run、它再派的 run 都停', chatAborted === 1 && (await fromChat).includes('被停下了') && (await fromChat2).includes('被停下了'));
+  ok('聊天「停」之后迟到的 ask_bot 不派', (await call(A, B, chat)).includes('不再派活'));
+  chat.stopped = false;   // chat:send 开新一轮时
+  const next = call(A, B, chat);
+  await tick();
+  ok('聊天新一轮能照常派', !!entryOf(B));
+  await ctl.stop(chat);
+  await next;
+}
+
 projects.removeProject(dir, p.id);
 ok('删项目', projects.projects(dir).every(x => x.id !== p.id));
 fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(real, { recursive: true, force: true });
@@ -281,6 +394,7 @@ import('../src/engine/tools.mjs').then(async ({ progressTimer }) => {
   ok('进度心跳：发了 notifications/progress 且带 token、progress 递增', n >= 2 && got.every(m => m.method === 'notifications/progress' && m.params.progressToken === 'tok1') && got[1].params.progress === 2);
   ok('进度心跳：清掉定时器后不再发', got.length === n);
   fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(real, { recursive: true, force: true });
+  await delegationTests();
   console.log(fail ? `${fail} failed` : 'all passed');
   process.exit(fail ? 1 : 0);
 });

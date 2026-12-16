@@ -99,7 +99,8 @@ export function massTools(hooks, mode, onAsk) {
     { def: { name: 'device_note', description: '记一条关于这台电脑的事实，这台电脑上所有 bot 以后都会看到。只记对谁都成立的：装了什么、没装什么、某个命令在这里怎么用才行。', inputSchema: obj({ text: str('一句话') }, ['text']) },
       call: a => `记下了：${hooks.deviceNote(a.text)}` },
     { def: { name: 'ask_bot', description: '把一件事交给另一个 bot 同事去做，等它做完把结果交回来。只在这件事明显属于对方职责、或者需要对方把关时用。', inputSchema: obj({ bot: str('同事的名字'), task: str('要它做的事，写完整：背景、要什么、交回什么'), work: str('挂在哪件事上（work_start 返回的 id）；不填就沿用你这次运行挂的事') }, ['bot', 'task']) },
-      call: a => hooks.askBot(a.bot, a.task, a.work) },
+      // 模型偶尔把正文写在 message / prompt 里（MCP 不按 schema 拦），没有 task 时认这两个；都没有由 delegate 报「task 不能空」
+      call: a => hooks.askBot(a.bot, a.task === undefined ? a.message ?? a.prompt : a.task, a.work) },
     ...workTools(hooks.work),
   ];
   if (mode === 'run') tools.push({

@@ -330,9 +330,6 @@ function fmtTime(d) {
   return `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-// 找同事：在对方名下开一次活，等它做完，把最后一段话交回来。层数有限，免得互相转来转去。
-const MAX_DEPTH = 2;
-
 function colleaguesText(botId) {
   return store.list(dataDir()).filter(b => b.id !== botId).map(b => `- ${b.name}：${b.duty || '（没写职责）'}`).join('\n');
 }
@@ -344,34 +341,14 @@ function usageLine(u) {
   return `\n\n用量：${u.engine || '?'}/${String(u.model || '').split('/').slice(1).join('/') || u.model || '?'}，${n} token，${u.cost > 0 ? '$' + u.cost.toFixed(4) : '花费未计（该引擎不报价）'}`;
 }
 
-async function delegate(from, name, task, depth, parentRunId, workId) {
-  if (depth >= MAX_DEPTH) throw new Error('已经是转交来的活了，不能再往下转，自己做完');
-  const target = store.list(dataDir()).find(b => b.name === String(name).trim());
-  if (!target) throw new Error(`没有叫「${name}」的同事`);
-  if (target.id === from.id) throw new Error('不能找自己');
-  needRun(target);
-  if (active.has(target.id)) throw new Error(`「${target.name}」正在忙别的，过会儿再找或者自己做`);
-  const run = { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), from: from.name, depth: depth + 1, parent: parentRunId ? { bot: from.id, run: parentRunId } : null, scheduleId: null, title: `来自${from.name}：${String(task).split('\n')[0].slice(0, 30)}`, startedAt: new Date().toISOString(), sessionFile: null, seen: true };
-  const prompt = `同事「${from.name}」请你帮忙：\n\n${task}\n\n做完后把要交回的结果完整写在最后一条消息里，它会原样交给「${from.name}」。最后一条消息第一行先用一句话写结论，再写细节；只写对方用得上的，别铺开。`;
-  // 父活记下子活：改的是 execRun 手里那份对象，不然它收尾时会把 children 覆盖掉
-  const mine = parentRunId && running.get(parentRunId);
-  // 挂在哪件事：明说了 work 就用它，否则沿用父活挂的
-  const at = workId ? workOps.ref(workId) : mine?.run.work;
-  if (at) { run.work = at; logWork(at, { who: from.name, kind: '派活', text: firstLineOf(task), ref: { run: run.id, bot: target.name } }, target.name); }
-  if (mine) { (mine.run.children ||= []).push({ bot: target.id, run: run.id, name: target.name }); store.saveRun(mine.bot, mine.run); }
-  const done = await execRun(target, run, prompt, { fresh: true });
-  if (done.status === 'ask') return `「${target.name}」需要用户拍板，已放进收件箱：${done.question}`;
-  if (done.status === 'failed') throw new Error(`「${target.name}」出错了：${done.text}`);
-  return `「${target.name}」的回复：\n${done.text}${usageLine(done.usage)}`;
-}
-
-function hooksFor(botId, onAsk, depth = 0, runId = null) {
+// by：谁在派活，运行（delegation.begin 那条，带 run）或一段聊天（delegation.owner()）
+function hooksFor(botId, by, onAsk, depth = 0) {
   const bot = () => store.get(dataDir(), botId);
   return {
-    askBot: (name, task, work) => delegate(bot(), name, task, depth, runId, work),
+    askBot: (name, task, work) => delegation.delegate(bot(), name, task, depth, by, work),
     // 管事的工具：who 固定是这个 bot；开了新事而这次运行还没挂事，就挂上去
     work: workForBot(bot().name, ref => {
-      const mine = runId && running.get(runId);
+      const mine = by.run && running.get(by.run.id);
       if (mine && !mine.run.work) { mine.run.work = ref; store.saveRun(mine.bot, mine.run); }
     }),
     recall: query => {
@@ -603,8 +580,9 @@ async function openChat(botId, fresh) {
     const latest = chatFiles(bot)[0];
     if (latest && !isWrapped(bot, latest.file) && Date.now() - latest.mtime <= IDLE_MS) sessionFile = latest.file;
   }
-  const session = await engine.open(bot, { agentDir: agentDir(), fresh: !sessionFile, sessionFile, recent: store.recentText(bot), colleagues: colleaguesText(botId), machine: machineText(), pinned: pinnedText(), hooks: hooksFor(botId) });
-  const chat = { session, unsubscribe: null, lastAt: Date.now() };
+  const owner = delegation.owner();
+  const session = await engine.open(bot, { agentDir: agentDir(), fresh: !sessionFile, sessionFile, recent: store.recentText(bot), colleagues: colleaguesText(botId), machine: machineText(), pinned: pinnedText(), hooks: hooksFor(botId, owner) });
+  const chat = { session, owner, unsubscribe: null, lastAt: Date.now() };
   chat.unsubscribe = session.subscribe(e => {
     if (e.type === 'message_update' && e.assistantMessageEvent.type === 'text_delta') send(botId, { type: 'delta', text: e.assistantMessageEvent.delta });
     else if (e.type === 'tool_execution_start') send(botId, { type: 'tool', id: e.toolCallId, name: e.toolName, args: briefArgs(e.args) });
@@ -618,9 +596,9 @@ async function openChat(botId, fresh) {
 // ---------------------------------------------------------------- 定时运行
 // 一个 bot 同一时间只跑一个定时运行；跑完（或问了用户）结果进 runs.json，收件箱从那里读。
 const active = new Map();   // bot 编号 → 正在跑的运行编号
-const live = new Map();     // 运行编号 → 正在跑的会话（停下、看进度用）
-const running = new Map();  // 运行编号 → { bot, run }，execRun 手里那份记录（子活要往父活上记 children）
-const stopping = new Set(); // 被叫停的运行编号
+// 找同事和停（含派出去的子活）都在 delegation.js
+const delegation = require('./delegation').make({ store, dataDir, active, needRun, execRun, workRef: id => workOps.ref(id), logWork, firstLineOf, usageLine });
+const { running, live } = delegation;
 const notes = new Set();
 
 function lastAssistantText(messages) {
@@ -633,7 +611,7 @@ function lastAssistantText(messages) {
 
 async function execRun(bot, run, prompt, { fresh }) {
   active.set(bot.id, run.id);
-  running.set(run.id, { bot, run });
+  const entry = delegation.begin(bot, run);
   const usageBefore = { ...(run.usage || {}) };
   let asked = null;
   run.status = 'running';
@@ -647,7 +625,7 @@ async function execRun(bot, run, prompt, { fresh }) {
       agentDir: agentDir(), mode: 'run', fresh, sessionFile: fresh ? null : run.sessionFile, task: run.title, recent: store.recentText(bot),
       colleagues: colleaguesText(bot.id),
       machine: machineText(), pinned: pinnedText(),
-      hooks: hooksFor(bot.id, (question, options, access) => {
+      hooks: hooksFor(bot.id, entry, (question, options, access) => {
         if (access && (run.denied || run.from || run.via)) return false;   // 被拒过，或是同事 / 外部 agent 交来的活（有人在盯）：不问你，直接拦，bot 绕开接着做
         // 事上有还没放行的提交：把原文附在问题后面，用户审的就是之后放行的那版
         let q = question;
@@ -658,22 +636,20 @@ async function execRun(bot, run, prompt, { fresh }) {
           } catch { /* 附不上就照原样问 */ }
         }
         asked = { question: q, options, access };
-      }, run.depth || 0, run.id),
+      }, run.depth || 0),
     });
     run.sessionFile = session.sessionFile;
     store.saveRun(bot, run);
-    live.set(run.id, session);
-    await session.prompt(prompt);
+    await delegation.prompt(entry, session, prompt);
     const error = session.messages.findLast?.(m => m.role === 'assistant')?.errorMessage;
-    if (stopping.delete(run.id)) Object.assign(run, { status: 'failed', text: '被停下了' });
+    if (entry.stopped) Object.assign(run, { status: 'failed', text: '被停下了' });
     else if (asked) Object.assign(run, { status: 'ask', question: asked.question, options: asked.options, access: asked.access || null });
     else if (error && !lastAssistantText(session.messages)) Object.assign(run, { status: 'failed', text: error });
     else Object.assign(run, { status: 'done', text: lastAssistantText(session.messages), question: null, options: [] });
   } catch (error) {
-    Object.assign(run, { status: 'failed', text: error.message || String(error) });
+    Object.assign(run, { status: 'failed', text: entry.stopped ? '被停下了' : error.message || String(error) });
   } finally {
-    live.delete(run.id);
-    running.delete(run.id);
+    delegation.end(entry);
     if (session?.usage) {
       // 接着跑（回复后）累加；会话对象的 usage 只算这一段
       const was = run.usage || {}, u = session.usage;
@@ -987,11 +963,12 @@ handle('chat:send', async (id, text) => {
   const { session } = chat;
   chat.lastAt = Date.now();
   if (session.isStreaming) { await session.followUp(text); return 'queued'; }
+  chat.owner.stopped = false;   // 上一轮按过「停」，新的一轮照常能派活
   send(id, { type: 'busy' });
   session.prompt(text).catch(error => send(id, { type: 'idle', error: error.message, messages: simplify(session.messages) }));
   return 'sent';
 });
-handle('chat:abort', async id => { const chat = chats.get(id); if (chat) await chat.session.abort(); return true; });
+handle('chat:abort', async id => { const chat = chats.get(id); if (chat) await delegation.stop(chat.owner, chat.session); return true; });
 handle('schedules:list', id => store.schedules(store.get(dataDir(), id)).map(scheduleView));
 handle('schedules:remove', (id, scheduleId) => { store.removeSchedule(store.get(dataDir(), id), scheduleId); return true; });
 handle('schedules:runNow', (id, scheduleId) => {
@@ -1202,8 +1179,9 @@ function traceRun(bot, run, level = 0) {
       const i = (run.children || []).findIndex((k, j) => !used.has(j) && (childRun(k)?.bot.name || k.name) === target);
       const kid = i >= 0 && level < 3 ? childRun(run.children[i]) : null;
       if (i >= 0) used.add(i);
-      const step = { who, text: `找了 ${target}：${clip(a.task)}` };
-      if (kid) { const sub = traceRun(kid.bot, kid.run, level + 1); step.child = { who: kid.bot.name, task: clip(a.task), steps: sub.steps, result: conclusionOf(kid.run) || (kid.run.status === 'running' ? '' : kid.run.status) }; }
+      const said = clip(a.task ?? a.message ?? a.prompt);   // 和 tools.mjs 里认的字段一致
+      const step = { who, text: `找了 ${target}：${said}` };
+      if (kid) { const sub = traceRun(kid.bot, kid.run, level + 1); step.child = { who: kid.bot.name, task: said,steps: sub.steps, result: conclusionOf(kid.run) || (kid.run.status === 'running' ? '' : kid.run.status) }; }
       steps.push(step);
     }
   }
@@ -1279,10 +1257,9 @@ const mcpApi = {
   },
   stop: async id => {
     const { bot, run } = findRun(id);
-    const session = live.get(run.id);
-    if (!session) throw new Error(`这件活没在跑（${run.status}）`);
-    stopping.add(run.id);
-    await session.abort();
+    const entry = running.get(run.id);   // 会话还在打开、没进 live 的也停得到
+    if (!entry) throw new Error(`这件活没在跑（${run.status}）`);
+    await delegation.stop(entry);
     return { id: run.id, status: 'stopping' };
   },
   projects: () => workOps.projects(),
