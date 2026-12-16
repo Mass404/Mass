@@ -10,7 +10,7 @@ const path = require('path');
 const crypto = require('crypto');
 const place = require('./place');
 const projects = require('./projects');
-const { redact, make: redactor } = require('./redact');
+const { redact, make: redactor, detector } = require('./redact');
 
 const V = 1;      // job.json 的格式版本：比这个新的不领
 const CAP = 2;    // 登记在 devices/<id>.json 里的 jobs：1 = 会接活交回；2 = 还会读 ctl（停、问答）
@@ -233,6 +233,14 @@ function walk(root) {
   go(root, '', 0);
   return out;
 }
+
+// 一看名字就是放密钥的：路径里任一段（含目录名）命中就不带
+const SECRET_NAME = /^\.env|\.env$|key.*\.txt$|^(?:keys|github)\.json$|\.(?:pem|pfx|p12|ppk)$|^id_(?:rsa|dsa|ecdsa|ed25519)|^[._]netrc$|^\.(?:npmrc|pypirc|ssh|aws)$/i;
+// 按魔数认，不看扩展名：改名成 .png 的 .env 不算图片
+const isImage = buf => {
+  const head = buf.toString('latin1', 0, 12);
+  return /^(?:\x89PNG\r\n\x1a\n|\xff\xd8\xff|GIF8[79]a|RIFF[\s\S]{4}WEBP)/.test(head);
+};
 
 const filesDir = (dataDir, id) => path.join(jobDir(dataDir, id), 'files');
 /** 一张单交回来的文件；目录没有、是链接、或里面混着链接的返回 null */
@@ -724,17 +732,25 @@ function make(deps) {
       const real = fs.realpathSync.native;
       if (!st.isDirectory() || real(src) !== path.join(real(deps.stateDir()), 'jobs-out', id)) return '\n（放交回文件的目录被换成了链接，一个文件都没带回）\n';
       const { files, odd } = walk(src);
-      const big = [];
+      const big = [], secret = [];
+      const clean = redactor(), suspect = detector();
       let total = 0;
       for (const f of files) {
+        if (f.rel.split('/').some(s => SECRET_NAME.test(s)) || clean(f.rel) !== f.rel) { secret.push(f); continue; }
         if (f.size > FILE_MAX || total + f.size > FILES_MAX) { big.push(f); continue; }
+        // 只读这一次：查的和写进同步目录的是同一份
+        const buf = fs.readFileSync(f.file);
+        let bad = true;   // 查不了的也不带
+        try { bad = suspect(buf, !isImage(buf)); } catch (e) { console.error('查交回的文件失败', id, e.message); }
+        if (bad) { secret.push(f); continue; }
+        if (buf.length > FILE_MAX || total + buf.length > FILES_MAX) { big.push(f); continue; }
         const to = path.join(dest, f.rel);
         fs.mkdirSync(path.dirname(to), { recursive: true });
-        fs.copyFileSync(f.file, to + '.tmp');
+        fs.writeFileSync(to + '.tmp', buf);
         fs.renameSync(to + '.tmp', to);
-        total += f.size;
+        total += buf.length;
       }
-      const lines = [];
+      const lines = secret.map(f => clean(`${f.rel} 没带：像是含密钥，在 ${deviceName(d, deps.me())} 的 ${f.file}`));
       if (big.length) lines.push(`这几个文件太大没带回来（单个 5MB、合计 20MB 以内才带），在 ${deviceName(d, deps.me())} 这台电脑上：`, ...big.map(f => `- ${f.file}（${(f.size / 1048576).toFixed(1)} MB）`));
       if (odd) lines.push(`有 ${odd} 个没带：不是普通文件（链接之类），或者名字是 .git* / *.tmp。`);
       return lines.length ? `\n${lines.join('\n')}\n` : '';

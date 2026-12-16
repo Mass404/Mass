@@ -47,4 +47,23 @@ function make() {
 
 const redact = v => make()(v);
 
-module.exports = { redact, make, setSource };
+/** 只用于检测、不改写（交回的附件带不带）：取一次当前的 key，返回 (buf, formats) => 这份字节像不像含密钥。formats 为 false（图片）时只查已知值和私钥头 */
+function detector() {
+  const clean = make();
+  const needles = known().flatMap(v => [Buffer.from(v), Buffer.from(v, 'utf16le'), Buffer.from(v, 'utf16le').swap16()]);
+  const PRIVATE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/;
+  return (buf, formats = true) => {
+    if (needles.some(n => buf.includes(n))) return true;
+    const texts = [buf.toString('latin1')];
+    if (buf.includes(0)) texts.push(texts[0].replace(/\0/g, ''));   // 没 BOM 的 UTF-16 里的 ASCII
+    const even = buf.subarray(2, buf.length - (buf.length % 2));
+    if (buf[0] === 0xff && buf[1] === 0xfe) texts.push(even.toString('utf16le'));
+    if (buf[0] === 0xfe && buf[1] === 0xff) texts.push(Buffer.from(even).swap16().toString('utf16le'));
+    if (texts.some(t => PRIVATE.test(t))) return true;
+    if (!formats) return false;
+    texts[0] = buf.toString('utf8');   // 按格式认要用真的字符边界（值到「，」「。」为止）
+    return texts.some(t => clean(t) !== t);
+  };
+}
+
+module.exports = { redact, make, setSource, detector };

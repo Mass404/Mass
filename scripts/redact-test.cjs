@@ -147,8 +147,13 @@ async function main() {
   ok('job.json 的 task 原样不动（任务正文要原样送到那台）', M.jobs.read(dev.data, id)?.task === `用 ${SAVED_KEY} 和 ${FMT} 去查`);
 
   // ---- 交回：result.md 和 steps.json（含截断处、子活）
-  const finishWith = async (runStatus, extra, messages, children) => {
+  const outOf = jid => path.join(dev.userData, 'jobs-out', jid);
+  const finishWith = async (runStatus, extra, messages, children, files = {}) => {
     const jid = create('干活');
+    for (const [rel, data] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(outOf(jid), rel)), { recursive: true });
+      fs.writeFileSync(path.join(outOf(jid), rel), data);
+    }
     const runId = 'run' + jid;
     const file = path.join(dev.userData, `${runId}.jsonl`);
     transcripts.set(file, messages);
@@ -178,6 +183,59 @@ async function main() {
   ok('交回：steps.json 先遮再截', steps[0].text === `跑了命令 ${pad}*** tail`, steps[0].text);
   ok('交回：steps.json 里带引号的值遮完仍在引号里', steps[1].text === '跑了命令 OPENAI_API_KEY="***" node x.js', steps[1].text);
   clean('交回：steps.json 里同事的步骤和结论', JSON.stringify(steps[2].child));
+
+  // ---- 交回的附件：像含密钥的不带
+  {
+    const u16 = s => Buffer.from('﻿' + s, 'utf16le');
+    const PEM = '-----BEGIN OPENSSH ' + 'PRIVATE KEY-----\nb3BlbnNzaA\n';
+    const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]), Buffer.from(' MY_KEY=randomPixels ')]);
+    const bad = [
+      ['黑名单 .env', '.env', 'A=1'],
+      ['黑名单 大写 .ENV.local', '.ENV.local', 'A=1'],
+      ['黑名单 prod.env', 'prod.env', 'A=1'],
+      ['黑名单 keys.json', 'keys.json', '{}'],
+      ['黑名单 github.json', 'GitHub.json', '{}'],
+      ['黑名单 *key*.txt', 'my-Key-notes.txt', 'nothing'],
+      ['黑名单 *.pem', 'cert.PEM', 'nothing'],
+      ['黑名单 id_rsa*', 'id_rsa.pub', 'nothing'],
+      ['黑名单 id_ed25519', 'id_ed25519', 'nothing'],
+      ['黑名单 *.p12', 'a.p12', 'nothing'],
+      ['黑名单 .npmrc', '.npmrc', 'nothing'],
+      ['黑名单 .netrc', '.netrc', 'nothing'],
+      ['子目录里的黑名单', 'sub/deep/keys.json', '{}'],
+      ['黑名单目录名 .env/', '.env/plain.txt', 'nothing'],
+      ['黑名单目录名 .ssh/', '.ssh/config', 'nothing'],
+      ['内容含已知 key', 'run.log', `start ${SAVED_KEY} end`],
+      ['内容含格式 key', 'out.json', JSON.stringify({ k: FMT })],
+      ['UTF-16LE 日志含已知 key', 'ps.log', u16(`token ${ENV_KEY}\r\n`)],
+      ['UTF-16LE 日志含格式 key', 'ps2.log', u16(`token ${FMT}\r\n`)],
+      ['UTF-16BE 日志含格式 key', 'ps3.log', u16(`token ${FMT}\r\n`).swap16()],
+      ['无 BOM 的 UTF-16LE 含格式 key', 'ps4.log', Buffer.from(`token ${FMT}\r\n`, 'utf16le')],
+      ['.png 名字的文本含 key', 'shot.png', `OPENAI_API_KEY=${FMT}\n`],
+      ['真图片里嵌着已知 key', 'meta.png', Buffer.concat([PNG, Buffer.from(SAVED_KEY)])],
+      ['其他二进制含已知 key', 'dump.bin', Buffer.concat([Buffer.from([0, 1, 0xff]), Buffer.from(GH_TOKEN), Buffer.from([0, 0xfe])])],
+      ['其他二进制含 ASCII 格式', 'dump2.bin', Buffer.concat([Buffer.from([0, 1, 0xff, 0x20]), Buffer.from(FMT), Buffer.from([0, 0xfe])])],
+      ['key 在文件名里', `${FMT}.txt`, 'nothing'],
+      ['key 在目录名里', `${SAVED_KEY}/a.txt`, 'nothing'],
+      ['私钥头', 'notes.md', PEM],
+      ['UTF-16LE 私钥头', 'notes2.md', u16(PEM)],
+    ];
+    for (const [name, rel, data] of bad) {
+      id = await finishWith('done', { text: '交了' }, [], null, { [rel]: data });
+      const res = read(jobFile(id, 'result.md'));
+      ok(`附件：${name}：不进 files/`, state(id).state === 'done' && !fs.existsSync(jobFile(id, 'files')));
+      ok(`附件：${name}：result 说了没带、没有 key 原文`, res.includes(' 没带：像是含密钥，在 Laptop 的 ') && !leaks(res), leaks(res) ? `漏了 ${leaks(res)}` : res);
+    }
+    id = await finishWith('done', { text: '交了' }, [], null, { 'real.png': PNG, 'sub/plain.txt': '普通的一份说明' });
+    ok('附件：真 PNG 照常带，字节不变（图片不按格式认）', PNG.equals(fs.readFileSync(jobFile(id, 'files/real.png'))));
+    ok('附件：普通 txt 照常带', read(jobFile(id, 'files/sub/plain.txt')) === '普通的一份说明');
+    ok('附件：都没命中就不提', !read(jobFile(id, 'result.md')).includes('没带'));
+    const big = c => Buffer.alloc(4.5 * 1024 * 1024, c);
+    const first = big('a'); first.write(` ${SAVED_KEY} `);
+    id = await finishWith('done', { text: '交了' }, [], null, { 'a.bin': first, 'b.bin': big('b'), 'c.bin': big('c'), 'd.bin': big('d'), 'e.bin': big('e') });
+    ok('附件：被拦的不占 20MB 配额', fs.readdirSync(jobFile(id, 'files')).sort().join() === 'b.bin,c.bin,d.bin,e.bin');
+    ok('附件：被拦的和带的混在一起，只点名被拦的', read(jobFile(id, 'result.md')).includes(path.join(outOf(id), 'a.bin')) && !read(jobFile(id, 'result.md')).includes('e.bin'));
+  }
 
   // ---- 出错
   id = await finishWith('failed', { text: `出错了：401 for Bearer abc123def456ghi789 (${SAVED_KEY})` }, []);
