@@ -31,7 +31,7 @@ const TOOLS = [
   },
   {
     name: 'task_status',
-    description: '看一件活：status 是 running / done / ask（在等人回答，question 和 options）/ failed。running 时带最近几步。wait 秒数内会等它变化（最多 50）。',
+    description: '看一件活：status 是 running / done / ask（在等人回答，question 和 options）/ failed / remote（它派了活到另一台电脑，在等交回，还没做完，交回后会自己接着跑）。派到另一台的活本身还有 queued / claimed / lost。running 时带最近几步。wait 秒数内会等它变化（最多 50）。',
     inputSchema: {
       type: 'object',
       properties: { id: { type: 'string' }, wait: { type: 'number', description: '最多等几秒，默认 0' } },

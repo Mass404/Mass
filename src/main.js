@@ -147,7 +147,7 @@ function registerDevice() {
   const dir = path.join(dataDir(), 'devices');
   fs.mkdirSync(dir, { recursive: true });
   gitVer = gitVer || sync.gitVersion();
-  fs.writeFileSync(path.join(dir, `${d.id}.json`), JSON.stringify({ id: d.id, name: d.name, app: app.getVersion(), git: gitVer, models: engine.runnableModels(), tools: d.tools || {}, notes: d.notes || [], lastSeen: new Date().toISOString() }, null, 2));
+  fs.writeFileSync(path.join(dir, `${d.id}.json`), JSON.stringify({ id: d.id, name: d.name, app: app.getVersion(), jobs: jobs.V, git: gitVer, models: engine.runnableModels(), tools: d.tools || {}, notes: d.notes || [], lastSeen: new Date().toISOString() }, null, 2));
 }
 
 // 这台电脑上装了什么：在 bot 跑命令的那个 shell 里真跑一下 --version，跑得通才算有（Windows 的 python3 占位程序跑不通）
@@ -349,7 +349,9 @@ function usageLine(u) {
 }
 
 // by：谁在派活，运行（delegation.begin 那条，带 run）或一段聊天（delegation.owner()）
-function hooksFor(botId, by, onAsk, depth = 0) {
+// access：这次运行额外能碰的目录（jobQueue.runAccess）。readRoots 不给写文件的工具
+const READ_TOOLS = new Set(['read', 'grep', 'find', 'ls', 'bash', 'powershell']);
+function hooksFor(botId, by, onAsk, depth = 0, access = null) {
   const bot = () => store.get(dataDir(), botId);
   return {
     askBot: (name, task, work) => delegation.delegate(bot(), name, task, depth, by, work),
@@ -394,7 +396,8 @@ function hooksFor(botId, by, onAsk, depth = 0) {
     deviceNote: text => { const n = addDeviceNote(text); notifyChanged(botId); return n; },
     guard: (toolName, input) => {
       const b = bot();
-      const hit = boundary.check(toolName, input, { cwd: b.workdir, roots: b.roots });
+      const extra = access ? [...access.roots, ...(READ_TOOLS.has(toolName) ? access.readRoots : [])] : [];
+      const hit = boundary.check(toolName, input, { cwd: b.workdir, roots: [...b.roots, ...extra] });
       if (!hit) return null;
       if (onAsk && onAsk(`想用 ${hit.path}，这不在它能用的文件夹里。`, ['允许这个文件夹', '不允许'], hit.folder) !== false) {   // 定时 / 同事的活：没人在看，问题进收件箱，这一轮停下
         return { reason: '这个路径不在你能用的文件夹里，已请用户批准。这一轮先停下。', terminate: true };
@@ -511,7 +514,8 @@ function sweepChats(now) {
       if (now - mtime > KEEP_MS) fs.rmSync(file, { force: true });
     }
     if (fs.existsSync(bot.runsDir)) {
-      const keep = new Set(store.runs(bot).filter(r => ['ask', 'running', 'waiting'].includes(r.status)).map(r => r.sessionFile));
+      // remote：派到别台、等着被叫醒接着跑，那台可能几天后才交回
+      const keep = new Set(store.runs(bot).filter(r => ['ask', 'running', 'waiting', 'remote'].includes(r.status) || r.delivery).map(r => r.sessionFile));
       for (const f of fs.readdirSync(bot.runsDir)) {
         const file = path.join(bot.runsDir, f);
         if (!keep.has(file) && now - fs.statSync(file).mtimeMs > KEEP_MS) fs.rmSync(file, { force: true });
@@ -614,9 +618,18 @@ async function openChat(botId, fresh) {
 // ---------------------------------------------------------------- 定时运行
 // 一个 bot 同一时间只跑一个定时运行；跑完（或问了用户）结果进 runs.json，收件箱从那里读。
 const active = new Map();   // bot 编号 → 正在跑的运行编号
-// 找同事和停（含派出去的子活）都在 delegation.js
-const delegation = require('./delegation').make({ store, dataDir, active, needRun, execRun, workRef: id => workOps.ref(id), logWork, firstLineOf, usageLine });
+// 找同事和停（含派出去的子活）都在 delegation.js；派给别台的 bot 走 jobs.js 的队列
+const jobs = require('./jobs');
+const jobQueue = jobs.make({
+  dataDir, stateDir: () => app.getPath('userData'), me: () => device().id,
+  syncOn, sync: runSync, serialize: inSyncChain,
+  store, canRun, active, running: { values: () => running.values(), has: id => running.has(id) }, execRun, firstLineOf, usageLine,
+  steps: (bot, run) => traceRun(bot, run).steps.slice(0, 120),
+});
+const pumpJobs = () => { try { jobQueue.pump(); } catch (e) { console.error('叫醒等另一台的运行出错', e.message); } };
+const delegation = require('./delegation').make({ store, dataDir, active, needRun, execRun, workRef: id => workOps.ref(id), logWork, firstLineOf, usageLine, dispatchRemote: a => jobQueue.dispatchFromBot(a) });
 const { running, live } = delegation;
+const pollJobs = () => jobQueue.poll().catch(e => console.error('处理跨设备的单出错', e.message));
 const notes = new Set();
 
 function lastAssistantText(messages) {
@@ -631,6 +644,7 @@ async function execRun(bot, run, prompt, { fresh }) {
   active.set(bot.id, run.id);
   const entry = delegation.begin(bot, run);
   const usageBefore = { ...(run.usage || {}) };
+  const jobRun = !!(run.job || run.jobRoot);   // 另一台派来的活（或它里面找的同事）：问答还没做，问了就以失败收场
   let asked = null;
   run.status = 'running';
   run.device = device().id;   // 重启时只中断本机留下的 running
@@ -639,12 +653,15 @@ async function execRun(bot, run, prompt, { fresh }) {
   notifyChanged(bot.id);
   let session = null;
   try {
-    session = await engine.open(bot, {
+    const access = jobQueue.runAccess(run);
+    const scoped = access.roots.length || access.readRoots.length ? { ...bot, roots: [...bot.roots, ...access.roots], readRoots: access.readRoots } : bot;
+    session = await engine.open(scoped, {
       agentDir: agentDir(), mode: 'run', fresh, sessionFile: fresh ? null : run.sessionFile, task: run.title, recent: store.recentText(bot),
       colleagues: colleaguesText(bot.id),
       machine: machineText(), pinned: pinnedText(),
       hooks: hooksFor(bot.id, entry, (question, options, access) => {
-        if (access && (run.denied || run.from || run.via)) return false;   // 被拒过，或是同事 / 外部 agent 交来的活（有人在盯）：不问你，直接拦，bot 绕开接着做
+        // 被拒过，或是同事 / 外部 agent 交来的活（有人在盯）：不问你，直接拦，bot 绕开接着做。另一台派来的要停下，把申请交回去
+        if (access && !jobRun && (run.denied || run.from || run.via)) return false;
         // 事上有还没放行的提交：把原文附在问题后面，用户审的就是之后放行的那版
         let q = question;
         if (run.work && !access) {
@@ -654,18 +671,19 @@ async function execRun(bot, run, prompt, { fresh }) {
           } catch { /* 附不上就照原样问 */ }
         }
         asked = { question: q, options, access };
-      }, run.depth || 0),
+      }, run.depth || 0, access),
     });
     run.sessionFile = session.sessionFile;
     store.saveRun(bot, run);
     await delegation.prompt(entry, session, prompt);
     const error = session.messages.findLast?.(m => m.role === 'assistant')?.errorMessage;
     if (entry.stopped) Object.assign(run, { status: 'failed', text: '被停下了' });
+    else if (asked && jobRun) Object.assign(run, { status: 'failed', text: jobs.askText(asked, bot.name) });
     else if (asked) Object.assign(run, { status: 'ask', question: asked.question, options: asked.options, access: asked.access || null });
     else if (error && !lastAssistantText(session.messages)) Object.assign(run, { status: 'failed', text: error });
     else Object.assign(run, { status: 'done', text: lastAssistantText(session.messages), question: null, options: [] });
   } catch (error) {
-    Object.assign(run, { status: 'failed', text: entry.stopped ? '被停下了' : error.message || String(error) });
+    Object.assign(run, { status: 'failed', text: entry.stopped ? '被停下了' : asked && jobRun ? jobs.askText(asked, bot.name) : error.message || String(error) });
   } finally {
     delegation.end(entry);
     if (session?.usage) {
@@ -681,14 +699,20 @@ async function execRun(bot, run, prompt, { fresh }) {
     session?.dispose();
     active.delete(bot.id);
   }
-  run.seen = !!run.via || (!!run.from && run.status === 'done');   // 外部 agent 派的活由它自己收，同事之间做完的活也不算你的未读
+  // 派到别台的活：记下结果送到没有；还欠着结果、又没在问你的，这一轮记成 remote 等着被叫醒
+  let unsent = false;
+  try { ({ unsent } = jobQueue.settle(bot, run, entry.stopped)); } catch (e) { console.error('记跨设备投递出错', run.id, e.message); }
+  const remote = run.status === 'remote';
+  run.seen = remote || !!run.via || jobRun || (!!run.from && run.status === 'done');   // 外部 agent、另一台派的活由派的那边收，同事之间做完的活也不算你的未读
   run.updatedAt = new Date().toISOString();
   store.saveRun(bot, run);
+  setImmediate(pumpJobs);   // bot 空出来了，或者等的那张在这一轮里就交回了
+  if (unsent) { notifyChanged(bot.id); return run; }   // 没跑成、过会儿再试：不记事件、不留流水、不打扰
   reportWork(bot, run, usageBefore);
-  if (run.status !== 'ask' && run.sessionFile) wrapUp(bot, run.sessionFile, { run });
-  store.addActivity(bot, 'run', `「${run.title}」${run.status === 'ask' ? `问你：${run.question}` : run.status === 'failed' ? `出错：${run.text}` : (run.text || '').split('\n').find(l => l.trim()) || '完成'}`);
+  if (run.status !== 'ask' && !remote && run.sessionFile) wrapUp(bot, run.sessionFile, { run });
+  store.addActivity(bot, 'run', `「${run.title}」${run.status === 'ask' ? `问你：${run.question}` : remote ? '等另一台交回' : run.status === 'failed' ? `出错：${run.text}` : (run.text || '').split('\n').find(l => l.trim()) || '完成'}`);
   notifyChanged(bot.id);
-  if (Notification.isSupported() && (app.isPackaged || process.env.MASS_DEV_NOTIFY) && !run.via && (!run.from || run.status === 'ask')) {   // 同事之间的活不打扰你，除非要你拍板
+  if (Notification.isSupported() && (app.isPackaged || process.env.MASS_DEV_NOTIFY) && !run.via && !jobRun && !remote && (!run.from || run.status === 'ask')) {   // 同事之间的活不打扰你，除非要你拍板
     const body = run.status === 'ask' ? run.question : run.text;
     const note = new Notification({ title: `${bot.name}${run.status === 'ask' ? ' 需要你' : run.status === 'failed' ? ' 出错了' : ''}`, body: String(body || run.title).slice(0, 200) });
     notes.add(note);   // 留着引用，不然点通知时它可能已经被回收
@@ -713,15 +737,19 @@ function logWork(work, event, waiting) {
 
 // 这次运行结束：交回（done/failed）或问（ask）。接着跑的运行每次结束各记一条，用量只算这一段。
 function reportWork(bot, run, usageBefore) {
-  if (!run.work) return;
+  if (!run.work || run.job) return;   // 另一台派来的：「交回」由发起台记，两边各记就成两条了
   const ref = { run: run.id, bot: bot.name };
   const u = run.usage, was = usageBefore || {};
   const usage = u ? { engine: u.engine, input: (u.input || 0) - (was.input || 0), output: (u.output || 0) - (was.output || 0), cost: (u.cost || 0) - (was.cost || 0), model: u.model } : undefined;
   // 问时进程可能被掐掉：token 照记，花费有多少记多少（别因为没 result 就把已有的抹掉）
   if (run.status === 'ask') return logWork(run.work, { who: bot.name, kind: '问', text: firstLineOf(run.question), ref, usage }, run.via || '你');
+  // 还有派到别台没交回的：等的是那台；都交回了、就差叫醒它的：等的是它自己
+  const remote = run.status === 'remote';
+  let waiting = jobQueue.waitingFor(run.work.id) || (remote ? bot.name : run.from || run.via || '你');
   // 事已经标了完成（主管收尾后自己的最后一条交回）：不再有人等
-  let waiting = run.from || run.via || '你';
   try { if (projects.find(dataDir(), run.work.id).work.status === 'done') waiting = ''; } catch { /* 找不到就照常 */ }
+  // 等另一台的这一段还不算交回，但用量要记下来
+  if (remote) return logWork(run.work, { who: bot.name, kind: '备注', text: `等另一台交回${run.text ? `：${firstLineOf(run.text)}` : ''}`, ref, usage }, waiting);
   logWork(run.work, { who: bot.name, kind: '交回', text: conclusionOf(run) || run.status, ref, status: run.status, usage }, waiting);
 }
 
@@ -735,10 +763,19 @@ const syncState = { at: null, error: null };
 let syncChain = Promise.resolve();
 let lastSync = 0;
 
+// 开发版不同步：测试造的项目、事、运行不能混进真实数据（要同步就设 MASS_DEV_SYNC）
+function syncOn() { return !!settings().syncRemote && (app.isPackaged || !!process.env.MASS_DEV_SYNC); }
+
+/** 排进同步那条链：fn 里写的几个文件不会被 add -A 提交走一半 */
+function inSyncChain(fn) {
+  const step = syncChain.then(fn);
+  syncChain = step.catch(() => {});
+  return step;
+}
+
 function runSync() {
   const remote = settings().syncRemote;
-  // 开发版不同步：测试造的项目、事、运行不能混进真实数据（要同步就设 MASS_DEV_SYNC）
-  if (!remote || (!app.isPackaged && !process.env.MASS_DEV_SYNC)) return Promise.resolve({ pulled: false });
+  if (!syncOn()) return Promise.resolve({ pulled: false });
   const job = syncChain.then(async () => {
     try {
       const r = await sync.syncUntilPushed(dataDir(), { remote, deviceName: device().name });
@@ -790,7 +827,8 @@ function tick() {
   if (now - lastRegister > 10 * 60 * 1000) { registerDevice(); lastRegister = +now; }
   sweepChats(+now);
   sweepUpkeep(+now);
-  if (Date.now() - lastSync > 60 * 1000) runSync().catch(() => {});
+  if (Date.now() - lastSync > 60 * 1000) runSync().then(pollJobs, () => {});   // 刚拉下来的可能就有派给这台的
+  pollJobs();   // 一张单都没有时什么也不做
   for (const bot of store.list(dataDir())) {
     if (active.has(bot.id)) continue;
     const mode = place.scheduleMode(dataDir(), bot.id, !!settings().syncRemote);
@@ -1098,9 +1136,11 @@ function replyRun(id, runId, answer) {
   // bot 正在跑别的、或已经改绑到别台：旧的权限问题点「不允许」就直接收掉（续跑不了）；平常的「不允许」照样让它绕开接着做
   if ((active.has(id) || !bot.here) && run.status === 'ask' && run.access && answer !== '允许这个文件夹') {
     Object.assign(run, { status: 'done', text: '没允许，已收掉', question: null, options: [], access: null, denied: true, seen: true, updatedAt: new Date().toISOString() });
+    jobQueue.settle(bot, run, false);   // 它派到别台的还没送到它手里：改记 remote，照样等着叫醒
     store.saveRun(bot, run);
-    if (run.work) logWork(run.work, { who: '你', kind: '答', text: answer, ref: { run: run.id, bot: bot.name } }, '');
+    if (run.work) logWork(run.work, { who: '你', kind: '答', text: answer, ref: { run: run.id, bot: bot.name } }, run.status === 'remote' ? jobQueue.waitingFor(run.work.id) || bot.name : '');
     notifyChanged(bot.id);
+    setImmediate(pumpJobs);
     return true;
   }
   if (active.has(id)) throw new Error('这个 bot 正在跑别的，等它跑完');
@@ -1118,6 +1158,7 @@ function replyRun(id, runId, answer) {
     if (run.status === 'ask' && !run.access) { try { approval = projects.approvalRef(projects.find(dataDir(), run.work.id).work, answer); } catch { /* 找不到事就不记 */ } }
     logWork(run.work, { who: '你', kind: '答', text: answer, ref: { run: run.id, bot: bot.name, ...approval } }, bot.name);
   }
+  prompt = jobQueue.withReply(bot, run, prompt);   // 派到别台、已经交回的结果随回复一起送
   execRun(store.get(dataDir(), id), run, prompt, { fresh: false });
   return true;
 }
@@ -1225,7 +1266,7 @@ handle('inbox:trace', (id, runId) => {
 function runView(bot, run) {
   const v = { id: run.id, bot: bot.name, title: run.title, status: run.status, startedAt: run.startedAt, updatedAt: run.updatedAt };
   if (run.status === 'ask') Object.assign(v, { question: run.question, options: run.options, needsUser: !!run.access });
-  else if (run.status === 'done' || run.status === 'failed') v.text = run.text;
+  else if (run.status === 'done' || run.status === 'failed' || run.status === 'remote') v.text = run.text;
   if (run.usage) v.usage = run.usage;
   if (run.children?.length) v.children = run.children.map(c => {
     const kid = childRun(c);
@@ -1255,10 +1296,17 @@ const mcpApi = {
     const bot = store.list(dataDir()).find(b => b.name === String(name || '').trim());
     if (!bot) throw new Error(`没有叫「${name}」的 bot`);
     if (!String(task || '').trim()) throw new Error('task 是空的');
-    place.needDispatchable(dataDir(), bot);   // 在开事、记派活之前
+    const who = String(from || '').trim().slice(0, 30) || '外部 agent';
+    if (!bot.here) {   // 绑在别台：写进队列，那台领了去跑
+      const { job } = jobQueue.dispatch({ target: bot, from: { bot: '', name: who, run: '' }, depth: 0, via: who, prep: () => {
+        const at = attachWork({ project, work, task: String(task), bot, who, title: firstLineOf(task) });
+        const note = bot.lead && at ? `\n\n${projects.leadOpenedNote(at.id, projects.getProject(dataDir(), at.project)?.name || at.project)}` : '';
+        return { work: at, task: String(task) + note };
+      } });
+      return { id: job.id, bot: bot.name, status: 'queued', work: job.work.id };
+    }
     needRun(bot);
     if (active.has(bot.id)) throw new Error(`「${bot.name}」正在跑别的活，等它做完（tasks 能看到）`);
-    const who = String(from || '').trim().slice(0, 30) || '外部 agent';
     const run = { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), via: who, scheduleId: null, title: `来自${who}：${String(task).split('\n')[0].slice(0, 30)}`, startedAt: new Date().toISOString(), sessionFile: null, seen: false };
     const first = firstLineOf(task);
     const at = attachWork({ project, work, task: String(task), bot, who, title: first });
@@ -1270,15 +1318,25 @@ const mcpApi = {
     return { id: run.id, bot: bot.name, status: 'running', work: run.work?.id };
   },
   status: async (id, wait) => {
+    let job = jobQueue.view(id);
+    if (job) {
+      const start = job.status;
+      for (let t = 0; t < wait * 2 && job.status === start && ['queued', 'claimed', 'running'].includes(job.status); t++) {
+        await new Promise(r => setTimeout(r, 500));
+        job = jobQueue.view(id) || job;
+      }
+      return job;
+    }
     let { bot, run } = findRun(id);
     const start = run.status;
-    for (let t = 0; t < wait * 2 && run.status === start && (run.status === 'running' || active.get(bot.id) === run.id); t++) {
+    for (let t = 0; t < wait * 2 && run.status === start && (run.status === 'running' || run.status === 'remote' || active.get(bot.id) === run.id); t++) {
       await new Promise(r => setTimeout(r, 500));
       ({ bot, run } = findRun(id));
     }
     return runView(bot, run);
   },
   reply: (id, answer) => {
+    if (jobQueue.view(id)) throw new Error('这件活派到了另一台电脑，跨设备回答还没做');
     const { bot, run } = findRun(id);
     if (run.status !== 'ask') throw new Error(`这件活不在等回答（${run.status}）`);
     if (run.access) throw new Error('这是要用别的文件夹的权限问题，只能用户在 Mass 收件箱里点');
@@ -1286,8 +1344,15 @@ const mcpApi = {
     return { id: run.id, status: 'running' };
   },
   stop: async id => {
+    if (jobQueue.view(id)) throw new Error('这件活派到了另一台电脑，跨设备停活还没做');
     const { bot, run } = findRun(id);
     const entry = running.get(run.id);   // 会话还在打开、没进 live 的也停得到
+    if (!entry && run.status === 'remote') {   // 在等另一台交回：停的是等，不再叫醒
+      jobQueue.stopWaiting(bot, run);
+      reportWork(bot, run, run.usage);
+      notifyChanged(bot.id);
+      return { id: run.id, status: 'failed' };
+    }
     if (!entry) throw new Error(`这件活没在跑（${run.status}）`);
     await delegation.stop(entry);
     return { id: run.id, status: 'stopping' };
@@ -1771,6 +1836,21 @@ async function applySystemProxy() {
   }
 }
 
+// 上次退出时还在跑的运行：进程早没了，标成失败（还等着另一台交回的记 remote），挂在事上的记一条
+function recoverRuns() {
+  // 先看投递到一半的（要在 interruptRuns 把它们标成中断之前）
+  try { jobQueue.recover(); } catch (e) { console.error('查跨设备投递失败', e.message); }
+  try {
+    for (const bot of store.list(dataDir())) {
+      for (const run of store.interruptRuns(bot, device().id)) {
+        jobQueue.holdInterrupted(bot, run);
+        reportWork(bot, run, run.status === 'remote' ? run.usage : undefined);   // remote：之前几段的用量都记过了
+        store.addActivity(bot, 'run', `「${run.title}」出错：${run.text}`);
+      }
+    }
+  } catch (e) { console.error('清理中断的运行失败', e.message); }
+}
+
 app.whenReady().then(async () => {
   await applySystemProxy();
   setInterval(applySystemProxy, 5 * 60 * 1000);   // 换了代理也跟上
@@ -1780,15 +1860,7 @@ app.whenReady().then(async () => {
   engine = await import(pathToFileURL(path.join(__dirname, 'engine', 'index.mjs')).href);
   await engine.init({ agentDir: agentDir(), keys: { ocgo: readKey('ocgo') }, codexExe: codexExe() });
   registerDevice();
-  // 上次退出时还在跑的运行：进程早没了，标成失败，挂在事上的记一条交回
-  try {
-    for (const bot of store.list(dataDir())) {
-      for (const run of store.interruptRuns(bot, device().id)) {
-        reportWork(bot, run);
-        store.addActivity(bot, 'run', `「${run.title}」出错：${run.text}`);
-      }
-    }
-  } catch (e) { console.error('清理中断的运行失败', e.message); }
+  recoverRuns();
   probeTools().catch(e => console.error('探测工具失败', e.message));
   if (app.isPackaged && settings().autoStart === undefined) setAutoStart(true);
   applyKeepAwake();
@@ -1804,6 +1876,7 @@ app.whenReady().then(async () => {
   }
   setTimeout(tick, 5000);
   setInterval(tick, 30000);
+  setInterval(() => { if (jobQueue.hasOpen()) pollJobs(); }, 15000);   // 有没结束的跨设备的单才勤看
 });
 
 app.on('before-quit', () => {

@@ -4,7 +4,7 @@ const crypto = require('crypto');
 
 const MAX_DEPTH = 2;   // 层数有限，免得互相转来转去
 
-function make({ store, dataDir, active, needRun, execRun, workRef, logWork, firstLineOf, usageLine }) {
+function make({ store, dataDir, active, needRun, execRun, workRef, logWork, firstLineOf, usageLine, dispatchRemote }) {
   const place = require('./place');
   const running = new Map();  // 运行编号 → { bot, run, kids, stopped }，run 是 execRun 手里那份记录
   const live = new Map();     // 运行编号 → 正在跑的会话
@@ -46,10 +46,13 @@ function make({ store, dataDir, active, needRun, execRun, workRef, logWork, firs
     const target = store.list(dataDir()).find(b => b.name === String(name).trim());
     if (!target) throw new Error(`没有叫「${name}」的同事`);
     if (target.id === from.id) throw new Error('不能找自己');
+    // 绑在别台的：不在这里跑，写进队列就返回，不等
+    if (dispatchRemote && !place.of(dataDir(), target.id).here) return dispatchRemote({ target, task, from, depth, by, work: () => (workId ? workRef(workId) : by.run?.work) });
     place.needDispatchable(dataDir(), target);   // 在建运行、往事里记派活之前
     needRun(target);
     if (active.has(target.id)) throw new Error(`「${target.name}」正在忙别的，过会儿再找或者自己做`);
-    const run = { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), from: from.name, depth: depth + 1, parent: by.run ? { bot: from.id, run: by.run.id } : null, scheduleId: null, title: `来自${from.name}：${task.split('\n')[0].slice(0, 30)}`, startedAt: new Date().toISOString(), sessionFile: null, seen: true };
+    const root = by.run?.job || by.run?.jobRoot;   // 另一台派来的活里再找的同事：问不了用户，和那张单一样处理
+    const run = { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), from: from.name, depth: depth + 1, parent: by.run ? { bot: from.id, run: by.run.id } : null, ...(root ? { jobRoot: root } : {}), scheduleId: null, title: `来自${from.name}：${task.split('\n')[0].slice(0, 30)}`, startedAt: new Date().toISOString(), sessionFile: null, seen: true };
     const text = `同事「${from.name}」请你帮忙：\n\n${task}\n\n做完后把要交回的结果完整写在最后一条消息里，它会原样交给「${from.name}」。最后一条消息第一行先用一句话写结论，再写细节；只写对方用得上的，别铺开。`;
     // 挂在哪件事：明说了 work 就用它，否则沿用父活挂的
     const at = workId ? workRef(workId) : by.run?.work;

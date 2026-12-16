@@ -391,7 +391,7 @@ function nowHtml(withCard) {
     const u = usageText(w.usage);
     return `<div class="now-row" data-act="now-work" data-project="${esc(w.projectId)}" data-work="${esc(w.id)}">${tag(w)}<span class="now-title">${esc(w.title)}</span><span class="now-note">${esc(w.conclusion)}</span>${u ? `<span class="run-usage">${u}</span>` : ''}</div>`;
   });
-  const processed = inbox.filter(r => !needsMe(r) && r.status !== 'running' && r.status !== 'waiting').length;
+  const processed = inbox.filter(r => !needsMe(r) && !['running', 'waiting', 'remote'].includes(r.status)).length;
   const sum = usageText(today);
   const iv = nowInfo.intervene;
   const ivText = iv && (iv.week.works || iv.today.count) ? `<span>你介入 ${iv.today.count} 次</span>${iv.week.works ? `<span>近 7 天 ${iv.week.perWork.toFixed(1)} 次/件</span>` : ''}` : '';
@@ -410,7 +410,7 @@ function renderInbox() {
   }
   const openLogs = new Set([...document.querySelectorAll('.run-log[open]')].map(x => x.closest('.run').dataset.run));
   const drafts = new Map([...document.querySelectorAll('.run textarea')].map(t => [t.closest('.run').dataset.run, t.value]));
-  const shown = showAll ? inbox : inbox.filter(r => needsMe(r) || r.status === 'running' || r.status === 'waiting' || expanded.has(r.id));
+  const shown = showAll ? inbox : inbox.filter(r => needsMe(r) || ['running', 'waiting', 'remote'].includes(r.status) || expanded.has(r.id));
   const rest = inbox.length - shown.length;
   // 大脑待验收的收成一行，点开才列出来，免得挤掉 bot 的活
   const brainItems = shown.filter(r => r.type === 'brain');
@@ -419,7 +419,7 @@ function renderInbox() {
   const row = r => {
     const open = expanded.has(r.id);
     const o = runOrigin(r);
-    const preview = r.status === 'running' ? '…' : r.status === 'waiting' ? `等能跑 ${modelLabel(r.need)} 的设备` : firstLine(r.status === 'ask' || r.type === 'brain' ? r.question : r.text);
+    const preview = r.status === 'running' ? '…' : r.status === 'waiting' ? `等能跑 ${modelLabel(r.need)} 的设备` : r.status === 'remote' ? '等另一台交回' : firstLine(r.status === 'ask' || r.type === 'brain' ? r.question : r.text);
     return `<article class="run ${r.status} ${needsMe(r) ? 'unread' : ''} ${open ? 'open' : ''}" data-run="${esc(r.id)}" data-bot="${esc(r.botId)}">
       <div class="run-row" data-act="toggle">
         ${r.type === 'brain' ? `<span class="avatar brain">${ico('brain')}</span>` : avatar(r.botName)}

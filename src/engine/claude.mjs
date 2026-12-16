@@ -153,7 +153,7 @@ class ClaudeSession {
   dispose() { this.reg?.dispose(); if (this.isStreaming) this.abort(); }
 
   args() {
-    const roots = [...new Set([...(this.bot.roots || [this.bot.dir]), os.tmpdir()])].filter(r => path.resolve(r) !== path.resolve(this.bot.workdir));
+    const roots = [...new Set([...(this.bot.roots || [this.bot.dir]), ...(this.bot.readRoots || []), os.tmpdir()])].filter(r => path.resolve(r) !== path.resolve(this.bot.workdir));   // readRoots：另一台交回来的文件，写照样由权限检查拦
     const mass = [...this.tools.keys()].filter(n => n !== 'permission').map(n => `mcp__mass__${n}`);
     return [
       '-p', '--output-format', 'stream-json', '--verbose', '--setting-sources', '', '--strict-mcp-config',

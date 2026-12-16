@@ -1,0 +1,593 @@
+// 跨设备派活的队列：数据目录/jobs/<单号>/，每个文件只有一台设备会写，合并永远是取并集。
+//   job.json    发起台写一次：{ v, id, from:{device,bot,name,run}, to:{device,bot}, work:{project,id}, task, depth, via, createdAt }
+//   closed.json 发起台本地判的终态（撤回 / 放弃等待，这一版还不写，读的时候认）
+//   result.md / steps.json / state.json 只有执行台写；state.json 最后写
+// 状态：(只有 job.json)=queued → claimed → running → done | failed | stopped | lost。
+// 不碰 electron：同步、开跑、读运行记录由主进程传进来，测试直接 require。
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const place = require('./place');
+const projects = require('./projects');
+
+const V = 1;
+const FINAL = new Set(['done', 'failed', 'stopped', 'lost']);
+const LOST_TEXT = '领了这张单之后那台的 Mass 重启或崩了，没有交回，也不会自动重跑。可能已经改过文件或发过东西，重派前先让对方查现状。';
+
+// 交回的文件会进 git，删不掉：拷入之前卡大小
+const FILE_MAX = 5 * 1024 * 1024, FILES_MAX = 20 * 1024 * 1024;
+// 叫不醒（会话开不起来之类）：30 秒起，翻倍，封顶半小时
+const wakeDelay = fails => Math.min(30 * 1000 * 2 ** (fails - 1), 30 * 60 * 1000);
+
+// 这些都来自同步，拼路径、找 bot 之前先按白名单认
+const okJobId = s => typeof s === 'string' && /^[a-z0-9]{8,40}$/.test(s);
+const okDevice = s => typeof s === 'string' && /^[\w-]{1,64}$/.test(s);
+const okBot = s => typeof s === 'string' && /^[a-z0-9-]{1,80}$/.test(s);
+const okRef = s => typeof s === 'string' && /^[\w-]{1,80}$/.test(s);
+const newId = () => Date.now().toString(36) + crypto.randomBytes(4).toString('hex');
+
+const jobsRoot = dataDir => path.join(dataDir, 'jobs');
+function jobDir(dataDir, id) {
+  if (!okJobId(id)) throw new Error(`单号不对：${String(id).slice(0, 60)}`);
+  return path.join(jobsRoot(dataDir), id);
+}
+
+// 只读普通文件：同步来的符号链接能指到本机任何地方
+function readFile(file) {
+  try { return fs.lstatSync(file).isFile() ? fs.readFileSync(file, 'utf8') : null; } catch { return null; }
+}
+function readObj(file) {
+  try { const v = JSON.parse(readFile(file)); return v && typeof v === 'object' && !Array.isArray(v) ? v : null; } catch { return null; }
+}
+// *.tmp 在 sync.IGNORE 里：写到一半不会被 add -A 提交走
+function writeFile(file, text) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file + '.tmp', text);
+  fs.renameSync(file + '.tmp', file);
+}
+const writeJson = (file, v) => writeFile(file, JSON.stringify(v, null, 2));
+
+/** 读一张单；读不懂、字段不合白名单的返回 null。v 比这台新的只保证 id / to 可用，带 unknown */
+function read(dataDir, id) {
+  if (!okJobId(id)) return null;
+  const j = readObj(path.join(jobDir(dataDir, id), 'job.json'));
+  if (!j || j.id !== id || !Number.isInteger(j.v) || j.v < 1 || !j.to || !okDevice(j.to.device)) return null;
+  if (j.v > V) return { v: j.v, id, to: { device: j.to.device }, unknown: true };
+  const f = j.from, w = j.work;
+  if (!okBot(j.to.bot) || !f || !okDevice(f.device) || !w || !okRef(w.project) || !okRef(w.id)) return null;
+  if (typeof j.task !== 'string' || !j.task.trim() || !Number.isInteger(j.depth) || j.depth < 0 || j.depth > 2) return null;
+  const str = v => (typeof v === 'string' ? v : '');
+  return {
+    v: j.v, id,
+    from: { device: f.device, bot: str(f.bot), name: str(f.name) || '另一台', run: str(f.run) },
+    to: { device: j.to.device, bot: j.to.bot, name: str(j.to.name) || j.to.bot },
+    work: { project: w.project, id: w.id },
+    task: j.task, depth: j.depth, via: str(j.via) || null, createdAt: str(j.createdAt),
+  };
+}
+
+function list(dataDir) {
+  let entries;
+  try { entries = fs.readdirSync(jobsRoot(dataDir), { withFileTypes: true }); } catch { return []; }
+  return entries.filter(e => e.isDirectory()).map(e => read(dataDir, e.name)).filter(Boolean);
+}
+
+/** state.json；没有 = null（queued）。文件在但读不懂 = { state: 'unreadable' } */
+function readState(dataDir, id) {
+  const file = path.join(jobDir(dataDir, id), 'state.json');
+  if (!fs.existsSync(file)) return null;
+  const s = readObj(file);
+  return s && typeof s.state === 'string' ? s : { state: 'unreadable' };
+}
+
+function writeState(dataDir, id, patch) {
+  const seq = (Number(readState(dataDir, id)?.seq) || 0) + 1;
+  writeJson(path.join(jobDir(dataDir, id), 'state.json'), { ...patch, seq, at: new Date().toISOString() });
+}
+
+const readResult = (dataDir, id) => readFile(path.join(jobDir(dataDir, id), 'result.md')) || '';
+const closedOf = (dataDir, id) => readObj(path.join(jobDir(dataDir, id), 'closed.json'));
+
+/** 现在算什么状态：closed.json 优先于 state */
+function statusOf(dataDir, id) {
+  const closed = closedOf(dataDir, id);
+  if (closed) return closed.reason === 'abandoned' ? 'abandoned' : 'withdrawn';
+  return readState(dataDir, id)?.state || 'queued';
+}
+function isFinal(dataDir, id) {
+  return !!closedOf(dataDir, id) || FINAL.has(readState(dataDir, id)?.state);
+}
+
+function create(dataDir, { from, to, work, task, depth, via }) {
+  const id = newId();
+  const job = { v: V, id, from, to, work, task, depth, via: via || null, createdAt: new Date().toISOString() };
+  writeJson(path.join(jobDir(dataDir, id), 'job.json'), job);
+  return job;
+}
+
+const deviceName = (dataDir, id) => place.registry(dataDir).find(d => d.id === id)?.name || id;
+const waitLabel = (dataDir, job) => `${job.to.name}@${deviceName(dataDir, job.to.device)}`;
+
+/** 这件事上本机派出去、还没到终态的单里最早的一张在等谁；没有就是空串 */
+function waitingFor(dataDir, me, workId) {
+  const open = list(dataDir).filter(j => !j.unknown && j.from.device === me && j.work.id === workId && !isFinal(dataDir, j.id))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return open.length ? waitLabel(dataDir, open[0]) : '';
+}
+
+/** 问答还没做：job 运行里问了用户 / 申请文件夹，落成 failed，原文带回去 */
+function askText({ question, options, access }, botName) {
+  return [
+    `${botName} 停下来问了一个问题，跨设备问答还没做，这张单到此为止，没有做完。可能已经改过一部分东西；要接着做就把答案写进任务里重新派，或者去那台上直接跟它说。`,
+    '', '问题原文：', String(question || ''),
+    ...(options?.length ? ['', '选项：', ...options.map(o => `- ${o}`)] : []),
+    ...(access ? ['', `这是申请文件夹权限：${access}（要在那台的 bot 设置里加上才能用）`] : []),
+  ].join('\n');
+}
+
+/** 目录里的东西，按名字排，不跟符号链接 / junction：{ files: [{ rel, file, size }], odd: 不是普通文件或目录的个数 } */
+function walk(root) {
+  const out = { files: [], odd: 0 };
+  const go = (dir, rel, depth) => {
+    for (const name of fs.readdirSync(dir).sort()) {
+      const file = path.join(dir, name), r = rel ? `${rel}/${name}` : name;
+      const st = fs.lstatSync(file);
+      // .git* 能改这个仓库怎么提交，*.tmp 同步时会被忽略；硬链接可能指着别处的文件
+      if (/^\.git|\.tmp$/i.test(name)) out.odd++;
+      else if (st.isDirectory() && depth < 8) go(file, r, depth + 1);
+      else if (st.isFile() && st.nlink <= 1) out.files.push({ rel: r, file, size: st.size });
+      else out.odd++;
+    }
+  };
+  go(root, '', 0);
+  return out;
+}
+
+const filesDir = (dataDir, id) => path.join(jobDir(dataDir, id), 'files');
+/** 一张单交回来的文件；目录没有、是链接、或里面混着链接的返回 null */
+function returnedFiles(dataDir, id) {
+  const dir = filesDir(dataDir, id);
+  try {
+    if (!fs.lstatSync(dir).isDirectory()) return null;
+    const { files, odd } = walk(dir);
+    return files.length && !odd ? files.map(f => f.file) : null;
+  } catch { return null; }
+}
+
+function promptFor(job, outDir) {
+  return `同事「${job.from.name}」从另一台电脑请你帮忙：\n\n${job.task}\n\n` +
+    `要给对方看的截图或文件，做完前复制到 ${outDir} ，会随交回一起带回去（单个 5MB、合计 20MB 以内，超了对方只拿得到路径）。没有就不用管。\n` +
+    '这台电脑上动手前先 git status，有别人没提交的改动就别动它们。不要 git commit / push：改完留着，交回里写清改了哪些文件、改了什么。\n' +
+    '现在还不能跨电脑问答：别用 ask_user，问了这张单就直接结束；缺什么写在交回里。\n' +
+    `做完后把要交回的结果完整写在最后一条消息里，它会原样交给「${job.from.name}」。最后一条消息第一行先用一句话写结论，再写细节；只写对方用得上的，别铺开。`;
+}
+
+const norm = p => path.resolve(String(p)).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+function overlaps(a, b) {
+  a = norm(a); b = norm(b);
+  return a === b || a.startsWith(b + '/') || b.startsWith(a + '/');
+}
+
+/**
+ * deps:
+ *   dataDir(), stateDir()（本机 userData）, me()（本机设备编号）
+ *   syncOn()、sync()（推上去才 resolve）、serialize(fn)（排进同步那条链，不和 add -A 交错）
+ *   store、canRun(bot)、active（bot 编号 → 运行编号）、running（运行编号 → { bot }）
+ *   execRun(bot, run, prompt, opts)、steps(bot, run)、firstLineOf(text)、usageLine(usage)
+ */
+function make(deps) {
+  const { store, firstLineOf } = deps;
+  const dir = () => deps.dataDir();
+  const boot = crypto.randomBytes(6).toString('hex');   // 这次启动：区分「刚才没推上去」和「上次崩了」
+  const inflight = new Set();   // 这个进程里正在跑、还没写完结果的单
+  const reported = new Set();   // 这次启动后确认过已经记了「交回」的单
+  const complained = new Set();
+
+  const complain = (key, ...msg) => {
+    if (complained.has(key)) return;
+    complained.add(key);
+    console.error(...msg);
+  };
+  const kick = () => { Promise.resolve().then(() => deps.sync()).catch(() => {}); };
+
+  // 这台领过哪些单：只在本机，同步回退了也不重跑
+  const seenFile = () => path.join(deps.stateDir(), 'jobs-seen.json');
+  const seenAll = () => readObj(seenFile()) || {};
+  function setSeen(id, v) {
+    const all = seenAll();
+    all[id] = v;
+    writeJson(seenFile(), all);
+  }
+
+  // ---- 发起台
+  /** 派到别台。检查全过了才落盘；返回 { job, device }。prep() 在检查之后、写单之前给出 { work, task } */
+  function dispatch({ target, from, depth, via, prep }) {
+    const d = dir(), at = place.of(d, target.id);
+    if (!deps.syncOn()) throw new Error(`${target.name} 在 ${at.name} 上，派到另一台要先在设置里填同步仓库`);
+    if (!okDevice(at.device)) throw new Error(`${target.name} 绑在哪台读不出来，先在 bot 设置里重选「在哪台电脑上跑」`);
+    const reg = place.registry(d).find(x => x.id === at.device);
+    if (!(reg?.jobs >= 1)) throw new Error(`${target.name} 在 ${at.name} 上，那台的 Mass 还不会接跨设备的活：先把 ${at.name} 上的 Mass 更新到最新版、开一次，再派`);
+    const { work, task } = prep();
+    if (!work) throw new Error(`${target.name} 在 ${at.name} 上，派到另一台的活要挂在一件事上，结果才有地方交回：先 work_start 开一件事，派的时候带上 work`);
+    const ref = { project: work.project, id: work.id };
+    if (!okRef(ref.project) || !okRef(ref.id)) throw new Error(`这件事的编号不对：${ref.id}`);
+    const job = create(d, { from: { ...from, device: deps.me() }, to: { device: at.device, bot: target.id, name: target.name }, work: ref, task, depth, via });
+    try {
+      projects.log(d, ref.project, ref.id, { who: from.name, kind: '派活', text: firstLineOf(task), ref: { job: job.id, bot: target.name } }, { waiting: waitLabel(d, job) });
+    } catch (e) {   // 事里记不上（事没了）：单也不留，免得那台跑了没处交回
+      fs.rmSync(jobDir(d, job.id), { recursive: true, force: true });
+      throw e;
+    }
+    kick();
+    return { job, device: at.name };
+  }
+
+  /** ask_bot 用：派出去，返回给 bot 看的一句话 */
+  function dispatchFromBot({ target, task, from, depth, by, work }) {
+    if (depth !== 0) throw new Error(`${target.name} 在另一台电脑上，同事转交来的活里不能再派到别台。把要那台做的写在交回里，由派活的来派`);
+    if (!by.run) throw new Error(`${target.name} 在另一台电脑上，聊天里还派不了跨设备的活。去「现在」页把这件事提给主管`);
+    const r = dispatch({ target, from: { bot: from.id, name: from.name, run: by.run.id }, depth: depth + 1, prep: () => ({ work: work(), task }) });
+    // 这次运行还没挂事（work 是明说的）：挂上，它等完、被叫醒跑完才改得回这件事的「等谁」
+    if (!by.run.work) { by.run.work = { ...r.job.work }; if (by.bot) store.saveRun(by.bot, by.run); }
+    return `已派到「${r.device}」上的「${target.name}」（单号 ${r.job.id}），那台做完后结果会记在这件事里，并带着结果再叫你。现在不要等、不要重派、不要把这件事标完成；没有别的可做就结束这一轮。`;
+  }
+
+  function report(job) {
+    const d = dir(), eventId = `job-${job.id}`;
+    let work;
+    try { ({ work } = projects.find(d, job.work.id)); }
+    catch (e) { complain('nowork:' + job.id, '交回记不进去', job.id, e.message); return; }
+    if (!(work.events || []).some(e => e.id === eventId)) {
+      const status = statusOf(d, job.id);
+      const first = firstLineOf(readResult(d, job.id)) || status;
+      const u = readState(d, job.id)?.usage;
+      const num = v => (Number.isFinite(v) ? v : 0);
+      const usage = u && typeof u === 'object' ? { engine: String(u.engine || ''), model: String(u.model || ''), input: num(u.input), output: num(u.output), cost: num(u.cost) } : undefined;
+      const text = status === 'done' ? first : status === 'lost' ? `没做完：${first}` : `出错：${first}`;
+      // 事上写的还是等这张单（或等那台上它找的同事交回给它）才改，别盖掉别人写的
+      let waiting;
+      if (work.status === 'done') waiting = '';
+      // 还要叫醒派它的那个 bot 的，接下来等的是那个 bot
+      else if ([waitLabel(d, job), job.to.name].includes(work.waiting)) waiting = waitingFor(d, deps.me(), job.work.id) || (willWake(job) ? job.from.name : '你');
+      projects.log(d, job.work.project, job.work.id, { id: eventId, who: job.to.name, kind: '交回', text, ref: { job: job.id, bot: job.to.name }, status: status === 'done' ? 'done' : 'failed', usage }, waiting === undefined ? {} : { waiting });
+      kick();
+    }
+    reported.add(job.id);
+  }
+
+  // ---- 发起台：等和叫醒。派出的从 job.json 推；送过的记在 run.jobsGot、送到一半记在 run.delivery，都在只属于本机的 runs.json
+  const sentFrom = () => { const me = deps.me(); return list(dir()).filter(j => !j.unknown && j.from.device === me && j.from.run); };
+  /** 这次运行派出去、结果还没投递给它的单 */
+  const owedIn = (all, botId, run) => all.filter(j => j.from.bot === botId && j.from.run === run.id && !(run.jobsGot || []).includes(j.id));
+  const owedBy = (bot, run) => owedIn(sentFrom(), bot.id, run);
+  const got = (run, ids) => { if (ids.length) run.jobsGot = [...new Set([...(run.jobsGot || []), ...ids])]; };
+
+  function willWake(job) {
+    if (!job.from.run) return false;
+    try {
+      const run = store.getRun(store.get(dir(), job.from.bot), job.from.run);
+      return !(run.jobsGot || []).includes(job.id);
+    } catch { return false; }
+  }
+
+  // 送到了没有只认一件事：记号在不在会话记录里（三个引擎都是先写用户消息再调模型）
+  function reached(run, delivery) {
+    try { return fs.readFileSync(run.sessionFile, 'utf8').includes(delivery.key); } catch { return false; }
+  }
+
+  function deliveryFor(owed, prefix, run, fresh) {
+    const d = dir(), key = 'k' + newId();
+    const ready = owed.filter(j => isFinal(d, j.id));
+    const parts = prefix ? [prefix] : [];
+    if (fresh) parts.push(`（你原来那一段的会话记录没了，这是新的一段。那次的活是「${run.title}」${run.work ? `，挂在事 ${run.work.id} 上，可以用 work 看它做到哪了` : ''}。）`);
+    if (!ready.length) parts.push(`（派到另一台的活还没交回，交回时会再叫你。记号 ${key}）`);
+    else {
+      parts.push(`另一台的活交回了（交回 ${key}）：`);
+      for (const j of ready) {
+        const status = statusOf(d, j.id), files = returnedFiles(d, j.id);
+        const word = { done: '做完了', failed: '出错', lost: '没做完', stopped: '被停下了', withdrawn: '撤回了', abandoned: '不等了' }[status] || status;
+        parts.push([
+          `## ${waitLabel(d, j)} · ${word}（单号 ${j.id}）`,
+          `派的是：${firstLineOf(j.task)}`,
+          ...(status === 'done' ? [] : ['这张单没有正常做完，对方可能已经改过文件或发过东西，重派前先让它查现状。']),
+          '', readResult(d, j.id).trimEnd() || '（没有留话）',
+          ...(files ? ['', '随交回带回来的文件（在你这台电脑上，可以直接读）：', ...files.map(f => `- ${f}`)] : []),
+        ].join('\n') + deps.usageLine(readState(d, j.id)?.usage));
+      }
+    }
+    return { delivery: { key, ids: ready.map(j => j.id), ...(prefix ? { prefix } : {}) }, prompt: parts.join('\n\n') };
+  }
+
+  function wake(bot, run, owed) {
+    const fresh = !run.sessionFile || !fs.existsSync(run.sessionFile);
+    const { delivery, prompt } = deliveryFor(owed, run.wake?.prefix || '', run, fresh);
+    // delivery 和 running 一次落盘，也就是「只叫一次」的锁
+    Object.assign(run, { delivery, status: 'running', device: deps.me(), updatedAt: new Date().toISOString() });
+    store.saveRun(bot, run);
+    Promise.resolve(deps.execRun(bot, run, prompt, { fresh })).catch(e => console.error('叫醒出错', bot.name, run.id, e.message));
+  }
+
+  /** 看一遍有没有该叫醒的运行。幂等：jobsGot 里的不再送，running / ask 的不碰 */
+  function pump() {
+    const all = sentFrom();
+    for (const botId of new Set(all.map(j => j.from.bot))) {
+      let bot;
+      try { bot = store.get(dir(), botId); } catch { continue; }
+      for (const run of store.runs(bot)) {
+        // done / failed 却还欠着结果的（权限问题被直接收掉、这次改动之前派的）和 remote 一样处理
+        if (!['remote', 'done', 'failed'].includes(run.status) || run.delivery || deps.running.has(run.id)) continue;
+        const owed = owedIn(all, botId, run);
+        if (!owed.length) continue;
+        if (run.status !== 'remote') { Object.assign(run, { status: 'remote', seen: true }); store.saveRun(bot, run); }
+        if (!owed.every(j => isFinal(dir(), j.id))) continue;
+        if (deps.active.has(botId) || !bot.here || !deps.canRun(bot) || run.wake?.at > Date.now()) continue;
+        wake(bot, run, owed);
+      }
+    }
+  }
+
+  /**
+   * execRun 收尾、存运行记录之前调：记下送没送到，还欠着结果的改记 remote。直接改 run。
+   * 返回 { unsent }：unsent = 这一段根本没送进会话（会话开不起来），不算跑过。
+   */
+  function settle(bot, run, stopped) {
+    const d = run.delivery;
+    let unsent = false;
+    if (d) {
+      delete run.delivery;
+      if (reached(run, d)) { got(run, d.ids); delete run.wake; }
+      else {
+        unsent = true;
+        const fails = (run.wake?.fails || 0) + 1;
+        run.wake = { fails, at: Date.now() + wakeDelay(fails), ...(d.prefix ? { prefix: d.prefix } : {}) };
+      }
+    }
+    const owed = owedBy(bot, run);
+    if (stopped) { got(run, owed.map(j => j.id)); delete run.wake; return { unsent: false }; }
+    if (!owed.length || run.status === 'ask') return { unsent: false };
+    if (unsent) run.text = `要接着叫 ${bot.name}，但会话没开起来：${run.text || '原因不明'}\n\n过一会儿会再试。`;
+    Object.assign(run, { status: 'remote', question: null, options: [] });
+    return { unsent };
+  }
+
+  /** 用户答了问题要续跑：已经交回的结果拼在回复后面一起送。给 run 挂上 delivery（execRun 存盘时一起落），返回要送的话 */
+  function withReply(bot, run, prompt) {
+    const owed = owedBy(bot, run);
+    if (!owed.length) return prompt;
+    const r = deliveryFor(owed, [run.wake?.prefix, prompt].filter(Boolean).join('\n\n'), run, false);
+    run.delivery = r.delivery;
+    return r.prompt;
+  }
+
+  /** 启动时、interruptRuns 之前：投递到一半崩了的，进了会话就算送过，没进就回到待投递 */
+  function recover() {
+    for (const bot of store.list(dir())) {
+      for (const run of store.runs(bot)) {
+        const d = run.delivery;
+        if (!d || (run.device && run.device !== deps.me())) continue;
+        delete run.delivery;
+        if (reached(run, d)) { got(run, d.ids); delete run.wake; }
+        else {
+          Object.assign(run, { status: 'remote', seen: true });
+          if (d.prefix) run.wake = { fails: 0, at: 0, prefix: d.prefix };
+        }
+        store.saveRun(bot, run);
+      }
+    }
+  }
+
+  /** interruptRuns 刚标成中断的运行：还欠着结果就改记 remote，等交回了照样叫醒 */
+  function holdInterrupted(bot, run) {
+    if (!owedBy(bot, run).length) return;
+    Object.assign(run, { status: 'remote', seen: true });
+    store.saveRun(bot, run);
+  }
+
+  /** 用户停一次正在等的运行：欠着的都算送过，不再叫醒。那台上的活不受影响 */
+  function stopWaiting(bot, run) {
+    got(run, owedBy(bot, run).map(j => j.id));
+    delete run.wake;
+    Object.assign(run, { status: 'failed', text: '被停下了。派到另一台的活不受影响，做完会记在这件事里，但不会再叫醒它。', updatedAt: new Date().toISOString() });
+    store.saveRun(bot, run);
+  }
+
+  // ---- 交回的文件
+  const outDir = id => { jobDir(dir(), id); return path.join(deps.stateDir(), 'jobs-out', id); };
+
+  /** 这次运行额外能碰的目录：roots 能读写（接单的那张单自己的 jobs-out），readRoots 只读（已经送到它手里的单带回来的文件） */
+  function runAccess(run) {
+    const roots = [], readRoots = [];
+    if (run.job) { fs.mkdirSync(outDir(run.job), { recursive: true }); roots.push(outDir(run.job)); }
+    for (const id of [...(run.jobsGot || []), ...(run.delivery?.ids || [])]) {
+      if (okJobId(id) && returnedFiles(dir(), id)) readRoots.push(filesDir(dir(), id));
+    }
+    return { roots, readRoots };
+  }
+
+  /** jobs-out/<id>/ → jobs/<id>/files/，返回要接在 result 末尾的话 */
+  function collect(id) {
+    const d = dir(), src = outDir(id), dest = filesDir(d, id);
+    fs.rmSync(dest, { recursive: true, force: true });
+    try {
+      let st;
+      try { st = fs.lstatSync(src); } catch { return ''; }
+      // 目录本身被换成链接就能指到 userData（里面有 keys.json）：真实路径必须就是它
+      const real = fs.realpathSync.native;
+      if (!st.isDirectory() || real(src) !== path.join(real(deps.stateDir()), 'jobs-out', id)) return '\n（放交回文件的目录被换成了链接，一个文件都没带回）\n';
+      const { files, odd } = walk(src);
+      const big = [];
+      let total = 0;
+      for (const f of files) {
+        if (f.size > FILE_MAX || total + f.size > FILES_MAX) { big.push(f); continue; }
+        const to = path.join(dest, f.rel);
+        fs.mkdirSync(path.dirname(to), { recursive: true });
+        fs.copyFileSync(f.file, to + '.tmp');
+        fs.renameSync(to + '.tmp', to);
+        total += f.size;
+      }
+      const lines = [];
+      if (big.length) lines.push(`这几个文件太大没带回来（单个 5MB、合计 20MB 以内才带），在 ${deviceName(d, deps.me())} 这台电脑上：`, ...big.map(f => `- ${f.file}（${(f.size / 1048576).toFixed(1)} MB）`));
+      if (odd) lines.push(`有 ${odd} 个没带：不是普通文件（链接之类），或者名字是 .git* / *.tmp。`);
+      return lines.length ? `\n${lines.join('\n')}\n` : '';
+    } catch (e) {
+      console.error('拷交回的文件失败', id, e.message);
+      return `\n（交回的文件没拷成：${e.message}。原件在 ${deviceName(d, deps.me())} 的 ${src}）\n`;
+    }
+  }
+
+  /** task_status 用；不是单号或没这张单返回 null */
+  function view(id) {
+    const d = dir(), job = read(d, String(id));
+    if (!job || job.unknown) return null;
+    const status = statusOf(d, job.id), s = readState(d, job.id);
+    const v = { id: job.id, bot: job.to.name, device: deviceName(d, job.to.device), title: firstLineOf(job.task).slice(0, 30), status, startedAt: job.createdAt, work: job.work.id };
+    if (s?.at) v.updatedAt = s.at;
+    if (isFinal(d, job.id)) { const text = readResult(d, job.id); if (text) v.text = text; if (s?.usage) v.usage = s.usage; }
+    return v;
+  }
+
+  // ---- 执行台
+  const runOf = (job, runId) => {
+    try { return store.getRun(store.get(dir(), job.to.bot), runId); } catch { return null; }
+  };
+
+  /** 写终态：result.md → steps.json → state.json 最后，整个作为一步排进同步的链 */
+  async function finish(job, state, text, { runId, run, bot } = {}) {
+    await deps.serialize(() => {
+      const d = dir();
+      if (FINAL.has(readState(d, job.id)?.state)) return;
+      writeFile(path.join(jobDir(d, job.id), 'result.md'), String(text || '') + '\n' + (job.unknown ? '' : collect(job.id)));
+      if (run?.sessionFile) {
+        try { writeJson(path.join(jobDir(d, job.id), 'steps.json'), deps.steps(bot || store.get(d, job.to.bot), run)); }   // 落 lost 时调用方手里没有 bot
+        catch (e) { console.error('整理过程步骤失败', job.id, e.message); }
+      }
+      writeState(d, job.id, { state, runId: runId || null, usage: run?.usage || null });
+    });
+    kick();
+  }
+
+  const finishRun = (job, run) => {
+    let bot = null;
+    try { bot = store.get(dir(), job.to.bot); } catch { /* bot 删了：没有步骤，结果照交 */ }
+    return finish(job, run.status === 'done' ? 'done' : 'failed', run.text || (run.status === 'done' ? '做完了，没有留话' : '出错了'), { runId: run.id, run, bot });
+  };
+
+  /** 这张单现在能不能开跑：{ bot } 能；{ fail } 永远跑不了；null 过会儿再看 */
+  function ready(job) {
+    let bot;
+    try { bot = store.get(dir(), job.to.bot); } catch { return { fail: `${job.to.name} 这个 bot 已删，没跑` }; }
+    if (!bot.here) return { fail: `${bot.name} 改绑到 ${bot.deviceName}，没跑` };
+    if (!deps.canRun(bot)) return { fail: `那台电脑跑不了 ${bot.name} 用的模型 ${bot.model}，没跑。在那台上登录或填 key，或者给它换个模型再派` };
+    if (deps.active.has(bot.id)) return null;
+    for (const e of deps.running.values()) if (e.bot?.workdir && overlaps(e.bot.workdir, bot.workdir)) return null;
+    return { bot };
+  }
+
+  function start(job, bot, runId) {
+    let work = null;
+    try { projects.find(dir(), job.work.id); work = { ...job.work }; } catch { /* 事在这台找不到：照跑，结果走 result.md */ }
+    const run = {
+      id: runId, job: job.id, ...(job.via ? { via: job.via } : { from: job.from.name }), depth: job.depth,
+      ...(work ? { work } : {}), scheduleId: null,
+      title: `来自${job.from.name}：${job.task.split('\n')[0].slice(0, 30)}`,
+      startedAt: new Date().toISOString(), sessionFile: null, seen: true,
+    };
+    setSeen(job.id, { runId, boot, phase: 'run' });
+    inflight.add(job.id);
+    const p = deps.execRun(bot, run, promptFor(job, outDir(job.id)), { fresh: true });   // execRun 一进去就同步占住 bot、存运行记录
+    deps.serialize(() => {
+      if (!FINAL.has(readState(dir(), job.id)?.state)) writeState(dir(), job.id, { state: 'running', runId });
+    }).then(kick, e => console.error('写 running 失败', job.id, e.message));
+    Promise.resolve(p)
+      .then(done => finishRun(job, done), e => finish(job, 'failed', `出错了：${e.message || e}`, { runId }))
+      // 结果没写成：运行记录还在，下一轮按「跑完了没写结果」补
+      .catch(e => console.error('写交回失败', job.id, e.message))
+      .finally(() => inflight.delete(job.id));
+  }
+
+  async function work(job, synced) {
+    const d = dir();
+    if (inflight.has(job.id) || isFinal(d, job.id)) return;
+    if (job.unknown) {
+      if (synced) await finish(job, 'failed', `这张单是更新版本的 Mass 派的（v${job.v}），这台还不认识，没跑。先把这台的 Mass 更新了再派`);
+      return;
+    }
+    const s = readState(d, job.id), mine = seenAll()[job.id];
+    if (!s && mine?.phase !== 'run') {
+      // 没领过（或上次只记了要领、state 还没落盘，什么都没跑）
+      if (!synced) return;
+      const r = ready(job);
+      if (!r) return;
+      if (r.fail) return finish(job, 'failed', r.fail);
+      const runId = newId();
+      setSeen(job.id, { runId, boot, phase: 'claim' });
+      await deps.serialize(() => writeState(d, job.id, { state: 'claimed', runId }));
+      try { await deps.sync(); } catch { return; }   // 没推上去就不开跑，下轮再推
+      if (isFinal(d, job.id) || readState(d, job.id)?.runId !== runId) return;   // 拉下来的 state 不是这次领的
+      return startClaimed(job, runId);
+    }
+    // 领了、这次启动还没开跑：刚才没推上去或 bot 正忙。这一轮开头的同步成功 = claimed 已经推上去了
+    if (s?.state === 'claimed' && mine?.phase === 'claim' && mine.boot === boot && mine.runId === s.runId) {
+      if (synced) startClaimed(job, mine.runId);
+      return;
+    }
+    // 剩下的都是「开跑过，或者上次启动时领的」：运行有结局就补写结果，没有就是丢了，不重跑
+    const runId = mine?.runId || s?.runId;
+    const run = runId ? runOf(job, runId) : null;
+    if (run && (run.status === 'done' || run.status === 'failed') && !run.interrupted) return finishRun(job, run);
+    if (run?.status === 'running' && deps.active.get(job.to.bot) === runId) return;
+    return finish(job, 'lost', LOST_TEXT, { runId, run });
+  }
+
+  function startClaimed(job, runId) {
+    const r = ready(job);
+    if (!r) return;
+    if (r.fail) return finish(job, 'failed', r.fail);
+    start(job, r.bot, runId);
+  }
+
+  async function once() {
+    let all = list(dir());
+    if (!all.length) return;
+    const me = deps.me();
+    let synced = false;
+    if (deps.syncOn() && all.some(j => open(j, me))) {
+      try { await deps.sync(); synced = true; } catch { /* 断网：只做不用推就能做的 */ }
+      all = list(dir());
+    }
+    for (const job of all) {
+      try {
+        if (job.to.device === me) await work(job, synced);
+        if (!job.unknown && job.from.device === me && !reported.has(job.id) && isFinal(dir(), job.id)) report(job);
+      } catch (e) { complain(`${job.id}:${e.message}`, '处理跨设备的单出错', job.id, e.message); }
+    }
+  }
+
+  const open = (job, me) => (job.to.device === me || job.from?.device === me) && !isFinal(dir(), job.id);
+
+  let polling = null, again = false;
+  /** 看一遍队列。同时只跑一遍；跑着的时候又来叫，跑完再看一遍 */
+  function poll() {
+    if (polling) { again = true; return polling; }
+    polling = (async () => {
+      try { do { again = false; await once(); } while (again); pump(); }
+      finally { polling = null; }
+    })();
+    return polling;
+  }
+
+  /** 15 秒定时器用：有跟这台有关、还没结束的单才值得去同步 */
+  function hasOpen() {
+    const me = deps.me();
+    return list(dir()).some(j => open(j, me));
+  }
+
+  return {
+    dispatch, dispatchFromBot, view, poll, hasOpen,
+    pump, settle, withReply, recover, holdInterrupted, stopWaiting, runAccess,
+    waitingFor: workId => waitingFor(dir(), deps.me(), workId),
+    idle: () => !inflight.size,
+  };
+}
+
+module.exports = { make, read, list, readState, writeState, readResult, statusOf, isFinal, create, askText, okJobId, V };

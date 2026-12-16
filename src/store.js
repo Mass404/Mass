@@ -218,7 +218,7 @@ function describe(s) {
 }
 
 // ---------------------------------------------------------------- 运行（收件箱）
-// bots/<编号>/runs.json：一次定时运行一条。status: running | ask | done | failed；seen = 用户看过了
+// bots/<编号>/runs.json：一次定时运行一条。status: running | ask | remote（等派到另一台的活交回）| done | failed；seen = 用户看过了
 const runsFile = bot => path.join(bot.dir, 'runs.json');
 
 function runs(bot) { return readList(runsFile(bot)); }
@@ -227,7 +227,8 @@ function saveRun(bot, run) {
   const list = runs(bot);
   const i = list.findIndex(r => r.id === run.id);
   if (i >= 0) list[i] = run; else list.push(run);
-  writeList(runsFile(bot), list.slice(-200));
+  // 只留最近 200 条；等另一台交回的、投递到一半的不裁，裁了就再也叫不醒
+  writeList(runsFile(bot), list.filter((r, n) => n >= list.length - 200 || r.status === 'remote' || r.delivery));
   return run;
 }
 
@@ -244,7 +245,7 @@ function interruptRuns(bot, deviceId) {
   const hit = [];
   for (const r of list) {
     if (r.status !== 'running' || (r.device && r.device !== deviceId)) continue;
-    Object.assign(r, { status: 'failed', text: 'Mass 重启，这件活被打断了', updatedAt: new Date().toISOString(), seen: !!(r.via || r.from) });   // 别人派的活由派活的去收
+    Object.assign(r, { status: 'failed', interrupted: true, text: 'Mass 重启，这件活被打断了', updatedAt: new Date().toISOString(), seen: !!(r.via || r.from) });   // 别人派的活由派活的去收
     hit.push(r);
   }
   if (hit.length) writeList(runsFile(bot), list);
