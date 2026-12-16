@@ -501,6 +501,9 @@ dialog[open]::backdrop { animation: fade .16s linear; }
 .proj-edit input, .proj-edit textarea, .proj-edit select { border: 0; border-radius: 8px; padding: 8px 10px; background: var(--field); outline: none; resize: vertical; }
 .proj-edit input { font-size: 20px; font-weight: 600; }
 .proj-edit textarea { font-size: 13px; }
+.proj-dir { display: flex; flex-direction: column; gap: 4px; }
+.proj-dir span { font-size: 12px; color: var(--muted); }
+#f-workdir:disabled { color: var(--muted); }
 .proj-acts { display: flex; gap: 10px; }
 .work-meta { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12.5px; }
 .ev-list { margin-top: 18px; display: flex; flex-direction: column; gap: 2px; }
@@ -523,6 +526,7 @@ dialog[open]::backdrop { animation: fade .16s linear; }
 .lead-error { flex: 0 0 100%; min-height: 0; padding: 0 16px; font-size: 12px; color: var(--muted); }
 .lead-error:empty { display: none; }
 dialog .lead-row { display: flex; align-items: center; justify-content: space-between; }
+#bot-form menu { position: sticky; bottom: -20px; margin: 8px 0 -20px; padding: 8px 0 20px; background: var(--bg); }
 .now-wrap { max-width: 720px; margin: 0 auto 40px; }
 .now-wrap.solo { margin-top: 5vh; }
 .now-wrap h3 { margin: 26px 0 6px; font-size: 12px; font-weight: 400; color: var(--muted); }

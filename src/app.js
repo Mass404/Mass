@@ -181,7 +181,8 @@ async function selectBot(id) {
   $('#bot-name').textContent = bot.name;
   $('#bot-avatar').outerHTML = avatar(bot.name).replace('class="avatar ', 'id="bot-avatar" class="avatar ');
   $('#bot-model').textContent = modelLabel(bot.model);
-  $('#bot-note').textContent = appState.runnable.includes(bot.model) ? '' : `本机跑不了 ${modelLabel(bot.model)}`;
+  $('#bot-note').textContent = !bot.here ? `在 ${bot.deviceName} 上` : appState.runnable.includes(bot.model) ? '' : `本机跑不了 ${modelLabel(bot.model)}`;
+  $('#composer').hidden = !bot.here;
   renderBots();
   loadPanel();
   $('#log').innerHTML = '';
@@ -613,9 +614,11 @@ function projectHtml(p) {
 }
 
 function projectEditHtml(p) {
+  const places = p.places?.length ? p.places : [{ id: '', name: '', here: true, dirs: p.dirs || [] }];
+  const box = d => `<textarea data-device="${esc(d.id)}" rows="${places.length > 1 ? 2 : 3}" spellcheck="false">${esc(d.dirs.join('\n'))}</textarea>`;
   return `<form class="proj-edit" data-id="${esc(p.id)}">
     <input name="name" value="${esc(p.name)}" autocomplete="off">
-    <textarea name="dirs" rows="3" spellcheck="false">${esc((p.dirs || []).join('\n'))}</textarea>
+    ${places.length > 1 ? places.map(d => `<label class="proj-dir"><span>${esc(deviceLabel(d, places))}</span>${box(d)}</label>`).join('') : box(places[0])}
     <select name="scope"><option value="">无</option>${projScopes.map(s => `<option ${s === p.scope ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
     <div class="proj-acts"><button class="link-quiet" type="submit">保存</button><button class="link-quiet" type="button" data-act="p-cancel">取消</button><button class="link-quiet danger" type="button" data-act="p-del">${proj.confirmDel ? '再点一次删除' : '删除'}</button></div>
   </form>`;
@@ -722,7 +725,9 @@ $('#project').addEventListener('submit', async e => {
   const f = e.target;
   try {
     if (f.matches('.proj-edit')) {
-      await call(window.mass.saveProject({ id: f.dataset.id, name: f.name.value, dirs: f.dirs.value.split('\n'), scope: f.scope.value || null }));
+      // 只送改过的那几台，没碰的不写回去
+      const places = Object.fromEntries([...f.querySelectorAll('textarea[data-device]')].filter(t => t.value !== t.defaultValue).map(t => [t.dataset.device, t.value.split('\n')]));
+      await call(window.mass.saveProject({ id: f.dataset.id, name: f.name.value, places, scope: f.scope.value || null }));
       proj.editing = false;
       await loadProjects();
     }
@@ -843,14 +848,39 @@ function autosize() {
 }
 
 // ---------------------------------------------------------------- bot 编辑
-function openBotDialog(bot) {
+// 同名的两台（比如装好的和开发版）带上编号区分
+function deviceLabel(d, all) {
+  const twin = all.some(x => x.id !== d.id && x.name === d.name);
+  return d.name + (twin && d.id ? ` ${d.id}` : '') + (d.id === appState.device.id ? ' · 本机' : '');
+}
+
+// 路径框显示选中那台上的路径，只有本机的可改
+let myPathsDraft = null;   // 换去看别台再换回来，本机这边改了一半的还在
+function showBotPaths() {
+  const id = $('#f-device').value, mine = id === appState.device.id;
+  const saved = editing?.at?.[id] || { workdir: '', allow: [] };
+  const v = mine && myPathsDraft ? myPathsDraft : saved;
+  $('#f-workdir').value = v.workdir;
+  allowDraft = [...v.allow];
+  for (const el of [$('#f-workdir'), $('#f-pick'), $('#f-allow-add')]) el.disabled = !mine;
+  $('#f-pick').hidden = $('#f-allow-add').hidden = !mine;
+  renderAllow();
+}
+
+async function openBotDialog(bot) {
+  appState = await call(window.mass.state());   // 设备列表可能刚同步变过
   editing = bot;
+  myPathsDraft = null;
   $('#bot-dialog-title').textContent = bot ? '编辑 bot' : '新建 bot';
   $('#f-name').value = bot?.name ?? '';
   $('#f-duty').value = bot?.duty ?? '';
-  $('#f-workdir').value = bot && !bot.ownDir ? bot.workdir : '';
-  allowDraft = [...(bot?.allow || [])];
-  renderAllow();
+  const devs = appState.devices.map(d => ({ id: d.id, name: d.name }));
+  if (!devs.some(d => d.id === appState.device.id)) devs.push({ id: appState.device.id, name: appState.device.name });
+  const at = bot ? bot.device : appState.device.id;
+  if (!devs.some(d => d.id === at)) devs.push({ id: at, name: bot.deviceName });   // 绑的那台已经不在登记表里：留着这一项，才改得回来
+  $('#f-device').innerHTML = devs.map(d => `<option value="${esc(d.id)}" ${d.id === at ? 'selected' : ''}>${esc(deviceLabel(d, devs))}</option>`).join('');
+  $('#f-device').dataset.was = at;
+  showBotPaths();
   const chosen = bot?.model || appState.runnable[0] || appState.models[0];
   $('#f-lead').checked = !!bot?.lead;
   $('#f-model').innerHTML = appState.models.map(m => `<option value="${esc(m)}" ${m === chosen ? 'selected' : ''}>${esc(modelLabel(m))}</option>`).join('');
@@ -863,6 +893,8 @@ $('#bot-form').addEventListener('submit', async event => {
   if (event.submitter?.value !== 'save') return;
   event.preventDefault();
   const input = { name: $('#f-name').value, duty: $('#f-duty').value, workdir: $('#f-workdir').value, model: $('#f-model').value, allow: allowDraft, lead: $('#f-lead').checked };
+  const device = $('#f-device').value;
+  if (!editing || device !== $('#f-device').dataset.was) input.device = device;   // 没动就不送：老 bot 保持没绑
   try {
     const bot = editing ? await call(window.mass.updateBot(editing.id, input)) : await call(window.mass.createBot(input));
     $('#bot-dialog').close();
@@ -872,8 +904,16 @@ $('#bot-form').addEventListener('submit', async event => {
 });
 
 function renderAllow() {
-  $('#f-allow').innerHTML = allowDraft.map((p, i) => `<div class="allow-row"><span>${esc(p)}</span><button type="button" class="link-quiet" data-i="${i}" aria-label="去掉">×</button></div>`).join('');
+  const mine = $('#f-device').value === appState.device.id;
+  $('#f-allow').innerHTML = allowDraft.map((p, i) => `<div class="allow-row"><span>${esc(p)}</span>${mine ? `<button type="button" class="link-quiet" data-i="${i}" aria-label="去掉">×</button>` : ''}</div>`).join('');
 }
+let shownDevice = null;
+$('#f-device').addEventListener('focus', () => { shownDevice = $('#f-device').value; });
+$('#f-device').addEventListener('change', () => {
+  if (shownDevice === appState.device.id) myPathsDraft = { workdir: $('#f-workdir').value, allow: [...allowDraft] };
+  shownDevice = $('#f-device').value;
+  showBotPaths();
+});
 $('#f-allow').addEventListener('click', e => {
   const b = e.target.closest('[data-i]');
   if (b) { allowDraft.splice(+b.dataset.i, 1); renderAllow(); }

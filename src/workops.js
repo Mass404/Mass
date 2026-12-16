@@ -18,7 +18,7 @@ function make(dataDir) {
   return {
     /** 一件事挂到哪：{ project: 项目编号, id: 事编号 }，事不存在就抛错 */
     ref,
-    projects: () => { ensureBrand(d()); return projects.projectList(d()).map(p => ({ name: p.name, dirs: p.dirs, open: p.open })); },
+    projects: () => { ensureBrand(d()); return projects.projectList(d()).map(p => ({ name: p.name, dirs: projects.localDirs(d(), p), open: p.open })); },
     start: ({ project, title, text, who }) => {
       const p = projects.getProject(d(), project);
       const w = projects.start(d(), p.id, { title, by: who, text });

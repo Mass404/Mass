@@ -3,20 +3,28 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const place = require('./place');
 
 const DEFAULT_MODEL = 'ocgo/deepseek-v4.1-flash';
 
 function botsDir(dataDir) { return path.join(dataDir, 'bots'); }
 
+// workdir / allow / roots 是这台电脑上的；device / deviceName / here 是这个 bot 绑在哪台（见 place.js）
 function expand(dataDir, raw) {
   const dir = path.join(botsDir(dataDir), raw.id);
+  const at = place.of(dataDir, raw.id);
+  const local = place.paths(dataDir, raw, place.me());
+  const workdir = local.workdir || dir;
   return {
     ...raw,
     model: raw.model || DEFAULT_MODEL,
     dir,
-    workdir: raw.workdir || dir,
-    allow: raw.allow || [],
-    roots: [...new Set([dir, raw.workdir || dir, ...(raw.allow || [])])],
+    workdir,
+    allow: local.allow,
+    roots: [...new Set([dir, workdir, ...local.allow])],
+    device: at.device,
+    deviceName: at.name,
+    here: at.here,
     memoryPath: path.join(dir, 'MEMORY.md'),
     sessionsDir: path.join(dir, 'sessions'),
     runsDir: path.join(dir, 'runs'),
@@ -38,11 +46,12 @@ function get(dataDir, id) {
   return expand(dataDir, JSON.parse(fs.readFileSync(file, 'utf8')));
 }
 
-function clean(input) {
+// here = 这个 bot 存完是绑在本机的。绑在别台的，路径是那台的，这里既不查也不存
+function clean(input, here = true) {
   const name = String(input.name || '').trim();
   if (!name) throw new Error('bot 要有名字');
   const workdir = String(input.workdir || '').trim();
-  if (workdir && !fs.existsSync(workdir)) throw new Error(`工作目录不在：${workdir}`);
+  if (here && workdir && !fs.existsSync(workdir)) throw new Error(`工作目录不在：${workdir}`);
   const model = String(input.model || '').trim();
   if (!model) throw new Error('bot 要选一个模型');
   const allow = [...new Set((Array.isArray(input.allow) ? input.allow : []).map(p => String(p).trim()).filter(Boolean))];
@@ -62,10 +71,20 @@ function clearOtherLeads(dataDir, keepId) {
   }
 }
 
+// input.device：绑到哪台。新建不给就是本机，更新不给就是不改。
 function create(dataDir, input) {
-  const raw = { id: Date.now().toString(36) + '-' + crypto.randomBytes(3).toString('hex'), ...clean(input), createdAt: new Date().toISOString() };
+  const me = place.me();
+  const target = me ? String(input.device || me) : '';
+  if (me) place.checkTarget(dataDir, target);
+  const here = !me || target === me;
+  const fields = clean(input, here);
+  const raw = { id: Date.now().toString(36) + '-' + crypto.randomBytes(3).toString('hex'), ...fields, createdAt: new Date().toISOString() };
   const dir = path.join(botsDir(dataDir), raw.id);
   fs.mkdirSync(path.join(dir, 'sessions'), { recursive: true });
+  const inBotJson = here && place.inBotJson(dataDir, raw.id);
+  if (!inBotJson) Object.assign(raw, { workdir: '', allow: [] });
+  if (me) place.set(dataDir, raw.id, target);
+  if (here && !inBotJson) place.writePaths(dataDir, raw.id, me, fields);
   fs.writeFileSync(path.join(dir, 'bot.json'), JSON.stringify(raw, null, 2));
   fs.writeFileSync(path.join(dir, 'MEMORY.md'), '');
   if (raw.lead) clearOtherLeads(dataDir, raw.id);
@@ -74,20 +93,33 @@ function create(dataDir, input) {
 
 function update(dataDir, id, input) {
   const old = get(dataDir, id);
-  const raw = { id, ...clean(input), createdAt: old.createdAt };
+  const file = path.join(old.dir, 'bot.json');
+  const was = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const me = place.me();
+  const moved = !!me && !!input.device && String(input.device) !== old.device;
+  if (moved) place.checkTarget(dataDir, String(input.device));
+  const here = moved ? String(input.device) === me : old.here;
+  const fields = clean(input, here);
+  const raw = { id, ...fields, createdAt: old.createdAt };
+  const inBotJson = here && place.inBotJson(dataDir, id);
+  if (!inBotJson) Object.assign(raw, { workdir: was.workdir || '', allow: was.allow || [] });
   // 换模型等于换了脑子：记进它自己的记忆，它下次就知道
   if (raw.model !== old.model) fs.appendFileSync(old.memoryPath, `\n- ${new Date().toISOString().slice(0, 10)} 模型从 ${old.model} 换成 ${raw.model}`);
-  fs.writeFileSync(path.join(old.dir, 'bot.json'), JSON.stringify(raw, null, 2));
+  if (here && !inBotJson) place.writePaths(dataDir, id, me, fields);
+  if (moved) place.set(dataDir, id, String(input.device));
+  fs.writeFileSync(file, JSON.stringify(raw, null, 2));
   if (raw.lead) clearOtherLeads(dataDir, id);
-  return expand(dataDir, raw);
+  return get(dataDir, id);
 }
 
 function allowFolder(dataDir, id, folder) {
   const old = get(dataDir, id);
+  place.needHere(dataDir, old);
+  const allow = [...new Set([...old.allow, folder])];
   const file = path.join(old.dir, 'bot.json');
   const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-  raw.allow = [...new Set([...(raw.allow || []), folder])];
-  fs.writeFileSync(file, JSON.stringify(raw, null, 2));
+  if (place.inBotJson(dataDir, id)) { raw.allow = allow; fs.writeFileSync(file, JSON.stringify(raw, null, 2)); }
+  else place.writePaths(dataDir, id, place.me(), { workdir: place.paths(dataDir, raw, place.me()).workdir, allow });
 }
 
 function memory(dataDir, id) {

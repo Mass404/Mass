@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const MAX_DEPTH = 2;   // 层数有限，免得互相转来转去
 
 function make({ store, dataDir, active, needRun, execRun, workRef, logWork, firstLineOf, usageLine }) {
+  const place = require('./place');
   const running = new Map();  // 运行编号 → { bot, run, kids, stopped }，run 是 execRun 手里那份记录
   const live = new Map();     // 运行编号 → 正在跑的会话
 
@@ -45,6 +46,7 @@ function make({ store, dataDir, active, needRun, execRun, workRef, logWork, firs
     const target = store.list(dataDir()).find(b => b.name === String(name).trim());
     if (!target) throw new Error(`没有叫「${name}」的同事`);
     if (target.id === from.id) throw new Error('不能找自己');
+    place.needDispatchable(dataDir(), target);   // 在建运行、往事里记派活之前
     needRun(target);
     if (active.has(target.id)) throw new Error(`「${target.name}」正在忙别的，过会儿再找或者自己做`);
     const run = { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), from: from.name, depth: depth + 1, parent: by.run ? { bot: from.id, run: by.run.id } : null, scheduleId: null, title: `来自${from.name}：${task.split('\n')[0].slice(0, 30)}`, startedAt: new Date().toISOString(), sessionFile: null, seen: true };

@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const store = require('./store');
+const place = require('./place');
 const boundary = require('./boundary');
 const sync = require('./sync');
 const brain = require('./brain');
@@ -269,6 +270,7 @@ const canRun = bot => engine.runnableModels().includes(bot.model);
 const modelName = m => m.split('/').slice(1).join('/') || m;
 
 function needRun(bot) {
+  place.needHere(dataDir(), bot);
   if (!canRun(bot)) throw new Error(`这台电脑跑不了 ${modelName(bot.model)}`);
 }
 const agentDir = () => path.join(app.getPath('userData'), 'pi');
@@ -442,7 +444,7 @@ function transcript(messages) {
 // 一段对话或一次活结束：补进以后还用得上的经验，删掉这段证明是错的、过时的、本不该进记忆的条目。
 // 删的时候记成一次整理（前后全文都留着），记忆面板里能撤销。
 async function wrapUp(bot, file, { run = null } = {}) {
-  if (wrapping.has(file) || (!run && isWrapped(bot, file)) || !canRun(bot)) return;
+  if (wrapping.has(file) || (!run && isWrapped(bot, file)) || !canRun(bot) || !place.of(dataDir(), bot.id).here) return;
   wrapping.add(file);
   try {
     const messages = engine.readMessages(file);
@@ -558,7 +560,7 @@ function sweepUpkeep(now) {
   if (d.getHours() < 3) return;
   const today = d.toDateString();
   for (const bot of store.list(dataDir())) {
-    if (upkeeping.has(bot.id) || !canRun(bot)) continue;
+    if (upkeeping.has(bot.id) || !bot.here || !canRun(bot)) continue;
     const last = store.upkeeps(bot).at(-1);
     if (last && new Date(last.at).toDateString() === today) continue;
     const memory = store.readMemory(bot);
@@ -571,6 +573,7 @@ async function openChat(botId, fresh) {
   const old = chats.get(botId);
   if (old && !fresh && Date.now() - old.lastAt <= IDLE_MS) return old;
   const bot = store.get(dataDir(), botId);
+  place.needHere(dataDir(), bot);
   if (old) {
     const oldFile = old.session.sessionFile;
     closeChat(botId);
@@ -755,7 +758,7 @@ async function claimAndRun(botId, scheduleId, waiting) {
     let online = true;
     try { await runSync(); } catch { online = false; }       // 断网就本机自己跑
     let { b, s } = find();
-    if (!s) return;
+    if (!s || !b.here) return;                               // 拉下来发现改绑到别台了
     const slot = store.nextRun(s, new Date(s.lastRun || s.createdAt));
     if (slot > now) return;                                  // 别的设备已经跑过这一档
     const me = device().id;
@@ -763,7 +766,7 @@ async function claimAndRun(botId, scheduleId, waiting) {
     if (online) {
       try { await runSync(); } catch { /* 推不上去：按本机抢到算 */ }
       ({ b, s } = find());
-      if (!s || s.claim?.device !== me || s.claim.slot !== slot.toISOString()) return;   // 被别的设备抢了
+      if (!s || !b.here || s.claim?.device !== me || s.claim.slot !== slot.toISOString()) return;   // 被别的设备抢了，或改绑走了
     }
     if (!active.has(b.id)) startRun(b, s, waiting);
   } finally {
@@ -778,6 +781,8 @@ function tick() {
   if (Date.now() - lastSync > 60 * 1000) runSync().catch(() => {});
   for (const bot of store.list(dataDir())) {
     if (active.has(bot.id)) continue;
+    const mode = place.scheduleMode(dataDir(), bot.id, !!settings().syncRemote);
+    if (mode === 'skip') continue;   // 绑在别台的：不 claim、不挂 waiting
     const due = store.schedules(bot).find(s => store.nextRun(s, new Date(s.lastRun || s.createdAt)) <= now);
     if (!due) continue;
     const waiting = store.runs(bot).find(r => r.status === 'waiting' && r.scheduleId === due.id);
@@ -788,7 +793,7 @@ function tick() {
       }
       continue;
     }
-    if (settings().syncRemote) { claimAndRun(bot.id, due.id, waiting); continue; }
+    if (mode === 'claim') { claimAndRun(bot.id, due.id, waiting); continue; }
     store.markScheduleRun(bot, due.id, now.toISOString());
     startRun(bot, due, waiting);
   }
@@ -824,7 +829,12 @@ function handle(channel, fn) {
 }
 
 function publicBot(b) {
-  return { id: b.id, name: b.name, duty: b.duty, model: b.model, workdir: b.workdir, ownDir: b.workdir === b.dir, allow: b.allow, lead: !!b.lead };
+  // at：各台电脑上的路径，编辑框里换「在哪台电脑上跑」时照着显示
+  const raw = readJson(path.join(b.dir, 'bot.json'), { id: b.id });
+  const ids = new Set([b.device, place.me(), ...devices().map(d => d.id)]);
+  const at = Object.fromEntries([...ids].map(id => [id, place.paths(dataDir(), raw, id || place.of(dataDir(), b.id).device)]));
+  if (!b.device && !b.here) at[''] = { workdir: raw.workdir || '', allow: raw.allow || [] };   // 老 bot、又还不知道 Mass-PC 是哪台
+  return { id: b.id, name: b.name, duty: b.duty, model: b.model, workdir: b.workdir, ownDir: b.workdir === b.dir, allow: b.allow, lead: !!b.lead, device: b.device, deviceName: b.deviceName, here: b.here, at };
 }
 
 handle('app:state', () => ({
@@ -957,6 +967,10 @@ handle('bots:upkeep', id => runUpkeep(store.get(dataDir(), id)));
 handle('bots:lastUpkeep', id => { const u = store.upkeeps(store.get(dataDir(), id)).at(-1); return u ? { id: u.id, at: u.at, summary: u.summary, undone: u.undone } : null; });
 handle('bots:undoUpkeep', (id, upkeepId) => { store.undoUpkeep(store.get(dataDir(), id), upkeepId); notifyChanged(id); return true; });
 handle('chat:open', async (id, fresh) => {
+  if (!store.get(dataDir(), id).here) {   // 绑在别台：点开只看 bot，不在本机起会话
+    if (chats.get(id) && !chats.get(id).session.isStreaming) closeChat(id);
+    return { messages: [], busy: false };
+  }
   const { session } = await openChat(id, !!fresh);
   return { messages: simplify(session.messages), busy: session.isStreaming };
 });
@@ -1069,8 +1083,8 @@ handle('inbox:reply', (id, runId, answer) => replyRun(id, runId, answer));
 function replyRun(id, runId, answer) {
   const bot = store.get(dataDir(), id);
   const run = store.getRun(bot, runId);
-  // bot 正在跑别的：旧的权限问题点「不允许」就直接收掉（续跑不了）；平常的「不允许」照样让它绕开接着做
-  if (active.has(id) && run.status === 'ask' && run.access && answer !== '允许这个文件夹') {
+  // bot 正在跑别的、或已经改绑到别台：旧的权限问题点「不允许」就直接收掉（续跑不了）；平常的「不允许」照样让它绕开接着做
+  if ((active.has(id) || !bot.here) && run.status === 'ask' && run.access && answer !== '允许这个文件夹') {
     Object.assign(run, { status: 'done', text: '没允许，已收掉', question: null, options: [], access: null, denied: true, seen: true, updatedAt: new Date().toISOString() });
     store.saveRun(bot, run);
     if (run.work) logWork(run.work, { who: '你', kind: '答', text: answer, ref: { run: run.id, bot: bot.name } }, '');
@@ -1229,6 +1243,7 @@ const mcpApi = {
     const bot = store.list(dataDir()).find(b => b.name === String(name || '').trim());
     if (!bot) throw new Error(`没有叫「${name}」的 bot`);
     if (!String(task || '').trim()) throw new Error('task 是空的');
+    place.needDispatchable(dataDir(), bot);   // 在开事、记派活之前
     needRun(bot);
     if (active.has(bot.id)) throw new Error(`「${bot.name}」正在跑别的活，等它做完（tasks 能看到）`);
     const who = String(from || '').trim().slice(0, 30) || '外部 agent';
@@ -1749,6 +1764,7 @@ app.whenReady().then(async () => {
   setInterval(applySystemProxy, 5 * 60 * 1000);   // 换了代理也跟上
   // Windows 通知要；开发版用另一个身份，点它的通知不会被当成正式版
   app.setAppUserModelId(app.isPackaged ? 'com.mass404.mass' : 'com.mass404.mass.dev');
+  place.setup({ id: device().id, name: device().name, sync: () => !!settings().syncRemote });
   engine = await import(pathToFileURL(path.join(__dirname, 'engine', 'index.mjs')).href);
   await engine.init({ agentDir: agentDir(), keys: { ocgo: readKey('ocgo') }, codexExe: codexExe() });
   registerDevice();

@@ -1,5 +1,6 @@
 // 项目和「事」：一件事从提出到交付的全过程（谁提出、交给谁、卡在谁手上、产出了什么、花了多少）。
-// 数据目录/projects.json：[{ id, name, dirs, scope, createdAt }]，dirs 可以写两台电脑各自的路径，匹配时只用存在的；
+// 数据目录/projects.json：[{ id, name, dirs, scope, createdAt }]，dirs 是 Mass-PC 上的目录；
+// 别的电脑上的目录在 数据目录/projects-at/<设备>.json：{ 项目编号: [目录] }（不放 projects.json：旧版保存项目时会抹掉新字段）。匹配只用本机的、且存在的；
 // 数据目录/works/<项目编号>.json：[{ id, title, status: open|done, createdAt, updatedAt, by, waiting, events }]。
 // 事件：{ id, at, who, kind, text, ref? }；交回事件另带 status 和 usage，运行记录只在本机，换电脑也要看得到。
 // 每条都有 id，同步时按 id 三方合并。
@@ -7,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const brain = require('./brain');
+const place = require('./place');
 
 const KINDS = ['提出', '派活', '交回', '问', '答', '审查', '返工', '动手', '提交', '发版', '完成', '备注', '纠正'];
 
@@ -92,23 +94,66 @@ function getProject(dataDir, idOrName) {
   return p;
 }
 
+// ---- 项目目录按设备分
+const dirsFile = (dataDir, device) => path.join(dataDir, 'projects-at', `${String(device).replace(/[^\w-]/g, '')}.json`);
+function readMap(file) {
+  try { const v = JSON.parse(fs.readFileSync(file, 'utf8')); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; }
+}
+const cleanDirs = list => [...new Set((Array.isArray(list) ? list : []).map(d => String(d).trim()).filter(Boolean))];
+
+/** 项目在某台电脑上的目录。p 是 dedupe 之后的，旧编号名下记的也算 */
+function dirsOn(dataDir, p, device) {
+  if (!device || place.isLegacyDevice(dataDir, device)) return p.dirs || [];
+  const map = readMap(dirsFile(dataDir, device));
+  return [...new Set([p.id, ...(p.aliases || [])].flatMap(id => cleanDirs(map[id])))];
+}
+const localDirs = (dataDir, p) => dirsOn(dataDir, p, place.me());
+
+/** 项目页要填的几行：Mass-PC 一行（就是 dirs），别的登记过的电脑各一行 */
+function placesOf(dataDir, p) {
+  const me = place.me();
+  if (!me) return [];
+  const devs = place.registry(dataDir).map(d => ({ id: d.id, name: d.name, lastSeen: d.lastSeen || '' }));
+  if (!devs.some(d => d.id === me)) devs.push({ id: me, name: place.myName(), lastSeen: '' });
+  const legacy = devs.filter(d => place.isLegacyDevice(dataDir, d.id)).sort((a, b) => (b.id === me) - (a.id === me) || String(b.lastSeen).localeCompare(String(a.lastSeen)));
+  const rows = [];
+  if (legacy.length) rows.push({ id: legacy[0].id, name: legacy[0].name, here: legacy[0].id === me, dirs: p.dirs || [] });
+  else if (p.dirs?.length) rows.push({ id: '', name: place.UNKNOWN, here: false, dirs: p.dirs });
+  for (const d of devs) if (!legacy.includes(d)) rows.push({ id: d.id, name: d.name, here: d.id === me, dirs: dirsOn(dataDir, p, d.id) });
+  return rows;
+}
+
+/** input.dirs 直接写 dirs；input.places = { 设备: [目录] } 按设备写，没提到的设备不动 */
 function saveProject(dataDir, input) {
   const name = String(input.name || '').trim();
   if (!name) throw new Error('项目要有名字');
   const scope = input.scope ? String(input.scope).trim() : null;
   if (scope && !(scope in brain.SCOPE_WORDS)) throw new Error(`没有这个规范范围：${scope}（可用：${Object.keys(brain.SCOPE_WORDS).join('、')}）`);
-  const dirs = [...new Set((Array.isArray(input.dirs) ? input.dirs : []).map(d => String(d).trim()).filter(Boolean))];
+  let dirs = input.places && input.dirs === undefined ? null : cleanDirs(input.dirs);   // null = 老 dirs 原样留着
+  const elsewhere = [];
+  for (const [device, list] of Object.entries(input.places || {})) {
+    if (!device || place.isLegacyDevice(dataDir, device)) dirs = cleanDirs(list);
+    else { place.checkTarget(dataDir, device); elsewhere.push([device, cleanDirs(list)]); }
+  }
   const raw = rawProjects(dataDir), all = dedupe(raw);
   const old = input.id && all.find(p => isProject(p, input.id));
   if (all.some(p => p.name === name && p !== old)) throw new Error(`已经有叫「${name}」的项目`);
+  let saved;
   if (!old) {
-    const entry = { id: newId(), name, dirs, scope, createdAt: new Date().toISOString() };
-    writeList(projectsFile(dataDir), [...raw, entry]);
-    return entry;
+    saved = { id: newId(), name, dirs: dirs || [], scope, createdAt: new Date().toISOString() };
+    writeList(projectsFile(dataDir), [...raw, saved]);
+  } else {
+    // 同名的几条一起改，不然改完名，旧名字那条又作为另一个项目冒出来
+    writeList(projectsFile(dataDir), raw.map(p => (p.name === old.name ? { id: p.id, name, dirs: dirs ?? p.dirs ?? [], scope, createdAt: p.createdAt } : p)));
+    saved = { id: old.id, name, dirs: dirs ?? old.dirs ?? [], scope, createdAt: old.createdAt, ...(old.aliases ? { aliases: old.aliases } : {}) };
   }
-  // 同名的几条一起改，不然改完名，旧名字那条又作为另一个项目冒出来
-  writeList(projectsFile(dataDir), raw.map(p => (p.name === old.name ? { id: p.id, name, dirs, scope, createdAt: p.createdAt } : p)));
-  return { id: old.id, name, dirs, scope, createdAt: old.createdAt, ...(old.aliases ? { aliases: old.aliases } : {}) };
+  for (const [device, list] of elsewhere) {
+    const file = dirsFile(dataDir, device), map = readMap(file);
+    for (const id of saved.aliases || []) delete map[id];
+    map[saved.id] = list;
+    writeList(file, map);
+  }
+  return saved;
 }
 
 /** 只删项目本身（同名的几条一起删），它的事留在 works/ 里（同步时别的电脑可能还在用） */
@@ -125,7 +170,7 @@ const norm = p =>String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLower
 /** 一段话 / 一个工作目录属于哪个项目：目录在项目目录里，或话里提到项目目录、项目名。目录只认存在的。 */
 function match(dataDir, { text = '', dir = '' } = {}) {
   const t = norm(text), d = norm(dir), all = projects(dataDir);
-  const live = p => p.dirs.filter(x => fs.existsSync(x)).map(norm);
+  const live = p => localDirs(dataDir, p).filter(x => fs.existsSync(x)).map(norm);
   // 目录比名字准：先看所有项目的目录，再看名字（路径里碰巧带着别的项目名不算）
   const byDir = all.find(p => live(p).some(x => (d && (d === x || d.startsWith(x + '/'))) || (t && t.includes(x))));
   if (byDir) return byDir;
@@ -401,7 +446,7 @@ function summary(w) {
 }
 
 function projectList(dataDir) {
-  return projects(dataDir).map(p => ({ ...p, open: works(dataDir, p.id).filter(w => w.status !== 'done').length }));
+  return projects(dataDir).map(p => ({ ...p, places: placesOf(dataDir, p), open: works(dataDir, p.id).filter(w => w.status !== 'done').length }));
 }
 
 /** 给主管的提示尾巴：这个需求已经替它开成事了，别再 work_start（lead:ask 和 MCP task_send 共用） */
@@ -409,4 +454,4 @@ function leadOpenedNote(workId, projectName) {
   return `（这个需求已经开成事 ${workId}，项目「${projectName}」。直接用这件事，不要再 work_start；标题不合适就 work_rename。）`;
 }
 
-module.exports = { leadOpenedNote, workUsage, approvalRef, pieceStatus, pendingSubmitText, importWorkbench, KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, rename, autoTitle, interventions, interventionStats, summary, projectList };
+module.exports = { localDirs, leadOpenedNote, workUsage, approvalRef, pieceStatus, pendingSubmitText, importWorkbench, KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, rename, autoTitle, interventions, interventionStats, summary, projectList };
