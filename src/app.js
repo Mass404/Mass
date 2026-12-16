@@ -786,7 +786,8 @@ window.mass.onEvent(e => {
   if (e.type === 'chatReset') { if (e.botId === current && view === 'chat') selectBot(current); return; }
   if (e.type === 'update') { refreshVersion(); return; }
   if (e.type === 'features') { window.mass.features().then(r => r.ok && showFeatures(r.value)); return; }
-  if (e.type === 'synced') { loadProjects(); loadBots().then(() => { loadInbox(); if (current && view === 'chat' && panel) loadPanel(); }); return; }
+  if (e.type === 'synced') { loadProjects(); loadBots().then(() => { loadInbox(); if (current && view === 'chat' && panel) loadPanel(); }); refreshAccount(); return; }
+  if (e.type === 'github') { refreshAccount(); return; }
   if (e.type === 'showInbox') { $('#inbox-link').click(); return; }
   if (e.type === 'changed') { loadInbox(); loadProjects(); if (e.botId === current && panel) loadPanel(); return; }
   if (e.type === 'busy') { setBusy(e.botId, true); return; }
@@ -965,10 +966,11 @@ async function openSettings() {
   $('#s-key').value = '';
   $('#s-key').placeholder = state.hasKey ? '已保存（留空不改）' : '';
   $('#s-data').value = state.dataDir;
-  $('#s-sync').value = state.syncRemote;
+  $('#s-sync').value = shownRemote = state.syncRemote;
   $('#s-vault').value = '';
-  $('#s-vault').placeholder = state.vault.remembered ? '已设（留空不改）' : state.vault.inRepo ? '仓库里有加密的 key' : '';
-  showSyncState(state.sync, !!state.syncRemote);
+  vaultChanging(false);
+  $('#s-more').open = !!state.syncRemote && !state.github.repo;
+  showAccount(state);
   showFeatures(await call(window.mass.features()));
   if (view !== 'settings') beforeSettings = { view, current };
   showView('settings');
@@ -990,14 +992,102 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && view === '
 function showSyncState(st, on) {
   const at = st?.at ? new Date(st.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
   $('#s-sync-state').textContent = !on ? '' : st?.error ? st.error : at ? `同步于 ${at}` : '';
-  $('#s-sync-now').hidden = !on;
 }
+
+// GitHub 那一行和口令那一行
+let shownRemote = '';   // 「高级」输入框里我们填进去的地址
+function showAccount(state) {
+  const g = state.github, v = state.vault;
+  // 地址被 main 改了（选上仓库会删掉它）：输入框跟着变，免得旧值在 change 时又写回去；用户正改着的不动
+  const input = $('#s-sync'), remote = state.syncRemote || '';
+  if (remote !== shownRemote && input.value.trim() === shownRemote) input.value = remote;
+  shownRemote = remote;
+  const button = (el, action, text) => { el.hidden = !action; el.dataset.action = action || ''; el.textContent = text || ''; el.disabled = action === 'none'; };
+  let text = '', act = ['login', '用 GitHub 登录'], alt = [];
+  if (g.busy) { text = g.code; act = ['cancel', '取消']; }
+  else if (!g.loggedIn) { text = g.error || ''; if (!g.configured) act = ['none', '还没配置']; }
+  else if (g.expired) { text = '登录过期'; act = g.configured ? ['login', '重新登录'] : ['none', '还没配置']; alt = ['logout', '退出登录']; }
+  else if (g.working) { text = g.login; act = []; alt = ['logout', '退出登录']; }
+  else if (!g.repo) { text = g.error || g.login; act = ['repo', '新建私有仓库']; alt = ['logout', '退出登录']; }
+  else { text = g.repo; act = ['sync', '同步']; alt = ['logout', '退出登录']; }
+  $('#s-gh-state').textContent = text;
+  button($('#s-gh-act'), ...act);
+  button($('#s-gh-alt'), ...alt);
+  showSyncState(state.sync, !!(state.syncRemote || g.repo));
+  $('#s-sync-now').hidden = !state.syncRemote || !!g.repo;
+  if (!vaultChange) $('#s-vault').placeholder = v.stale ? '输入口令，更新仓库里的 key' : v.inRepo ? (v.hasLocal ? '输入口令' : '输入口令，取回 key') : '设一个口令';
+  $('#s-vault-change').hidden = !v.inRepo || vaultChange;
+}
+
+async function refreshAccount() {
+  appState = await call(window.mass.state());
+  if (view === 'settings') showAccount(appState);
+  maybePromptVault(appState);
+}
+
+let vaultChange = false;
+function vaultChanging(on) {
+  vaultChange = on;
+  $('#s-vault-new-row').hidden = !on;
+  $('#s-vault-new').value = '';
+  if (on) { $('#s-vault').value = ''; $('#s-vault').placeholder = '旧口令'; $('#s-vault-change').hidden = true; $('#s-vault').focus(); }
+}
+
+$('#s-vault-change').addEventListener('click', () => vaultChanging(true));
+$('#s-vault-save').addEventListener('click', async () => {
+  const old = $('#s-vault').value, next = $('#s-vault-new').value;
+  const r = await window.mass.changeVault(old, next);
+  if (!r.ok) { $('#s-vault').value = ''; $('#s-vault-new').value = ''; $('#s-vault').focus(); return toast(r.error); }
+  $('#s-vault').value = '';
+  vaultChanging(false);
+  toast('口令已换');
+  refreshAccount();
+});
+$('#s-vault-new').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('#s-vault-save').click(); } });
+
+function maybePromptVault(state) {
+  const d = $('#vault-dialog');
+  if (!state.vault.prompt || d.open || document.querySelector('dialog[open]')) return;
+  $('#vault-pass').value = '';
+  $('#vault-error').textContent = '';
+  d.showModal();
+  window.mass.vaultPrompted();
+}
+$('#vault-cancel').addEventListener('click', () => $('#vault-dialog').close());
+$('#vault-dialog').addEventListener('close', () => { $('#vault-pass').value = ''; });
+$('#vault-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  $('#vault-error').textContent = '';
+  const r = await window.mass.setVault($('#vault-pass').value);
+  $('#vault-pass').value = '';
+  if (!r.ok) { $('#vault-error').textContent = r.error; return $('#vault-pass').focus(); }
+  $('#vault-dialog').close();
+  toast('key 已从仓库导入');
+  await refreshAccount();
+  if (current) selectBot(current);
+});
+
+async function ghAction(e) {
+  const action = e.currentTarget.dataset.action;
+  if (action === 'sync') {
+    $('#s-sync-state').textContent = '同步中…';
+    await window.mass.syncNow();
+    return refreshAccount();
+  }
+  const fn = { login: 'githubLogin', cancel: 'githubCancel', logout: 'githubLogout', repo: 'githubRepo' }[action];
+  if (!fn) return;
+  const r = await window.mass[fn]();
+  if (!r.ok) toast(r.error);
+  refreshAccount();
+}
+$('#s-gh-act').addEventListener('click', ghAction);
+$('#s-gh-alt').addEventListener('click', ghAction);
 
 $('#s-sync-now').addEventListener('click', async () => {
   $('#s-sync-state').textContent = '同步中…';
   const r = await window.mass.syncNow();
   const state = await call(window.mass.state());
-  showSyncState(r.ok ? r.value : { error: r.error }, !!state.syncRemote);
+  showSyncState(r.ok ? r.value : { error: r.error }, !!(state.syncRemote || state.github.repo));
 });
 
 for (const id of ['s-key', 's-sync', 's-vault']) {
@@ -1014,25 +1104,25 @@ async function saveSettings(which) {
     await loadBots();
     loadInbox();
   }
+  if (which === 's-sync') return refreshAccount();
   const key = $('#s-key').value.trim();
-  const pass = $('#s-vault').value;
-  if (key) {
+  const pass = which === 's-vault' && !vaultChange ? $('#s-vault').value : '';
+  if (which === 's-key' && key) {
     await call(window.mass.setKey(key));
-    appState = await call(window.mass.state());
     if (current) selectBot(current);
     $('#s-key').value = '';
     $('#s-key').placeholder = '已保存（留空不改）';
     toast('key 已保存');
+    refreshAccount();
   }
   if (pass) {
+    $('#s-vault').value = '';   // 用完即弃，错了重新输
     try {
       const r = await call(window.mass.setVault(pass));
-      appState = await call(window.mass.state());
       if (r.imported && current) selectBot(current);
-      $('#s-vault').value = '';
-      $('#s-vault').placeholder = '已设（留空不改）';
-      toast(r.imported ? 'key 已从仓库导入' : '口令已设');
-    } catch (error) { toast(error.message); }
+      toast(r.imported ? 'key 已从仓库导入' : '已保存');
+    } catch (error) { toast(error.message); $('#s-vault').focus(); }
+    refreshAccount();
   }
 }
 
@@ -1076,6 +1166,7 @@ $('#stop').addEventListener('click', () => current && window.mass.abort(current)
   const state = await call(window.mass.state());
   if (!state.hasKey) openSettings();
   else $('#inbox-link').click();
+  maybePromptVault(state);
 })();
 
 // ---------------------------------------------------------------- 大脑

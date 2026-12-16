@@ -83,9 +83,14 @@
 
         <h2>数据</h2>
         <div class="set-row"><span class="set-name">数据目录</span><input id="s-data" readonly><button type="button" id="s-data-pick" class="link-quiet">换…</button></div>
-        <div class="set-row"><span class="set-name">同步仓库</span><input id="s-sync" autocomplete="off" spellcheck="false"><button type="button" id="s-sync-now" class="link-quiet">同步</button></div>
+        <div class="set-row acts"><span class="set-name">GitHub</span><span id="s-gh-state" class="set-value"></span><span class="set-acts"><button type="button" id="s-gh-act" class="link-quiet"></button><button type="button" id="s-gh-alt" class="link-quiet" hidden></button></span></div>
         <div class="set-sub"><span id="s-sync-state"></span></div>
-        <div class="set-row"><span class="set-name">密钥口令</span><input id="s-vault" type="password" autocomplete="new-password"></div>
+        <div class="set-row acts"><span class="set-name">密钥口令</span><input id="s-vault" type="password" autocomplete="new-password"><button type="button" id="s-vault-change" class="link-quiet" hidden>换口令</button></div>
+        <div class="set-row acts sub" id="s-vault-new-row" hidden><span class="set-name">新口令</span><input id="s-vault-new" type="password" autocomplete="new-password"><button type="button" id="s-vault-save" class="link-quiet">保存</button></div>
+        <details class="set-more" id="s-more">
+          <summary>高级</summary>
+          <div class="set-row"><span class="set-name">同步仓库</span><input id="s-sync" autocomplete="off" spellcheck="false"><button type="button" id="s-sync-now" class="link-quiet">同步</button></div>
+        </details>
 
         <h2>功能</h2>
         <label class="set-row"><span class="set-name">不息屏</span><span class="set-value"></span><input type="checkbox" class="switch" id="f-awake"></label>
@@ -118,6 +123,14 @@
     </form>
   </dialog>
 
+  <dialog id="vault-dialog">
+    <form id="vault-form">
+      <h2>密钥口令</h2>
+      <label><input id="vault-pass" type="password" autocomplete="off" aria-label="密钥口令"></label>
+      <p id="vault-error" class="error"></p>
+      <menu><button type="button" id="vault-cancel" class="button subtle">取消</button><button class="button primary">解开</button></menu>
+    </form>
+  </dialog>
 
   <script src="app.js"></script>
 </body>

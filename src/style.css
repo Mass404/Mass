@@ -222,6 +222,12 @@ dialog select { display: block; width: 100%; margin-top: 4px; padding: 8px 10px;
 .set-row input:not([type=checkbox]):focus { background: var(--hover); }
 .set-row .link-quiet { white-space: nowrap; }
 .set-pair { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 6px; }
+.set-row.acts { grid-template-columns: 110px minmax(0, 1fr) auto; }
+.set-row.acts .set-value { justify-content: flex-start; user-select: text; }
+.set-acts { display: flex; gap: 12px; }
+.set-more summary { list-style: none; cursor: pointer; width: fit-content; padding: 8px 0; font-size: 12px; color: var(--muted); }
+.set-more summary::-webkit-details-marker { display: none; }
+.set-more summary:hover { color: var(--ink); }
 .set-sub { margin: -4px 0 4px 122px; font-size: 12px; color: var(--muted); min-height: 0; }
 .set-sub:empty, .set-sub span:empty { display: none; }
 .switch { appearance: none; width: 32px; height: 18px; border-radius: 9px; background: var(--line); position: relative; cursor: pointer; margin: 0; transition: background .15s; }

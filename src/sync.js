@@ -57,6 +57,7 @@ async function ensureRepo(dir, remote, deviceName) {
   await git(dir, ['config', 'user.name', `Mass (${deviceName})`]);
   await git(dir, ['config', 'user.email', 'mass@localhost']);
   await git(dir, ['config', 'core.autocrlf', 'false']);
+  if (!remote) return;   // 用 GitHub 登录的：连远端的是 transport，这里不配 origin
   const has = (await git(dir, ['remote'], { allowFail: true })).out.split('\n').includes('origin');
   await git(dir, has ? ['remote', 'set-url', 'origin', remote] : ['remote', 'add', 'origin', remote]);
 }
@@ -225,15 +226,21 @@ async function land(dir, target) {
 }
 
 // ---------------------------------------------------------------- 一次同步
-/** 返回 { pulled: 远端有新东西被合进来, pushed, retry?: 要再来一次, why?: 因为什么落不下来 } */
-async function sync(dir, { remote, deviceName }) {
+/**
+ * 返回 { pulled: 远端有新东西被合进来, pushed, retry?: 要再来一次, why?: 因为什么落不下来 }
+ * 远端二选一：remote（地址，直接当 origin）或 transport（github.js：fetch(dir) / push(dir)）。
+ */
+async function sync(dir, { remote, transport, deviceName }) {
   fs.mkdirSync(dir, { recursive: true });
   await checkGit(dir);
   if (fs.existsSync(path.join(dir, '.git'))) await clearMerge(dir);
   await ensureRepo(dir, remote, deviceName);
   await commitAll(dir, `${deviceName} 改动`);
-  const fetched = await git(dir, ['fetch', '-q', 'origin'], { allowFail: true });
-  if (fetched.code !== 0) throw new Error('拉不下来：' + (fetched.err.trim().split('\n').pop() || '连不上'));
+  if (transport) await transport.fetch(dir);
+  else {
+    const fetched = await git(dir, ['fetch', '-q', 'origin'], { allowFail: true });
+    if (fetched.code !== 0) throw new Error('拉不下来：' + (fetched.err.trim().split('\n').pop() || '连不上'));
+  }
   const remoteHas = (await git(dir, ['rev-parse', '--verify', '-q', 'origin/main'], { allowFail: true })).code === 0;
   const localHas = (await git(dir, ['rev-parse', '--verify', '-q', 'HEAD'], { allowFail: true })).code === 0;
   let pulled = false;
@@ -269,7 +276,7 @@ async function sync(dir, { remote, deviceName }) {
   }
   const ahead = !remoteHas || (await git(dir, ['rev-list', '--count', 'origin/main..HEAD'])).out.trim() !== '0';
   if (!ahead) return { pulled, pushed: false };
-  const p = await git(dir, ['push', '-q', 'origin', 'HEAD:main'], { allowFail: true });
+  const p = transport ? await transport.push(dir) : await git(dir, ['push', '-q', 'origin', 'HEAD:main'], { allowFail: true });
   if (p.code !== 0) {
     if (/rejected|fetch first|non-fast-forward/i.test(p.err)) return { pulled, pushed: false, retry: true };
     throw new Error('推不上去：' + p.err.trim().split('\n').pop());

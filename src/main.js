@@ -69,10 +69,10 @@ function saveKey(provider, key) {
 const dataDir = () => settings().dataDir;
 
 // ---------------------------------------------------------------- 密钥保险箱
-// key 用用户的口令加密后放进数据目录（secrets.json，跟着同步）。口令只在本机用系统加密记住（keys.json 的 _vault）。
+// key 用用户的口令加密后放进数据目录（secrets.json，跟着同步）。口令哪里都不存：设、更新、导入都是当次输入，用完即弃。
 // 新装的电脑：同步拉下来后输入同一个口令，就把 key 解出来存到本机。
+// settings.vaultStale：key 是在这台改的、仓库里的密文还是旧的。下次输口令时是「写上去」，没有这个标记时是「拿下来」。
 const PROVIDERS = ['ocgo'];
-const VAULT = '_vault';
 
 function savedKey(provider) {   // 只看本机存的，不看环境变量（开发时的环境变量 key 不往仓库写）
   const saved = readJson(keysPath(), {})[provider];
@@ -80,47 +80,78 @@ function savedKey(provider) {   // 只看本机存的，不看环境变量（开
   try { return safeStorage.decryptString(Buffer.from(saved, 'base64')); } catch { return ''; }
 }
 
-/** 本机记着口令就把本机的 key 写进仓库（没变不写） */
-function updateVault() {
-  const pass = savedKey(VAULT);
-  if (!pass) return false;
-  return vault.write(dataDir(), pass, Object.fromEntries(PROVIDERS.map(p => [p, savedKey(p)])));
+/** 老版本把口令记在 keys.json 的 _vault 里：删掉 */
+function dropSavedPass() {
+  const keys = readJson(keysPath(), {});
+  if (!('_vault' in keys)) return;
+  delete keys._vault;
+  fs.writeFileSync(keysPath(), JSON.stringify(keys, null, 2));
 }
 
-/** 仓库里有、本机没有的 key 解出来存到本机；返回导入了几个 */
-function importVault(pass) {
-  const keys = vault.readAll(dataDir(), pass);
+const localKeys = () => Object.fromEntries(PROVIDERS.map(p => [p, savedKey(p)]));
+
+function setStale(on) {
+  const s = settings();
+  if (!!s.vaultStale === on) return;
+  if (on) s.vaultStale = true; else delete s.vaultStale;
+  saveSettings(s);
+}
+
+function openVault(pass) {
+  try { return vault.readAll(dataDir(), pass); } catch { throw new Error('口令不对'); }
+}
+
+/** 解出来的 key 存到本机；返回存了几个 */
+function importKeys(keys) {
   let n = 0;
-  for (const p of PROVIDERS) if (keys[p] && !savedKey(p)) { saveKey(p, keys[p]); n++; }
+  for (const p of PROVIDERS) if (keys[p] && keys[p] !== savedKey(p)) { saveKey(p, keys[p]); n++; }
   if (n) { engine?.setKey('ocgo', readKey('ocgo')); registerDevice(); }
   return n;
 }
 
-/** 设口令：仓库里已有就得能解开（或者是在换口令：旧口令解得开就用新口令重写） */
+/**
+ * 输一次口令。仓库里还没有密文：用它把本机的 key 加密写进去。
+ * 已经有：先得解得开；key 在这台改过就写上去，没改过就拿下来（别的电脑可能换过 key）。
+ */
 function setVaultPass(pass) {
   pass = String(pass || '');
-  if (pass.length < 8) throw new Error('口令至少 8 个字');
-  const has = vault.providers(dataDir()).length > 0;
-  let imported = 0;
-  if (has) {
-    try { imported = importVault(pass); }
-    catch {
-      const old = savedKey(VAULT);
-      let oldOk = false;
-      try { if (old) { vault.readAll(dataDir(), old); oldOk = true; } } catch { /* 旧的也不对 */ }
-      if (!oldOk) throw new Error('口令不对');
-    }
+  if (!pass) throw new Error('输入口令');
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('这台电脑上系统加密用不了');
+  const local = localKeys();
+  if (!vault.providers(dataDir()).length) {
+    if (pass.length < 8) throw new Error('口令至少 8 个字');
+    if (!Object.values(local).some(Boolean)) throw new Error('这台电脑上还没有 key');
+    vault.write(dataDir(), pass, local);
+    setStale(false);
+    return { imported: 0, written: true };
   }
-  saveKey(VAULT, pass);
-  updateVault();
-  return { imported };
+  const repo = openVault(pass);
+  const up = settings().vaultStale ? local : Object.fromEntries(PROVIDERS.filter(p => !repo[p]).map(p => [p, local[p]]));
+  const written = vault.write(dataDir(), pass, up);
+  const imported = importKeys({ ...repo, ...Object.fromEntries(Object.entries(up).filter(([, k]) => k)) });
+  setStale(false);
+  return { imported, written };
 }
 
-/** 同步拉下来以后：记着口令、本机缺 key 就自动导入 */
-function autoImportVault() {
-  const pass = savedKey(VAULT);
-  if (!pass || !vault.providers(dataDir()).length) return;
-  try { importVault(pass); updateVault(); } catch (e) { console.error('解不开仓库里的 key', e.message); }
+/** 换口令：旧的解得开才用新的重写全部 */
+function changeVaultPass(old, next) {
+  next = String(next || '');
+  if (next.length < 8) throw new Error('口令至少 8 个字');
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('这台电脑上系统加密用不了');
+  if (!vault.providers(dataDir()).length) throw new Error('仓库里还没有加密的 key');
+  const keys = openVault(String(old || ''));
+  if (settings().vaultStale) for (const [p, k] of Object.entries(localKeys())) if (k) keys[p] = k;
+  vault.write(dataDir(), next, keys);
+  importKeys(keys);
+  setStale(false);
+  return true;
+}
+
+/** 这台改了 key：仓库里有密文的话记下它旧了 */
+function setOwnKey(key) {
+  const before = savedKey('ocgo');
+  saveKey('ocgo', key);
+  if (key && key !== before && vault.providers(dataDir()).length) setStale(true);
 }
 
 // ---------------------------------------------------------------- 设备
@@ -758,13 +789,20 @@ function reportWork(bot, run, usageBefore) {
 let lastRegister = 0;
 
 // ---------------------------------------------------------------- 同步
-// 设置里填了同步仓库就每分钟同步一次数据目录；一次只跑一个。
+// 用 GitHub 登录选了仓库、或者手填了同步地址，就每分钟同步一次数据目录；一次只跑一个。
 const syncState = { at: null, error: null };
 let syncChain = Promise.resolve();
 let lastSync = 0;
 
+/** 往哪同步：{ github: { owner, repo } } / { remote: 手填的地址 } / null。两样都有时用 GitHub 的。 */
+function syncTarget() {
+  const s = settings();
+  if (s.syncGitHub?.owner && s.syncGitHub?.repo) return { github: s.syncGitHub };
+  return s.syncRemote ? { remote: s.syncRemote } : null;
+}
+
 // 开发版不同步：测试造的项目、事、运行不能混进真实数据（要同步就设 MASS_DEV_SYNC）
-function syncOn() { return !!settings().syncRemote && (app.isPackaged || !!process.env.MASS_DEV_SYNC); }
+function syncOn() { return !!syncTarget() && (app.isPackaged || !!process.env.MASS_DEV_SYNC); }
 
 /** 排进同步那条链：fn 里写的几个文件不会被 add -A 提交走一半 */
 function inSyncChain(fn) {
@@ -774,13 +812,14 @@ function inSyncChain(fn) {
 }
 
 function runSync() {
-  const remote = settings().syncRemote;
+  const target = syncTarget();
   if (!syncOn()) return Promise.resolve({ pulled: false });
   const job = syncChain.then(async () => {
     try {
-      const r = await sync.syncUntilPushed(dataDir(), { remote, deviceName: device().name });
+      // 手填的地址走原来的路，拿不到 token；只有登录后选的仓库才走 transport
+      const remote = target.github ? { transport: ghTransport(target.github) } : { remote: target.remote };
+      const r = await sync.syncUntilPushed(dataDir(), { ...remote, deviceName: device().name });
       Object.assign(syncState, { at: new Date().toISOString(), error: null });
-      if (r.pulled) autoImportVault();
       if (r.pulled && win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'synced' });
       return r;
     } catch (error) {
@@ -831,7 +870,7 @@ function tick() {
   pollJobs();   // 一张单都没有时什么也不做
   for (const bot of store.list(dataDir())) {
     if (active.has(bot.id)) continue;
-    const mode = place.scheduleMode(dataDir(), bot.id, !!settings().syncRemote);
+    const mode = place.scheduleMode(dataDir(), bot.id, !!syncTarget());
     if (mode === 'skip') continue;   // 绑在别台的：不 claim、不挂 waiting
     const due = store.schedules(bot).find(s => store.nextRun(s, new Date(s.lastRun || s.createdAt)) <= now);
     if (!due) continue;
@@ -890,9 +929,9 @@ function publicBot(b) {
 handle('app:state', () => ({
   version: app.getVersion(), dataDir: dataDir(), hasKey: !!readKey('ocgo'),
   device: device(), models: [...new Set([...engine.knownModels(), ...devices().flatMap(d => d.models || [])])], runnable: engine.runnableModels(), devices: devices(),
-  syncRemote: settings().syncRemote || '', sync: syncState,
+  syncRemote: settings().syncRemote || '', sync: syncState, github: githubView(),
   update: { ...update }, packaged: app.isPackaged,
-  vault: { inRepo: vault.providers(dataDir()).length > 0, remembered: !!savedKey(VAULT) },
+  vault: vaultView(),
 }));
 handle('device:addNote', text => addDeviceNote(text));
 handle('device:removeNote', i => { removeDeviceNote(Number(i)); return true; });
@@ -982,6 +1021,7 @@ handle('brain:reject', (id, reason) => { brain.setStatus(dataDir(), id, '已废�
 handle('settings:setSync', async remote => {
   const s = settings();
   s.syncRemote = String(remote || '').trim();
+  if (s.syncRemote) delete s.syncGitHub;   // 手填了地址就是要用它
   saveSettings(s);
   if (!s.syncRemote) return syncState;
   await runSync();
@@ -989,8 +1029,155 @@ handle('settings:setSync', async remote => {
   return syncState;
 });
 handle('sync:now', async () => { await runSync(); return syncState; });
-handle('settings:setKey', key => { saveKey('ocgo', String(key || '').trim()); updateVault(); engine.setKey('ocgo', readKey('ocgo')); registerDevice(); tick(); return true; });
+handle('settings:setKey', key => { setOwnKey(String(key || '').trim()); engine.setKey('ocgo', readKey('ocgo')); registerDevice(); tick(); return true; });
 handle('settings:setVault', pass => { const r = setVaultPass(pass); runSync().catch(() => {}); return r; });
+handle('settings:changeVault', (old, next) => { const r = changeVaultPass(old, next); runSync().catch(() => {}); return r; });
+// 新电脑拉完有密文、本机没 key：自动弹一次输口令。弹出来就记下，之后只在设置里输
+handle('vault:prompted', () => { saveSettings({ ...settings(), vaultPrompted: true }); return true; });
+
+function vaultView() {
+  const inRepo = vault.providers(dataDir()).length > 0;
+  const hasLocal = Object.values(localKeys()).some(Boolean);
+  const s = settings();
+  return { inRepo, hasLocal, stale: inRepo && !!s.vaultStale, prompt: inRepo && !hasLocal && !!syncTarget()?.github && !s.vaultPrompted };
+}
+
+// ---------------------------------------------------------------- 用 GitHub 登录
+// token 只在 userData/github.json（系统加密）和主进程内存里：不给渲染进程、不进 settings.json、process.env、bot 的子进程。
+const github = require('./github');
+const githubPath = () => path.join(app.getPath('userData'), 'github.json');
+// 地址和 client id 可以用环境变量换掉（测试、开发版截图），只在开发版认
+const ghOpt = (name, fallback) => (!app.isPackaged && process.env[`MASS_GITHUB_${name}`]) || fallback;
+const gh = {
+  clientId: ghOpt('CLIENT_ID', github.CLIENT_ID),
+  loginBase: ghOpt('LOGIN_BASE', github.DEFAULTS.loginBase),
+  apiBase: ghOpt('API_BASE', github.DEFAULTS.apiBase),
+  gitBase: ghOpt('GIT_BASE', github.DEFAULTS.gitBase),
+  fetch: (url, opts) => require('electron').net.fetch(url, opts),
+  error: null, working: false,
+};
+
+function ghToken() {
+  const saved = readJson(githubPath(), {}).token;
+  if (!saved || !safeStorage.isEncryptionAvailable()) return '';
+  try { return safeStorage.decryptString(Buffer.from(saved, 'base64')); } catch { return ''; }
+}
+
+function saveGh(token, login) {
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('这台电脑上系统加密用不了，登录信息没地方安全地存');
+  fs.mkdirSync(path.dirname(githubPath()), { recursive: true });
+  fs.writeFileSync(githubPath(), JSON.stringify({ login, token: safeStorage.encryptString(token).toString('base64') }, null, 2));
+}
+
+function ghExpired(token) {
+  if (!token || token !== ghToken()) return;   // 中间重新登录过的不算
+  fs.writeFileSync(githubPath(), JSON.stringify({ ...readJson(githubPath(), {}), expired: true }, null, 2));
+  githubChanged();
+}
+
+function ghTransport({ owner, repo }) {
+  return github.transport({
+    owner, repo, gitBase: gh.gitBase, root: path.join(app.getPath('userData'), 'github-sync'),
+    // 过期了就不再拿旧 token 去试，等重新登录
+    getToken: () => (readJson(githubPath(), {}).expired ? '' : ghToken()),
+    onAuthFail: ghExpired,
+  });
+}
+
+const githubChanged = () => { if (win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'github' }); };
+
+function githubView() {
+  const saved = readJson(githubPath(), {}), l = ghLogin.view(), repo = settings().syncGitHub;
+  return {
+    configured: !!gh.clientId, loggedIn: !!saved.token, login: saved.login || '', expired: !!saved.expired,
+    repo: repo?.owner ? `${repo.owner}/${repo.repo}` : '',
+    busy: l.busy, code: l.code, working: gh.working, error: l.error || gh.error,
+  };
+}
+
+/** 选定仓库（或没有：null），选上了就同步一次 */
+function ghSelect(repo) {
+  const s = settings();
+  if (repo) { s.syncGitHub = repo; delete s.syncRemote; }   // 选了仓库就是要用它：手填的旧地址不留着当退路
+  else delete s.syncGitHub;
+  saveSettings(s);
+  Object.assign(syncState, { at: null, error: null });
+  githubChanged();
+  if (!repo) return;
+  runSync().then(() => {
+    for (const b of store.list(dataDir())) notifyChanged(b.id);
+  }, () => {}).finally(() => {
+    if (win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'synced' });
+  });
+}
+
+/** 查仓库、建仓库这一段：一次一个，出错记在 gh.error 里，token 不认了记成过期 */
+async function ghWork(fn) {
+  if (gh.working) return;
+  const token = ghToken();
+  gh.working = true; gh.error = null;
+  githubChanged();
+  try {
+    await fn(token);
+  } catch (e) {
+    if (e.auth) ghExpired(token);
+    else gh.error = e.message;
+  } finally {
+    gh.working = false;
+    githubChanged();
+  }
+}
+
+const ghLogin = github.makeLogin({
+  clientId: gh.clientId, loginBase: gh.loginBase, fetch: (url, opts) => gh.fetch(url, opts),
+  onChange: githubChanged,
+  onCode: () => require('electron').shell.openExternal(github.DEVICE_PAGE),
+  onToken: async (token, alive) => {
+    const login = await github.whoami({ fetch: gh.fetch, apiBase: gh.apiBase, token });
+    if (!alive()) return;   // 问名字的工夫被取消了
+    saveGh(token, login);
+    await ghWork(async t => {
+      let repo = null;
+      try { repo = await github.findRepo({ fetch: gh.fetch, apiBase: gh.apiBase, token: t, login }); }
+      catch (e) {
+        // 同一个账号只是这一下没查成（网络、5xx）：原来选的留着，清掉会退回「高级」里手填的旧地址、往那边推
+        const same = settings().syncGitHub?.owner?.toLowerCase() === login.toLowerCase();
+        if (ghToken() === t && (e.isPublic || !same)) ghSelect(null);
+        throw e;
+      }
+      if (ghToken() === t) ghSelect(repo);   // 查的工夫退出登录了就不选
+    });
+  },
+});
+
+handle('github:login', () => {
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('这台电脑上系统加密用不了，登录信息没地方安全地存');
+  gh.error = null;
+  ghLogin.start();
+  return githubView();
+});
+handle('github:cancel', () => { ghLogin.cancel(); return githubView(); });
+handle('github:logout', () => {
+  ghLogin.cancel();
+  gh.error = null;
+  fs.rmSync(githubPath(), { force: true });
+  ghSelect(null);
+  return githubView();
+});
+handle('github:repo', async () => {
+  await ghWork(async token => {
+    if (!token) throw new Error('先用 GitHub 登录');
+    const opts = { fetch: gh.fetch, apiBase: gh.apiBase, token, login: readJson(githubPath(), {}).login };
+    let repo = await github.findRepo(opts);
+    if (!repo) {
+      const r = await dialog.showMessageBox(win, { type: 'question', buttons: ['新建', '取消'], defaultId: 1, cancelId: 1, message: `在 GitHub 新建私有仓库 ${opts.login}/MassData` });
+      if (r.response !== 0 || ghToken() !== token) return;
+      repo = await github.createRepo(opts);
+    }
+    if (ghToken() === token) ghSelect(repo);
+  });
+  return githubView();
+});
 handle('settings:chooseDataDir', async () => {
   const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], defaultPath: dataDir() });
   if (r.canceled || !r.filePaths[0]) return null;
@@ -1856,7 +2043,8 @@ app.whenReady().then(async () => {
   setInterval(applySystemProxy, 5 * 60 * 1000);   // 换了代理也跟上
   // Windows 通知要；开发版用另一个身份，点它的通知不会被当成正式版
   app.setAppUserModelId(app.isPackaged ? 'com.mass404.mass' : 'com.mass404.mass.dev');
-  place.setup({ id: device().id, name: device().name, sync: () => !!settings().syncRemote });
+  place.setup({ id: device().id, name: device().name, sync: () => !!syncTarget() });
+  dropSavedPass();
   engine = await import(pathToFileURL(path.join(__dirname, 'engine', 'index.mjs')).href);
   await engine.init({ agentDir: agentDir(), keys: { ocgo: readKey('ocgo') }, codexExe: codexExe() });
   registerDevice();
