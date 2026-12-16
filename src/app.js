@@ -342,9 +342,36 @@ function runBody(r) {
     <div class="run-text ${r.status}">${md(main || '')}</div>
     ${r.status === 'ask' && (r.options || []).length ? `<div class="options">${r.options.map(o => `<button class="chip-btn" data-act="option">${esc(o)}</button>`).join('')}</div>` : ''}
     <form class="reply"><textarea rows="1"></textarea><button class="send" type="submit" aria-label="发送">${ico('send')}</button></form>
-    <details class="run-log"><summary>完整记录</summary><div class="log"></div></details>
+    ${r.id.startsWith('job:') ? '' : '<details class="run-log"><summary>完整记录</summary><div class="log"></div></details>'}
   </div>`;
 }
+
+// 派到别台的活能点的操作：撤回 / 停（点了等那台回话时按不动）/ 放弃等待
+const JOB_ACTS = { withdraw: '撤回', stop: '停', stopping: '停', abandon: '放弃等待' };
+const jobAct = (id, action) => (JOB_ACTS[action] ? `<button class="link-quiet" data-act="job-act" data-job="${esc(id)}" data-action="${esc(action)}" ${action === 'stopping' ? 'disabled' : ''}>${JOB_ACTS[action]}</button>` : '');
+async function doJobAct(btn) {
+  btn.disabled = true;
+  try { await call(window.mass.jobAct(btn.dataset.job, btn.dataset.action)); }
+  catch (error) { toast(error.message); btn.disabled = false; }
+}
+
+// 「现在」页上一张单的数据：没领的是「等 哪台」+ 等了多久，领了的是哪台，问着的是谁，那台没消息了带上多久
+function spanText(ms) {
+  const m = Math.floor(ms / 60000);
+  if (m < 1) return '不到 1 分钟';
+  if (m < 60) return `${m} 分钟`;
+  if (m < 48 * 60) return `${Math.floor(m / 60)} 小时${m % 60 ? ` ${m % 60} 分` : ''}`;
+  return `${Math.floor(m / 1440)} 天`;
+}
+const since = (at, tail = '') => `<span class="run-time" data-since="${Number(at)}" data-tail="${esc(tail)}">${spanText(Date.now() - at)}${esc(tail)}</span>`;
+setInterval(() => {
+  for (const el of document.querySelectorAll('[data-since]')) el.textContent = spanText(Date.now() - el.dataset.since) + el.dataset.tail;
+}, 15000);
+function jobInfo(j) {
+  const text = j.state === 'queued' ? `等 ${j.device}` : j.state === 'ask' ? j.who : j.device;
+  return `<span class="now-who">${avatar(j.bot, 'xs')}${esc(text)}</span>`;
+}
+const jobTime = j => (j.state === 'queued' ? since(j.since) : j.silentSince ? since(j.silentSince, '没消息') : '');
 
 // 要你处理的排个先后：在问你的 → 出错的 → 做完的 → 大脑待验收；同类新的在前
 const cardRank = r => (r.status === 'ask' ? 0 : r.status === 'failed' ? 1 : r.type === 'brain' ? 3 : 2);
@@ -380,13 +407,25 @@ function renderCard(queue) {
 
 // 「现在」页下半：进行中 / 今天做完的 / 页底用量（有等你的卡片时接在卡片下面）
 function nowHtml(withCard) {
-  const { open, done, loose, today } = nowInfo;
+  const { open, done, loose, away = [], today } = nowInfo;
   const tag = w => `<span class="now-proj">${esc(w.projectName)}</span>`;
   const cutoff = new Date(Date.now() - RECENT_MS).toISOString();
-  const rowOf = w => `<div class="now-row" data-act="now-work" data-project="${esc(w.projectId)}" data-work="${esc(w.id)}">${tag(w)}<span class="now-title">${esc(w.title)}</span>${w.waiting ? `<span class="now-who">${avatar(w.waiting, 'xs')}${esc(w.waiting)}</span>` : ''}<span class="run-time">${ago(w.lastEventAt)}</span></div>`;
-  const recent = open.filter(w => (w.lastEventAt || '') >= cutoff), older = open.filter(w => (w.lastEventAt || '') < cutoff);
+  // 派到别台还没结束的单并进它那件事的行：一张就放在这一行上，几张就在下面各占一行（先派的在前），每张各有自己的按钮
+  const jobsOn = new Map(open.map(w => [w.id, []]));
+  const byAge = [...away].sort((a, b) => (a.at || '').localeCompare(b.at || ''));
+  for (const j of byAge) jobsOn.get(j.work.id)?.push(j);
+  const jobRow = (j, sub) => `<div class="now-row${sub ? ' sub' : ''}" data-act="now-work" data-project="${esc(j.work.project)}" data-work="${esc(j.work.id)}"><span class="now-title">${esc(j.title)}</span>${jobInfo(j)}${jobAct(j.id, j.action)}${jobTime(j) || `<span class="run-time">${ago(j.at)}</span>`}</div>`;
+  const rowOf = w => {
+    const mine = jobsOn.get(w.id), j = mine.length === 1 ? mine[0] : null;
+    const who = j ? jobInfo(j) + jobAct(j.id, j.action) : !mine.length && w.waiting ? `<span class="now-who">${avatar(w.waiting, 'xs')}${esc(w.waiting)}</span>` : '';
+    return `<div class="now-row" data-act="now-work" data-project="${esc(w.projectId)}" data-work="${esc(w.id)}">${tag(w)}<span class="now-title">${esc(w.title)}</span>${who}${(j && jobTime(j)) || `<span class="run-time">${ago(w.lastEventAt)}</span>`}</div>`
+      + (mine.length > 1 ? mine.map(x => jobRow(x, true)).join('') : '');
+  };
+  const fresh = w => (w.lastEventAt || '') >= cutoff || jobsOn.get(w.id).length > 0;   // 有单没结束的事不折进「更早」
+  const recent = open.filter(fresh), older = open.filter(w => !fresh(w));
   const openRows = recent.map(rowOf).concat(older.length ? [`<button class="link-quiet fold ${olderOpen ? 'open' : ''}" data-act="now-older">更早 ${older.length} 件</button>`] : [], olderOpen ? older.map(rowOf) : []);
   const looseRows = loose.map(r => `<div class="now-row" data-act="now-run" data-run="${esc(r.id)}"><span class="now-who first">${avatar(r.botName, 'xs')}${esc(r.botName)}</span><span class="now-title">${esc(runTask(r, 60))}</span><span class="run-time">${ago(r.startedAt)}</span></div>`);
+  const awayRows = away.filter(j => !jobsOn.has(j.work.id)).map(j => jobRow(j, false));   // 事已经不在进行中的（标了完成、删了）：单自己占一行
   const doneRows = done.map(w => {
     const u = usageText(w.usage);
     return `<div class="now-row" data-act="now-work" data-project="${esc(w.projectId)}" data-work="${esc(w.id)}">${tag(w)}<span class="now-title">${esc(w.title)}</span><span class="now-note">${esc(w.conclusion)}</span>${u ? `<span class="run-usage">${u}</span>` : ''}</div>`;
@@ -396,7 +435,7 @@ function nowHtml(withCard) {
   const iv = nowInfo.intervene;
   const ivText = iv && (iv.week.works || iv.today.count) ? `<span>你介入 ${iv.today.count} 次</span>${iv.week.works ? `<span>近 7 天 ${iv.week.perWork.toFixed(1)} 次/件</span>` : ''}` : '';
   const foot = sum || processed || ivText ? `<div class="now-foot">${sum ? `<span>今天 ${sum}</span>` : ''}${ivText}${processed ? `<button class="link-quiet" data-act="processed">已处理 ${processed}</button>` : ''}</div>` : '';
-  const html = (openRows.length + looseRows.length ? `<h3>进行中</h3>${[...openRows, ...looseRows].join('')}` : '')
+  const html = (openRows.length + looseRows.length + awayRows.length ? `<h3>进行中</h3>${[...openRows, ...looseRows, ...awayRows].join('')}` : '')
     + (doneRows.length ? `<h3>今天做完的</h3>${doneRows.join('')}` : '') + foot;
   return html ? `<div class="now-wrap ${withCard ? '' : 'solo'}">${html}</div>` : '';
 }
@@ -455,6 +494,7 @@ async function replyRun(run, answer) {
 $('#inbox-list').addEventListener('click', async e => {
   const btn = e.target.closest('[data-act]');
   if (!btn) return;
+  if (btn.dataset.act === 'job-act') { doJobAct(btn); return; }
   if (btn.dataset.act === 'all') { showAll = !showAll; renderInbox(); return; }
   if (btn.dataset.act === 'card-prev') { cardIndex--; cardDir = 'prev'; renderInbox(); return; }
   if (btn.dataset.act === 'card-next') { cardIndex++; cardDir = 'next'; renderInbox(); return; }
@@ -519,6 +559,7 @@ let projData = null;           // 当前项目的事（带事件）
 let projScopes = [];
 const evOpen = new Set();      // 点开过程的事件
 const traceByRun = new Map();
+const traceByJob = new Map();   // 派到别台的单 → 上次取到的过程步骤
 
 // 同步合并同名项目后，手上的编号可能成了旧编号（aliases 里的一个）
 const findProject = id => projects.find(p => p.id === id || p.aliases?.includes(id));
@@ -642,12 +683,12 @@ function workHtml(p, w) {
     const u = e.usage ? [e.usage.model ? modelLabel(e.usage.model) : '', usageText(e.usage)].filter(Boolean).join(' · ') : '';
     const ref = EV_REF(e);
     return `<div class="ev ${open ? 'open' : ''}" data-key="${esc(key)}">
-      <div class="ev-row ${e.local ? 'has-run' : ''}" ${e.local ? `data-act="p-ev" data-bot="${esc(e.local)}" data-run="${esc(e.ref.run)}"` : ''}>
+      <div class="ev-row ${e.local || e.trace ? 'has-run' : ''}" ${e.local ? `data-act="p-ev" data-bot="${esc(e.local)}" data-run="${esc(e.ref.run)}"` : e.trace ? 'data-act="p-ev"' : ''}>
         ${avatar(e.who, 'xs')}<span class="ev-who">${esc(nameOf(e.who))}</span><span class="ev-kind">${esc(e.kind)}</span>
         <span class="ev-text ${e.kind === '提交' ? 'keep-lines' : ''}">${esc(String(e.text).replace(/\*\*/g, ''))}${ref ? ` <span class="ev-ref">${esc(ref)}</span>` : ''}${u ? ` <span class="ev-ref">${esc(u)}</span>` : ''}</span>
-        <span class="run-time">${when(e.at)}</span>${e.local ? '<span class="ev-more">›</span>' : ''}
+        ${e.action ? jobAct(e.ref.job, e.action) : ''}<span class="run-time">${when(e.at)}</span>${e.local || e.trace ? '<span class="ev-more">›</span>' : ''}
       </div>
-      ${open && e.local ? `<div class="tl-box ev-trace" data-bot="${esc(e.local)}" data-run="${esc(e.ref.run)}"></div>` : ''}
+      ${open && e.local ? `<div class="tl-box ev-trace" data-bot="${esc(e.local)}" data-run="${esc(e.ref.run)}"></div>` : open && e.trace ? `<div class="tl-box ev-trace" data-job="${esc(e.ref.job)}">${tlSteps(traceByJob.get(e.ref.job) || [], e.ref.job)}</div>` : ''}
     </div>`;
   }).join('');
   return `<div class="proj-title"><button class="link-quiet" data-act="p-back">‹ ${esc(p.name)}</button></div>
@@ -661,6 +702,13 @@ async function loadEvTraces() {
   for (const box of document.querySelectorAll('#project .ev-trace')) {
     const key = `${box.dataset.bot}:${box.dataset.run}`;
     try {
+      const job = box.dataset.job;
+      if (job) {   // 派到别台的：随同步会变，每次都重取；上次的先留在画面上
+        const steps = await call(window.mass.jobTrace(job));
+        traceByJob.set(job, steps);
+        if (box.isConnected) box.innerHTML = tlSteps(steps, job);
+        continue;
+      }
       let t = traceByRun.get(key);
       if (!t) { t = await call(window.mass.runTrace(box.dataset.bot, box.dataset.run)); traceByRun.set(key, t); }
       // 交回的全文（只有一行时事件里已经是全文，不重复）
@@ -685,6 +733,7 @@ $('#project').addEventListener('click', async e => {
   const b = e.target.closest('[data-act]');
   if (!b) return;
   const act = b.dataset.act;
+  if (act === 'job-act') return doJobAct(b);
   const p = projects.find(x => x.id === proj.id);
   try {
     if (act === 'p-edit') { projScopes = await call(window.mass.projectScopes()); proj.editing = true; return renderProject(); }

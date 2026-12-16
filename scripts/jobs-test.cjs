@@ -1,15 +1,18 @@
 // node scripts/jobs-test.cjs
 // 跨设备派活：真 git、一个 bare 仓库、两个临时数据目录，每台各加载一份真的 src/main.js（electron 和引擎是假的，execRun 是真的）。
 // bot「做什么」由 script[bot 名] 决定。「重启一台」= 在同样的目录上重新加载一份 main.js。
+// 时间几乎全花在 git 子进程上，所以场景分成 PARTS 里的几组并行跑，每组一个子进程、自己的临时目录和仓库，从空的两台开始。
+// 只跑一组：node scripts/jobs-test.cjs <组名>。加新场景放进某一组（或新开一组并登记到 PARTS），别依赖别的组留下的状态。
 const fs = require('fs'), os = require('os'), path = require('path'), vm = require('vm'), Module = require('module');
-const { execFileSync } = require('child_process');
+const { execFileSync, execFile } = require('child_process');
+const PART = process.argv[2];
 const SRC = path.join(__dirname, '..', 'src');
 const MAIN = path.join(SRC, 'main.js');
 
 let fail = 0;
 const ok = (name, cond, extra = '') => { console.log((cond ? 'ok  ' : 'FAIL') + ' ' + name + (!cond && extra ? `  -- ${extra}` : '')); if (!cond) fail++; };
 const errOf = async fn => { try { await fn(); return ''; } catch (e) { return e.message; } };
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mass-jobs-test-'));
+const root = PART ? fs.mkdtempSync(path.join(os.tmpdir(), 'mass-jobs-test-')) : path.join(os.tmpdir(), 'mass-jobs-test-parent-unused');
 const json = (file, v) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(v, null, 2)); };
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -20,8 +23,147 @@ async function until(cond, what, ms = 30000) {
 }
 
 const remote = path.join(root, 'remote.git');
-fs.mkdirSync(remote);
-git(remote, 'init', '-q', '--bare', '-b', 'main');
+if (PART) {
+  fs.mkdirSync(remote);
+  git(remote, 'init', '-q', '--bare', '-b', 'main');
+}
+// 一次空同步要起十几个 git，多数是重复的幂等设置和读 ref（Windows 上起一个 50ms）：这些在这里直接答。
+// 对这个本地 bare 仓库的 fetch 和快进 push（最贵的两个）直接拷散对象、改 ref；远端有钩子、不是快进、对象打了包的仍走真 git。
+// add / commit / merge 和一切拿不准的都照常起真 git。要在 boot 之前装上：sync.js 加载时就把 execFile 取走了。
+if (PART) {
+  const cp = require('child_process'), real = cp.execFile, set = new Map();
+  let version = null;
+  const shaIn = file => {
+    try {
+      const sha = fs.readFileSync(file, 'utf8').trim();
+      return /^[0-9a-f]{40,64}$/.test(sha) ? sha : null;
+    } catch { return null; }
+  };
+  const ref = (dir, name) => {
+    const file = { HEAD: 'refs/heads/main', 'origin/main': 'refs/remotes/origin/main' }[name];
+    try {
+      if (!file || fs.readFileSync(path.join(dir, '.git', 'HEAD'), 'utf8').trim() !== 'ref: refs/heads/main') return null;
+    } catch { return null; }
+    return shaIn(path.join(dir, '.git', file));
+  };
+  const parents = new Map();   // 提交 → 它的父提交（按内容寻址，不会变）
+  const parentsOf = (objects, sha) => {
+    if (parents.has(sha)) return parents.get(sha);
+    let text;
+    try { text = require('zlib').inflateSync(fs.readFileSync(path.join(objects, sha.slice(0, 2), sha.slice(2)))).toString('utf8'); } catch { return null; }
+    if (!text.startsWith('commit ')) return null;
+    const list = [...text.split('\n\n')[0].matchAll(/^parent ([0-9a-f]+)$/gm)].map(m => m[1]);
+    parents.set(sha, list);
+    return list;
+  };
+  /** tip 能走到的全部提交；有读不到的就是 null */
+  const reach = (objects, tip) => {
+    const seen = new Set(), todo = [tip];
+    while (todo.length) {
+      const sha = todo.pop();
+      if (seen.has(sha)) continue;
+      const list = parentsOf(objects, sha);
+      if (!list) return null;
+      seen.add(sha);
+      todo.push(...list);
+    }
+    return seen;
+  };
+  const copyObjects = (from, to) => {
+    if (fs.readdirSync(path.join(from, 'pack')).some(f => f.endsWith('.pack'))) return false;
+    for (const d of fs.readdirSync(from)) {
+      if (!/^[0-9a-f]{2}$/.test(d)) continue;
+      let have;
+      try { have = new Set(fs.readdirSync(path.join(to, d))); } catch { fs.mkdirSync(path.join(to, d)); have = new Set(); }
+      for (const f of fs.readdirSync(path.join(from, d))) {
+        if (/^[0-9a-f]{38}$/.test(f) && !have.has(f)) fs.copyFileSync(path.join(from, d, f), path.join(to, d, f));
+      }
+    }
+    return true;
+  };
+  const setRef = (file, sha) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file + '.new', sha + '\n');
+    fs.renameSync(file + '.new', file);
+  };
+  const transfer = (dir, cmd) => {
+    try {
+      if (set.get(`${dir}\0origin`) !== remote) return null;
+      const local = path.join(dir, '.git', 'objects'), far = path.join(remote, 'objects');
+      const farRef = path.join(remote, 'refs', 'heads', 'main'), tracking = path.join(dir, '.git', 'refs', 'remotes', 'origin', 'main');
+      const there = shaIn(farRef);
+      if (!there) return null;
+      if (cmd === 'fetch -q origin') {
+        if (!copyObjects(far, local)) return null;
+        setRef(tracking, there);
+        return '';
+      }
+      if (cmd !== 'push -q origin HEAD:main' || fs.existsSync(path.join(remote, 'hooks', 'pre-receive'))) return null;
+      const head = ref(dir, 'HEAD');
+      if (!head || !reach(local, head)?.has(there) || !copyObjects(local, far)) return null;
+      setRef(farRef, head);
+      setRef(tracking, head);
+      return '';
+    } catch { return null; }
+  };
+  const known = (dir, a) => {
+    const is = (key, v) => set.get(`${dir}\0${key}`) === v;
+    if (a[0] === '--version') return version;
+    if (a.join(' ') === 'ls-files -u -z' && !fs.existsSync(path.join(dir, '.git', 'MERGE_HEAD'))) return '';   // 这里的合并都在对象库里做，工作区不会有没合完的
+    if (a[0] === 'fetch' || a[0] === 'push') return transfer(dir, a.join(' '));
+    if (a[0] === 'config' && a.length === 3 && is(a[1], a[2])) return '';
+    if (a.join(' ') === 'remote' && set.has(`${dir}\0origin`)) return 'origin\n';
+    if (a[0] === 'remote' && a[1] === 'set-url' && is(a[2], a[3])) return '';
+    if (a.length === 2 && a[0] === 'rev-parse') { const sha = ref(dir, a[1]); return sha && sha + '\n'; }
+    if (a.length === 4 && a.slice(0, 3).join(' ') === 'rev-parse --verify -q') { const sha = ref(dir, a[3]); return sha && sha + '\n'; }
+    if (a.length === 3 && a[0] === 'rev-list' && a[1] === '--count') {
+      const [x, y] = a[2].split('..').map(n => ref(dir, n));
+      if (x && x === y) return '0\n';
+      const objects = path.join(dir, '.git', 'objects'), from = x && reach(objects, x), to = y && reach(objects, y);
+      if (from && to) return `${[...to].filter(sha => !from.has(sha)).length}\n`;
+    }
+    if (a.length === 4 && a.slice(0, 2).join(' ') === 'merge-base --is-ancestor' && reach(path.join(dir, '.git', 'objects'), a[3])?.has(a[2])) return '';   // 不是祖先的让真 git 去答 1
+    return null;
+  };
+  // add -A + diff --cached：工作区和上次「add 完没东西可提交 / 已提交」时一个字节都没变，就不用再问一遍
+  const clean = new Map(), adding = new Map();
+  const snapshot = dir => {
+    const h = require('crypto').createHash('sha1');
+    const go = rel => {
+      for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
+        const r = rel ? `${rel}/${e.name}` : e.name;
+        if (r === '.git' || /\.tmp$|\.theirs-|^bots\/[^/]+\/(sessions$|runs$|runs\.json$)/.test(r)) continue;
+        if (e.isDirectory()) go(r);
+        else if (e.isFile()) { const data = fs.readFileSync(path.join(dir, r)); h.update(`${r}\0${data.length}\0`).update(data); }
+        else throw new Error('不是普通文件');
+      }
+    };
+    try { go(''); return h.digest('hex'); } catch { return null; }
+  };
+  const staged = (dir, a) => {
+    if (a.join(' ') === 'add -A') {
+      const snap = snapshot(dir), same = snap !== null && clean.get(dir) === snap;
+      adding.set(dir, { snap, same });
+      return same;
+    }
+    return a.join(' ') === 'diff --cached --quiet' && !!adding.get(dir)?.same;
+  };
+  cp.execFile = function (file, args, opts, cb) {
+    if (file !== 'git' || args[0] !== '-c' || opts.encoding !== 'utf8') return real.apply(this, arguments);
+    const a = args.slice(2), answer = staged(opts.cwd, a) ? '' : known(opts.cwd, a);
+    if (answer !== null) { setImmediate(cb, null, answer, ''); return {}; }
+    return real.call(this, file, args, opts, (error, stdout, stderr) => {
+      if (a[0] === 'merge') clean.delete(opts.cwd);
+      if (!error) {
+        if ((a.join(' ') === 'diff --cached --quiet' || a[0] === 'commit') && adding.get(opts.cwd)?.snap) clean.set(opts.cwd, adding.get(opts.cwd).snap);
+        if (a[0] === '--version') version = stdout;
+        else if (a[0] === 'config' && a.length === 3) set.set(`${opts.cwd}\0${a[1]}`, a[2]);
+        else if (a[0] === 'remote' && (a[1] === 'add' || a[1] === 'set-url')) set.set(`${opts.cwd}\0${a[2]}`, a[3]);
+      }
+      cb(error, stdout, stderr);
+    });
+  };
+}
 const hook = path.join(remote, 'hooks', 'pre-receive');
 const rejectPush = on => { if (on) fs.writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 }); else fs.rmSync(hook, { force: true }); };
 
@@ -39,16 +181,18 @@ function fakeEngine(dev) {
     open: async (bot, opts) => {
       opens++;
       if (openFails === bot.name) throw new Error('会话开不起来');
+      let abort;
+      const aborted = new Promise(r => { abort = () => r('被掐了'); });
       const session = {
         sessionFile: opts.sessionFile || path.join(dev.userData, `session-${++sessionN}.jsonl`), messages: [], usage: { input: 100, output: 20, cost: 0.5 },
         prompt: async text => {
           // 和三个真引擎一样：用户消息先落进会话记录，再「调模型」
           fs.appendFileSync(session.sessionFile, JSON.stringify({ type: 'message', message: { role: 'user', content: [{ type: 'text', text }] } }) + '\n');
           ran.push({ device: dev.name, bot: bot.name, prompt: text, roots: bot.roots, readRoots: bot.readRoots, sessionFile: session.sessionFile });
-          const said = await (script[bot.name] || (async () => '做完了'))({ bot, hooks: opts.hooks, prompt: text });
+          const said = await (script[bot.name] || (async () => '做完了'))({ bot, hooks: opts.hooks, prompt: text, aborted });
           session.messages.push({ role: 'assistant', content: [{ type: 'text', text: said || '' }] });
         },
-        abort() {}, dispose() {}, subscribe: () => () => {},
+        abort() { abort(); }, dispose() {}, subscribe: () => () => {},
       };
       return session;
     },
@@ -60,17 +204,21 @@ function boot(dev) {
   for (const k of Object.keys(require.cache)) if (k.startsWith(SRC + path.sep)) delete require.cache[k];
   const handlers = {};
   const electron = {
-    app: { requestSingleInstanceLock: () => true, quit() {}, getPath: () => dev.userData, getVersion: () => '0.0.0-test', isPackaged: false, on() {}, whenReady: () => new Promise(() => {}) },
+    app: { requestSingleInstanceLock: () => true, quit() {}, getPath: () => dev.userData, getVersion: () => '0.0.0-test', isPackaged: !!dev.packaged, on() {}, whenReady: () => new Promise(() => {}) },
     ipcMain: { handle: (ch, fn) => { handlers[ch] = fn; } },
     safeStorage: { isEncryptionAvailable: () => false },
-    Notification: { isSupported: () => false },
+    Notification: class {   // 只有设了 dev.notes 的那台「支持」，弹的记在里面
+      static isSupported() { return !!dev.notes; }
+      constructor(o) { dev.notes.push(o); }
+      on() {} show() {}
+    },
     BrowserWindow: {}, dialog: {}, Tray: {}, Menu: {}, nativeImage: {}, powerSaveBlocker: {},
   };
   const req = Module.createRequire(MAIN);
   const mod = { exports: {} };
   const src = fs.readFileSync(MAIN, 'utf8') + `
-;module.exports = { setEngine: e => { engine = e; }, store, place, projects, mcpApi, startRun, active, running, jobQueue, pollJobs, pumpJobs, recoverRuns, replyRun, sweepChats, runSync, registerDevice, inSyncChain, chain: () => syncChain, syncState, dataDir };`;
-  const fakeProcess = { env: { MASS_DEV_SYNC: '1' }, argv: [], platform: process.platform, pid: process.pid };
+;module.exports = { setEngine: e => { engine = e; }, setWin: w => { win = w; }, store, place, projects, mcpApi, startRun, active, running, jobQueue, pollJobs, pumpJobs, recoverRuns, replyRun, sweepChats, runSync, registerDevice, inSyncChain, chain: () => syncChain, syncState, dataDir, inboxItems, pendingCount, nowData };`;
+  const fakeProcess = { env: { MASS_DEV_SYNC: '1', ...dev.env }, argv: [], platform: process.platform, pid: process.pid };
   const quiet = { log() {}, error() {} };
   vm.compileFunction(src, ['require', 'module', 'exports', '__filename', '__dirname', 'process', 'console'], { filename: MAIN })(
     id => (id === 'electron' ? electron : req(id)), mod, mod.exports, MAIN, SRC, fakeProcess, quiet);
@@ -90,6 +238,7 @@ function boot(dev) {
 
 function device(id, name) {
   const dev = { id, name, userData: path.join(root, `ud-${id}`), data: path.join(root, `data-${id}`) };
+  if (!PART) return dev;
   fs.mkdirSync(dev.data, { recursive: true });
   json(path.join(dev.userData, 'device.json'), { id, name });
   json(path.join(dev.userData, 'settings.json'), { dataDir: dev.data, syncRemote: remote, screenshot: false });
@@ -97,6 +246,7 @@ function device(id, name) {
 }
 
 const DA = device('aaaa1111', 'Mass-PC'), DB = device('bbbb2222', 'Laptop');
+const seenFile = path.join(DB.userData, 'jobs-seen.json');
 const addBot = (id, name, on, extra = {}) => {
   json(path.join(DA.data, 'bots', id, 'bot.json'), { id, name, duty: '', workdir: '', model: 'ocgo/x', allow: [], createdAt: '2026-11-01T00:00:00.000Z', ...extra });
   json(path.join(DA.data, 'bots', id, 'place.json'), { device: on.id, name: on.name });
@@ -125,7 +275,18 @@ function leadDoes(task = '读一下 README', work) {
 }
 const idIn = text => (/单号 ([a-z0-9]+)/.exec(text || '') || [])[1];
 
-async function main() {
+// 「两台配好、互相见过」这一段要几十个 git：父进程先做一次，各组从它的拷贝开始
+const TPL = process.env.MASS_JOBS_TEST_TPL;
+const TPL_DIRS = ['remote.git', ...['aaaa1111', 'bbbb2222'].flatMap(id => [`data-${id}`, `ud-${id}`])];
+async function setup() {
+  if (TPL && PART !== '__template') {
+    for (const d of TPL_DIRS) fs.cpSync(path.join(TPL, d), path.join(root, d), { recursive: true });
+    for (const dev of [DA, DB]) json(path.join(dev.userData, 'settings.json'), { dataDir: dev.data, syncRemote: remote, screenshot: false });
+    A = boot(DA);
+    B = boot(DB);
+    W = read(path.join(root, 'ud-aaaa1111', 'test-work.json'));
+    return;
+  }
   addBot('lead', '主管', DA, { lead: true });
   addBot('near', '近处', DA);
   addBot('far', '远程', DB);
@@ -140,9 +301,15 @@ async function main() {
   B.registerDevice();
   await B.sync();
   await A.sync();
+}
+async function makeTemplate() {
+  json(path.join(DA.userData, 'test-work.json'), W);
+  for (const d of TPL_DIRS) fs.cpSync(path.join(root, d), path.join(TPL, d), { recursive: true });
+}
 
+async function dispatchTests() {
   // ---- 6e：一张单都没有时照旧
-  ok('登记表里有 jobs: 1', read(path.join(DA.data, 'devices', 'bbbb2222.json')).jobs === 1);
+  ok('登记表里有 jobs: 2', read(path.join(DA.data, 'devices', 'bbbb2222.json')).jobs === 2);
   const at0 = B.syncState.at;
   await sleep(30);
   await B.poll();
@@ -222,13 +389,20 @@ async function main() {
   ok('另外两张各一条交回', backOf(j2).length === 1 && backOf(j3).length === 1);
   ok('三种主管运行各被叫醒一次', [j1, j2, j3].every(j => ran.filter(r => r.bot === '主管' && r.prompt.includes(`单号 ${j}`) && r.prompt.includes('另一台的活交回了')).length === 1));
 
+}
+
+async function doneTests() {
+  let before;
   // ---- queued → done
   const full = '第一行结论：README 第一行是 Mass\n\n' + '细节'.repeat(3000);
+  const toWin = [];   // 那台关着时不会有同步带来的刷新：派完这一下就得通知界面
+  A.setWin({ isDestroyed: () => false, webContents: { send: (_ch, e) => toWin.push(e) } });
   let id = await send();
+  A.setWin(null);
+  ok('task_send 到别台：派完通知界面刷新', toWin.some(e => e.type === 'changed'), JSON.stringify(toWin));
   ok('task_send 到别台：立刻返回，单在本机', A.jobs.statusOf(DA.data, id) === 'queued');
   ok('task_status 查得到单号：queued', (await A.mcpApi.status(id, 0)).status === 'queued');
-  ok('task_stop 单号：明确报还没做', /跨设备停活还没做/.test(await errOf(() => A.mcpApi.stop(id))));
-  ok('task_reply 单号：明确报还没做', /跨设备回答还没做/.test(await errOf(async () => A.mcpApi.reply(id, 'x'))));
+  ok('task_reply 单号：没在问就拒绝', /不在等回答（queued）/.test(await errOf(async () => A.mcpApi.reply(id, 'x'))));
   ok('等那台时 waiting 是 bot@设备', waiting() === '远程@Laptop', waiting());
   ok('有没结束的单：发起台定时器要干活', A.jobQueue.hasOpen());
   let midState = null;
@@ -236,7 +410,7 @@ async function main() {
   await A.sync();
   await B.sync();
   ok('有派给我的单：执行台定时器要干活', B.jobQueue.hasOpen());
-  let before = runsOf('Laptop', '远程');
+  before = runsOf('Laptop', '远程');
   await B.work();
   ok('执行台领了跑了一次', runsOf('Laptop', '远程') === before + 1);
   ok('跑的过程中 state 是 running、带 runId', midState?.state === 'running' && !!midState.runId);
@@ -270,6 +444,10 @@ async function main() {
   await B.sync();
   ok('state.json.tmp / result.md.tmp 没被提交', !/\.tmp/.test(git(DB.data, 'ls-files', 'jobs')) && !/\.tmp/.test(git(remote, 'ls-tree', '-r', '--name-only', 'main', 'jobs')));
 
+}
+
+async function pushTests() {
+  let id, before;
   // ---- 推失败不开跑
   script['远程'] = async () => '推上去之后才跑的';
   id = await sent();
@@ -299,6 +477,10 @@ async function main() {
   await B.work();
   ok('空出来之后照常跑', stateB(id)?.state === 'done' && runsOf('Laptop', '远程') === before + 1);
 
+}
+
+async function crashTests() {
+  let id, before, back;
   // ---- 重复 poll 只跑一次
   let release;
   script['远程'] = () => new Promise(r => { release = () => r('慢活做完'); });
@@ -335,6 +517,10 @@ async function main() {
   back = backOf(id);
   ok('lost 也交回一条，算 failed', back.length === 1 && back[0].status === 'failed' && back[0].text.startsWith('没做完：'));
 
+}
+
+async function claimTests() {
+  let id, before, release;
   // ---- 6b：claimed 已推、运行记录还没存就崩
   script['远程'] = async () => '不该跑';
   id = await sent();
@@ -352,7 +538,6 @@ async function main() {
   // ---- 6b：只记了「要领」、state 还没写就崩 → 什么都没跑过，重新领
   script['远程'] = async () => '重新领的做完了';
   id = await sent();
-  const seenFile = path.join(DB.userData, 'jobs-seen.json');
   json(seenFile, { ...read(seenFile), [id]: { runId: 'deadrun', boot: 'oldboot', phase: 'claim' } });
   await B.work();
   ok('6b 记了要领、state 没写就崩：重新领并跑完', stateB(id)?.state === 'done' && resultB(id) === '重新领的做完了\n');
@@ -375,6 +560,10 @@ async function main() {
   ok('6b 跑完没写就崩：重启后补写 done 和全文', stateB(id)?.state === 'done' && resultB(id) === '本地跑完的结论\n');
   ok('6b 跑完没写就崩：没有重跑', runsOf('Laptop', '远程') === before + 1);
 
+}
+
+async function rollbackTests() {
+  let id, before;
   // ---- 同步回退：state.json 没了但本机记着跑过
   script['远程'] = async () => '只跑一次的';
   id = await sent();
@@ -392,8 +581,14 @@ async function main() {
   await B.work();
   ok('state.json 读不懂：lost，不跑', stateB(id)?.state === 'lost' && runsOf('Laptop', '远程') === before);
 
-  // ---- 6a：问用户
-  script['远程'] = async ({ hooks }) => { hooks.ask('存档要删 A 还是 B？', ['删 A', '删 B']); return '已放进收件箱'; };
+}
+
+async function askTests() {
+  let id;
+  // ---- 6a：问用户。发起台是还不会答的旧版（0.1.61 登记的是 jobs: 1），问答退回「failed 带问题原文」
+  setCap(DA, 1);
+  await A.sync();
+  script['远程'] =async ({ hooks }) => { hooks.ask('存档要删 A 还是 B？', ['删 A', '删 B']); return '已放进收件箱'; };
   id = await sent();
   await B.work();
   ok('6a ask_user：终态 failed', stateB(id)?.state === 'failed', JSON.stringify(stateB(id)));
@@ -425,6 +620,10 @@ async function main() {
   ok('6a 单里的同事问用户：问题原文回到接单的 bot', fromKid.includes('同事想问的') && fromKid.includes('跨设备问答还没做'), fromKid);
   ok('6a 单里的同事问用户：单有终态', stateB(id)?.state === 'done');
 
+}
+
+async function badJobTests() {
+  let id, before;
   // ---- bot 删了 / 改绑 / v 太高
   script['远程'] = async () => '照常';
   id = await sent();
@@ -474,10 +673,7 @@ async function main() {
   json(path.join(DB.data, 'jobs', id, 'closed.json'), { reason: 'withdrawn' });
   before = runsOf('Laptop', '远程');
   await B.work();
-  ok('closed.json：算终态，不领不跑', B.jobs.isFinal(DB.data, id) && B.jobs.statusOf(DB.data, id) === 'withdrawn' && !stateB(id) && runsOf('Laptop', '远程') === before);
-
-  await wakeTests();
-  await fileTests();
+  ok('closed.json：算终态，不领不跑，那台写 stopped', B.jobs.isFinal(DB.data, id) && B.jobs.statusOf(DB.data, id) === 'withdrawn' && stateB(id)?.state === 'stopped' && runsOf('Laptop', '远程') === before);
 }
 
 // ---------------------------------------------------------------- 等和叫醒
@@ -511,11 +707,15 @@ async function finishOnB(ids) {
   await A.sync();
 }
 
-async function wakeTests() {
+async function wakeSetup() {
   await A.settle();
   A = boot(DA);
   script['远程'] = async ({ prompt }) => `结论：${/报 (\S+)/.exec(prompt)?.[1] || '好了'}`;
+}
 
+async function wakeOnce() {
+  await wakeSetup();
+  let w;
   // ---- 两个 job 齐了才叫醒，且只一次
   let { rid, ids } = await leadRound(['报 甲', '报 乙']);
   ok('派完两张：主管这一轮记 remote，不是 done', runA(rid).status === 'remote');
@@ -539,7 +739,7 @@ async function wakeTests() {
   await finishOnB(ids);
   const file1 = runA(rid).sessionFile;
   await A.poll(); await idle();
-  let w = wakesFor(ids[0]);
+  w = wakesFor(ids[0]);
   ok('两张齐了：叫醒一次，两张的结果在同一条里', w.length === 1 && wakesFor(ids[1]).length === 1 && w[0].prompt.includes('结论：甲') && w[0].prompt.includes('结论：乙'), JSON.stringify(w));
   ok('叫醒是接着同一段会话', w[0]?.sessionFile === file1);
   ok('叫醒的话里有用量行', /用量：/.test(w[0]?.prompt));
@@ -565,8 +765,13 @@ async function wakeTests() {
   ok('先 done：这一轮结束仍记 remote，随后投递一次', events().some(e => e.kind === '备注' && e.ref?.run === rid) && wakesFor(ids[0]).length === 1);
   ok('先 done：最后是 done', runA(rid).status === 'done');
 
+}
+
+async function wakeAsk() {
+  await wakeSetup();
+  let rid, ids, w;
   // ---- 派完同一轮 ask，答复时随回复送到
-  ({ rid, ids } = await leadRound(['报 丁'], { after: ctx => { ctx.hooks.ask('要继续吗？', ['继续']); return '问了'; } }));
+  ({ rid, ids } =await leadRound(['报 丁'], { after: ctx => { ctx.hooks.ask('要继续吗？', ['继续']); return '问了'; } }));
   ok('派完就问：记 ask', runA(rid).status === 'ask');
   await finishOnB(ids);
   await A.poll(); await idle();
@@ -600,8 +805,13 @@ async function wakeTests() {
   await A.poll(); await idle();
   ok('不允许之后交回：照样叫醒一次', wakesFor(ids[0]).length === 1 && runA(rid).status === 'done');
 
+}
+
+async function wakeErrors() {
+  await wakeSetup();
+  let rid, ids;
   // ---- 旧的 done 却欠着结果
-  ({ rid, ids } = await leadRound(['报 庚']));
+  ({ rid, ids } =await leadRound(['报 庚']));
   patchRun(rid, { status: 'done' });
   await A.poll();
   ok('done 却欠着、那张没交回：改记 remote', runA(rid).status === 'remote');
@@ -624,6 +834,11 @@ async function wakeTests() {
   await A.poll(); await idle();
   ok('叫醒那轮模型报错：不重送', wakesFor(ids[0]).length === 1);
 
+}
+
+async function wakeAgain() {
+  await wakeSetup();
+  let rid, ids;
   // ---- 被叫醒后又派一张：第二轮 remote
   let second = null;
   ({ rid, ids } = await leadRound(['报 子'], { onWake: async ctx => {
@@ -653,8 +868,13 @@ async function wakeTests() {
   await idle();
   ok('主管空出来：execRun 收尾那次 pump 就叫醒了', wakesFor(ids[0]).length === 1 && runA(rid).status === 'done');
 
+}
+
+async function wakeOpenFails() {
+  await wakeSetup();
+  let rid, ids, w;
   // ---- engine.open 持续失败：回到待投递、有退避
-  ({ rid, ids } = await leadRound(['报 卯']));
+  ({ rid, ids } =await leadRound(['报 卯']));
   await finishOnB(ids);
   const evBefore = events().filter(e => e.ref?.run === rid).length;
   openFails = '主管';
@@ -703,6 +923,11 @@ async function wakeTests() {
   await A.poll(); await idle();
   ok('崩在 prompt 前：只重送一次', wakesFor(ids[0]).length === 1);
 
+}
+
+async function wakeCrash() {
+  await wakeSetup();
+  let rid, ids;
   // ---- 崩在 prompt 后、记 jobsGot 前：不重送。真的让叫醒那一轮挂住，再换一个新进程
   let hung = false;
   ({ rid, ids } = await leadRound(['报 午'], { onWake: () => { hung = true; return new Promise(() => {}); } }));
@@ -757,8 +982,13 @@ async function wakeTests() {
   await A.poll(); await idle();
   ok('跑着时点停：之后交回也不叫醒，交回照记', !wakesFor(jid).length && backOf(jid).length === 1);
 
+}
+
+async function wakeRest() {
+  await wakeSetup();
+  let sentRun, jid;
   // ---- task_send 给主管、主管派到别台；等的时候点停
-  script['主管'] = async ctx => (ctx.prompt.startsWith('转一下') ? (jid = idIn(await ctx.hooks.askBot('远程', '报 酉')), '派完了') : '不该被叫醒');
+  script['主管'] =async ctx => (ctx.prompt.startsWith('转一下') ? (jid = idIn(await ctx.hooks.askBot('远程', '报 酉')), '派完了') : '不该被叫醒');
   sentRun = await A.mcpApi.send({ bot: '主管', task: '转一下', from: 'Claude Code', work: W.id });
   await idle();
   ok('task_send→主管→别台：task_status 报 remote 不报 done', (await A.mcpApi.status(sentRun.id, 0)).status === 'remote');
@@ -777,8 +1007,13 @@ async function wakeTests() {
   await A.poll(); await idle();
   ok('没挂事的运行：叫醒跑完 waiting 回到你', runA('leadnowork').status === 'done' && waiting() === '你', waiting());
 
+}
+
+async function wakeSessions() {
+  await wakeSetup();
+  let rid, ids, w;
   // ---- 会话记录被删了：开新的一段送
-  ({ rid, ids } = await leadRound(['报 亥']));
+  ({ rid, ids } =await leadRound(['报 亥']));
   fs.rmSync(runA(rid).sessionFile);
   await finishOnB(ids);
   await A.poll(); await idle();
@@ -806,12 +1041,14 @@ async function wakeTests() {
 }
 
 // ---------------------------------------------------------------- 交回的文件
+const MB = 1024 * 1024;
+const out = id => path.join(DB.userData, 'jobs-out', id);
+const onRemote = () => git(remote, 'ls-tree', '-r', '--name-only', 'main', 'jobs');
+const jobRan = id => ran.findLast(r => r.device === 'Laptop' && r.prompt.includes(path.join('jobs-out', id)));
+const putKeys = () => json(path.join(DB.userData, 'keys.json'), { secret: 'do-not-sync' });
+
 async function fileTests() {
-  const MB = 1024 * 1024;
-  const out = id => path.join(DB.userData, 'jobs-out', id);
-  const onRemote = () => git(remote, 'ls-tree', '-r', '--name-only', 'main', 'jobs');
-  const jobRan = id => ran.findLast(r => r.device === 'Laptop' && r.prompt.includes(path.join('jobs-out', id)));
-  json(path.join(DB.userData, 'keys.json'), { secret: 'do-not-sync' });
+  putKeys();
 
   // ---- 跑到一半放的文件不在数据目录里，同步不会带走
   let id, midRemote = null, roots = null, guardOut = 'not-checked';
@@ -855,6 +1092,11 @@ async function fileTests() {
   ok('6MB 单文件：result 末尾有那台的本机路径', resultB(id).startsWith('有个大文件\n') && resultB(id).includes(path.join(out(id), 'big.bin')) && resultB(id).includes('Laptop'), resultB(id));
   ok('6MB 单文件：远端没有', !onRemote().includes('big.bin'));
 
+}
+
+async function fileLimitTests() {
+  putKeys();
+  let id, names;
   // ---- 合计超 20MB
   script['远程'] = async ({ prompt }) => {
     const jid = /jobs-out[\\/]([a-z0-9]+)/.exec(prompt)[1];
@@ -863,7 +1105,7 @@ async function fileTests() {
   };
   id = await sent();
   await B.work();
-  let names = fs.readdirSync(path.join(DB.data, 'jobs', id, 'files')).sort();
+  names = fs.readdirSync(path.join(DB.data, 'jobs', id, 'files')).sort();
   ok('合计超 20MB：只进前四个', names.join() === 'a.bin,b.bin,c.bin,d.bin', names.join());
   ok('合计超 20MB：第五个在 result 里写路径', resultB(id).includes(path.join(out(id), 'e.bin')) && !onRemote().includes(`${id}/files/e.bin`));
 
@@ -901,6 +1143,9 @@ async function fileTests() {
   ok('目录本身被换成指向 userData 的 junction：一个都不带', !fs.existsSync(path.join(DB.data, 'jobs', id, 'files')) && resultB(id).includes('被换成了链接') && !onRemote().includes('keys.json'), resultB(id));
   fs.rmSync(out(id), { force: true, recursive: false });
 
+}
+
+async function fileReadTests() {
   // ---- 主管读得到交回来的文件
   script['远程'] = async ({ prompt }) => {
     const jid = /jobs-out[\\/]([a-z0-9]+)/.exec(prompt)[1];
@@ -930,6 +1175,921 @@ async function fileTests() {
   ok('files/ 只读：write 被拦', !!seen?.write);
 }
 
+// ---------------------------------------------------------------- 撤回、停、放弃等待
+/** 改 dev 这台在登记表里报的 jobs 能力（写在 dev 自己的数据目录里，要别台看到得再同步） */
+const setCap = (dev, jobs) => {
+  const file = path.join(dev.data, 'devices', `${dev.id}.json`);
+  json(file, { ...read(file), jobs });
+};
+const stateA = id => A.jobs.readState(DA.data, id);
+const closedA = id => { try { return read(path.join(DA.data, 'jobs', id, 'closed.json')).reason; } catch { return null; } };
+const lateOf = id => events().filter(e => e.id === `job-${id}-late`);
+const act = id => A.jobQueue.actionOf(id);
+const farRun = id => B.store.runs(B.store.get(DB.data, 'far')).find(r => r.job === id);
+/** 把「点停的时刻」往回拨过两分钟 */
+function backdateStop(id) {
+  const file = path.join(DA.userData, 'jobs-stopping.json');
+  json(file, { ...read(file), [id]: Date.now() - A.jobs.ABANDON_MS - 1000 });
+}
+/** 让 B 领下并跑起来（脚本挂着），等到 running 写下并推完 */
+async function startOnB(id) {
+  await A.sync(); await B.sync();
+  const before = runsOf('Laptop', '远程');
+  await B.poll();
+  await until(() => runsOf('Laptop', '远程') === before + 1 && stateB(id)?.state === 'running', 'B 跑起来');
+  await B.settle();
+  await B.sync();
+}
+const hangUntilAborted = async ({ aborted }) => aborted;
+
+async function stopQueued() {
+  script['远程'] = async () => '不该跑';
+  // ---- 那台一直不在线：撤回在发起台单边走到终态
+  let id = await send();
+  await A.sync();
+  ok('没领的单：能点的是撤回', act(id) === 'withdraw');
+  ok('「现在」页数据里有这张，带撤回', A.nowData().away.some(j => j.id === id && j.action === 'withdraw' && j.who === '远程@Laptop'));
+  ok('事详情：派活那条事件带撤回', (await A.ipc('works:get', 'p1', W.id)).events.find(e => e.kind === '派活' && e.ref?.job === id)?.action === 'withdraw');
+  const r = await A.mcpApi.stop(id);
+  ok('task_stop 没领的单：当场 withdrawn', r.status === 'withdrawn' && closedA(id) === 'withdrawn' && A.jobs.statusOf(DA.data, id) === 'withdrawn');
+  ok('撤回：同时写了 ctl/stop', A.jobs.ctlOf(DA.data, id).map(c => c.kind).join() === 'stop');
+  ok('撤回：事里当场一条交回，waiting 不再等那台', backOf(id).length === 1 && backOf(id)[0].text.startsWith('撤回了') && waiting() === '你', waiting());
+  ok('撤回：task_status 报 withdrawn 和说明', await A.mcpApi.status(id, 0).then(v => v.status === 'withdrawn' && v.text.startsWith('撤回了')));
+  ok('撤回：发起台不再 15 秒轮询，也没有按钮了', !A.jobQueue.hasOpen() && act(id) === null && !A.nowData().away.length);
+  ok('task_stop 已结束的单：拒绝', /已经结束了（withdrawn）/.test(await errOf(() => A.mcpApi.stop(id))));
+  // ---- 那台之后上线
+  await A.sync(); await B.sync();
+  await B.work();
+  ok('那台之后上线：写 stopped，没开跑', stateB(id)?.state === 'stopped' && !runsOf('Laptop', '远程'));
+  await A.sync(); await A.poll();
+  ok('撤回 + 那台回 stopped：不补 late 备注，还是一条交回', !lateOf(id).length && backOf(id).length === 1);
+
+  // ---- 主管派的被撤回：叫醒一次
+  A = (await A.settle(), boot(DA));
+  const lr = await leadRound(['报 甲']);
+  await A.ipc('jobs:act', lr.ids[0], 'stop');
+  await A.poll(); await idle();
+  const w = wakesFor(lr.ids[0]);
+  ok('主管派的被撤回：叫醒一次，说是撤回了', w.length === 1 && w[0].prompt.includes('撤回了') && runA(lr.rid).status === 'done');
+  await A.poll(); await idle();
+  ok('主管派的被撤回：只叫一次', wakesFor(lr.ids[0]).length === 1);
+}
+
+async function stopRace() {
+  // ---- 发起台以为还 queued 点了撤回，其实那台刚领刚开跑
+  script['远程'] = hangUntilAborted;
+  let id = await send();
+  await startOnB(id);
+  ok('现场：B 在跑，A 本机还没见到 state.json', !stateA(id) && B.active.has('far') && act(id) === 'withdraw');
+  A.jobQueue.stopJob(id);
+  ok('撞车撤回：发起台判成 withdrawn', closedA(id) === 'withdrawn');
+  fs.rmSync(path.join(DA.data, 'jobs', id, 'ctl'), { recursive: true });   // 只靠 closed.json 也要停得下来
+  await A.sync(); await B.sync();
+  ok('现场：closed.json 到了那台，那台看它已是终态、而运行还在跑', B.jobs.isFinal(DB.data, id) && B.active.has('far'));
+  await B.work();
+  ok('closed.json 到时正在跑：停掉，写 stopped', stateB(id)?.state === 'stopped' && farRun(id).status === 'failed' && !B.active.size, JSON.stringify(stateB(id)));
+  await A.sync(); await A.poll();
+  ok('撞车撤回：停下了就不补 late 备注', !lateOf(id).length && backOf(id).length === 1);
+
+  // ---- 撞车撤回，但那台在看到之前已经做完了：补一条 late
+  let free = null;
+  script['远程'] = () => new Promise(r => { free = () => r('已经做完的结论'); });
+  id = await send();
+  await startOnB(id);
+  A.jobQueue.stopJob(id);
+  free();
+  await until(() => B.jobQueue.idle() && !B.active.size, 'B 做完');
+  await B.settle();
+  await A.sync(); await B.sync(); await A.sync(); await A.poll();
+  ok('撤回之后那台交回 done：终态仍是 withdrawn，多一条 late 备注', A.jobs.statusOf(DA.data, id) === 'withdrawn' && lateOf(id).length === 1 && lateOf(id)[0].text === '撤回之后 远程 交回了：已经做完的结论');
+
+  // ---- claimed 已写、还没 execRun：stop 就在这个窗口里到
+  script['远程'] = async () => '不该跑';
+  id = await sent();
+  let before = runsOf('Laptop', '远程');
+  const stateFile = path.join(DB.data, 'jobs', id, 'state.json'), realRename = fs.renameSync;
+  fs.renameSync = function (from, to) {
+    const r = realRename.apply(this, arguments);
+    if (to === stateFile && read(to).state === 'claimed') json(path.join(DB.data, 'jobs', id, 'ctl', 'midclaim01.json'), { job: id, kind: 'stop' });
+    return r;
+  };
+  try { await B.work(); } finally { fs.renameSync = realRename; }
+  ok('领的同一轮里 stop 到了：不开跑，直接 stopped', stateB(id)?.state === 'stopped' && runsOf('Laptop', '远程') === before && !farRun(id), JSON.stringify(stateB(id)));
+
+  // ---- claimed 写了没推上去、下一轮拉到 stop
+  id = await sent();
+  before = runsOf('Laptop', '远程');
+  rejectPush(true);
+  await B.work();
+  rejectPush(false);
+  ok('现场：本机 claimed，还没开跑', stateB(id)?.state === 'claimed' && runsOf('Laptop', '远程') === before);
+  A.jobs.addCtl(DA.data, id, { kind: 'stop' });
+  await A.sync();
+  await B.work();
+  ok('claimed 等推的时候 stop 到了：不开跑，stopped', stateB(id)?.state === 'stopped' && runsOf('Laptop', '远程') === before);
+
+  // ---- bot 正忙也照样落 stopped
+  id = await sent();
+  A.jobs.addCtl(DA.data, id, { kind: 'stop' });
+  await A.sync(); await B.sync();
+  B.active.set('far', 'someone-else');
+  await B.poll();
+  ok('bot 忙着：带 stop 的单照样落 stopped', stateB(id)?.state === 'stopped');
+  B.active.delete('far');
+}
+
+async function stopRunning() {
+  // ---- 跑着的点停，连它找的同事一起停
+  let kidRunning = false;
+  script['远程同事'] = async ({ aborted }) => { kidRunning = true; return aborted; };
+  script['远程'] = async ({ hooks, aborted }) => { hooks.askBot('远程同事', '慢慢查').catch(() => {}); return aborted; };
+  const id = await send();
+  await startOnB(id);
+  await until(() => kidRunning, '同事也跑起来');
+  await A.sync();
+  ok('那台跑着：能点的是停', act(id) === 'stop');
+  await A.ipc('jobs:act', id, 'stop');
+  ok('跑着点停：只写 ctl/stop，不写 closed，不算终态', !closedA(id) && !A.jobs.isFinal(DA.data, id) && A.jobs.ctlOf(DA.data, id).map(c => c.kind).join() === 'stop');
+  ok('跑着点停：不显示成已停', act(id) === 'stopping' && (await A.mcpApi.status(id, 0)).status === 'running' && (await A.mcpApi.status(id, 0)).stopping === true && !backOf(id).length);
+  ok('跑着点停：两分钟内不能放弃', /等两分钟/.test(await errOf(() => A.ipc('jobs:act', id, 'abandon'))));
+  ok('跑着点停：两分钟内发起台勤看', A.jobQueue.hasOpen());
+  await A.sync(); await B.sync();
+  await B.work();
+  ok('那台读到 stop：停掉本机运行，写 stopped', stateB(id)?.state === 'stopped' && farRun(id).status === 'failed', JSON.stringify(stateB(id)));
+  const kid = B.store.runs(B.store.get(DB.data, 'far2')).at(-1);
+  ok('那台读到 stop：它找的同事也停了', kid.jobRoot === id && kid.status === 'failed' && kid.text === '被停下了' && !B.running.size);
+  await A.sync(); await A.poll();
+  ok('收到 stopped：终态、一条交回、按钮没了', A.jobs.statusOf(DA.data, id) === 'stopped' && backOf(id).length === 1 && backOf(id)[0].text.startsWith('没做完：被停下了') && act(id) === null);
+}
+
+async function stopAbandon() {
+  await A.settle();
+  A = boot(DA);
+  // ---- 点了停，那台两分钟没回话 → 放弃等待 → 主管叫醒一次
+  let free = null;
+  script['远程'] = () => new Promise(r => { free = () => r('放弃之后才做完的'); });
+  let { rid, ids } = await leadRound(['报 乙']);
+  let id = ids[0];
+  await startOnB(id);
+  await A.sync();
+  A.jobQueue.stopJob(id);
+  backdateStop(id);
+  ok('点了停两分钟没回话：出「放弃等待」', act(id) === 'abandon' && A.nowData().away.find(j => j.id === id)?.action === 'abandon');
+  ok('点了停两分钟没回话：发起台不再 15 秒同步', !A.jobQueue.hasOpen());
+  await A.poll(); await idle();
+  ok('放弃之前：主管不被叫醒', !wakesFor(id).length && runA(rid).status === 'remote');
+  await A.ipc('jobs:act', id, 'abandon');
+  await A.poll(); await idle();
+  let w = wakesFor(id);
+  ok('放弃等待：closed abandoned，主管被叫醒一次并被告知那台可能还在跑', closedA(id) === 'abandoned' && w.length === 1 && w[0].prompt.includes('不等了') && w[0].prompt.includes('可能已经改过东西或还在跑') && runA(rid).status === 'done');
+  free();   // 那台这时才做完（它还没拉到 stop）
+  await until(() => B.jobQueue.idle() && !B.active.size, 'B 做完');
+  await B.settle();
+  await A.sync(); await B.sync(); await A.sync(); await A.poll();
+  ok('放弃之后那台交回：终态不变，多一条 late 备注带用量', A.jobs.statusOf(DA.data, id) === 'abandoned' && lateOf(id).length === 1 && lateOf(id)[0].text === '放弃之后 远程 交回了：放弃之后才做完的' && lateOf(id)[0].usage?.input === 100);
+  await A.poll(); await A.poll(); await idle();
+  ok('放弃之后那台交回：不再叫醒，交回和备注各一条', wakesFor(id).length === 1 && backOf(id).length === 1 && lateOf(id).length === 1);
+  await A.settle();
+  A = boot(DA);
+  A.recoverRuns();
+  await A.poll(); await idle();
+  ok('发起台重启后：还是一条备注，不叫醒', lateOf(id).length === 1 && wakesFor(id).length === 1);
+
+  // ---- 已 claimed，点停后那台永不回来
+  ({ rid, ids } = await leadRound(['报 丙']));
+  id = ids[0];
+  await A.sync(); await B.sync();
+  B.jobs.writeState(DB.data, id, { state: 'claimed', runId: 'neverback' });
+  await B.sync(); await A.sync();
+  ok('claimed：能点的是停，不是撤回', act(id) === 'stop');
+  A.jobQueue.stopJob(id);
+  ok('claimed 点停：不写 closed', !closedA(id));
+  backdateStop(id);
+  A.jobQueue.abandon(id);
+  await A.poll(); await idle();
+  ok('claimed 后那台永不回来：靠放弃等待到终态，主管叫醒一次', A.jobs.isFinal(DA.data, id) && wakesFor(id).length === 1);
+
+  // ---- 旧版执行台（jobs: 1）不读 ctl
+  free = null;
+  id = await send();
+  await startOnB(id);
+  setCap(DB, 1);
+  await B.sync(); await A.sync();
+  A.jobQueue.stopJob(id);
+  ok('那台是旧版、已在跑：点停不显示成已停，直接给「放弃等待」', !A.jobs.isFinal(DA.data, id) && A.jobs.statusOf(DA.data, id) === 'running' && act(id) === 'abandon' && !backOf(id).length);
+  A.jobQueue.abandon(id);
+  ok('那台是旧版：放弃等待后终态', A.jobs.statusOf(DA.data, id) === 'abandoned' && backOf(id).length === 1);
+  free();
+  await until(() => B.jobQueue.idle() && !B.active.size, 'B 做完');
+}
+
+async function stopLead() {
+  await A.settle();
+  A = boot(DA);
+  // ---- 主管跑着时停：一张那台已在跑、一张还没领
+  script['远程'] = hangUntilAborted;
+  let ids = [], go = null;
+  script['主管'] = async ctx => {
+    if (!ctx.prompt.startsWith('来停我')) return '不该被叫醒';
+    ids.push(idIn(await ctx.hooks.askBot('远程', '慢的')));
+    return new Promise(r => { go = () => r('被停了'); });
+  };
+  let sentRun = await A.mcpApi.send({ bot: '主管', task: '来停我', from: 'Claude Code', work: W.id });
+  await until(() => go, '派完等停');
+  const running = ids[0];
+  await startOnB(running);
+  await A.sync();
+  const queued = A.jobs.create(DA.data, { from: { device: DA.id, bot: 'lead', name: '主管', run: sentRun.id }, to: { device: DB.id, bot: 'far', name: '远程' }, work: { project: 'p1', id: W.id }, task: '还没领的', depth: 1 }).id;
+  const stopping = A.mcpApi.stop(sentRun.id);
+  ok('主管跑着时停：不等它收尾，已领的就发了 stop、没领的就撤回了', A.jobs.ctlOf(DA.data, running).some(c => c.kind === 'stop') && !closedA(running) && closedA(queued) === 'withdrawn');
+  go();
+  await stopping;
+  await idle();
+  ok('主管跑着时停：两张都记进 jobsGot', runA(sentRun.id).status === 'failed' && [running, queued].every(x => runA(sentRun.id).jobsGot?.includes(x)));
+  await A.sync(); await B.sync();
+  await B.work();
+  ok('主管跑着时停：那台上在跑的真停了', stateB(running)?.state === 'stopped' && !B.active.size);
+  await A.sync(); await A.poll(); await idle();
+  ok('主管跑着时停：不叫醒', !wakesFor(running).length && !wakesFor(queued).length);
+
+  // ---- 主管等 remote 时停，那台永不回来 → 放弃等待，不叫醒
+  let lr = await leadRound(['报 丁']);
+  let id = lr.ids[0];
+  await A.sync(); await B.sync();
+  B.jobs.writeState(DB.data, id, { state: 'claimed', runId: 'neverback' });
+  await B.sync(); await A.sync();
+  await A.mcpApi.stop(lr.rid);
+  ok('等 remote 时停：已 claimed 的发 stop', runA(lr.rid).status === 'failed' && A.jobs.ctlOf(DA.data, id).some(c => c.kind === 'stop') && !closedA(id));
+  backdateStop(id);
+  A.jobQueue.abandon(id);
+  await A.poll(); await idle();
+  ok('等 remote 时停、那台永不回来：放弃后终态，主管因自己被停而不叫醒', A.jobs.isFinal(DA.data, id) && !wakesFor(id).length && runA(lr.rid).status === 'failed');
+
+  // ---- 主管自己停在问题上时停
+  lr = await leadRound(['报 戊'], { after: ctx => { ctx.hooks.ask('要继续吗？', ['继续']); return '问了'; } });
+  id = lr.ids[0];
+  ok('现场：主管 ask，单还没领', runA(lr.rid).status === 'ask' && act(id) === 'withdraw');
+  const r = await A.mcpApi.stop(lr.rid);
+  ok('主管 ask 时 task_stop：运行收掉、问题不再挂着', r.status === 'failed' && runA(lr.rid).status === 'failed' && !runA(lr.rid).question);
+  ok('主管 ask 时 task_stop：派出去的一起撤回', closedA(id) === 'withdrawn');
+  await A.poll(); await idle();
+  ok('主管 ask 时 task_stop：不叫醒', !wakesFor(id).length);
+}
+
+// ---------------------------------------------------------------- 问答
+const qOf = id => A.inboxItems().filter(x => x.id.startsWith(`job:${id}:`));
+const reply = (id, n, text) => A.ipc('inbox:reply', '', `job:${id}:${n}`, text);
+/** B 跑到这张停下来问（或做完），推上去，A 拉下来并看一遍 */
+async function runToA(id) {
+  await A.sync(); await B.sync();
+  await B.work();   // 问题 / 结果写完时它自己推，work 等到推完
+  await A.sync(); await A.poll();
+}
+
+async function askFlow() {
+  await A.settle();
+  A = boot(DA);
+  script['远程'] = async ({ hooks, prompt }) => {
+    if (prompt.includes('用户回复：删 A')) { hooks.ask('连备份也删吗？', ['删', '留']); return '又问了'; }
+    if (prompt.includes('用户回复：留')) {
+      const jid = farRunning();
+      fs.writeFileSync(path.join(out(jid), 'proof.txt'), 'proof');
+      return '删了 A，备份留着';
+    }
+    hooks.ask('存档要删 A 还是 B？', ['删 A', '删 B']);
+    return '问了';
+  };
+  const farRunning = () => B.store.getRun(B.store.get(DB.data, 'far'), B.active.get('far')).job;
+  const { rid, ids } = await leadRound(['清存档']);
+  const id = ids[0];
+  const base = runsOf('Laptop', '远程');
+  await A.sync(); await B.sync();
+  await B.work();
+  ok('prompt 告诉 bot 可以问', ran.findLast(r => r.device === 'Laptop').prompt.includes('问题会送到派活的那台电脑上'));
+  ok('那台问了：state=ask，带 n、问题、选项', stateB(id)?.state === 'ask' && stateB(id).ask.n === 1 && stateB(id).ask.question === '存档要删 A 还是 B？' && stateB(id).ask.options.join() === '删 A,删 B', JSON.stringify(stateB(id)));
+  ok('那台问了：那台收件箱里也挂着这一条', farRun(id).status === 'ask' && B.inboxItems().some(x => x.id === farRun(id).id && x.status === 'ask'));
+  ok('ask 期间不占住那台的 bot 和目录', !B.active.size && !B.running.size);
+  ok('ask 期间文件还没拷', !fs.existsSync(path.join(DB.data, 'jobs', id, 'files')));
+  await B.sync(); await A.sync(); await A.poll(); await idle();
+  let q = qOf(id);
+  ok('发起台「现在」页出一条能答的问题', q.length === 1 && q[0].status === 'ask' && !q[0].seen && !q[0].via && q[0].question === '存档要删 A 还是 B？' && q[0].options.join() === '删 A,删 B' && q[0].botName === '远程@Laptop');
+  ok('发起台待处理数算上它', A.pendingCount() === 1);
+  ok('事里一条「问」，等的是你', events().filter(e => e.id === `job-${id}-ask-1` && e.kind === '问').length === 1 && waiting() === '你', waiting());
+  ok('那台在问：主管不被叫醒', !wakesFor(id).length && runA(rid).status === 'remote');
+  ok('task_status 单号：ask 带问题和选项', await A.mcpApi.status(id, 0).then(v => v.status === 'ask' && v.question === '存档要删 A 还是 B？' && v.options.length === 2 && !v.needsUser));
+
+  // ---- 问一整晚：两台都不勤同步
+  ok('没人答：两台的 15 秒定时器都不干活', !A.jobQueue.hasOpen() && !B.jobQueue.hasOpen());
+  let at = [A.syncState.at, B.syncState.at];
+  await sleep(30);
+  await A.poll(); await B.poll();
+  ok('没人答：tick 里的 poll 也不去同步', A.syncState.at === at[0] && B.syncState.at === at[1]);
+
+  // ---- 答
+  await reply(id, 1, '删 A');
+  ok('答了：写 ctl/answer 带 n', JSON.stringify(A.jobs.ctlOf(DA.data, id)) === JSON.stringify([{ kind: 'answer', ask: 1, text: '删 A', allowFolder: false }]));
+  ok('答了：那一条从收件箱消失，事里记答、等那台', !qOf(id).length && events().some(e => e.kind === '答' && e.ref?.job === id && e.text === '删 A') && waiting() === '远程@Laptop', waiting());
+  ok('同一问再点一次：拒绝', /已经答过了/.test(await errOf(() => reply(id, 1, '删 B'))));
+  ok('答了还没接着做：发起台勤看', A.jobQueue.hasOpen());
+  await A.sync(); await B.sync();
+  ok('答案到了那台：那台勤看', B.jobQueue.hasOpen());
+
+  // ---- bot 正忙 / 目录被占就留到下一轮
+  B.active.set('far', 'someone-else');
+  await B.poll();
+  ok('答案到时 bot 正忙：不续跑，问题还在', runsOf('Laptop', '远程') === base + 1 && farRun(id).status === 'ask' && stateB(id).state === 'ask');
+  B.active.delete('far');
+  B.running.set('other', { bot: { workdir: B.store.get(DB.data, 'far').workdir }, run: { id: 'other' }, kids: new Set() });
+  await B.poll();
+  ok('答案到时目录被占：不续跑', runsOf('Laptop', '远程') === base + 1);
+  B.running.delete('other');
+  const file1 = farRun(id).sessionFile;
+  await B.work();
+  const second = ran.findLast(r => r.device === 'Laptop');
+  ok('空出来：续跑一次，接着同一段会话，带着答案', runsOf('Laptop', '远程') === base + 2 && second.prompt === '用户回复：删 A' && second.sessionFile === file1);
+  ok('可以问第二次：state=ask n=2', stateB(id)?.state === 'ask' && stateB(id).ask.n === 2 && stateB(id).ask.question === '连备份也删吗？', JSON.stringify(stateB(id)));
+
+  // ---- 重复同步、过期答案
+  await B.work(); await B.work();
+  ok('第一问的答案还躺在 ctl 里：不重复续跑', runsOf('Laptop', '远程') === base + 2);
+  A.jobs.addCtl(DA.data, id, { kind: 'answer', ask: 1, text: '删 B' });
+  await A.sync(); await B.sync();
+  await B.work();
+  ok('过期答案（n 对不上）：不续跑', runsOf('Laptop', '远程') === base + 2 && stateB(id).state === 'ask');
+  await A.poll();
+  ok('第二问出新的一条，编号变了', qOf(id).length === 1 && qOf(id)[0].id === `job:${id}:2` && events().filter(e => e.id === `job-${id}-ask-2`).length === 1);
+  ok('点着旧问题的按钮答：答不进新问题', /这一问已经过去了/.test(await errOf(() => reply(id, 1, '删'))));
+
+  // ---- 第二问用 task_reply 答，做完交回带文件
+  await A.mcpApi.reply(id, '留');
+  A.jobs.addCtl(DA.data, id, { kind: 'answer', ask: 2, text: '留' });   // 同一问两份答案同步过来
+  await runToA(id);
+  ok('task_reply 答第二问：续跑到 done，只续一次', stateB(id)?.state === 'done' && runsOf('Laptop', '远程') === base + 3, JSON.stringify(stateB(id)));
+  ok('done 交回带 jobs-out 里的文件', fs.readFileSync(path.join(DA.data, 'jobs', id, 'files', 'proof.txt'), 'utf8') === 'proof');
+  ok('用量是三段加起来的', stateB(id).usage.input === 300);
+  await idle();
+  const w = wakesFor(id);
+  ok('问答完交回：主管被叫醒一次', w.length === 1 && w[0].prompt.includes('删了 A，备份留着') && runA(rid).status === 'done');
+  ok('交回一条 done，waiting 回到你', backOf(id).length === 1 && backOf(id)[0].status === 'done' && waiting() === '你', waiting());
+}
+
+async function askEarly() {
+  await A.settle();
+  A = boot(DA);
+  script['远程'] = async ({ hooks, prompt }) => {
+    if (prompt.includes('用户回复：蓝的')) return '做成蓝的了';
+    hooks.ask('什么颜色？', ['蓝的']); return '问了';
+  };
+  // ---- 问题、答案、结果全在主管这一轮结束之前走完
+  const ids = [], rid = 'leadearly';
+  let end = null;
+  script['主管'] = async ({ hooks, prompt }) => {
+    if (!prompt.startsWith('开工')) return '审完了，收尾';
+    ids.push(idIn(await hooks.askBot('远程', '上个色')));
+    return new Promise(r => { end = () => r('派完了，等交回'); });
+  };
+  A.startRun(leadBot(), { what: '开工' }, { id: rid, scheduleId: null, title: '问得早', work: { project: 'p1', id: W.id }, startedAt: new Date().toISOString(), sessionFile: null, seen: false });
+  await until(() => end, '主管派完、还没结束');
+  await runToA(ids[0]);
+  ok('问题先于主管这一轮结束到：当场就能答，不叫醒', qOf(ids[0]).length === 1 && !wakesFor(ids[0]).length && runA(rid).status === 'running');
+  await reply(ids[0], 1, '蓝的');
+  await runToA(ids[0]);
+  ok('结果先于主管这一轮结束到：主管还在跑时不叫醒', A.jobs.statusOf(DA.data, ids[0]) === 'done' && !wakesFor(ids[0]).length && runA(rid).status === 'running');
+  end();
+  await idle();
+  ok('这一轮结束后：叫醒恰好一次，带结果', wakesFor(ids[0]).length === 1 && wakesFor(ids[0])[0].prompt.includes('做成蓝的了') && runA(rid).status === 'done');
+
+  // ---- 外部 agent 派的：问题归它答，不算你的待处理
+  const id = await send('也上个色');
+  await runToA(id);
+  ok('task_send 派的那台问了：条目带 via，不算待处理', qOf(id)[0]?.via === 'Claude Code' && A.pendingCount() === A.inboxItems().filter(x => !x.id.startsWith('job:') && !x.via && x.type !== 'brain' && (x.status === 'ask' || (x.status !== 'running' && !x.seen))).length);
+  await A.mcpApi.reply(id, '蓝的');
+  await runToA(id);
+  ok('task_reply 答完做完', A.jobs.statusOf(DA.data, id) === 'done');
+}
+
+async function askTrust() {
+  const outside = path.join(path.parse(os.homedir()).root, 'mass-jobs-test-no-such', 'outside-folder');
+  const evil = path.join(path.parse(os.homedir()).root, 'mass-jobs-test-no-such', 'evil-folder');
+  let again = 'not-checked';
+  script['远程'] = async ({ hooks, prompt }) => {
+    if (prompt.includes('用户没有允许用')) { again = hooks.guard('read', { path: path.join(evil, 'b.txt') }); return '绕开做完'; }
+    if (prompt.startsWith('用户允许了')) return '读到了';
+    hooks.guard('read', { path: path.join(outside, 'a.txt') }); return '停了';
+  };
+  const allowed = () => B.store.get(DB.data, 'far').allow || [];
+  let id = await sent();
+  let base = runsOf('Laptop', '远程');
+  await runToA(id);
+  let q = qOf(id);
+  ok('申请文件夹：state=ask 带 access，发起台出权限问题', stateB(id)?.state === 'ask' && stateB(id).ask.access.includes('outside-folder') && q[0]?.options.join() === '允许这个文件夹,不允许', JSON.stringify(stateB(id)));
+  ok('task_reply 代答权限问题：拒绝', /只能用户在 Mass 收件箱里点/.test(await errOf(async () => A.mcpApi.reply(id, '允许这个文件夹'))) && !A.jobs.ctlOf(DA.data, id).length);
+
+  // ---- ctl 是同步来的：名字、kind、字段、单号、链接都按白名单
+  const ctl = path.join(DB.data, 'jobs', id, 'ctl');
+  const good = { job: id, kind: 'answer', ask: 1, text: '允许这个文件夹', allowFolder: true };
+  json(path.join(ctl, 'bad name!.json'), good);
+  json(path.join(ctl, 'aaaaaaaa01.txt'), good);
+  json(path.join(ctl, 'aaaaaaaa02.json'), { ...good, kind: 'exec' });
+  json(path.join(ctl, 'aaaaaaaa03.json'), { ...good, job: 'someotherjob1' });
+  json(path.join(ctl, 'aaaaaaaa04.json'), { kind: 'stop', job: 'someotherjob1' });
+  json(path.join(ctl, 'aaaaaaaa05.json'), { kind: 'stop' });
+  json(path.join(ctl, 'aaaaaaaa06.json'), { ...good, ask: '1' });
+  json(path.join(ctl, 'aaaaaaaa07.json'), { ...good, text: { evil: 1 } });
+  fs.mkdirSync(path.join(ctl, 'aaaaaaaa08.json'));
+  await B.work();
+  ok('ctl 白名单：坏文件名 / kind / 字段 / 别的单号一律不认，没停也没续跑', stateB(id)?.state === 'ask' && runsOf('Laptop', '远程') === base + 1 && !B.jobs.ctlOf(DB.data, id).length);
+  const elsewhere = path.join(root, 'ctl-elsewhere');
+  json(path.join(elsewhere, 'aaaaaaaa09.json'), good);
+  fs.renameSync(ctl, ctl + '-aside');
+  let linked = false;
+  try { fs.symlinkSync(elsewhere, ctl, 'junction'); linked = true; } catch {}
+  await B.poll();
+  ok(`ctl 目录是链接：不跟（junction ${linked ? '测了' : '建不了'}）`, stateB(id)?.state === 'ask' && runsOf('Laptop', '远程') === base + 1 && !B.jobs.ctlOf(DB.data, id).length);
+  if (linked) fs.rmSync(ctl, { force: true });
+  fs.rmSync(ctl + '-aside', { recursive: true, force: true });
+
+  // ---- 允许：路径只取那台本机运行记录里那次申请的，ctl 里写什么路径都不认
+  fs.mkdirSync(path.join(DA.data, 'jobs', id, 'ctl'), { recursive: true });
+  json(path.join(DA.data, 'jobs', id, 'ctl', 'aaaaaaaa10.json'), { ...good, access: evil, folder: evil, path: evil });
+  const wanted = farRun(id).access;
+  json(path.join(DA.data, 'jobs', id, 'state.json'), { ...stateA(id), ask: { ...stateA(id).ask, access: evil } });   // 就算 state 里的 access 也被改了
+  await A.sync(); await B.sync();
+  json(path.join(DB.data, 'jobs', id, 'state.json'), { ...stateB(id), ask: { ...stateB(id).ask, access: evil } });
+  await B.work();
+  ok('允许这个文件夹：放行的是本机记录里那次申请的路径', allowed().includes(wanted) && wanted.includes('outside-folder'), JSON.stringify([wanted, allowed()]));
+  ok('允许这个文件夹：ctl / state 里塞的路径没进来', !JSON.stringify(allowed()).includes('evil-folder'));
+  ok('允许之后那台接着做完', stateB(id)?.state === 'done' && resultB(id) === '读到了\n' && runsOf('Laptop', '远程') === base + 2);
+
+  // ---- 不允许；以及 allowFolder 不是 true 就不放行
+  const file = path.join(DB.data, 'bots', 'far', 'at', `${DB.id}.json`);
+  fs.rmSync(file, { force: true });
+  id = await sent();
+  base = runsOf('Laptop', '远程');
+  await runToA(id);
+  A.jobs.addCtl(DA.data, id, { kind: 'answer', ask: 1, text: '允许这个文件夹', allowFolder: 'yes' });
+  await runToA(id);
+  ok('allowFolder 不是 true：按没允许处理，不放行', !JSON.stringify(allowed()).includes('outside-folder') && stateB(id)?.state === 'done' && resultB(id) === '绕开做完\n', JSON.stringify(stateB(id)));
+  ok('被拒过之后再碰别的路径：直接拦，不再问', again && !again.terminate && farRun(id).denied === true, JSON.stringify(again));
+
+  // ---- 单里再找的同事问用户（发起台是新版）：问不出去，原文回到接单的 bot
+  let fromKid = '';
+  script['远程同事'] = async ({ hooks }) => { hooks.ask('同事想问的', ['好']); return '问了'; };
+  script['远程'] = async ({ hooks }) => { fromKid = await hooks.askBot('远程同事', '帮个忙').catch(e => e.message); return '我自己做完了'; };
+  id = await sent();
+  await B.work();
+  ok('单里的同事问用户：不挂 ask，告诉接单的 bot 自己问', fromKid.includes('同事想问的') && fromKid.includes('由你自己用 ask_user 问') && stateB(id)?.state === 'done', fromKid);
+}
+
+async function askStops() {
+  script['远程'] = async ({ hooks, prompt }) => {
+    if (prompt.startsWith('用户回复')) return '接着做完了';
+    hooks.ask('发不发？', ['发']); return '问了';
+  };
+  // ---- ask 中 stop
+  let id = await send();
+  let base = runsOf('Laptop', '远程');
+  await runToA(id);
+  await A.ipc('jobs:act', id, 'stop');
+  ok('ask 中点停：发起台那条问题收掉了', !qOf(id).length && !closedA(id));
+  ok('ask 中点停：不能再答', /已经点了停/.test(await errOf(() => reply(id, 1, '发'))));
+  await runToA(id);
+  ok('ask 中点停：那台写 stopped，没续跑', stateB(id)?.state === 'stopped' && runsOf('Laptop', '远程') === base + 1);
+  ok('ask 中点停：那台收件箱里那条也收掉了', farRun(id).status === 'failed' && !farRun(id).question && !B.inboxItems().some(x => x.status === 'ask'));
+  ok('ask 中点停：waiting 从你改回来，一条交回', A.jobs.statusOf(DA.data, id) === 'stopped' && backOf(id).length === 1);
+
+  // ---- answer 和 stop 同时到
+  id = await send();
+  base = runsOf('Laptop', '远程');
+  await runToA(id);
+  await reply(id, 1, '发');
+  A.jobs.addCtl(DA.data, id, { kind: 'stop' });
+  await runToA(id);
+  ok('answer 和 stop 同时到：stop 优先，不续跑', stateB(id)?.state === 'stopped' && runsOf('Laptop', '远程') === base + 1);
+  await B.work();
+  ok('answer 和 stop 同时到：再看一遍也不续跑', runsOf('Laptop', '远程') === base + 1);
+
+  // ---- 人就坐在那台前答
+  id = await send();
+  base = runsOf('Laptop', '远程');
+  await runToA(id);
+  await B.ipc('inbox:reply', 'far', farRun(id).id, '发');
+  await until(() => B.jobQueue.idle() && !B.active.size, 'B 接着做完');
+  await B.settle();
+  ok('在那台本机答：接着做完，交回 done', stateB(id)?.state === 'done' && resultB(id) === '接着做完了\n' && runsOf('Laptop', '远程') === base + 2, JSON.stringify(stateB(id)));
+
+  // ---- 人就在那台上停掉这条问题
+  id = await send();
+  base = runsOf('Laptop', '远程');
+  await runToA(id);
+  await B.mcpApi.stop(farRun(id).id);
+  await B.settle();
+  ok('在那台本机 task_stop：stopped，问题收掉', stateB(id)?.state === 'stopped' && farRun(id).status === 'failed');
+
+  // ---- 问着的时候 bot 被改绑走，答案到了
+  id = await send();
+  base = runsOf('Laptop', '远程');
+  await runToA(id);
+  await reply(id, 1, '发');
+  const placeFile = path.join(DB.data, 'bots', 'far', 'place.json'), saved = fs.readFileSync(placeFile, 'utf8');
+  await A.sync(); await B.sync();
+  json(placeFile, { device: DA.id, name: DA.name });
+  await B.work();
+  ok('问着的时候 bot 改绑：failed 说明原因，不续跑，不悬着', stateB(id)?.state === 'failed' && resultB(id).includes('改绑到 Mass-PC') && farRun(id).status === 'failed' && runsOf('Laptop', '远程') === base + 1);
+  fs.writeFileSync(placeFile, saved);
+}
+
+async function askRestart() {
+  let resumed = 0, hang = false;
+  script['远程'] = async ({ hooks, prompt }) => {
+    if (prompt.startsWith('用户回复')) { resumed++; return hang ? new Promise(() => {}) : '重启后接着做完'; }
+    hooks.ask('选哪个？', ['甲', '乙']); return '问了';
+  };
+  // ---- state=ask 时重启 Mass
+  let id = await send();
+  await runToA(id);
+  B = boot(DB);
+  B.interrupt();
+  await B.work();
+  ok('ask 时重启：不落 lost，问题还在', stateB(id)?.state === 'ask' && farRun(id).status === 'ask' && !resumed, JSON.stringify(stateB(id)));
+  await reply(id, 1, '甲');
+  await runToA(id);
+  ok('ask 时重启：答案来了还能接着做完', stateB(id)?.state === 'done' && resultB(id) === '重启后接着做完\n' && resumed === 1);
+
+  // ---- 运行记成 ask 了、state.json 还没写就崩
+  id = await send();
+  await A.sync(); await B.sync();
+  await B.work();
+  json(path.join(DB.data, 'jobs', id, 'state.json'), { state: 'running', runId: farRun(id).id, seq: 9 });
+  B = boot(DB);
+  B.interrupt();
+  await B.work();
+  ok('问完、state 没写就崩：重启后补写 ask，不落 lost', stateB(id)?.state === 'ask' && stateB(id).ask.n === 1 && farRun(id).status === 'ask', JSON.stringify(stateB(id)));
+
+  // ---- 答案送进去之后、续跑中崩了
+  await B.sync(); await A.sync(); await A.poll();
+  await reply(id, 1, '乙');
+  await A.sync(); await B.sync();
+  hang = true;
+  resumed = 0;
+  await B.poll();
+  await until(() => resumed === 1 && stateB(id)?.state === 'running', '续跑起来');
+  await B.settle();
+  ok('续跑中：state 回到 running', stateB(id)?.state === 'running' && farRun(id).status === 'running');
+  B = boot(DB);
+  B.interrupt();
+  await B.work();
+  ok('续跑中崩了：落 lost', stateB(id)?.state === 'lost', JSON.stringify(stateB(id)));
+  await B.work();
+  ok('续跑中崩了：答案还在也不重跑', resumed === 1 && stateB(id).state === 'lost');
+}
+
+// ---------------------------------------------------------------- 等某台、看过程、心跳、没领的提醒
+/** 「现在」页下半：从 app.js 里截出真的渲染函数跑一遍 */
+function renderNow(info) {
+  const app = fs.readFileSync(path.join(SRC, 'app.js'), 'utf8');
+  const cut = (from, to) => app.slice(app.indexOf(from), app.indexOf(to));
+  const src = [cut('const JOB_ACTS', '// 要你处理的排个先后'), cut('function nowHtml', 'function renderInbox'), 'return nowHtml(false);'].join('\n');
+  return vm.compileFunction(src, ['nowInfo', 'esc', 'avatar', 'ago', 'usageText', 'inbox', 'needsMe', 'olderOpen', 'RECENT_MS', 'setInterval'])(
+    info, String, () => '', () => 'AGO', () => '', [], () => false, false, 3 * 86400000, () => {});
+}
+const rowsIn = html => html.split('<div class="now-row').slice(1);
+
+function nowRows() {
+  const w = (id, extra = {}) => ({ id, projectId: 'p1', projectName: '游戏', title: `事-${id}`, waiting: '远程@Laptop', lastEventAt: new Date().toISOString(), ...extra });
+  const j = (id, work, extra = {}) => ({ id, who: '远程@Laptop', bot: '远程', device: 'Laptop', state: 'queued', since: Date.now() - 12 * 60000 - 5000, silentSince: 0, title: `单-${id}`, at: '2026-12-01T00:00:00.000Z', work: { project: 'p1', id: work }, action: 'withdraw', ...extra });
+  const render = (open, away) => rowsIn(renderNow({ open, away, done: [], loose: [], today: {} }));
+
+  let rows = render([w('w1')], [j('j1', 'w1')]);
+  ok('现在页：一件事一张单只出一行，事的标题在、单的标题不另起一行', rows.length === 1 && rows[0].includes('事-w1') && !rows[0].includes('单-j1'));
+  ok('现在页：没领的显示「等 Laptop」、等了多久、撤回', rows[0].includes('等 Laptop') && rows[0].includes('>12 分钟<') && rows[0].includes('data-job="j1" data-action="withdraw"') && rows[0].includes('>撤回<'));
+  ok('现在页：没领的不再重复显示事上的 waiting', !rows[0].includes('远程@Laptop'));
+  rows = render([w('w1')], [j('j1', 'w1', { state: 'running', action: 'stop' })]);
+  ok('现在页：在跑的显示那台 + 停，没有「等」', rows.length === 1 && rows[0].includes('>Laptop<') && !rows[0].includes('等 Laptop') && rows[0].includes('data-action="stop"') && rows[0].includes('>停<'));
+  rows = render([w('w1')], [j('j1', 'w1', { state: 'claimed', action: 'stop' })]);
+  ok('现在页：已领还没跑的同在跑', rows[0].includes('>Laptop<') && rows[0].includes('data-action="stop"'));
+  rows = render([w('w1', { waiting: '你' })], [j('j1', 'w1', { state: 'ask', action: 'stop' })]);
+  ok('现在页：问着的照旧显示 bot@设备 + 停，并在事的那一行上', rows.length === 1 && rows[0].includes('远程@Laptop') && rows[0].includes('data-action="stop"'));
+  rows = render([w('w1')], [j('j1', 'w1', { state: 'running', action: 'abandon', silentSince: Date.now() - 41 * 60000 - 5000 })]);
+  ok('现在页：那台没消息的显示多久没消息 + 放弃等待', rows.length === 1 && rows[0].includes('41 分钟没消息') && rows[0].includes('>放弃等待<'));
+  rows = render([w('w1')], [j('j2', 'w1', { at: '2026-12-02T00:00:00.000Z', state: 'running', action: 'stop' }), j('j1', 'w1')]);
+  ok('现在页：一件事两张单，事一行、下面每张一行，先派的在前', rows.length === 3 && rows[0].includes('事-w1') && rows[1].startsWith(' sub') && rows[1].includes('单-j1') && rows[2].startsWith(' sub') && rows[2].includes('单-j2'));
+  ok('现在页：两张各有自己的按钮，事的那一行不放按钮', !rows[0].includes('job-act') && rows[1].includes('data-job="j1" data-action="withdraw"') && !rows[1].includes('j2') && rows[2].includes('data-job="j2" data-action="stop"'));
+  rows = render([], [j('j1', 'gone')]);
+  ok('现在页：事不在进行中的单自己占一行，操作照给', rows.length === 1 && rows[0].includes('单-j1') && rows[0].includes('等 Laptop') && rows[0].includes('data-action="withdraw"'));
+  rows = render([w('w1', { lastEventAt: '2026-01-01T00:00:00.000Z' }), w('w2', { lastEventAt: '2026-01-01T00:00:00.000Z', waiting: '' })], [j('j1', 'w1')]);
+  ok('现在页：很久没动静但有单在等的事不折进「更早」，没单的照折', rows.length === 1 && rows[0].includes('事-w1') && rows[0].includes('更早 1 件'));
+  rows = render([w('w1', { waiting: '某人' })], []);
+  ok('现在页：没有单的事行照旧显示 waiting', rows.length === 1 && rows[0].includes('某人') && rows[0].includes('AGO') && !rows[0].includes('job-act'));
+}
+
+async function waitRemind() {
+  nowRows();
+  script['远程'] = async () => '不该跑';
+  await A.settle();
+  DA.notes = [];
+  DA.env = { MASS_DEV_NOTIFY: '1', MASS_DEV_JOB_REMIND_MS: '3600000' };
+  A = boot(DA);
+  const file = path.join(DA.userData, 'jobs-waiting.json');
+  const backdate = (id, min = 61) => json(file, { ...read(file), [id]: { ...read(file)[id], at: Date.now() - min * 60000 } });
+  const noteOf = id => events().filter(e => e.id === `job-${id}-wait`);
+
+  let id = await send('查一下存档');
+  let row = A.nowData().away.find(j => j.id === id);
+  ok('刚派出去：「现在」页数据里就有它，queued、那台的名字、bot', row?.state === 'queued' && row.device === 'Laptop' && row.bot === '远程' && row.action === 'withdraw' && row.work.id === W.id);
+  ok('刚派出去：等了多久从派出那一刻按这台的钟算', Math.abs(row.since - read(file)[id].at) === 0 && Date.now() - row.since < 30000);
+  backdate(id, 90);
+  ok('等了 90 分钟：since 跟着本机记录走，不看 job.json', Math.round((Date.now() - A.nowData().away.find(j => j.id === id).since) / 60000) === 90);
+  backdate(id, 59);
+  await A.poll();
+  ok('59 分钟：不提醒', !noteOf(id).length && !DA.notes.length);
+  backdate(id);
+  await A.poll();
+  ok('超过 1 小时没被领：事里一条备注', noteOf(id).length === 1 && noteOf(id)[0].kind === '备注' && noteOf(id)[0].text === '等 Laptop 超过 1 小时，还没领：查一下存档', JSON.stringify(noteOf(id)));
+  ok('超过 1 小时没被领：弹一次系统通知', DA.notes.length === 1 && DA.notes[0].title === 'Laptop 超过 1 小时没领' && DA.notes[0].body === '查一下存档', JSON.stringify(DA.notes));
+  ok('提醒不改事的 waiting', waiting() === '远程@Laptop', waiting());
+  await A.poll(); await A.sync(); await A.poll();
+  ok('重复同步、重复看：不再提', noteOf(id).length === 1 && DA.notes.length === 1);
+  await A.settle();
+  A = boot(DA);
+  await A.poll();
+  ok('Mass 重启：不再提', noteOf(id).length === 1 && DA.notes.length === 1);
+  json(file, { ...read(file), [id]: { at: Date.now() - 5 * 3600000 } });
+  await A.poll();
+  ok('本机记录丢了「提过」：事里已有那条就不再弹', noteOf(id).length === 1 && DA.notes.length === 1);
+  await A.mcpApi.stop(id);
+
+  // ---- 撤回的、已领的不提
+  id = await send();
+  await A.mcpApi.stop(id);
+  backdate(id);
+  await A.poll();
+  ok('已撤回的：不提', !noteOf(id).length && DA.notes.length === 1);
+  id = await send();
+  await A.sync(); await B.sync();
+  B.jobs.writeState(DB.data, id, { state: 'claimed', runId: 'someclaimed' });
+  await B.sync(); await A.sync();
+  backdate(id);
+  await A.poll();
+  ok('已领的：不提', !noteOf(id).length && DA.notes.length === 1);
+  A.jobs.addCtl(DA.data, id, { kind: 'stop' });
+  json(path.join(DA.data, 'jobs', id, 'closed.json'), { reason: 'abandoned' });
+
+  // ---- 这台自己同步不上：不知道是真没领，先不提
+  id = await send();
+  await A.sync();
+  backdate(id);
+  rejectPush(true);
+  A.projects.log(DA.data, 'p1', W.id, { who: '你', kind: '备注', text: '让这台有东西要推' });
+  A.syncState.at = new Date(Date.now() - 30 * 60000).toISOString();
+  await A.poll();
+  ok('超时之后这台还没同步成功过：不提', !noteOf(id).length && DA.notes.length === 1);
+  rejectPush(false);
+  await A.sync(); await A.poll();
+  ok('同步通了、那台仍没领：这时提', noteOf(id).length === 1 && DA.notes.length === 2);
+  await A.mcpApi.stop(id);
+
+  // ---- 升级前派的单：本机没有记录，从第一次看到算，不按 job.json 里的时间
+  id = A.jobs.create(DA.data, { from: { device: DA.id, bot: '', name: 'Claude Code', run: '' }, to: { device: DB.id, bot: 'far', name: '远程' }, work: { project: 'p1', id: W.id }, task: '升级前派的', depth: 0 }).id;
+  const jf = path.join(DA.data, 'jobs', id, 'job.json');
+  json(jf, { ...read(jf), createdAt: '2026-01-01T00:00:00.000Z' });
+  await A.poll();
+  ok('本机没记过派出时刻的单：第一次看到时记下，不马上提', !noteOf(id).length && Date.now() - read(file)[id].at < 30000 && DA.notes.length === 2);
+
+  // ---- 时长可调，只在开发版
+  await A.settle();
+  DA.env = { MASS_DEV_JOB_ABANDON_MS: '11', MASS_DEV_JOB_REMIND_MS: '22', MASS_DEV_JOB_SILENT_MS: '33', MASS_DEV_JOB_BEAT_MS: '44', MASS_DEV_JOB_PROGRESS_MS: '55' };
+  ok('开发版：五个时长都能用环境变量调短', JSON.stringify(boot(DA).jobQueue.times) === JSON.stringify({ abandonMs: 11, remindMs: 22, silentMs: 33, beatMs: 44, progressMs: 55 }));
+  DA.packaged = true;
+  ok('正式版：环境变量不生效，还是 2 分钟 / 1 小时 / 30 分钟 / 5 分钟 / 1 分钟', JSON.stringify(boot(DA).jobQueue.times) === JSON.stringify({ abandonMs: 120000, remindMs: 3600000, silentMs: 1800000, beatMs: 300000, progressMs: 60000 }));
+}
+
+async function progressBeat() {
+  let msgs = [], onRead = null;
+  const call = command => ({ role: 'assistant', content: [{ type: 'toolCall', name: 'bash', arguments: { command } }] });
+  B.setEngine({ ...fakeEngine(DB), readMessages: () => { onRead?.(); return msgs; } });
+  const T = B.jobQueue.times;
+  Object.assign(T, { beatMs: 3600000, progressMs: 3600000 });
+  let free = null;
+  script['远程'] = () => new Promise(r => { free = () => r('跑完了'); });
+  const id = await send();
+  const event = async () => (await A.ipc('works:get', 'p1', W.id)).events.find(e => e.kind === '派活' && e.ref?.job === id);
+  ok('没领的单：派活那行没有过程可展开', !(await event()).trace && !(await A.ipc('jobs:trace', id)).length);
+  await startOnB(id);
+  const s0 = stateB(id);
+  ok('开跑写的 running 带 beat 标记，还没有进展', s0.state === 'running' && s0.beat === true && !s0.progress);
+  await B.poll();
+  ok('没有进展、没到心跳：不写', stateB(id).seq === s0.seq);
+
+  msgs = [...Array.from({ length: 7 }, (_, i) => call(`echo step${i}`)),
+    { role: 'toolResult', content: [{ type: 'text', text: 'TOOL-OUTPUT-FULL-TEXT' }] },
+    { role: 'assistant', content: [{ type: 'toolCall', name: 'some_tool'.padEnd(300, 'x'), arguments: {} }] }];
+  await B.poll();
+  const s1 = stateB(id);
+  ok('第一次有进展：不等间隔就写，seq+1', s1.seq === s0.seq + 1 && s1.state === 'running' && s1.runId === s0.runId && s1.beat === true, JSON.stringify(s1));
+  ok('进展只留最近 5 条', s1.progress?.length === 5 && s1.progress[0].text === '跑了命令 echo step3' && s1.progress[3].text === '跑了命令 echo step6');
+  ok('进展每条截到 100 字，只有 who / text', s1.progress[4].text.length === 100 && s1.progress.every(x => Object.keys(x).join() === 'who,text' && x.who === '远程'));
+  ok('进展里没有工具输出', !JSON.stringify(s1).includes('TOOL-OUTPUT-FULL-TEXT'));
+  await B.poll();
+  ok('内容没变：不写', stateB(id).seq === s1.seq);
+  msgs = [...msgs, call('echo newest')];
+  await B.poll();
+  ok('内容变了但不到最小间隔：不写', stateB(id).seq === s1.seq);
+  T.progressMs = 0;
+  await B.poll();
+  const s2 = stateB(id);
+  ok('内容变了且过了最小间隔：写', s2.seq === s1.seq + 1 && s2.progress.at(-1).text === '跑了命令 echo newest');
+  await B.poll();
+  ok('间隔到了但内容没变：还是不写', stateB(id).seq === s2.seq);
+  T.beatMs = 0;
+  await B.poll();
+  const s3 = stateB(id);
+  ok('到心跳时间：内容没变也 seq+1，进展原样留着', s3.seq === s2.seq + 1 && JSON.stringify(s3.progress) === JSON.stringify(s2.progress));
+  ok('state.json 是 tmp + rename 写的，没有剩下 .tmp', !fs.readdirSync(path.join(DB.data, 'jobs', id)).some(f => f.endsWith('.tmp')));
+  T.beatMs = 3600000;
+
+  await B.sync(); await A.sync();
+  let steps = await A.ipc('jobs:trace', id);
+  ok('发起台：派活那行能展开，看到那台最近几条进展', (await event()).trace === true && steps.length === 5 && steps.at(-1).text === '跑了命令 echo newest');
+  msgs = [...msgs, call('echo after-sync')];
+  await B.poll();
+  await B.sync(); await A.sync();
+  steps = await A.ipc('jobs:trace', id);
+  ok('发起台：随同步刷新', steps.at(-1).text === '跑了命令 echo after-sync');
+
+  // ---- 同步来的进展不可信
+  const fileA = path.join(DA.data, 'jobs', id, 'state.json'), savedA = fs.readFileSync(fileA, 'utf8');
+  json(fileA, { ...read(fileA), progress: [null, 7, { text: { evil: 1 } }, { who: 3, text: 'y'.repeat(9000), extra: 'z' }] });
+  steps = await A.ipc('jobs:trace', id);
+  ok('发起台：同步来的进展只认 who / text 字符串、限长', steps.length === 1 && steps[0].who === '' && steps[0].text.length === 400 && Object.keys(steps[0]).join() === 'who,text');
+  json(fileA, { ...read(fileA), progress: 'not-a-list' });
+  ok('发起台：进展不是数组就当没有', !(await A.ipc('jobs:trace', id)).length && !(await event()).trace);
+  fs.writeFileSync(fileA, savedA);
+
+  // ---- 整理进展的当口落了终态：不覆盖
+  T.progressMs = 0;
+  const fileB = path.join(DB.data, 'jobs', id, 'state.json'), savedB = fs.readFileSync(fileB, 'utf8');
+  msgs = [...msgs, call('echo too-late')];
+  onRead = () => { onRead = null; json(fileB, { state: 'stopped', runId: s0.runId, seq: 999 }); };
+  await B.poll();
+  ok('整理进展期间终态落下：终态之后不再写', stateB(id).state === 'stopped' && stateB(id).seq === 999 && !stateB(id).progress);
+  fs.writeFileSync(fileB, savedB);
+
+  // ---- 点了停 / 撤回的不再写
+  const ctlDir = path.join(DB.data, 'jobs', id, 'ctl');
+  const before = stateB(id);
+  json(path.join(ctlDir, 'beatstop01.json'), { job: id, kind: 'stop' });
+  const realWrite = fs.writeFileSync;
+  let beats = 0;
+  fs.writeFileSync = function (file, data) {
+    if (String(file) === fileB + '.tmp' && String(data).includes('"beat": true')) beats++;
+    return realWrite.apply(this, arguments);
+  };
+  T.beatMs = 0;
+  script['远程'] = async () => '不该再跑';
+  try {
+    await B.poll();
+    free();
+    await B.work();
+  } finally { fs.writeFileSync = realWrite; }
+  ok('带着 stop 的单：不写心跳也不写进展', beats === 0 && before.state === 'running');
+  fs.rmSync(ctlDir, { recursive: true, force: true });
+
+  // ---- 跑完看 steps.json
+  msgs = Array.from({ length: 9 }, (_, i) => call(`echo final${i}`));
+  script['远程'] = async () => '交了';
+  const id2 = await sent();
+  await runToA(id2);
+  const done = stateB(id2);
+  ok('做完：终态里没有进展和心跳字段', done.state === 'done' && !done.progress && !done.beat);
+  steps = await A.ipc('jobs:trace', id2);
+  ok('做完：发起台展开看到的是 steps.json（全部步骤，不止 5 条）', steps.length === 9 && steps[0].text === '跑了命令 echo final0' && (await A.ipc('works:get', 'p1', W.id)).events.find(e => e.kind === '派活' && e.ref?.job === id2)?.trace === true);
+  await B.poll(); await B.poll();
+  ok('做完：之后再看多少遍、心跳间隔为 0 也不写', stateB(id2).seq === done.seq);
+}
+
+async function beatClaimed() {
+  script['远程'] = async () => '不该跑';
+  const id = await sent();
+  rejectPush(true);
+  await B.work();
+  rejectPush(false);
+  const s0 = stateB(id);
+  ok('领了还没开跑：claimed 带 beat 标记', s0?.state === 'claimed' && s0.beat === true);
+  B.active.set('far', 'someone-else');
+  await B.poll();
+  ok('领了、bot 一直忙：没到心跳时间不写', stateB(id).seq === s0.seq && stateB(id).state === 'claimed');
+  B.jobQueue.times.beatMs = 0;
+  await B.poll();
+  ok('领了、bot 一直忙：到时间也有心跳，不会被发起台当成没消息', stateB(id).seq === s0.seq + 1 && stateB(id).state === 'claimed' && stateB(id).beat === true);
+  B = boot(DB);
+  B.jobQueue.times.beatMs = 0;
+  const s1 = stateB(id);
+  await B.work();
+  ok('上次启动领的：不替它发心跳，直接落 lost', stateB(id).state === 'lost' && stateB(id).seq === s1.seq + 1);
+  B.active.delete('far');
+}
+
+async function silentTests() {
+  const T = A.jobQueue.times;
+  let free = null;
+  script['远程'] = () => new Promise(r => { free = () => r('很久之后做完的'); });
+  let id = await send();
+  await startOnB(id);
+  await A.sync();
+  const bump = async patch => {
+    const { seq, at, ...rest } = stateB(id);
+    B.jobs.writeState(DB.data, id, { ...rest, ...patch });
+    await B.sync(); await A.sync(); await A.poll();
+  };
+  const quietFor = async () => { await sleep(400); await A.sync(); await A.poll(); };
+  T.silentMs = 3600000;
+  await A.poll();
+  ok('在跑、没到时长：能点的是停', act(id) === 'stop' && A.nowData().away.find(j => j.id === id).silentSince === 0);
+  T.silentMs = 300;
+  await quietFor();
+  let row = A.nowData().away.find(j => j.id === id);
+  ok('在跑、超过时长没见 seq 变：出「放弃等待」，带上从什么时候没消息', act(id) === 'abandon' && row.action === 'abandon' && row.silentSince > 0 && Date.now() - row.silentSince >= 300);
+  A.syncState.at = new Date(row.silentSince + 100).toISOString();
+  ok('这台自己之后没同步成功过：不算那台没消息', act(id) === 'stop');
+  await A.sync();
+  ok('同步通了、seq 仍没变：又是「放弃等待」', act(id) === 'abandon');
+  await bump({});
+  ok('那台来了一次心跳：回到停', act(id) === 'stop');
+  await bump({ at: 'ignored' });
+  const stateFile = path.join(DA.data, 'jobs', id, 'state.json');
+  json(stateFile, { ...read(stateFile), at: '2099-01-01T00:00:00.000Z' });
+  await quietFor();
+  ok('对方写的时间戳在一年后也不影响：按这台看到的时刻算', act(id) === 'abandon');
+
+  // ---- 问着等人答不算
+  await bump({ state: 'ask', ask: { n: 1, question: '选哪个？', options: [] } });
+  await quietFor();
+  ok('state=ask 等人答：多久都不算没消息', act(id) === 'stop' && A.nowData().away.find(j => j.id === id).silentSince === 0);
+  await bump({ state: 'running', ask: undefined });
+  ok('答完回到 running：从这时重新数', act(id) === 'stop');
+
+  // ---- 旧版执行台不写心跳
+  await bump({ beat: undefined });
+  await quietFor();
+  ok('旧版那台（state 里没有 beat）：多久都不误报', !stateB(id).beat && act(id) === 'stop' && A.nowData().away.find(j => j.id === id).silentSince === 0);
+  ok('旧版那台：直接点放弃等待仍被拒', /先点停/.test(await errOf(() => A.ipc('jobs:act', id, 'abandon'))));
+
+  // ---- 发起台重启后重新数
+  await bump({ beat: true });
+  await quietFor();
+  ok('现场：又是没消息', act(id) === 'abandon');
+  await A.settle();
+  A = boot(DA);
+  A.jobQueue.times.silentMs = 3600000;
+  await A.sync(); await A.poll();
+  ok('发起台重启后：不沿用重启前的计时，不会一开机就报', act(id) === 'stop');
+  A.jobQueue.times.silentMs = 300;
+  await quietFor();
+  ok('发起台重启后：再过一个时长仍没变，才报', act(id) === 'abandon');
+
+  // ---- 没点过停，直接放弃等待
+  await A.ipc('jobs:act', id, 'abandon');
+  ok('没消息时直接放弃等待：终态，closed 里记着是因为没消息', A.jobs.statusOf(DA.data, id) === 'abandoned' && read(path.join(DA.data, 'jobs', id, 'closed.json')).silent === true);
+  ok('没消息放弃：交回和 task_status 说的是很久没消息，不说点了停', backOf(id).length === 1 && backOf(id)[0].text.startsWith('不等了：那台很久没消息') && await A.mcpApi.status(id, 0).then(v => v.text.startsWith('不等了：那台很久没消息') && !v.text.includes('点了停')));
+  await A.sync(); await B.sync();
+  await B.poll();
+  free();
+  await until(() => B.jobQueue.idle() && !B.active.size, 'B 停下');
+  await B.settle();
+  ok('没消息放弃之后那台回来：读到 closed 就停，不留着跑', ['stopped', 'done'].includes(stateB(id).state) && !B.active.size);
+}
+
+// ---------------------------------------------------------------- 接单运行里再派、收尾提炼
+async function jobRunRules() {
+  let got = '', wrapped = [];
+  script['近处'] = async () => '不该跑';
+  script['远程'] = async ({ hooks }) => {
+    got = await hooks.askBot('近处', '再往别台派一张').then(t => t, e => e.message);
+    return '我自己做完了';
+  };
+  B.setEngine({
+    ...fakeEngine(DB),
+    readMessages: file => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l).message),
+    ask: async (bot, { prompt }) => { wrapped.push(prompt); return '{}'; },
+  });
+  let id = await sent('改一下标题页。我的要求：存档目录别动');
+  const before = jobIds(DB.data);
+  await B.work();
+  ok('task_send 派来的单 depth 是 0', B.jobs.read(DB.data, id).depth === 0);
+  ok('接单运行里往别台派：拒绝并说清原因', /本身就是另一台派来的，里面不能再派到别台/.test(got) && got.includes('写在交回里'), got);
+  ok('接单运行里往别台派：没写出新的单', JSON.stringify(jobIds(DB.data)) === JSON.stringify(before));
+  ok('接单运行里往别台派：这张单照常 done，不被写成 failed', stateB(id)?.state === 'done' && resultB(id) === '我自己做完了\n', JSON.stringify(stateB(id)));
+
+  await until(() => wrapped.length, '收尾调了模型');
+  const p = wrapped[0];
+  ok('收尾提炼：任务原文还在', p.includes('改一下标题页。我的要求：存档目录别动'));
+  ok('收尾提炼：模板里「不要 git commit / push」不进去', !p.includes('git commit') && !p.includes('git status'));
+  ok('收尾提炼：模板里关于 ask_user、截图目录、怎么交回的话也不进去', !p.includes('问题会送到派活的那台电脑上') && !p.includes('要给对方看的截图或文件') && !p.includes('做完后把要交回的结果完整写在最后一条消息里'));
+  const strip = B.jobs.withoutTemplate;
+  ok('收尾提炼：那台不会答时的那句模板也去得掉', !strip('任务\n现在还不能跨电脑问答：别用 ask_user，问了这张单就直接结束；缺什么写在交回里。\n').includes('跨电脑问答'));
+}
+
 // 测试目录都在系统临时目录里，而临时目录对 bot 本来就放行：查边界时把它挪开
 function outsideTmp(fn) {
   const real = os.tmpdir;
@@ -937,10 +2097,59 @@ function outsideTmp(fn) {
   try { return fn(); } finally { os.tmpdir = real; }
 }
 
-main()
-  .catch(e => { console.error(e); fail++; })
-  .finally(() => {
-    try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch (e) { console.error('临时目录没删掉', root, e.message); }
+// 顺序就是输出的顺序。几组之间不共享任何状态
+const PARTS = {
+  dispatchTests, doneTests, pushTests, crashTests, claimTests, rollbackTests, askTests, badJobTests,
+  wakeOnce, wakeAsk, wakeErrors, wakeAgain, wakeOpenFails, wakeCrash, wakeRest, wakeSessions,
+  fileTests, fileLimitTests, fileReadTests,
+  stopQueued, stopRace, stopRunning, stopAbandon, stopLead,
+  askFlow, askEarly, askTrust, askStops, askRestart,
+  waitRemind, progressBeat, beatClaimed, silentTests, jobRunRules,
+};
+
+if (PART) {
+  if (PART === '__template') PARTS.__template = makeTemplate;
+  if (!PARTS[PART]) { console.error(`没有这一组：${PART}\n有：${Object.keys(PARTS).join(' ')}`); fs.rmSync(root, { recursive: true, force: true }); process.exit(2); }
+  setup().then(PARTS[PART])
+    .catch(e => { console.error(e); fail++; })
+    .finally(() => {
+      try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch (e) { console.error('临时目录没删掉', root, e.message); }
+      process.exit(fail ? 1 : 0);
+    });
+} else {
+  const names = Object.keys(PARTS), done = {};
+  // 最慢的几组先开跑，免得落到第二批里拖长整体；输出仍按 PARTS 的顺序
+  const slow = ['stopRace', 'askStops', 'badJobTests', 'wakeOpenFails', 'claimTests', 'pushTests', 'askTrust', 'silentTests', 'stopAbandon', 'wakeErrors', 'wakeAsk', 'wakeAgain'];
+  const queue = [...slow, ...names.filter(n => !slow.includes(n))];
+  let next = 0, printed = 0;
+  const lanes = Math.min(names.length, Math.max(2, Number(process.env.MASS_JOBS_TEST_LANES) || os.cpus().length + 2));
+  const tpl = fs.mkdtempSync(path.join(os.tmpdir(), 'mass-jobs-test-tpl-'));
+  const env = { ...process.env, MASS_JOBS_TEST_TPL: tpl };
+  const dropTpl = () => { try { fs.rmSync(tpl, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch (e) { console.error('临时目录没删掉', tpl, e.message); } };
+  try { execFileSync(process.execPath, [__filename, '__template'], { env, windowsHide: true, stdio: ['ignore', 'ignore', 'inherit'], timeout: 2 * 60 * 1000 }); }
+  catch { dropTpl(); console.log('FAIL 两台的初始状态没做出来'); process.exit(1); }
+  const one = name => new Promise(resolve => {
+    const t0 = Date.now();
+    execFile(process.execPath, [__filename, name], { env, windowsHide: true, maxBuffer: 32 * 1024 * 1024, timeout: 9 * 60 * 1000 }, (error, stdout, stderr) => resolve({ error, stdout, stderr, ms: Date.now() - t0 }));
+  });
+  const lane = async () => {
+    while (next < names.length) {
+      const name = queue[next++];
+      done[name] = await one(name);
+      for (; printed < names.length && done[names[printed]]; printed++) {
+        const n = names[printed], r = done[n];
+        process.stdout.write(r.stdout);
+        process.stderr.write(r.stderr);
+        const fails = (r.stdout.match(/^FAIL /gm) || []).length;
+        fail += fails;
+        if ((r.error && !fails) || !/^(ok|FAIL) /m.test(r.stdout)) { console.log(`FAIL ${n} 这一组没跑完（${r.error ? r.error.code ?? r.error.signal : '没有任何断言'}）`); fail++; }
+        if (process.env.MASS_JOBS_TEST_TIMES) console.error(`-- ${n} ${(r.ms / 1000).toFixed(1)}s`);
+      }
+    }
+  };
+  Promise.all(Array.from({ length: lanes }, lane)).then(() => {
+    dropTpl();
     console.log(fail ? `${fail} failed` : 'all passed');
     process.exit(fail ? 1 : 0);
   });
+}

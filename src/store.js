@@ -228,7 +228,7 @@ function saveRun(bot, run) {
   const i = list.findIndex(r => r.id === run.id);
   if (i >= 0) list[i] = run; else list.push(run);
   // 只留最近 200 条；等另一台交回的、投递到一半的不裁，裁了就再也叫不醒
-  writeList(runsFile(bot), list.filter((r, n) => n >= list.length - 200 || r.status === 'remote' || r.delivery));
+  writeList(runsFile(bot), list.filter((r, n) => n >= list.length - 200 || r.status === 'remote' || r.delivery || (r.status === 'ask' && r.job)));
   return run;
 }
 

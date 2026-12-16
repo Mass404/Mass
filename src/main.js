@@ -178,7 +178,7 @@ function registerDevice() {
   const dir = path.join(dataDir(), 'devices');
   fs.mkdirSync(dir, { recursive: true });
   gitVer = gitVer || sync.gitVersion();
-  fs.writeFileSync(path.join(dir, `${d.id}.json`), JSON.stringify({ id: d.id, name: d.name, app: app.getVersion(), jobs: jobs.V, git: gitVer, models: engine.runnableModels(), tools: d.tools || {}, notes: d.notes || [], lastSeen: new Date().toISOString() }, null, 2));
+  fs.writeFileSync(path.join(dir, `${d.id}.json`), JSON.stringify({ id: d.id, name: d.name, app: app.getVersion(), jobs: jobs.CAP, git: gitVer, models: engine.runnableModels(), tools: d.tools || {}, notes: d.notes || [], lastSeen: new Date().toISOString() }, null, 2));
 }
 
 // 这台电脑上装了什么：在 bot 跑命令的那个 shell 里真跑一下 --version，跑得通才算有（Windows 的 python3 占位程序跑不通）
@@ -487,8 +487,10 @@ async function wrapUp(bot, file, { run = null } = {}) {
   if (input && !retries.ready(file, input, Date.now())) return;
   wrapping.add(file);
   try {
-    const messages = engine.readMessages(file);
+    let messages = engine.readMessages(file);
     if (!messages.some(m => m.role === 'user')) { if (!run) markWrapped(bot, file); return; }
+    // 另一台派来的活：开头那段里有 Mass 加的模板（不许 commit 之类），不去掉会被当成用户的约定提炼进大脑
+    if (run?.job) messages = messages.map(m => (m.role === 'user' ? { ...m, content: jobs.withoutTemplate(textOf(m.content)) } : m));
     const before = store.readMemory(bot);
     const lines = store.memoryLines(before);
     const known = new Map(brain.list(dataDir()).map(e => [e.id, e]));
@@ -656,7 +658,32 @@ const jobQueue = jobs.make({
   syncOn, sync: runSync, serialize: inSyncChain,
   store, canRun, active, running: { values: () => running.values(), has: id => running.has(id) }, execRun, firstLineOf, usageLine,
   steps: (bot, run) => traceRun(bot, run).steps.slice(0, 120),
+  progress: (bot, run) => traceRun(bot, run).steps,
+  syncedAt: () => Date.parse(syncState.at) || 0,
+  notify: (title, body) => notifyUser(title, body),
+  times: jobTimes(),
+  resumeRun,
+  stopRun: id => { const entry = running.get(id); if (entry) delegation.stop(entry).catch(e => console.error('停另一台派来的活出错', id, e.message)); },
+  changed: botId => notifyChanged(botId),
 });
+// 跨设备那几个时长在开发版里能用环境变量调短（双开实测用），正式版一律用默认值
+function jobTimes() {
+  if (app.isPackaged) return {};
+  const out = {};
+  for (const [key, env] of Object.entries({ abandonMs: 'ABANDON', remindMs: 'REMIND', silentMs: 'SILENT', beatMs: 'BEAT', progressMs: 'PROGRESS' })) {
+    const n = Number(process.env[`MASS_DEV_JOB_${env}_MS`]);
+    if (n > 0) out[key] = n;
+  }
+  return out;
+}
+function notifyUser(title, body) {
+  if (!Notification.isSupported() || !(app.isPackaged || process.env.MASS_DEV_NOTIFY)) return;
+  const note = new Notification({ title, body: String(body || '').slice(0, 200) });
+  notes.add(note);   // 留着引用，不然点通知时它可能已经被回收
+  note.on('click', () => { notes.delete(note); showWindow(true); });
+  note.on('close', () => notes.delete(note));
+  note.show();
+}
 const pumpJobs = () => { try { jobQueue.pump(); } catch (e) { console.error('叫醒等另一台的运行出错', e.message); } };
 const delegation = require('./delegation').make({ store, dataDir, active, needRun, execRun, workRef: id => workOps.ref(id), logWork, firstLineOf, usageLine, dispatchRemote: a => jobQueue.dispatchFromBot(a) });
 const { running, live } = delegation;
@@ -675,8 +702,12 @@ async function execRun(bot, run, prompt, { fresh }) {
   active.set(bot.id, run.id);
   const entry = delegation.begin(bot, run);
   const usageBefore = { ...(run.usage || {}) };
-  const jobRun = !!(run.job || run.jobRoot);   // 另一台派来的活（或它里面找的同事）：问答还没做，问了就以失败收场
+  const jobRun = !!(run.job || run.jobRoot);   // 另一台派来的活（或它里面找的同事）
   let asked = null;
+  // 另一台派来的活问了：接单的 bot 停成 ask、问题送回发起台；那台不会答、或问的是单里再找的同事，就以失败收场带着原文交回
+  const jobAsked = () => (run.job && jobQueue.canAsk(run.job)
+    ? { status: 'ask', question: asked.question, options: asked.options, access: asked.access || null, jobAsk: (run.jobAsk || 0) + 1 }
+    : { status: 'failed', text: jobs.askText(asked, bot.name, !!run.jobRoot && jobQueue.canAsk(run.jobRoot)) });
   run.status = 'running';
   run.device = device().id;   // 重启时只中断本机留下的 running
   run.updatedAt = new Date().toISOString();
@@ -692,7 +723,7 @@ async function execRun(bot, run, prompt, { fresh }) {
       machine: machineText(), pinned: pinnedText(),
       hooks: hooksFor(bot.id, entry, (question, options, access) => {
         // 被拒过，或是同事 / 外部 agent 交来的活（有人在盯）：不问你，直接拦，bot 绕开接着做。另一台派来的要停下，把申请交回去
-        if (access && !jobRun && (run.denied || run.from || run.via)) return false;
+        if (access && (jobRun ? run.denied : run.denied || run.from || run.via)) return false;
         // 事上有还没放行的提交：把原文附在问题后面，用户审的就是之后放行的那版
         let q = question;
         if (run.work && !access) {
@@ -709,12 +740,12 @@ async function execRun(bot, run, prompt, { fresh }) {
     await delegation.prompt(entry, session, prompt);
     const error = session.messages.findLast?.(m => m.role === 'assistant')?.errorMessage;
     if (entry.stopped) Object.assign(run, { status: 'failed', text: '被停下了' });
-    else if (asked && jobRun) Object.assign(run, { status: 'failed', text: jobs.askText(asked, bot.name) });
+    else if (asked && jobRun) Object.assign(run, jobAsked());
     else if (asked) Object.assign(run, { status: 'ask', question: asked.question, options: asked.options, access: asked.access || null });
     else if (error && !lastAssistantText(session.messages)) Object.assign(run, { status: 'failed', text: error });
     else Object.assign(run, { status: 'done', text: lastAssistantText(session.messages), question: null, options: [] });
   } catch (error) {
-    Object.assign(run, { status: 'failed', text: entry.stopped ? '被停下了' : asked && jobRun ? jobs.askText(asked, bot.name) : error.message || String(error) });
+    Object.assign(run, !entry.stopped && asked && jobRun ? jobAsked() : { status: 'failed', text: entry.stopped ? '被停下了' : error.message || String(error) });
   } finally {
     delegation.end(entry);
     if (session?.usage) {
@@ -743,13 +774,8 @@ async function execRun(bot, run, prompt, { fresh }) {
   if (run.status !== 'ask' && !remote && run.sessionFile) wrapUp(bot, run.sessionFile, { run });
   store.addActivity(bot, 'run', `「${run.title}」${run.status === 'ask' ? `问你：${run.question}` : remote ? '等另一台交回' : run.status === 'failed' ? `出错：${run.text}` : (run.text || '').split('\n').find(l => l.trim()) || '完成'}`);
   notifyChanged(bot.id);
-  if (Notification.isSupported() && (app.isPackaged || process.env.MASS_DEV_NOTIFY) && !run.via && !jobRun && !remote && (!run.from || run.status === 'ask')) {   // 同事之间的活不打扰你，除非要你拍板
-    const body = run.status === 'ask' ? run.question : run.text;
-    const note = new Notification({ title: `${bot.name}${run.status === 'ask' ? ' 需要你' : run.status === 'failed' ? ' 出错了' : ''}`, body: String(body || run.title).slice(0, 200) });
-    notes.add(note);   // 留着引用，不然点通知时它可能已经被回收
-    note.on('click', () => { notes.delete(note); showWindow(true); });
-    note.on('close', () => notes.delete(note));
-    note.show();
+  if (!run.via && !jobRun && !remote && (!run.from || run.status === 'ask')) {   // 同事之间的活不打扰你，除非要你拍板
+    notifyUser(`${bot.name}${run.status === 'ask' ? ' 需要你' : run.status === 'failed' ? ' 出错了' : ''}`, (run.status === 'ask' ? run.question : run.text) || run.title);
   }
   return run;
 }
@@ -905,6 +931,13 @@ function inboxItems() {
   };
   for (const bot of store.list(dataDir())) {
     for (const r of store.runs(bot)) items.push({ ...r, seen: r.seen || !!r.via, botId: bot.id, botName: bot.name, sessionFile: undefined, ...(r.work ? { work: workInfo(r.work) } : {}) });
+  }
+  // 派到别台的活停在问题上：和本机的问题一样列出来、一样答。编号里带着第几问，点的是旧问题就答不进去
+  for (const q of jobQueue.questions()) {
+    items.push({
+      id: `job:${q.job.id}:${q.n}`, status: 'ask', botId: '', botName: q.who, title: firstLineOf(q.job.task), question: q.question, options: q.options, access: q.access,
+      ...(q.job.via && !q.access ? { via: q.job.via } : {}), updatedAt: q.at, seen: false, work: workInfo(q.job.work),
+    });
   }
   return items.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
 }
@@ -1243,6 +1276,10 @@ handle('works:get', (projectId, workId) => {
   const w = projects.works(dataDir(), projectId).find(x => x.id === workId);
   if (!w) throw new Error('没有这件事');
   return { ...w, interventions: projects.interventions(w), usage: projects.workUsage(w.events), events: w.events.map(e => {
+    if (e.kind === '派活' && jobs.okJobId(e.ref?.job)) {
+      const action = jobQueue.actionOf(e.ref.job), trace = jobQueue.trace(e.ref.job).length > 0;
+      return action || trace ? { ...e, ...(action ? { action } : {}), ...(trace ? { trace } : {}) } : e;
+    }
     if (!e.ref?.run) return e;
     try { return { ...e, local: findRun(e.ref.run).bot.id }; } catch { return e; }
   }) };
@@ -1306,8 +1343,17 @@ function nowData() {
     }
   }
   const intervene = { today: projects.interventionStats(d, start.toISOString()), week: projects.interventionStats(d, new Date(start.getTime() - 6 * 86400000).toISOString()) };
-  return { open: open.sort(byTime('lastEventAt')), done: done.sort(byTime('at')), loose, busy, today, intervene };
+  const away = jobQueue.openJobs().sort(byTime('at'));
+  return { open: open.sort(byTime('lastEventAt')), done: done.sort(byTime('at')), loose, away, busy, today, intervene };
 }
+handle('jobs:act', (id, action) => {
+  if (action === 'abandon') jobQueue.abandon(id);
+  else if (jobQueue.stopJob(id) === 'stopping') setTimeout(() => notifyChanged(''), jobQueue.times.abandonMs + 1000).unref?.();   // 到点了让「放弃等待」冒出来
+  notifyChanged('');
+  setImmediate(pollJobs);   // 撤回、放弃的当场算终态：该叫醒的叫醒
+  return true;
+});
+handle('jobs:trace', id => jobQueue.trace(id));
 handle('inbox:log', (id, runId) => simplify(engine.readMessages(store.getRun(store.get(dataDir(), id), runId).sessionFile)));
 handle('inbox:seen', (id, runId) => {
   const bot = store.get(dataDir(), id);
@@ -1317,9 +1363,32 @@ handle('inbox:seen', (id, runId) => {
 });
 handle('inbox:reply', (id, runId, answer) => replyRun(id, runId, answer));
 
+/** 答了问题之后接着那次运行跑。越界请求要放行的路径只取本机这条运行记录里那次申请的 access */
+function resumeRun(bot, run, { text, allowFolder }) {
+  if (!run.sessionFile) throw new Error('这次运行没有记录，接不上');
+  let prompt = `用户回复：${text}`;
+  if (run.access) {
+    if (allowFolder) { store.allowFolder(dataDir(), bot.id, run.access); prompt = `用户允许了，${run.access} 已经加进你能用的文件夹，接着做。`; }
+    else { run.denied = true; prompt = `用户没有允许用 ${run.access}（回复：${text}）。不要再碰它，也不要碰别的不在你文件夹里的路径，不要找同事去拿。只用你自己文件夹里的东西做；做不了就说明做到哪了、缺什么。`; }
+    run.access = null;
+  }
+  Object.assign(run, { question: null, options: [] });
+  return execRun(store.get(dataDir(), bot.id), run, prompt, { fresh: false });
+}
+
 function replyRun(id, runId, answer) {
+  const remote = /^job:([a-z0-9]+):(\d+)$/.exec(String(runId));   // 另一台上的 bot 问的：答案写进那张单，那台接着做
+  if (remote) {
+    jobQueue.answer(remote[1], answer, Number(remote[2]));
+    notifyChanged('');
+    return true;
+  }
   const bot = store.get(dataDir(), id);
   const run = store.getRun(bot, runId);
+  if (run.job && run.status === 'ask') {   // 另一台派来的活，人就坐在这台前答
+    jobQueue.answerHere(run, answer);
+    return true;
+  }
   // bot 正在跑别的、或已经改绑到别台：旧的权限问题点「不允许」就直接收掉（续跑不了）；平常的「不允许」照样让它绕开接着做
   if ((active.has(id) || !bot.here) && run.status === 'ask' && run.access && answer !== '允许这个文件夹') {
     Object.assign(run, { status: 'done', text: '没允许，已收掉', question: null, options: [], access: null, denied: true, seen: true, updatedAt: new Date().toISOString() });
@@ -1490,6 +1559,7 @@ const mcpApi = {
         const note = bot.lead && at ? `\n\n${projects.leadOpenedNote(at.id, projects.getProject(dataDir(), at.project)?.name || at.project)}` : '';
         return { work: at, task: String(task) + note };
       } });
+      notifyChanged('');   // 那台关着时没有同步带来的刷新，不通知「现在」页就一直没有这张单
       return { id: job.id, bot: bot.name, status: 'queued', work: job.work.id };
     }
     needRun(bot);
@@ -1523,7 +1593,14 @@ const mcpApi = {
     return runView(bot, run);
   },
   reply: (id, answer) => {
-    if (jobQueue.view(id)) throw new Error('这件活派到了另一台电脑，跨设备回答还没做');
+    const job = jobQueue.view(id);
+    if (job) {
+      if (job.status !== 'ask') throw new Error(`这件活不在等回答（${job.status}）`);
+      if (job.needsUser || String(answer || '').trim() === '允许这个文件夹') throw new Error('这是要用别的文件夹的权限问题，只能用户在 Mass 收件箱里点');
+      jobQueue.answer(job.id, String(answer || ''));
+      notifyChanged('');
+      return { id: job.id, status: 'ask' };
+    }
     const { bot, run } = findRun(id);
     if (run.status !== 'ask') throw new Error(`这件活不在等回答（${run.status}）`);
     if (run.access) throw new Error('这是要用别的文件夹的权限问题，只能用户在 Mass 收件箱里点');
@@ -1531,16 +1608,27 @@ const mcpApi = {
     return { id: run.id, status: 'running' };
   },
   stop: async id => {
-    if (jobQueue.view(id)) throw new Error('这件活派到了另一台电脑，跨设备停活还没做');
+    if (jobQueue.view(id)) {   // 派到别台的：没领的当场撤回，领了的发停、等那台回话
+      const r = jobQueue.stopJob(String(id));
+      notifyChanged('');
+      setImmediate(pollJobs);
+      return { id: String(id), status: r };
+    }
     const { bot, run } = findRun(id);
     const entry = running.get(run.id);   // 会话还在打开、没进 live 的也停得到
-    if (!entry && run.status === 'remote') {   // 在等另一台交回：停的是等，不再叫醒
+    if (!entry && run.status === 'ask' && run.job) {   // 另一台派来的、停在问题上的
+      await jobQueue.stopHere(run);
+      return { id: run.id, status: 'stopped' };
+    }
+    if (!entry && (run.status === 'remote' || run.status === 'ask')) {   // 在等另一台交回，或停在问题上：不再叫醒，派出去没做完的一起停
       jobQueue.stopWaiting(bot, run);
       reportWork(bot, run, run.usage);
       notifyChanged(bot.id);
+      setImmediate(pollJobs);
       return { id: run.id, status: 'failed' };
     }
     if (!entry) throw new Error(`这件活没在跑（${run.status}）`);
+    jobQueue.stopOwed(bot, run);   // 不等它这一轮收尾：派到别台的先停
     await delegation.stop(entry);
     return { id: run.id, status: 'stopping' };
   },
@@ -1821,6 +1909,7 @@ function pendingCount() {
   let n = 0;
   for (const bot of store.list(dataDir())) n += store.runs(bot).filter(r => !r.via && (r.status === 'ask' || (r.status !== 'running' && !r.seen))).length;
   n += brain.pending(dataDir()).length;
+  n += jobQueue.questions().filter(q => !q.job.via || q.access).length;
   return n;
 }
 
