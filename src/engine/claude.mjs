@@ -8,6 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { massTools, register } from './tools.mjs';
+import secretenv from '../secretenv.js';
 
 let exePath = '';
 let auth = { loggedIn: false, checked: 0 };
@@ -56,7 +57,7 @@ export const ready = () => !!exePath && auth.loggedIn;
 /** 问 Claude Code 登录了没有（claude auth status），结果存着 */
 export function checkAuth() {
   if (!exePath) { auth = { loggedIn: false, checked: Date.now() }; return Promise.resolve(false); }
-  return new Promise(resolve => execFile(exePath, ['auth', 'status'], { windowsHide: true, timeout: 30000 }, (_e, out) => {
+  return new Promise(resolve => execFile(exePath, ['auth', 'status'], { windowsHide: true, timeout: 30000, env: secretenv.clean(process.env) }, (_e, out) => {
     let ok = false;
     try { ok = !!JSON.parse(String(out)).loggedIn; } catch { ok = /"loggedIn":\s*true/.test(String(out)); }
     auth = { loggedIn: ok, checked: Date.now() };
@@ -169,7 +170,7 @@ class ClaudeSession {
     let input = text;
     const found = this.hooks?.brainFor?.(text);
     if (found) input = `${text}\n\n<mass-brain>\n大脑里可能相关的记忆（用不上就不管）：\n${found}\n</mass-brain>`;
-    const child = spawn(exePath, this.args(), { cwd: this.bot.workdir, windowsHide: true, env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: 'mass', MCP_TOOL_TIMEOUT: '3600000', CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: '3600000', MCP_TIMEOUT: '60000' } });   // 找同事（ask_bot）要等对方做完，工具调用的超时放到 1 小时
+    const child = spawn(exePath, this.args(), { cwd: this.bot.workdir, windowsHide: true, env: { ...secretenv.clean(process.env), CLAUDE_CODE_ENTRYPOINT: 'mass', MCP_TOOL_TIMEOUT: '3600000', CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: '3600000', MCP_TIMEOUT: '60000' } });   // 找同事（ask_bot）要等对方做完，工具调用的超时放到 1 小时
     this.child = child;
     child.stdin.end(input);
     if (!this.started) { this.started = true; writeLine(this.sessionFile, { type: 'claude', sessionId: this.sessionId }); }
@@ -253,7 +254,7 @@ export async function ask(bot, { system, prompt }) {
   const args = ['-p', '--output-format', 'json', '--setting-sources', '', '--strict-mcp-config', '--tools', '', '--no-session-persistence',
     '--model', bot.model.split('/').slice(1).join('/'), '--system-prompt', system];
   return new Promise((resolve, reject) => {
-    const child = spawn(exePath, args, { cwd, windowsHide: true, env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: 'mass' } });
+    const child = spawn(exePath, args, { cwd, windowsHide: true, env: { ...secretenv.clean(process.env), CLAUDE_CODE_ENTRYPOINT: 'mass' } });
     let out = '', err = '';
     child.stdout.setEncoding('utf8'); child.stdout.on('data', d => { out += d; });
     child.stderr.setEncoding('utf8'); child.stderr.on('data', d => { err = (err + d).slice(-2000); });

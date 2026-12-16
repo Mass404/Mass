@@ -8,6 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { massTools, register } from './tools.mjs';
+import secretenv from '../secretenv.js';
 
 let exePath = '';
 const codexHome = () => process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
@@ -114,7 +115,7 @@ class CodexSession {
     const found = this.hooks?.brainFor?.(text);
     if (found) input = `${text}\n\n<mass-brain>\n大脑里可能相关的记忆（用不上就不管）：\n${found}\n</mass-brain>`;
     const args = this.threadId ? ['exec', 'resume', ...this.args(), this.threadId, '-'] : ['exec', ...this.args(), '-C', this.bot.workdir, '-'];
-    const child = spawn(exePath, args, { cwd: this.bot.workdir, windowsHide: true, env: process.env });
+    const child = spawn(exePath, args, { cwd: this.bot.workdir, windowsHide: true, env: secretenv.clean(process.env) });
     this.child = child;
     child.stdin.end(input);
     let buf = '', err = '', failed = null;
@@ -209,7 +210,7 @@ export async function ask(bot, { system, prompt }) {
   const args = ['exec', '--json', '--ignore-user-config', '--skip-git-repo-check', '--ephemeral', '-m', bot.model.split('/').slice(1).join('/'),
     '-c', 'approval_policy="never"', '-c', 'sandbox_mode="read-only"', '-c', `developer_instructions=${toml(system)}`, '-C', cwd, '-'];
   return new Promise((resolve, reject) => {
-    const child = spawn(exePath, args, { cwd, windowsHide: true });
+    const child = spawn(exePath, args, { cwd, windowsHide: true, env: secretenv.clean(process.env) });
     let out = '', err = '';
     child.stdout.setEncoding('utf8'); child.stdout.on('data', d => { out += d; });
     child.stderr.setEncoding('utf8'); child.stderr.on('data', d => { err = (err + d).slice(-2000); });

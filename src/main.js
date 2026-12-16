@@ -16,6 +16,8 @@ const workops = require('./workops');
 const workOps = workops.make(() => dataDir());
 const workForBot = (name, onStart) => workops.forBot(workOps, name, onStart);
 const { blockReason, appendLog } = require('./autoinstall');
+// 环境变量里的 key（测试用）读一次就从 process.env 删掉、不再放回，bot 的 shell 继承不到
+const envKeys = require('./secretenv').take(process.env);
 
 // 只开一个：再双击时把已有的窗口拿到前面
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -50,7 +52,7 @@ function settings() {
 }
 
 function readKey(provider) {
-  if (provider === 'ocgo' && process.env.MASS_OCGO_KEY) return process.env.MASS_OCGO_KEY;
+  if (provider === 'ocgo' && envKeys.MASS_OCGO_KEY) return envKeys.MASS_OCGO_KEY;
   const saved = readJson(keysPath(), {})[provider];
   if (!saved || !safeStorage.isEncryptionAvailable()) return '';
   try { return safeStorage.decryptString(Buffer.from(saved, 'base64')); } catch { return ''; }
@@ -413,6 +415,8 @@ function notifyChanged(botId) { send(botId, { type: 'changed' }); updateTray(); 
 const IDLE_MS = 2 * 60 * 60 * 1000;
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 const wrapping = new Set();   // 正在收尾的会话文件
+const retries = require('./backoff').make();   // 收尾、记忆整理失败后别每个 tick 都再花一次 token
+const fileStamp = file => { try { const s = fs.statSync(file); return `${s.mtimeMs}:${s.size}`; } catch { return null; } };
 
 const wrappedFile = bot => path.join(bot.sessionsDir, 'wrapped.json');
 const isWrapped = (bot, file) => readJson(wrappedFile(bot), []).includes(path.basename(file));
@@ -445,6 +449,8 @@ function transcript(messages) {
 // 删的时候记成一次整理（前后全文都留着），记忆面板里能撤销。
 async function wrapUp(bot, file, { run = null } = {}) {
   if (wrapping.has(file) || (!run && isWrapped(bot, file)) || !canRun(bot) || !place.of(dataDir(), bot.id).here) return;
+  const input = run ? null : fileStamp(file);
+  if (input && !retries.ready(file, input, Date.now())) return;
   wrapping.add(file);
   try {
     const messages = engine.readMessages(file);
@@ -478,10 +484,11 @@ async function wrapUp(bot, file, { run = null } = {}) {
       if (brain.similar(dataDir(), { title: String(b?.title || ''), body: String(b?.body || ''), tags: b?.tags }, { n: 1, min: 0.45 }).length) continue;
       try { brain.propose(dataDir(), b, `bot:${bot.name}（收尾）`); } catch { /* 空标题之类：不要 */ }
     }
-    if (!run) { store.addActivity(bot, 'chat', json.log || '', fs.statSync(file).mtimeMs); markWrapped(bot, file); }
+    if (!run) { store.addActivity(bot, 'chat', json.log || '', fs.statSync(file).mtimeMs); markWrapped(bot, file); retries.ok(file); }
     notifyChanged(bot.id);
   } catch (error) {
-    console.error('收尾失败', bot.name, path.basename(file), error.message);   // 对话：下一轮 tick 再试；活：等下次整理
+    if (input) retries.fail(file, input, Date.now());
+    console.error('收尾失败', bot.name, path.basename(file), error.message);   // 对话：按退避再试；活：等下次整理
   } finally {
     wrapping.delete(file);
   }
@@ -565,7 +572,12 @@ function sweepUpkeep(now) {
     if (last && new Date(last.at).toDateString() === today) continue;
     const memory = store.readMemory(bot);
     if (store.memoryLines(memory).length < 2 || (last && memory === last.after)) continue;
-    runUpkeep(bot).catch(error => console.error('记忆整理失败', bot.name, error.message));
+    const key = `upkeep:${bot.id}`;   // 只限自动整理，手动点不走这里
+    if (!retries.ready(key, memory, now)) continue;
+    runUpkeep(bot).then(() => retries.ok(key), error => {
+      retries.fail(key, memory, Date.now());
+      console.error('记忆整理失败', bot.name, error.message);
+    });
   }
 }
 
@@ -1412,7 +1424,7 @@ async function startLogin(kind) {
   if (!exe) throw new Error(kind === 'claude' ? '这台电脑没有 Claude Code' : '还没装 Codex');
   logins[kind]?.child?.kill();
   const job = { url: '', needCode: false, error: null };
-  const child = require('child_process').spawn(exe, kind === 'claude' ? ['auth', 'login'] : ['login'], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: process.env });
+  const child = require('child_process').spawn(exe, kind === 'claude' ? ['auth', 'login'] : ['login'], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: require('./secretenv').clean(process.env) });
   job.child = child;
   logins[kind] = job;
   let out = '';

@@ -6,19 +6,20 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { Type } from 'typebox';
 import {
-  createAgentSession, defineTool, DefaultResourceLoader, ModelRuntime, SessionManager,
+  createAgentSession, createBashToolDefinition, createPowerShellToolDefinition,
+  defineTool, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager,
   getShellConfig,
 } from '@earendil-works/pi-coding-agent';
 import { execFile } from 'node:child_process';
 import { workTools } from './tools.mjs';
+import secretenv from '../secretenv.js';
 
-// Mass 认识的模型接口。key 不写进文件：运行时放进环境变量，models.json 里用 $变量 引用。
+// Mass 认识的模型接口。key 不写进文件，也不放进环境变量（bot 的 shell 会继承）：用 setRuntimeApiKey 只放在 pi 的内存里。
 const PROVIDERS = {
   ocgo: {
     name: 'OpenCode Go',
     baseUrl: 'https://opencode.ai/zen/go/v1',
     api: 'openai-completions',
-    apiKey: '$MASS_OCGO_KEY',
     // OpenCode Go 要认出客户端和会话，不然会拒
     headers: { 'User-Agent': 'Mass/0.1', 'x-opencode-session': '$MASS_RUN_ID' },
     models: [{ id: 'deepseek-v4.1-flash', contextWindow: 128000, maxTokens: 16384, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
@@ -26,18 +27,34 @@ const PROVIDERS = {
 };
 
 let runtime = null;
+const keyed = { ocgo: false };       // 哪个接口现在有 key（值本身只在 runtime 里）
+let keyReady = Promise.resolve();    // pi 收 key 是异步的，开会话前等它
 
 /** 准备 pi：agentDir 放 Mass 自己的（不碰本机 ~/.pi），写好 models.json。 */
 export async function init({ agentDir, keys }) {
   fs.mkdirSync(agentDir, { recursive: true });
   fs.writeFileSync(path.join(agentDir, 'models.json'), JSON.stringify({ providers: PROVIDERS }, null, 2));
-  if (keys.ocgo) process.env.MASS_OCGO_KEY = keys.ocgo;
   runtime = await ModelRuntime.create({ authPath: path.join(agentDir, 'auth.json'), modelsPath: path.join(agentDir, 'models.json') });
+  await setKey('ocgo', keys.ocgo);
   return { agentDir };
 }
 
 export function setKey(provider, key) {
-  if (provider === 'ocgo') process.env.MASS_OCGO_KEY = key || '';
+  if (provider !== 'ocgo') return keyReady;
+  keyed.ocgo = !!key;
+  keyReady = keyReady
+    .then(() => (key ? runtime.setRuntimeApiKey(provider, key) : runtime.removeRuntimeApiKey(provider)))
+    .catch(error => console.error('pi 收 key 失败', provider, error.message));
+  return keyReady;
+}
+
+// bot 的 shell 工具换成我们建的同名工具，只多一步：子进程环境里再滤一遍 MASS_*_KEY
+function shellTools(cwd, settingsManager) {
+  const spawnHook = ctx => ({ ...ctx, env: secretenv.clean(ctx.env) });
+  return [
+    createBashToolDefinition(cwd, { commandPrefix: settingsManager.getShellCommandPrefix(), shellPath: settingsManager.getShellPath(), spawnHook }),
+    { ...createPowerShellToolDefinition(cwd, { spawnHook }), defaultActive: false },   // pi 默认不开它；设置里开了也走这份
+  ];
 }
 
 const text = t => ({ content: [{ type: 'text', text: t }], details: {} });
@@ -178,16 +195,19 @@ ${[...(bot.roots || [bot.dir]), os.tmpdir()].map(r => '- ' + r).join('\n')}
  */
 export async function open(bot, { agentDir, mode = 'chat', fresh = false, sessionFile = null, task = '', recent = '', colleagues = '', machine = '', pinned = '', hooks }) {
   if (!runtime) throw new Error('pi 还没准备好');
+  await keyReady;
   const [provider, ...rest] = bot.model.split('/');
   const model = runtime.getModel(provider, rest.join('/'));
   if (!model) throw new Error(`没有这个模型：${bot.model}`);
   process.env.MASS_RUN_ID = crypto.randomUUID();
   const cwd = bot.workdir;
+  const settingsManager = SettingsManager.create(cwd, agentDir);
   const dir = mode === 'run' ? bot.runsDir : bot.sessionsDir;
   fs.mkdirSync(dir, { recursive: true });
   const loader = new DefaultResourceLoader({
     cwd,
     agentDir,
+    settingsManager,
     appendSystemPromptOverride: base => [...base, ...systemAppend(bot, mode, task, recent, colleagues, machine, pinned)],
     extensionFactories: [{
       name: 'mass-boundary',
@@ -211,8 +231,8 @@ export async function open(bot, { agentDir, mode = 'chat', fresh = false, sessio
   const sessionManager = sessionFile ? SessionManager.open(sessionFile, dir)
     : fresh ? SessionManager.create(cwd, dir) : SessionManager.continueRecent(cwd, dir);
   const { session } = await createAgentSession({
-    cwd, agentDir, model, modelRuntime: runtime, resourceLoader: loader, sessionManager,
-    customTools: hooks ? massTools(hooks, mode) : [],
+    cwd, agentDir, model, modelRuntime: runtime, resourceLoader: loader, sessionManager, settingsManager,
+    customTools: [...shellTools(cwd, settingsManager), ...(hooks ? massTools(hooks, mode) : [])],
   });
   // 接着旧记录开的会话，先前的消息不算这一段
   const from = session.messages.length;
@@ -250,12 +270,12 @@ export function knownModels() {
 
 /** 这台电脑现在能跑的模型：有这个接口的 key 才算 */
 export function runnableModels() {
-  const keyed = { ocgo: !!process.env.MASS_OCGO_KEY };
   return knownModels().filter(m => keyed[m.split('/')[0]]);
 }
 
 /** 用 bot 自己的模型做一次不带工具的单问单答（收尾提炼、记忆整理用），返回回答文字 */
 export async function ask(bot, { agentDir, system, prompt }) {
+  await keyReady;
   const [provider, ...rest] = bot.model.split('/');
   const model = runtime.getModel(provider, rest.join('/'));
   if (!model) throw new Error(`没有这个模型：${bot.model}`);
@@ -281,7 +301,7 @@ export function probeTools(cmds) {
   const script = cmds.map(c => `if command -v ${c} >/dev/null 2>&1 && v=$(${c} --version 2>&1 </dev/null) && [ -n "$v" ]; then echo "${c}=$(printf %s "$v" | head -n1)"; else echo "${c}="; fi`).join('\n');
   const cfg = getShellConfig();
   const args = [...cfg.args];
-  const env = { ...process.env };
+  const env = secretenv.clean(process.env);
   let input = null;
   if (cfg.commandTransport === 'stdin') input = script;
   else if (cfg.commandTransport === 'env') env.PI_BASH_COMMAND = script;
