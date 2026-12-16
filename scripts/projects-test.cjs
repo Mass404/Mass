@@ -95,6 +95,28 @@ ok('空闲不够不装', !shouldAutoInstall({ ...base0, idleSeconds: 599 }));
 ok('刚好 10 分钟装', shouldAutoInstall({ ...base0, idleSeconds: 600 }));
 ok('有 bot 在跑不装', !shouldAutoInstall({ ...base0, activeCount: 1 }));
 ok('窗口有焦点不装', !shouldAutoInstall({ ...base0, focused: true }));
+{
+  const { blockReason, appendLog } = require('../src/autoinstall');
+  const boot = { ...base0, idleSeconds: 30, unseen: true };
+  ok('开机后窗口没露面，不等空闲就装', shouldAutoInstall(boot));
+  ok('露过面了还是要等空闲', !shouldAutoInstall({ ...boot, unseen: false }));
+  ok('开机但有 bot 在跑不装', !shouldAutoInstall({ ...boot, activeCount: 1 }));
+  ok('开机但没下好不装', !shouldAutoInstall({ ...boot, ready: null }));
+  ok('这版开机时试过就不再直接装', !shouldAutoInstall({ ...boot, triedOnStart: '1.2.3' }));
+  ok('试过的是旧版，新版照装', shouldAutoInstall({ ...boot, triedOnStart: '1.2.2' }));
+  ok('试过之后空闲够了仍会装', shouldAutoInstall({ ...base0, unseen: true, triedOnStart: '1.2.3' }));
+  ok('原因：没下好', blockReason({ ...base0, ready: null }) === '没有下好的新版');
+  ok('原因：bot 在跑', blockReason({ ...base0, activeCount: 2 }) === '有 2 个 bot 在跑');
+  ok('原因：前台', blockReason({ ...base0, focused: true }).startsWith('主窗口在前台'));
+  ok('原因：空闲不够', blockReason({ ...base0, idleSeconds: 30 }) === '空闲 30 秒，不到 600');
+  const fs = require('fs');
+  const logDir = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'mass-autoinstall-'));
+  const logFile = require('path').join(logDir, 'autoinstall.log');
+  for (let i = 0; i < 230; i++) appendLog(logFile, `第 ${i} 行`);
+  const logLines = fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean);
+  ok('日志只留最近 200 行', logLines.length === 200 && logLines[0].endsWith('第 30 行') && logLines[199].endsWith('第 229 行'));
+  fs.rmSync(logDir, { recursive: true, force: true });
+}
 
 // bot 管事的工具：who 固定是 bot 名字；开事挂运行；ask_bot 带 work 能挂对
 {

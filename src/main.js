@@ -14,7 +14,7 @@ const projects = require('./projects');
 const workops = require('./workops');
 const workOps = workops.make(() => dataDir());
 const workForBot = (name, onStart) => workops.forBot(workOps, name, onStart);
-const { shouldAutoInstall } = require('./autoinstall');
+const { blockReason, appendLog } = require('./autoinstall');
 
 // 只开一个：再双击时把已有的窗口拿到前面
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -1499,6 +1499,7 @@ const updateFeatures = () => { if (win && !win.isDestroyed()) win.webContents.se
 // 关窗口只是藏到托盘，定时照跑；托盘菜单里「退出」才真的退出。
 let tray = null;
 let quitting = false;
+let winShown = false;   // 这次启动后窗口露过面没有（自动装更新用）
 const startHidden = process.argv.includes('--hidden');   // 开机自启时带这个，不弹窗
 
 function open() {
@@ -1515,6 +1516,7 @@ function open() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   win.loadFile(path.join(__dirname, 'index.html'));
+  win.on('show', () => { winShown = true; });
   win.once('ready-to-show', () => { if (!startHidden) win.show(); });
   win.on('close', event => {
     if (quitting) return;
@@ -1701,8 +1703,22 @@ function initUpdater() {
   const quiet = () => { try { checkUpdate(); } catch { /* 开发版 */ } };
   setTimeout(quiet, 20000);
   setInterval(quiet, 15 * 60 * 1000);   // 每 15 分钟问一次：只是读一个很小的 latest.yml
-  setInterval(() => {   // 每分钟看一眼：人走开了、没有 bot 在跑，就把下好的新版装上
-    if (shouldAutoInstall({ ready: update.ready, idleSeconds: require('electron').powerMonitor.getSystemIdleTime(), activeCount: active.size, focused: !!win && !win.isDestroyed() && win.isFocused() })) installUpdate();
+  const logFile = path.join(app.getPath('userData'), 'autoinstall.log');
+  const triedFile = path.join(app.getPath('userData'), 'autoinstall.json');   // 开机直接装每个版本只试一次，装不上不反复重启
+  setInterval(() => {   // 每分钟看一眼：刚开机还没露面，或者人走开了，且没有 bot 在跑，就把下好的新版装上
+    const state = {
+      ready: update.ready, idleSeconds: require('electron').powerMonitor.getSystemIdleTime(), activeCount: active.size,
+      focused: !!win && !win.isDestroyed() && win.isFocused(),
+      unseen: startHidden && !winShown, triedOnStart: readJson(triedFile, {}).version,
+    };
+    const reason = blockReason(state);
+    if (reason) { appendLog(logFile, `${app.getVersion()} 不装：${reason}${update.error ? `；上次检查出错：${update.error}` : ''}`); return; }
+    if (state.unseen) {
+      try { fs.writeFileSync(triedFile, JSON.stringify({ version: update.ready })); }
+      catch (e) { appendLog(logFile, `${app.getVersion()} 不装：记不下尝试记录 ${e.message}`); return; }
+    }
+    appendLog(logFile, `${app.getVersion()} 开始装 ${update.ready}（${state.unseen ? '启动后窗口没露过面' : `空闲 ${state.idleSeconds} 秒`}）`);
+    installUpdate();
   }, 60 * 1000);
   require('electron').powerMonitor.on('resume', () => setTimeout(quiet, 15000));   // 睡醒了也问
 }
