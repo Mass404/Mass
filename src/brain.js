@@ -23,7 +23,7 @@ function list(dataDir) {
   if (cache.dir === dir && Date.now() - cache.at < FRESH_MS) return cache.list;
   if (!fs.existsSync(dir)) return [];
   const files = fs.readdirSync(dir).filter(f => f.endsWith('.json'));
-  const stamps = files.map(f => { try { return f + fs.statSync(path.join(dir, f)).mtimeMs; } catch { return f; } });
+  const stamps = files.map(f => { try { const s = fs.statSync(path.join(dir, f)); return `${f}${s.mtimeMs}:${s.size}`; } catch { return f; } });
   const key = dir + '|' + stamps.join('|');
   if (cache.key === key) { cache.at = Date.now(); cache.dir = dir; return cache.list; }
   const out = [];
@@ -45,7 +45,7 @@ function save(dataDir, entry) {
   const file = fileOf(dataDir, entry.id);
   fs.writeFileSync(file + '.tmp', JSON.stringify(entry, null, 2));
   fs.renameSync(file + '.tmp', file);
-  cache.at = 0;   // 自己写了：下次重新读
+  cache.at = 0; cache.key = '';   // 自己写了：下次一定重读（key 也要清：连着两次写 mtime 可能一模一样）
   return entry;
 }
 
@@ -95,17 +95,17 @@ function terms(text) {
 
 const STOP = new Set(['一个', '一下', '这个', '那个', '什么', '怎么', '可以', '不要', '没有', '时候', '还是', '就是', '用户', '现在', '如果', '因为', '所以', '已经', '需要', '这样', '的话', '我们', '你们', '他们']);
 
-let index = { key: '', docs: [], df: new Map() };
+let index = { all: null, key: '', docs: [], df: new Map() };
 function buildIndex(dataDir) {
   const all = list(dataDir);
-  if (index.key === cache.key && index.docs.length) return index;
+  if (index.all === all) return index;   // 按「是不是同一次读出来的」判断，重读了就重建
   const docs = all.filter(e => e.status === '现行').map(e => {
     const titleText = `${e.title} ${(e.tags || []).join(' ')} ${e.scope || ''}`;
     return { e, title: terms(titleText), all: new Set([...terms(titleText), ...terms(e.body)]) };
   });
   const df = new Map();
   for (const d of docs) for (const t of d.all) df.set(t, (df.get(t) || 0) + 1);
-  index = { key: cache.key, docs, df };
+  index = { all, key: cache.key, docs, df };
   return index;
 }
 
@@ -349,22 +349,23 @@ const REF_RE = /(?:参|见|相关[：:]?)\s*([0-9a-f]{10})\b/g;
 // 一个文件按键合并，两台电脑各加各的不打架。正文里写编号的「引用」照旧算，rel 记为「引用」。
 const RELS = ['补充', '例外', '前提', '同类'];
 const linksFile = dataDir => path.join(dataDir, 'brain-links.json');
-let linksCache = { file: '', mtime: 0, map: {} };
+const NO_LINKS = Object.freeze({});
+let linksCache = { file: '', stamp: '', map: NO_LINKS };
 function links(dataDir) {
   const f = linksFile(dataDir);
-  let mtime = 0;
-  try { mtime = fs.statSync(f).mtimeMs; } catch { return {}; }
-  if (linksCache.file === f && linksCache.mtime === mtime) return linksCache.map;
+  let stamp = '';
+  try { const s = fs.statSync(f); stamp = `${s.mtimeMs}:${s.size}`; } catch { return NO_LINKS; }
+  if (linksCache.file === f && linksCache.stamp === stamp) return linksCache.map;
   let map = {};
   try { map = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { /* 坏了当没有 */ }
-  linksCache = { file: f, mtime, map };
+  linksCache = { file: f, stamp, map };
   return map;
 }
 function saveLinks(dataDir, map) {
   const f = linksFile(dataDir);
   fs.writeFileSync(f + '.tmp', JSON.stringify(map, null, 2));
   fs.renameSync(f + '.tmp', f);
-  linksCache = { file: '', mtime: 0, map: {} };
+  linksCache = { file: '', stamp: '', map: NO_LINKS };
 }
 /** 加连线：[{ from, to, rel, why }]，by 记是谁连的 */
 function addLinks(dataDir, items, by) {
@@ -391,12 +392,11 @@ function removeLinks(dataDir, { from, to, by } = {}) {
   return n;
 }
 
-let linkCache = { key: '', out: new Map(), back: new Map() };
+let linkCache = { all: null, lm: null, out: new Map(), back: new Map() };
 function linkIndex(dataDir) {
   const all = list(dataDir);
   const lm = links(dataDir);
-  const key = cache.key + '|' + linksCache.mtime;
-  if (linkCache.key === key && linkCache.out.size + linkCache.back.size) return linkCache;
+  if (linkCache.all === all && linkCache.lm === lm) return linkCache;
   const byId = new Map(all.map(e => [e.id, e]));
   const out = new Map(), back = new Map(), rel = new Map();
   const add = (a, b, r) => {
@@ -414,7 +414,7 @@ function linkIndex(dataDir) {
     const [a, b] = k.split('>');
     if (byId.has(a) && byId.has(b)) add(a, b, v);
   }
-  linkCache = { key, out, back, byId, rel };
+  linkCache = { all, lm, out, back, byId, rel };
   return linkCache;
 }
 

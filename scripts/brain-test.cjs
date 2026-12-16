@@ -24,6 +24,35 @@ ok('验收后 recall 搜得到', found.length === 1 && found[0].id === r.id && f
 ok('scope 过滤：对的范围', brain.recallList(dir, 'Orca 派活', 'workbench').length === 1);
 ok('scope 过滤：别的范围没有', brain.recallList(dir, 'Orca 派活', 'hvz').length === 0);
 
+// 回归：两次写落在同一个时钟 tick 里，mtime 一模一样。把每次落盘的 mtime 钉成同一个值，让它必现
+{
+  const d2 = fs.mkdtempSync(path.join(os.tmpdir(), 'brain-tick-'));
+  const rename = fs.renameSync, T = new Date(1700000000000);
+  fs.renameSync = (a, b) => { rename(a, b); fs.utimesSync(b, T, T); };
+  try {
+    const a = brain.propose(d2, { title: '同一刻验收', body: 'alpha' }, 't');
+    brain.list(d2);
+    brain.setStatus(d2, a.id, '现行');
+    ok('同 mtime：验收后马上搜得到', brain.recallList(d2, 'alpha').length === 1);
+    brain.update(d2, a.id, {});   // 先带上 version，下面那次改动前后文件大小才一样
+    brain.search(d2, 'alpha');
+    brain.update(d2, a.id, { body: 'bravo' });
+    ok('同 mtime 同大小：改正文后索引跟着变', brain.recallList(d2, 'bravo').length === 1 && brain.recallList(d2, 'alpha').length === 0);
+    const [b, c] = ['目标甲', '目标乙'].map(title => brain.setStatus(d2, brain.propose(d2, { title }, 't').id, '现行'));
+    brain.addLinks(d2, [{ from: a.id, to: b.id, rel: '补充' }], 't');
+    brain.linkedFrom(d2, [a]);
+    brain.addLinks(d2, [{ from: a.id, to: c.id, rel: '补充' }], 't');
+    ok('同 mtime：新加的连线马上可见', brain.linkedFrom(d2, [a]).length === 2);
+    // 同步落盘：别的进程写的、mtime 没变但大小变了，过了 1.5 秒要读到
+    const f = path.join(d2, 'brain', `${a.id}.json`);
+    fs.writeFileSync(f, JSON.stringify({ ...brain.get(d2, a.id), body: 'charlie from sync' }));
+    fs.utimesSync(f, T, T);
+    const now = Date.now;
+    Date.now = () => now() + 2000;
+    try { ok('同 mtime：同步落盘的改动读得到', brain.get(d2, a.id).body === 'charlie from sync'); } finally { Date.now = now; }
+  } finally { fs.renameSync = rename; fs.rmSync(d2, { recursive: true, force: true }); }
+}
+
 // 补导：工作台里待验收的导进来还是待验收
 const src = fs.mkdtempSync(path.join(os.tmpdir(), 'wbmem-'));
 const mk = (id, status, updatedAt) => fs.writeFileSync(path.join(src, `${id}.json`), JSON.stringify({ id, kind: '经验', scope: 'workbench', status, title: `条目${id}`, body: 'b', tags: [], pinned: true, createdAt: updatedAt, updatedAt }));
