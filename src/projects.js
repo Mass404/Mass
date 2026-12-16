@@ -9,6 +9,7 @@ const path = require('path');
 const crypto = require('crypto');
 const brain = require('./brain');
 const place = require('./place');
+const { redact } = require('./redact');
 
 const KINDS = ['提出', '派活', '交回', '问', '答', '审查', '返工', '动手', '提交', '发版', '完成', '备注', '纠正'];
 
@@ -232,8 +233,8 @@ const submitHash = (text, ref) => crypto.createHash('sha1').update(JSON.stringif
 
 function makeEvent(who, kind, text, extra = {}) {
   if (!KINDS.includes(kind)) throw new Error(`事件类型不对：${kind}（可用：${KINDS.join('、')}）`);
-  const e = { id: newId(), at: new Date().toISOString(), who: String(who || '').trim() || '未署名', kind, text: clip(text, textLimit(kind)) };
-  for (const [k, v] of Object.entries(extra)) if (v != null && v !== '') e[k] = v;
+  const e = { id: newId(), at: new Date().toISOString(), who: String(who || '').trim() || '未署名', kind, text: clip(redact(String(text || '')), textLimit(kind)) };
+  for (const [k, v] of Object.entries(extra)) if (v != null && v !== '') e[k] = k === 'ref' ? redact(v) : v;
   if (kind === '提交') e.ref = { ...(e.ref || {}), hash: submitHash(e.text, e.ref) };
   return e;
 }
@@ -289,7 +290,7 @@ function pendingSubmitText(w) {
 
 /** 开一件事，记一条「提出」 */
 function start(dataDir, projectId, { title, by, text }) {
-  const t = clip(firstLine(title), 120);
+  const t = clip(firstLine(redact(String(title || ''))), 120);
   if (!t) throw new Error('事要有标题');
   const now = new Date().toISOString();
   const who = String(by || '').trim() || '你';
@@ -329,7 +330,7 @@ function reopen(dataDir, projectId, workId, { who } = {}) {
 
 /** 自动开的事的标题：取第一行，截到第一个句号/冒号/括号前，最多 30 个字 */
 function autoTitle(text) {
-  let t = firstLine(text);
+  let t = firstLine(redact(String(text || '')));
   const cut = t.search(/[。：:（(]/);
   if (cut > 0) t = t.slice(0, cut);
   t = t.trim();
@@ -339,7 +340,7 @@ function autoTitle(text) {
 
 /** 改事的标题 */
 function rename(dataDir, projectId, workId, title) {
-  const t = clip(firstLine(title), 120);
+  const t = clip(firstLine(redact(String(title || ''))), 120);
   if (!t) throw new Error('标题不能空');
   return update(dataDir, projectId, workId, w => { w.title = t; });
 }

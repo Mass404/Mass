@@ -1,6 +1,7 @@
 // 找同事（ask_bot）和「停」：记着正在跑的运行、每次运行 / 每段聊天派出去还没交回的子活，停的时候整棵一起停。
 // 不碰 electron，读写和真正开跑由主进程传进来，测试直接 require。
 const crypto = require('crypto');
+const { redact } = require('./redact');
 
 const MAX_DEPTH = 2;   // 层数有限，免得互相转来转去
 
@@ -52,7 +53,7 @@ function make({ store, dataDir, active, needRun, execRun, workRef, logWork, firs
     needRun(target);
     if (active.has(target.id)) throw new Error(`「${target.name}」正在忙别的，过会儿再找或者自己做`);
     const root = by.run?.job || by.run?.jobRoot;   // 另一台派来的活里再找的同事：问不了用户，和那张单一样处理
-    const run = { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), from: from.name, depth: depth + 1, parent: by.run ? { bot: from.id, run: by.run.id } : null, ...(root ? { jobRoot: root } : {}), scheduleId: null, title: `来自${from.name}：${task.split('\n')[0].slice(0, 30)}`, startedAt: new Date().toISOString(), sessionFile: null, seen: true };
+    const run = { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), from: from.name, depth: depth + 1, parent: by.run ? { bot: from.id, run: by.run.id } : null, ...(root ? { jobRoot: root } : {}), scheduleId: null, title: `来自${from.name}：${redact(task).split('\n')[0].slice(0, 30)}`, startedAt: new Date().toISOString(), sessionFile: null, seen: true };
     const text = `同事「${from.name}」请你帮忙：\n\n${task}\n\n做完后把要交回的结果完整写在最后一条消息里，它会原样交给「${from.name}」。最后一条消息第一行先用一句话写结论，再写细节；只写对方用得上的，别铺开。`;
     // 挂在哪件事：明说了 work 就用它，否则沿用父活挂的
     const at = workId ? workRef(workId) : by.run?.work;

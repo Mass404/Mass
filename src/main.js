@@ -12,6 +12,8 @@ const sync = require('./sync');
 const brain = require('./brain');
 const vault = require('./vault');
 const projects = require('./projects');
+const redactMod = require('./redact');
+const { redact } = redactMod;
 const workops = require('./workops');
 const workOps = workops.make(() => dataDir());
 const workForBot = (name, onStart) => workops.forBot(workOps, name, onStart);
@@ -67,6 +69,14 @@ function saveKey(provider, key) {
 }
 
 const dataDir = () => settings().dataDir;
+
+// 写进同步数据目录前要遮掉的值：这台存着的全部 key、环境变量里拿走的、GitHub token。每次现取，新填的 key 马上算上
+redactMod.setSource(() => {
+  const saved = Object.values(readJson(keysPath(), {})).map(v => {
+    try { return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(String(v), 'base64')) : ''; } catch { return ''; }
+  });
+  return [...Object.values(envKeys), ...saved, ghToken()];
+});
 
 // ---------------------------------------------------------------- 密钥保险箱
 // key 用用户的口令加密后放进数据目录（secrets.json，跟着同步）。口令哪里都不存：设、更新、导入都是当次输入，用完即弃。
@@ -1255,7 +1265,7 @@ handle('chat:send', async (id, text) => {
   session.prompt(text).catch(error => send(id, { type: 'idle', error: error.message, messages: simplify(session.messages) }));
   return 'sent';
 });
-handle('chat:abort', async id => { const chat = chats.get(id); if (chat) await delegation.stop(chat.owner, chat.session); return true; });
+handle('chat:abort', async id => { const chat = chats.get(id); if (chat) await stopLive(chat.owner, chat.session); return true; });
 handle('schedules:list', id => store.schedules(store.get(dataDir(), id)).map(scheduleView));
 handle('schedules:remove', (id, scheduleId) => { store.removeSchedule(store.get(dataDir(), id), scheduleId); return true; });
 handle('schedules:runNow', (id, scheduleId) => {
@@ -1298,7 +1308,7 @@ handle('lead:ask', text => {
   if (!lead) throw new Error('没有主管');
   if (active.has(lead.id)) throw new Error('主管在忙，等它做完');
   needRun(lead);
-  const run = { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), scheduleId: null, title: firstLineOf(task).slice(0, 30), startedAt: new Date().toISOString(), sessionFile: null, seen: false };
+  const run = { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), scheduleId: null, title: firstLineOf(redact(task)).slice(0, 30), startedAt: new Date().toISOString(), sessionFile: null, seen: false };
   // 认得出项目就先替主管开好这件事（提出的是你），不靠它记得 work_start；认不出由主管自己判断
   let prompt = task;
   const p = projects.match(dataDir(), { text: task });
@@ -1320,7 +1330,7 @@ function nowData() {
   start.setHours(0, 0, 0, 0);
   const isToday = iso => !!iso && new Date(iso) >= start;
   const byTime = key => (a, b) => (b[key] || '').localeCompare(a[key] || '');
-  const open = [], done = [], loose = [], busy = {};
+  const open = [], done = [], loose = [], stops = [], busy = {};
   const today = { input: 0, output: 0, cost: 0 };
   for (const p of projects.projects(d)) {
     for (const w of projects.works(d, p.id)) {
@@ -1337,14 +1347,18 @@ function nowData() {
   for (const bot of store.list(d)) {
     for (const r of store.runs(bot)) {
       if (isToday(r.updatedAt) && r.usage) { today.input += r.usage.input || 0; today.output += r.usage.output || 0; today.cost += r.usage.cost || 0; }
-      if (r.status !== 'running') continue;
-      busy[bot.id] = r.title || '';
-      if (!r.work) loose.push({ id: r.id, botId: bot.id, botName: bot.name, title: r.title || '', startedAt: r.startedAt });
+      if (r.status !== 'running' && r.status !== 'remote') continue;
+      const item = { id: r.id, botId: bot.id, botName: bot.name, title: r.title || '', startedAt: r.startedAt };
+      // 挂在进行中的事上的：「停」放在那件事的行上（同事的子活随派它的那次一起停，不单列）
+      const onWork = r.work && open.find(w => w.id === r.work.id);
+      if (onWork && !r.parent) stops.push({ ...item, work: onWork.id });
+      if (r.status === 'running') busy[bot.id] = r.title || '';
+      if (r.status === 'running' ? !r.work : !onWork && !r.parent) loose.push(item);
     }
   }
   const intervene = { today: projects.interventionStats(d, start.toISOString()), week: projects.interventionStats(d, new Date(start.getTime() - 6 * 86400000).toISOString()) };
   const away = jobQueue.openJobs().sort(byTime('at'));
-  return { open: open.sort(byTime('lastEventAt')), done: done.sort(byTime('at')), loose, away, busy, today, intervene };
+  return { open: open.sort(byTime('lastEventAt')), done: done.sort(byTime('at')), loose, stops, away, busy, today, intervene };
 }
 handle('jobs:act', (id, action) => {
   if (action === 'abandon') jobQueue.abandon(id);
@@ -1449,7 +1463,7 @@ function childRun(c) {
 // 一段话第一行有实质文字的：去掉标题 #、引用 >、列表 - 和 **；只剩一个「：」结尾的短标签（≤10 字）就把下一行接上
 function firstLineOf(t) {
   const lines = String(t || '').split('\n')
-    .map(l => l.trim().replace(/^(?:#{1,6}\s+|>\s*|[-*+]\s+)+/, '').replace(/\*\*/g, '').trim())
+    .map(l => l.trim().replace(/^(?:#{1,6}\s+|>\s*|[-*+]\s+)+/, '').replace(/(?<!\*)\*\*(?!\*)/g, '').trim())   // 三个星号是脱敏留下的，不去
     .filter(l => l && !/^[-*_=~\s]+$/.test(l));
   const first = lines[0] || '';
   return lines.length > 1 && [...first].length <= 10 && /[：:]$/.test(first) ? first + lines[1] : first;
@@ -1491,13 +1505,14 @@ function stepText(name, a = {}) {
 function traceRun(bot, run, level = 0) {
   const steps = [];
   const used = new Set();
+  const clean = redactMod.make();
   let task = '';
   for (const m of engine.readMessages(run.sessionFile)) {
     if (m.role === 'user' && !task) { task = firstLineOf(textOf(m.content).replace(/^同事「[^」]*」请你帮忙：\s*/, '')); continue; }
     if (m.role !== 'assistant') continue;
     for (const c of m.content || []) {
       if (c.type !== 'toolCall') continue;
-      const a = c.arguments || {};
+      const a = clean(c.arguments || {});   // 下面每一步都会截短：key 要在截之前遮掉
       const who = bot.name;
       if (String(c.name).toLowerCase() === 'toolsearch') continue;   // 加载工具说明，不是干活
       if (String(c.name) !== 'ask_bot') { steps.push({ who, text: stepText(c.name, a) }); continue; }
@@ -1546,6 +1561,39 @@ function attachWork({ project, work, task, bot, who, title }) {
   return { project: p.id, id: projects.start(d, p.id, { title: projects.autoTitle(title) || title, by: who, text: task }).id };
 }
 
+/** 停正在跑的一方：一次运行（running 里那条）或一段聊天（owner + 它的会话），连它找的同事和派到别台的单 */
+async function stopLive(who, session) {
+  if (who.run) jobQueue.stopOwed(who.bot, who.run);   // 不等它这一轮收尾：派到别台的先停。聊天派不了别台
+  await delegation.stop(who, session);
+}
+
+/** 停一件活（运行编号或单号）。MCP 的 task_stop 和界面上的「停」都走这里 */
+async function stopTask(id) {
+  if (jobQueue.view(id)) {   // 派到别台的：没领的当场撤回，领了的发停、等那台回话
+    const r = jobQueue.stopJob(String(id));
+    notifyChanged('');
+    setImmediate(pollJobs);
+    return { id: String(id), status: r };
+  }
+  const { bot, run } = findRun(id);
+  const entry = running.get(run.id);   // 会话还在打开、没进 live 的也停得到
+  if (!entry && run.status === 'ask' && run.job) {   // 另一台派来的、停在问题上的
+    await jobQueue.stopHere(run);
+    return { id: run.id, status: 'stopped' };
+  }
+  if (!entry && (run.status === 'remote' || run.status === 'ask')) {   // 在等另一台交回，或停在问题上：不再叫醒，派出去没做完的一起停
+    jobQueue.stopWaiting(bot, run);
+    reportWork(bot, run, run.usage);
+    notifyChanged(bot.id);
+    setImmediate(pollJobs);
+    return { id: run.id, status: 'failed' };
+  }
+  if (!entry) throw new Error(`这件活没在跑（${run.status}）`);
+  await stopLive(entry);
+  return { id: run.id, status: 'stopping' };
+}
+handle('task:stop', id => stopTask(String(id)));
+
 const mcpApi = {
   bots: () => store.list(dataDir()).map(b => ({ name: b.name, duty: b.duty || '', busy: active.has(b.id), folders: b.roots || [b.dir] })),
   send: ({ bot: name, task, from, project, work }) => {
@@ -1564,7 +1612,7 @@ const mcpApi = {
     }
     needRun(bot);
     if (active.has(bot.id)) throw new Error(`「${bot.name}」正在跑别的活，等它做完（tasks 能看到）`);
-    const run = { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), via: who, scheduleId: null, title: `来自${who}：${String(task).split('\n')[0].slice(0, 30)}`, startedAt: new Date().toISOString(), sessionFile: null, seen: false };
+    const run = { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), via: who, scheduleId: null, title: `来自${who}：${redact(String(task)).split('\n')[0].slice(0, 30)}`, startedAt: new Date().toISOString(), sessionFile: null, seen: false };
     const first = firstLineOf(task);
     const at = attachWork({ project, work, task: String(task), bot, who, title: first });
     if (at) { run.work = at; logWork(at, { who, kind: '派活', text: first, ref: { run: run.id, bot: bot.name } }, bot.name); }
@@ -1607,31 +1655,7 @@ const mcpApi = {
     replyRun(bot.id, run.id, String(answer || ''));
     return { id: run.id, status: 'running' };
   },
-  stop: async id => {
-    if (jobQueue.view(id)) {   // 派到别台的：没领的当场撤回，领了的发停、等那台回话
-      const r = jobQueue.stopJob(String(id));
-      notifyChanged('');
-      setImmediate(pollJobs);
-      return { id: String(id), status: r };
-    }
-    const { bot, run } = findRun(id);
-    const entry = running.get(run.id);   // 会话还在打开、没进 live 的也停得到
-    if (!entry && run.status === 'ask' && run.job) {   // 另一台派来的、停在问题上的
-      await jobQueue.stopHere(run);
-      return { id: run.id, status: 'stopped' };
-    }
-    if (!entry && (run.status === 'remote' || run.status === 'ask')) {   // 在等另一台交回，或停在问题上：不再叫醒，派出去没做完的一起停
-      jobQueue.stopWaiting(bot, run);
-      reportWork(bot, run, run.usage);
-      notifyChanged(bot.id);
-      setImmediate(pollJobs);
-      return { id: run.id, status: 'failed' };
-    }
-    if (!entry) throw new Error(`这件活没在跑（${run.status}）`);
-    jobQueue.stopOwed(bot, run);   // 不等它这一轮收尾：派到别台的先停
-    await delegation.stop(entry);
-    return { id: run.id, status: 'stopping' };
-  },
+  stop: stopTask,
   projects: () => workOps.projects(),
   recall: ({ query, scope }) => {
     const found = brain.recallList(dataDir(), String(query || ''), scope);

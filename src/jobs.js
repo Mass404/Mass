@@ -10,6 +10,7 @@ const path = require('path');
 const crypto = require('crypto');
 const place = require('./place');
 const projects = require('./projects');
+const { redact, make: redactor } = require('./redact');
 
 const V = 1;      // job.json 的格式版本：比这个新的不领
 const CAP = 2;    // 登记在 devices/<id>.json 里的 jobs：1 = 会接活交回；2 = 还会读 ctl（停、问答）
@@ -126,10 +127,10 @@ function cleanSteps(steps, level = 0) {
 }
 /** 跑着时带回去的进展：找的同事的步骤摊平，只留最近几条，每条一行截短。进 git 的就这么多 */
 function progressOf(steps) {
-  const flat = [];
+  const flat = [], clean = redactor();
   const go = list => {
     for (const s of list || []) {
-      flat.push({ who: String(s.who || '').slice(0, 40), text: String(s.text || '').split('\n')[0].slice(0, PROGRESS_TEXT) });
+      flat.push({ who: clean(String(s.who || '')).slice(0, 40), text: clean(String(s.text || '')).split('\n')[0].slice(0, PROGRESS_TEXT) });
       if (s.child) go(s.child.steps);
     }
   };
@@ -767,9 +768,9 @@ function make(deps) {
     await deps.serialize(() => {
       const d = dir();
       if (FINAL.has(readState(d, job.id)?.state)) return;
-      writeFile(path.join(jobDir(d, job.id), 'result.md'), String(text || '') + '\n' + (job.unknown ? '' : collect(job.id)));
+      writeFile(path.join(jobDir(d, job.id), 'result.md'), redact(String(text || '') + '\n' + (job.unknown ? '' : collect(job.id))));
       if (run?.sessionFile) {
-        try { writeJson(path.join(jobDir(d, job.id), 'steps.json'), deps.steps(bot || store.get(d, job.to.bot), run)); }   // 落 lost 时调用方手里没有 bot
+        try { writeJson(path.join(jobDir(d, job.id), 'steps.json'), redact(deps.steps(bot || store.get(d, job.to.bot), run))); }   // 落 lost 时调用方手里没有 bot
         catch (e) { console.error('整理过程步骤失败', job.id, e.message); }
       }
       writeState(d, job.id, { state, runId: runId || null, usage: run?.usage || null });
@@ -799,7 +800,8 @@ function make(deps) {
     await deps.serialize(() => {
       const d = dir();
       if (FINAL.has(readState(d, job.id)?.state)) return;
-      writeState(d, job.id, { state: 'ask', runId: run.id, ask: { n: run.jobAsk, question: String(run.question || ''), options: run.options || [], access: run.access || null }, usage: run.usage || null });
+      // access 不脱敏：它是用户要批的那个路径，显示的必须就是真会放行的那个
+      writeState(d, job.id, { state: 'ask', runId: run.id, ask: { n: run.jobAsk, question: redact(String(run.question || '')), options: redact(run.options || []), access: run.access || null }, usage: run.usage || null });
     });
     kick();
   }
@@ -906,7 +908,7 @@ function make(deps) {
     const run = {
       id: runId, job: job.id, ...(job.via ? { via: job.via } : { from: job.from.name }), depth: job.depth,
       ...(work ? { work } : {}), scheduleId: null,
-      title: `来自${job.from.name}：${job.task.split('\n')[0].slice(0, 30)}`,
+      title: `来自${job.from.name}：${redact(job.task).split('\n')[0].slice(0, 30)}`,
       startedAt: new Date().toISOString(), sessionFile: null, seen: true,
     };
     setSeen(job.id, { runId, boot, phase: 'run' });

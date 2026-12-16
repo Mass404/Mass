@@ -73,6 +73,7 @@ contextBridge.exposeInMainWorld('mass', {
   now: () => ipcRenderer.invoke('now:get'),
   jobAct: (id, action) => ipcRenderer.invoke('jobs:act', id, action),
   jobTrace: id => ipcRenderer.invoke('jobs:trace', id),
+  stopTask: id => ipcRenderer.invoke('task:stop', id),
   askLead: text => ipcRenderer.invoke('lead:ask', text),
   runLog: (id, runId) => ipcRenderer.invoke('inbox:log', id, runId),
   runTrace: (id, runId) => ipcRenderer.invoke('inbox:trace', id, runId),

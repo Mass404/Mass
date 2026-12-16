@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const place = require('./place');
+const { redact } = require('./redact');
 
 const DEFAULT_MODEL = 'ocgo/deepseek-v4.1-flash';
 
@@ -261,7 +262,7 @@ const activityFile = bot => path.join(bot.dir, 'activity.json');
 function activity(bot) { return readList(activityFile(bot)); }
 
 function addActivity(bot, kind, text, at = new Date()) {
-  const line = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const line = redact(String(text || '')).replace(/\s+/g, ' ').trim().slice(0, 200);
   if (!line) return;
   const list = activity(bot);
   list.push({ at: new Date(at).toISOString(), kind, text: line });

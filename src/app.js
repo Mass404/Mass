@@ -183,6 +183,7 @@ async function selectBot(id) {
   $('#bot-model').textContent = modelLabel(bot.model);
   $('#bot-note').textContent = !bot.here ? `在 ${bot.deviceName} 上` : appState.runnable.includes(bot.model) ? '' : `本机跑不了 ${modelLabel(bot.model)}`;
   $('#composer').hidden = !bot.here;
+  renderRunStops();
   renderBots();
   loadPanel();
   $('#log').innerHTML = '';
@@ -269,6 +270,8 @@ async function loadInbox() {
   [inbox, nowInfo] = await Promise.all([call(window.mass.inbox()), call(window.mass.now())]);
   running.clear();
   for (const r of inbox) if (r.status === 'running') running.add(r.botId);
+  for (const id of stopSent) if (!inbox.some(r => r.id === id && stoppable(r))) stopSent.delete(id);
+  renderRunStops();
   const n = inbox.filter(needsMe).length;
   $('#inbox-count').hidden = !n;
   $('#inbox-count').textContent = n;
@@ -355,6 +358,24 @@ async function doJobAct(btn) {
   catch (error) { toast(error.message); btn.disabled = false; }
 }
 
+// 本机跑着、或在等另一台交回的运行能点「停」（和 task_stop 同一条路）。点过的按不动，直到它不再是这两种状态
+const stopSent = new Set();
+const stoppable = r => r.status === 'running' || r.status === 'remote';
+const runAct = id => `<button class="link-quiet" data-act="run-stop" data-id="${esc(id)}" ${stopSent.has(id) ? 'disabled' : ''}>停</button>`;
+async function doRunStop(btn) {
+  const id = btn.dataset.id;
+  if (stopSent.has(id)) return;
+  stopSent.add(id);
+  btn.disabled = true;
+  try { await call(window.mass.stopTask(id)); }
+  catch (error) { stopSent.delete(id); btn.disabled = false; toast(error.message); }
+}
+// 对话页头上：这个 bot 名下不在这段聊天里的活（派来的、定时的、等另一台的）
+function renderRunStops() {
+  $('#run-stops').innerHTML = inbox.filter(r => r.botId === current && stoppable(r))
+    .map(r => `<span class="run-stop"><span class="run-stop-title">${esc(runTask(r, 40))}</span>${runAct(r.id)}</span>`).join('');
+}
+
 // 「现在」页上一张单的数据：没领的是「等 哪台」+ 等了多久，领了的是哪台，问着的是谁，那台没消息了带上多久
 function spanText(ms) {
   const m = Math.floor(ms / 60000);
@@ -407,7 +428,7 @@ function renderCard(queue) {
 
 // 「现在」页下半：进行中 / 今天做完的 / 页底用量（有等你的卡片时接在卡片下面）
 function nowHtml(withCard) {
-  const { open, done, loose, away = [], today } = nowInfo;
+  const { open, done, loose, stops = [], away = [], today } = nowInfo;
   const tag = w => `<span class="now-proj">${esc(w.projectName)}</span>`;
   const cutoff = new Date(Date.now() - RECENT_MS).toISOString();
   // 派到别台还没结束的单并进它那件事的行：一张就放在这一行上，几张就在下面各占一行（先派的在前），每张各有自己的按钮
@@ -416,15 +437,18 @@ function nowHtml(withCard) {
   for (const j of byAge) jobsOn.get(j.work.id)?.push(j);
   const jobRow = (j, sub) => `<div class="now-row${sub ? ' sub' : ''}" data-act="now-work" data-project="${esc(j.work.project)}" data-work="${esc(j.work.id)}"><span class="now-title">${esc(j.title)}</span>${jobInfo(j)}${jobAct(j.id, j.action)}${jobTime(j) || `<span class="run-time">${ago(j.at)}</span>`}</div>`;
   const rowOf = w => {
-    const mine = jobsOn.get(w.id), j = mine.length === 1 ? mine[0] : null;
-    const who = j ? jobInfo(j) + jobAct(j.id, j.action) : !mine.length && w.waiting ? `<span class="now-who">${avatar(w.waiting, 'xs')}${esc(w.waiting)}</span>` : '';
+    // 这件事上本机还有活跑着或等着：一次就把「停」放在这一行上、单改为各占一行（两个「停」不挤一行），几次就各占一行
+    const runs = stops.filter(r => r.work === w.id), run = runs.length === 1 ? runs[0] : null;
+    const mine = jobsOn.get(w.id), j = mine.length === 1 && !runs.length ? mine[0] : null;
+    const who = (j ? jobInfo(j) + jobAct(j.id, j.action) : !mine.length && w.waiting ? `<span class="now-who">${avatar(w.waiting, 'xs')}${esc(w.waiting)}</span>` : '') + (run ? runAct(run.id) : '');
     return `<div class="now-row" data-act="now-work" data-project="${esc(w.projectId)}" data-work="${esc(w.id)}">${tag(w)}<span class="now-title">${esc(w.title)}</span>${who}${(j && jobTime(j)) || `<span class="run-time">${ago(w.lastEventAt)}</span>`}</div>`
-      + (mine.length > 1 ? mine.map(x => jobRow(x, true)).join('') : '');
+      + (runs.length > 1 ? runs.map(r => `<div class="now-row sub" data-act="now-run" data-run="${esc(r.id)}"><span class="now-who first">${avatar(r.botName, 'xs')}${esc(r.botName)}</span><span class="now-title">${esc(runTask(r, 60))}</span>${runAct(r.id)}<span class="run-time">${ago(r.startedAt)}</span></div>`).join('') : '')
+      + (j ? '' : mine.map(x => jobRow(x, true)).join(''));
   };
   const fresh = w => (w.lastEventAt || '') >= cutoff || jobsOn.get(w.id).length > 0;   // 有单没结束的事不折进「更早」
   const recent = open.filter(fresh), older = open.filter(w => !fresh(w));
   const openRows = recent.map(rowOf).concat(older.length ? [`<button class="link-quiet fold ${olderOpen ? 'open' : ''}" data-act="now-older">更早 ${older.length} 件</button>`] : [], olderOpen ? older.map(rowOf) : []);
-  const looseRows = loose.map(r => `<div class="now-row" data-act="now-run" data-run="${esc(r.id)}"><span class="now-who first">${avatar(r.botName, 'xs')}${esc(r.botName)}</span><span class="now-title">${esc(runTask(r, 60))}</span><span class="run-time">${ago(r.startedAt)}</span></div>`);
+  const looseRows = loose.map(r => `<div class="now-row" data-act="now-run" data-run="${esc(r.id)}"><span class="now-who first">${avatar(r.botName, 'xs')}${esc(r.botName)}</span><span class="now-title">${esc(runTask(r, 60))}</span>${runAct(r.id)}<span class="run-time">${ago(r.startedAt)}</span></div>`);
   const awayRows = away.filter(j => !jobsOn.has(j.work.id)).map(j => jobRow(j, false));   // 事已经不在进行中的（标了完成、删了）：单自己占一行
   const doneRows = done.map(w => {
     const u = usageText(w.usage);
@@ -465,6 +489,7 @@ function renderInbox() {
         <span class="run-who">${o ? `${esc(o.name)}${arrowIco()}` : ''}${esc(r.botName)}</span>
         <span class="run-title">${esc(r.type === 'brain' ? r.title : runTask(r, 60))}</span>
         <span class="run-preview">${open ? '' : esc(preview)}</span>
+        ${stoppable(r) && r.botId ? runAct(r.id) : ''}
         <span class="run-time">${when(r.updatedAt || r.startedAt)}</span>
         ${open && usageText(r.usage) ? `<span class="run-usage">${usageText(r.usage)}</span>` : ''}
       </div>
@@ -495,6 +520,7 @@ $('#inbox-list').addEventListener('click', async e => {
   const btn = e.target.closest('[data-act]');
   if (!btn) return;
   if (btn.dataset.act === 'job-act') { doJobAct(btn); return; }
+  if (btn.dataset.act === 'run-stop') { doRunStop(btn); return; }
   if (btn.dataset.act === 'all') { showAll = !showAll; renderInbox(); return; }
   if (btn.dataset.act === 'card-prev') { cardIndex--; cardDir = 'prev'; renderInbox(); return; }
   if (btn.dataset.act === 'card-next') { cardIndex++; cardDir = 'next'; renderInbox(); return; }
@@ -685,7 +711,7 @@ function workHtml(p, w) {
     return `<div class="ev ${open ? 'open' : ''}" data-key="${esc(key)}">
       <div class="ev-row ${e.local || e.trace ? 'has-run' : ''}" ${e.local ? `data-act="p-ev" data-bot="${esc(e.local)}" data-run="${esc(e.ref.run)}"` : e.trace ? 'data-act="p-ev"' : ''}>
         ${avatar(e.who, 'xs')}<span class="ev-who">${esc(nameOf(e.who))}</span><span class="ev-kind">${esc(e.kind)}</span>
-        <span class="ev-text ${e.kind === '提交' ? 'keep-lines' : ''}">${esc(String(e.text).replace(/\*\*/g, ''))}${ref ? ` <span class="ev-ref">${esc(ref)}</span>` : ''}${u ? ` <span class="ev-ref">${esc(u)}</span>` : ''}</span>
+        <span class="ev-text ${e.kind === '提交' ? 'keep-lines' : ''}">${esc(String(e.text).replace(/(?<!\*)\*\*(?!\*)/g, ''))}${ref ? ` <span class="ev-ref">${esc(ref)}</span>` : ''}${u ? ` <span class="ev-ref">${esc(u)}</span>` : ''}</span>
         ${e.action ? jobAct(e.ref.job, e.action) : ''}<span class="run-time">${when(e.at)}</span>${e.local || e.trace ? '<span class="ev-more">›</span>' : ''}
       </div>
       ${open && e.local ? `<div class="tl-box ev-trace" data-bot="${esc(e.local)}" data-run="${esc(e.ref.run)}"></div>` : open && e.trace ? `<div class="tl-box ev-trace" data-job="${esc(e.ref.job)}">${tlSteps(traceByJob.get(e.ref.job) || [], e.ref.job)}</div>` : ''}
@@ -712,7 +738,7 @@ async function loadEvTraces() {
       let t = traceByRun.get(key);
       if (!t) { t = await call(window.mass.runTrace(box.dataset.bot, box.dataset.run)); traceByRun.set(key, t); }
       // 交回的全文（只有一行时事件里已经是全文，不重复）
-      const full = String(t.text || '').trim().includes('\n') ? `<div class="ev-full">${esc(t.text.trim().replace(/\*\*/g, ''))}</div>` : '';
+      const full = String(t.text || '').trim().includes('\n') ? `<div class="ev-full">${esc(t.text.trim().replace(/(?<!\*)\*\*(?!\*)/g, ''))}</div>` : '';
       if (box.isConnected) box.innerHTML = full + (t.steps.length ? tlSteps(t.steps, key) : '');
     } catch { /* 没有记录就不显示 */ }
   }
@@ -1204,7 +1230,15 @@ $('#input').addEventListener('keydown', e => {
 $('#input').addEventListener('input', autosize);
 $('#input').addEventListener('input', () => $('#composer').classList.toggle('has-text', !!$('#input').value.trim()));
 paintIcons();
-$('#stop').addEventListener('click', () => current && window.mass.abort(current));
+$('#stop').addEventListener('click', async e => {
+  if (!current) return;
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try { await call(window.mass.abort(current)); }
+  catch (error) { toast(error.message); }
+  finally { btn.disabled = false; }
+});
+$('#run-stops').addEventListener('click', e => { const b = e.target.closest('[data-act="run-stop"]'); if (b) doRunStop(b); });
 
 (async () => {
   appState = await call(window.mass.state());
