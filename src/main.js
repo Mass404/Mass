@@ -137,11 +137,14 @@ function saveDevice(d) {
   fs.writeFileSync(path.join(app.getPath('userData'), 'device.json'), JSON.stringify(d, null, 2));
 }
 
+let gitVer = '';   // 查到过就不再查；没装 git 的每次登记再看一眼
+
 function registerDevice() {
   const d = device();
   const dir = path.join(dataDir(), 'devices');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, `${d.id}.json`), JSON.stringify({ id: d.id, name: d.name, models: engine.runnableModels(), tools: d.tools || {}, notes: d.notes || [], lastSeen: new Date().toISOString() }, null, 2));
+  gitVer = gitVer || sync.gitVersion();
+  fs.writeFileSync(path.join(dir, `${d.id}.json`), JSON.stringify({ id: d.id, name: d.name, app: app.getVersion(), git: gitVer, models: engine.runnableModels(), tools: d.tools || {}, notes: d.notes || [], lastSeen: new Date().toISOString() }, null, 2));
 }
 
 // 这台电脑上装了什么：在 bot 跑命令的那个 shell 里真跑一下 --version，跑得通才算有（Windows 的 python3 占位程序跑不通）
@@ -799,12 +802,12 @@ function inboxItems() {
     text: [`**${e.title}**`, e.body, [e.scope, ...(e.tags || [])].filter(Boolean).join(' · ') + (e.source ? ` · ${e.source}` : '')].filter(Boolean).join('\n\n'),
   }));
   // 挂在事上的运行带上项目名和事的标题（同一项目的事只读一次）
-  const names = new Map(projects.projects(dataDir()).map(p => [p.id, p.name]));
+  const byId = new Map(projects.projects(dataDir()).flatMap(p => [p.id, ...(p.aliases || [])].map(id => [id, p])));   // 旧编号也认，点过去用现用编号
   const titles = new Map();
   const workInfo = w => {
     if (!titles.has(w.project)) titles.set(w.project, new Map(projects.works(dataDir(), w.project).map(x => [x.id, x.title])));
-    const title = titles.get(w.project).get(w.id);
-    return title && names.has(w.project) ? { project: w.project, id: w.id, projectName: names.get(w.project), title } : w;
+    const title = titles.get(w.project).get(w.id), p = byId.get(w.project);
+    return title && p ? { project: p.id, id: w.id, projectName: p.name, title } : w;
   };
   for (const bot of store.list(dataDir())) {
     for (const r of store.runs(bot)) items.push({ ...r, seen: r.seen || !!r.via, botId: bot.id, botName: bot.name, sessionFile: undefined, ...(r.work ? { work: workInfo(r.work) } : {}) });

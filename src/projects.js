@@ -39,18 +39,55 @@ const SEED = [
   { name: '厂牌', dirs: [], scope: '宣发' },
 ];
 
-function projects(dataDir) {
+// 种子项目的编号按名字算：两台各自种出来的是同一条
+const seedId = name => 'p' + crypto.createHash('sha1').update(name).digest('hex').slice(0, 12);
+
+/** projects.json 里原样的条目，可能有同名的两条（两台各建过）。写回时用它，读用 projects()。 */
+function rawProjects(dataDir) {
   const file = projectsFile(dataDir);
   if (!fs.existsSync(file)) {
     const now = new Date().toISOString();
-    writeList(file, SEED.map(p => ({ id: newId(), ...p, createdAt: now })));
+    writeList(file, SEED.map(p => ({ id: seedId(p.name), ...p, createdAt: now })));
   }
   return readList(file);
 }
 
+const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const older = (a, b) => cmp(String(a.createdAt || ''), String(b.createdAt || '')) || cmp(String(a.id), String(b.id));
+
+/**
+ * 同名的算一个项目：用建得最早的那条（同时建的比编号，和数组顺序无关，两台算得一样），
+ * 其余的编号记在 aliases 里，它们名下的事照样归这个项目。只在读时合，文件里两条都留着。
+ */
+function dedupe(list) {
+  const groups = new Map();
+  for (const p of list) {
+    if (!groups.has(p.name)) groups.set(p.name, []);
+    groups.get(p.name).push(p);
+  }
+  return [...groups.values()].map(g => {
+    if (g.length === 1) return g[0];
+    const all = [...g].sort(older), main = all[0];
+    const aliases = [...new Set(all.map(p => p.id))].filter(id => id !== main.id);
+    return { ...main, dirs: [...new Set(all.flatMap(p => p.dirs || []))], scope: all.map(p => p.scope).find(Boolean) ?? null, ...(aliases.length ? { aliases } : {}) };
+  });
+}
+
+const isProject = (p, id) => p.id === id || !!p.aliases?.includes(id);
+
+function projects(dataDir) {
+  return dedupe(rawProjects(dataDir));
+}
+
+/** 一个项目编号（或它的旧编号）对应的所有编号，现用的在最前 */
+function idsOf(dataDir, projectId) {
+  const p = dedupe(readList(projectsFile(dataDir))).find(x => isProject(x, projectId));
+  return p ? [p.id, ...(p.aliases || [])] : [projectId];
+}
+
 function getProject(dataDir, idOrName) {
   const key = String(idOrName || '').trim();
-  const p = projects(dataDir).find(x => x.id === key || x.name === key);
+  const p = projects(dataDir).find(x => isProject(x, key) || x.name === key);
   if (!p) throw new Error(`没有这个项目：${idOrName}`);
   return p;
 }
@@ -61,19 +98,25 @@ function saveProject(dataDir, input) {
   const scope = input.scope ? String(input.scope).trim() : null;
   if (scope && !(scope in brain.SCOPE_WORDS)) throw new Error(`没有这个规范范围：${scope}（可用：${Object.keys(brain.SCOPE_WORDS).join('、')}）`);
   const dirs = [...new Set((Array.isArray(input.dirs) ? input.dirs : []).map(d => String(d).trim()).filter(Boolean))];
-  const all = projects(dataDir);
-  if (all.some(p => p.name === name && p.id !== input.id)) throw new Error(`已经有叫「${name}」的项目`);
-  const old = input.id && all.find(p => p.id === input.id);
-  const entry = { id: old?.id || newId(), name, dirs, scope, createdAt: old?.createdAt || new Date().toISOString() };
-  writeList(projectsFile(dataDir), old ? all.map(p => (p.id === entry.id ? entry : p)) : [...all, entry]);
-  return entry;
+  const raw = rawProjects(dataDir), all = dedupe(raw);
+  const old = input.id && all.find(p => isProject(p, input.id));
+  if (all.some(p => p.name === name && p !== old)) throw new Error(`已经有叫「${name}」的项目`);
+  if (!old) {
+    const entry = { id: newId(), name, dirs, scope, createdAt: new Date().toISOString() };
+    writeList(projectsFile(dataDir), [...raw, entry]);
+    return entry;
+  }
+  // 同名的几条一起改，不然改完名，旧名字那条又作为另一个项目冒出来
+  writeList(projectsFile(dataDir), raw.map(p => (p.name === old.name ? { id: p.id, name, dirs, scope, createdAt: p.createdAt } : p)));
+  return { id: old.id, name, dirs, scope, createdAt: old.createdAt, ...(old.aliases ? { aliases: old.aliases } : {}) };
 }
 
-/** 只删项目本身，它的事留在 works/ 里（同步时别的电脑可能还在用） */
+/** 只删项目本身（同名的几条一起删），它的事留在 works/ 里（同步时别的电脑可能还在用） */
 function removeProject(dataDir, id) {
-  const all = projects(dataDir);
-  if (!all.some(p => p.id === id)) throw new Error(`没有这个项目：${id}`);
-  writeList(projectsFile(dataDir), all.filter(p => p.id !== id));
+  const raw = rawProjects(dataDir);
+  const gone = dedupe(raw).find(p => isProject(p, id));
+  if (!gone) throw new Error(`没有这个项目：${id}`);
+  writeList(projectsFile(dataDir), raw.filter(p => p.name !== gone.name));
 }
 
 const PROMO_RE = /稿件|发一条|写一条.*(稿|帖)|写.{0,3}稿|\bx\b|推特|twitter/i;
@@ -100,7 +143,18 @@ function match(dataDir, { text = '', dir = '' } = {}) {
 }
 
 // ---------------------------------------------------------------- 事
-function works(dataDir, projectId) { return readList(worksFile(dataDir, projectId)); }
+function works(dataDir, projectId) {
+  const out = [], seen = new Set();
+  for (const id of idsOf(dataDir, projectId)) {
+    for (const w of readList(worksFile(dataDir, id))) {
+      if (seen.has(w.id)) continue;
+      seen.add(w.id);
+      // 一台标了完成、另一台随后推来带 waiting 的交回，合出来会两样都在：做完的事不等谁
+      out.push(w.status === 'done' && w.waiting ? { ...w, waiting: '' } : w);
+    }
+  }
+  return out;
+}
 
 /** 只知道事的编号时，在所有项目里找 */
 function find(dataDir, workId) {
@@ -112,13 +166,17 @@ function find(dataDir, workId) {
 }
 
 function update(dataDir, projectId, workId, fn) {
-  const all = works(dataDir, projectId);
-  const i = all.findIndex(w => w.id === workId);
-  if (i < 0) throw new Error(`没有这件事：${workId}`);
-  fn(all[i]);
-  all[i].updatedAt = new Date().toISOString();
-  writeList(worksFile(dataDir, projectId), all);
-  return all[i];
+  // 事写回它原来所在的那个文件（可能在旧编号名下）
+  for (const id of idsOf(dataDir, projectId)) {
+    const file = worksFile(dataDir, id), all = readList(file);
+    const i = all.findIndex(w => w.id === workId);
+    if (i < 0) continue;
+    fn(all[i]);
+    all[i].updatedAt = new Date().toISOString();
+    writeList(file, all);
+    return all[i];
+  }
+  throw new Error(`没有这件事：${workId}`);
 }
 
 // 提交的正文要完整留着（稿件各平台版本、互动原文），其他事件一句话就够
@@ -191,7 +249,8 @@ function start(dataDir, projectId, { title, by, text }) {
   const now = new Date().toISOString();
   const who = String(by || '').trim() || '你';
   const work = { id: newId(), title: t, status: 'open', createdAt: now, updatedAt: now, by: who, waiting: '', events: [makeEvent(who, '提出', text || t)] };
-  writeList(worksFile(dataDir, projectId), [...works(dataDir, projectId), work]);
+  const file = worksFile(dataDir, idsOf(dataDir, projectId)[0]);
+  writeList(file, [...readList(file), work]);
   return work;
 }
 
@@ -220,7 +279,7 @@ function done(dataDir, projectId, workId, { who, text } = {}) {
 /** 重开：状态改回进行中，记一条备注 */
 function reopen(dataDir, projectId, workId, { who } = {}) {
   const e = makeEvent(who || '你', '备注', '重开');
-  return update(dataDir, projectId, workId, w => { w.events.push(e); w.status = 'open'; });
+  return update(dataDir, projectId, workId, w => { if (w.status === 'done') w.waiting = ''; w.events.push(e); w.status = 'open'; });
 }
 
 /** 自动开的事的标题：取第一行，截到第一个句号/冒号/括号前，最多 30 个字 */
@@ -310,8 +369,9 @@ function importWorkbench(dataDir, tasks, { projectMap = {}, dry = false } = {}) 
         made.set(name, p);
         result.projectsCreated++;
       }
-      const list = p.id === '(新)' ? [] : works(dataDir, p.id);
-      b = { project: p, list, seen: new Set(list.map(w => w.source?.workbench).filter(Boolean)) };
+      const isNew = p.id === '(新)';
+      // list 只是现用编号那个文件（要整个写回）；查重要连旧编号名下的一起看
+      b = { project: p, list: isNew ? [] : readList(worksFile(dataDir, p.id)), seen: new Set((isNew ? [] : works(dataDir, p.id)).map(w => w.source?.workbench).filter(Boolean)) };
       batches.set(name, b);
     }
     if (b.seen.has(t.id)) { result.skipped++; continue; }
@@ -337,7 +397,7 @@ function importWorkbench(dataDir, tasks, { projectMap = {}, dry = false } = {}) 
 
 function summary(w) {
   const last = w.events[w.events.length - 1];
-  return { id: w.id, title: w.title, status: w.status, group: w.group || '', order: w.order ?? null, by: w.by, waiting: w.waiting || '', createdAt: w.createdAt, updatedAt: w.updatedAt, lastEventAt: last?.at || w.updatedAt, events: w.events.length, interventions: interventions(w) };
+  return { id: w.id, title: w.title, status: w.status, group: w.group || '', order: w.order ?? null, by: w.by, waiting: w.status === 'done' ? '' : w.waiting || '', createdAt: w.createdAt, updatedAt: w.updatedAt, lastEventAt: last?.at || w.updatedAt, events: w.events.length, interventions: interventions(w) };
 }
 
 function projectList(dataDir) {

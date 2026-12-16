@@ -519,8 +519,12 @@ let projScopes = [];
 const evOpen = new Set();      // 点开过程的事件
 const traceByRun = new Map();
 
+// 同步合并同名项目后，手上的编号可能成了旧编号（aliases 里的一个）
+const findProject = id => projects.find(p => p.id === id || p.aliases?.includes(id));
+
 async function loadProjects() {
   projects = await call(window.mass.projects());
+  proj.id = findProject(proj.id)?.id || proj.id;
   renderProjects();
   if (view === 'project') renderProject();
 }
@@ -531,7 +535,7 @@ function renderProjects() {
 
 async function openProject(id, workId = null, editing = false) {
   current = null;
-  proj = { id, work: workId, editing, doneOpen: false, rulesOpen: false, confirmDel: false };
+  proj = { id: findProject(id)?.id || id, work: workId, editing, doneOpen: false, rulesOpen: false, confirmDel: false };
   showView('project');
   renderBots();
   renderProjects();
@@ -762,7 +766,7 @@ $('#project').addEventListener('toggle', e => {
 
 // 收件箱卡片上的「项目 · 事」点进那件事
 async function jumpToWork(projectId, workId) {
-  if (!projects.some(p => p.id === projectId)) await loadProjects();
+  if (!findProject(projectId)) await loadProjects();
   openProject(projectId, workId);
 }
 

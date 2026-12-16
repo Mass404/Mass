@@ -265,6 +265,73 @@ ok('窗口有焦点不装', !shouldAutoInstall({ ...base0, focused: true }));
   ok('没事件 / 没用量得 0', projects.workUsage([]).input === 0 && projects.workUsage(undefined).cost === 0);
 }
 
+// ---- 同名项目（两台各建过一条）只算一个
+{
+  const fresh = () => fs.mkdtempSync(path.join(os.tmpdir(), 'projdup-'));
+  const d1 = fresh(), d2 = fresh();
+  projects.projects(d1); projects.projects(d2);
+  ok('种子编号按名字固定', projects.projects(d1).map(x => x.id).join() === projects.projects(d2).map(x => x.id).join());
+  ok('种子编号各不相同', new Set(projects.projects(d1).map(x => x.id)).size === 4);
+
+  const A = { id: 'zzrandom', name: '桌宠', dirs: ['X:\\a'], scope: 'crawler', createdAt: '2026-11-01T00:00:00.000Z' };
+  const B = { id: 'paaaa', name: '桌宠', dirs: ['Y:\\b'], scope: null, createdAt: '2026-12-16T00:00:00.000Z' };
+  const C = { id: 'aasame', name: '桌宠', dirs: [], scope: null, createdAt: '2026-11-01T00:00:00.000Z' };
+  const O = { id: 'other', name: '别的', dirs: [], scope: null, createdAt: '2026-10-01T00:00:00.000Z' };
+  const read = (dd, list) => { fs.writeFileSync(path.join(dd, 'projects.json'), JSON.stringify(list)); return projects.projects(dd).find(x => x.name === '桌宠'); };
+  ok('同名只出一条', (read(d1, [A, O, B]), projects.projects(d1).length === 2));
+  ok('选建得早的那条，和数组顺序无关', read(d1, [A, B]).id === 'zzrandom' && read(d1, [B, A]).id === 'zzrandom');
+  ok('同时建的按编号选，和数组顺序无关', [[A, B, C], [C, B, A], [B, A, C], [B, C, A]].every(l => read(d1, l).id === 'aasame'));
+  ok('目录并起来、scope 取有的那条，两种顺序一样', JSON.stringify(read(d1, [A, B])) === JSON.stringify(read(d1, [B, A])) && read(d1, [B, A]).dirs.join() === 'X:\\a,Y:\\b' && read(d1, [B, A]).scope === 'crawler');
+  ok('读不改文件，两条都还在', (read(d1, [A, B]), JSON.parse(fs.readFileSync(path.join(d1, 'projects.json'), 'utf8')).length === 2));
+
+  read(d1, [B]);
+  const wb = projects.start(d1, 'paaaa', { title: '旧编号名下的事', by: '你' });
+  read(d1, [A, B, O]);
+  const wa = projects.start(d1, 'zzrandom', { title: '现编号名下的事', by: '你' });
+  ok('getProject(旧编号) 给现用那条', projects.getProject(d1, 'paaaa').id === 'zzrandom');
+  ok('两个编号都列得出两件事', ['zzrandom', 'paaaa'].every(id => projects.works(d1, id).map(x => x.id).sort().join() === [wa.id, wb.id].sort().join()));
+  ok('open 计数含旧编号名下的', projects.projectList(d1).find(x => x.name === '桌宠').open === 2);
+  ok('find 找得到旧编号名下的事', projects.find(d1, wb.id).project.id === 'zzrandom');
+  const safe = fn => { try { return fn(); } catch { return null; } };   // 出错留给后面的断言报，不中断整份测试
+  safe(() => projects.log(d1, 'zzrandom', wb.id, { who: 'a', kind: '备注', text: '用现编号记' }));
+  safe(() => projects.log(d1, 'paaaa', wa.id, { who: 'a', kind: '备注', text: '用旧编号记' }));
+  const file = id => JSON.parse(fs.readFileSync(path.join(d1, 'works', id + '.json'), 'utf8'));
+  ok('log 写回事原来所在的文件，不搬家不复制', file('paaaa').length === 1 && file('paaaa')[0].events.length === 2 && file('zzrandom').length === 1 && file('zzrandom')[0].events.length === 2);
+  const wc = projects.start(d1, 'paaaa', { title: '用旧编号新开', by: '你' });
+  ok('用旧编号开的新事落在现用编号文件里', file('zzrandom').some(x => x.id === wc.id) && file('paaaa').length === 1);
+  safe(() => projects.rename(d1, 'zzrandom', wb.id, '改过名'));
+  safe(() => projects.done(d1, 'zzrandom', wb.id, { who: '你' }));
+  ok('旧编号名下的事能改名、完成', file('paaaa')[0].title === '改过名' && file('paaaa')[0].status === 'done');
+  safe(() => projects.reopen(d1, 'zzrandom', wb.id));
+  ok('旧编号名下的事能重开', file('paaaa')[0].status === 'open');
+
+  const imp = projects.importWorkbench(d1, [{ id: 'wb1', title: '导入的', body: '', createdAt: '2026-11-25T10:00:00+08:00', project: 'crawler' }]);
+  ok('导入落在现用编号文件里，不把旧编号的事抄过来', imp.created === 1 && file('zzrandom').length === 3 && !file('zzrandom').some(x => x.id === wb.id));
+  const f2 = file('paaaa'); f2[0].source = { workbench: 'wb2' };
+  fs.writeFileSync(path.join(d1, 'works', 'paaaa.json'), JSON.stringify(f2));
+  ok('导入查重看得到旧编号名下的', projects.importWorkbench(d1, [{ id: 'wb2', title: 'x', body: '', project: 'crawler' }]).skipped === 1);
+
+  read(d1, [A, B, O]);
+  const saved = safe(() => projects.saveProject(d1, { id: 'zzrandom', name: '桌宠二', dirs: ['Z:\\c'], scope: 'crawler' }));
+  ok('改名：同名两条一起改，旧名字不冒出来', saved?.id === 'zzrandom' && projects.projects(d1).map(x => x.name).sort().join() === ['别的', '桌宠二'].sort().join());
+  ok('改名后 dirs 就是填的那些', safe(() => projects.getProject(d1, '桌宠二').dirs.join()) === 'Z:\\c');
+  ok('改名后旧编号仍指向它', safe(() => projects.getProject(d1, 'paaaa').name) === '桌宠二');
+  ok('用旧编号保存也是改这条', safe(() => projects.saveProject(d1, { id: 'paaaa', name: '桌宠二', dirs: [], scope: 'crawler' }).id) === 'zzrandom' && projects.projects(d1).length === 2);
+  let clash = false; try { projects.saveProject(d1, { id: 'zzrandom', name: '别的' }); } catch { clash = true; }
+  ok('改成别的项目的名字仍然拒', clash);
+  read(d1, [A, B, O]);
+  safe(() => projects.removeProject(d1, 'zzrandom'));
+  ok('删项目：重复那条不会冒出来', projects.projects(d1).map(x => x.name).join() === '别的');
+  ok('删项目：事文件都留着', file('paaaa').length === 1 && safe(() => file('zzrandom').length) >= 1);
+  read(d1, [A, B]);
+  safe(() => projects.removeProject(d1, 'paaaa'));
+  ok('用旧编号删也是整个删掉', projects.projects(d1).length === 0);
+
+  const raw = { id: 'w', title: 't', status: 'done', waiting: '你', events: [] };
+  ok('summary：done 时 waiting 为空', projects.summary(raw).waiting === '' && projects.summary({ ...raw, status: 'open' }).waiting === '你');
+  fs.rmSync(d1, { recursive: true, force: true }); fs.rmSync(d2, { recursive: true, force: true });
+}
+
 // ask_bot 派活和「停」（src/delegation.js）。execRun 用假的：只接 begin / prompt / end，会话挂着不返回，直到被 abort
 async function delegationTests() {
   const { make } = require('../src/delegation.js');
