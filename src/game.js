@@ -161,10 +161,22 @@
     g.fillStyle = color;
     glyphs[ch].forEach((row, j) => [...row].forEach((c, i) => { if (c === '#') g.fillRect(x + i, y + j, 1, 1); }));
   }
+  // 头上的提示：白色圆角对话气泡，左下角一个小尾巴指向人，里面是彩色的 ? / !（矢量画，按屏幕大小清楚）
   function bubble(g, x, y, ch, fill) {
-    rect(g, C.edge, x + 1, y, 11, 13); rect(g, C.edge, x, y + 1, 13, 11); rect(g, fill, x + 1, y + 1, 11, 11);
-    rect(g, C.edge, x + 2, y + 13, 3, 1); rect(g, C.edge, x + 2, y + 14, 2, 1);
-    glyph(g, ch, x + 4, y + 3, '#fffdf2');
+    const w = 14, h = 12, r = 4, lw = .8;
+    g.save();
+    g.beginPath();
+    g.moveTo(x + r, y); g.lineTo(x + w - r, y); g.quadraticCurveTo(x + w, y, x + w, y + r);
+    g.lineTo(x + w, y + h - r); g.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    g.lineTo(x + 6.5, y + h); g.lineTo(x + 2.5, y + h + 3.5); g.lineTo(x + 3.5, y + h);   // 尾巴
+    g.lineTo(x + r, y + h); g.quadraticCurveTo(x, y + h, x, y + h - r);
+    g.lineTo(x, y + r); g.quadraticCurveTo(x, y, x + r, y); g.closePath();
+    g.fillStyle = 'rgba(0,0,0,.18)'; g.translate(.8, .8); g.fill(); g.translate(-.8, -.8);   // 一点影子
+    g.fillStyle = '#fffdf5'; g.fill();
+    g.lineWidth = lw; g.lineJoin = 'round'; g.strokeStyle = C.edge; g.stroke();
+    g.fillStyle = fill; g.font = '900 10px "Segoe UI", "Microsoft YaHei", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(ch, x + w / 2, y + h / 2 + .6);
+    g.restore();
   }
   function walls(g, x, y, w, h, c, c2, stripes = true) {
     rect(g, c, x, y, w, h);
