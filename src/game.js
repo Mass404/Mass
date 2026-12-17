@@ -895,7 +895,7 @@
   }
   let labelKey = '';
   function placeLabels() {
-    const key = `${cam.x}|${cam.y}|${cam.s}|${innerWidth}|${innerHeight}|${roomMode?.kind}|${L.rooms.length}|${waiting()}|${[...L.desks.keys()].join()}|${(team.bots || []).map(b => b.name + b.state).join()}`;
+    const key = `${cam.x}|${cam.y}|${cam.s}|${innerWidth}|${innerHeight}|${roomMode?.kind}|${L.rooms.length}|${waiting()}|${[...L.desks.keys()].join()}|${(team.bots || []).map(b => b.name + b.state).join()}|${$('#version')?.textContent}`;
     if (key === labelKey) return;
     labelKey = key;
     const dpr = devicePixelRatio || 1, u = cam.s / dpr;
@@ -914,6 +914,9 @@
       if (p.y < va.y || p.y > va.y + va.h - 10) continue;
       out.push(`<span class="g-name ${b.state}" data-x="${Math.round(p.x)}" data-y="${Math.round(p.y)}" data-c="1">${esc(b.name)}</span>`);
     }
+    // 奠基石：大楼左下角外墙根上一块小石牌，刻着版本号；点它检查更新（版本不放设置里）
+    { const p = toScreen(BX + WALL / 2, L.groundY - 8), va = viewArea(), v = $('#version')?.textContent?.trim() || '';
+      if (v && !roomMode && p.y > va.y && p.y < va.y + va.h - 10) out.push(`<button type="button" class="g-stone${$('#version')?.classList.contains('ready') ? ' ready' : ''}" data-x="${Math.round(p.x)}" data-y="${Math.round(p.y)}" title="点一下检查更新">${esc(v)}</button>`); }
     labels.innerHTML = out.join('');
     for (const el of labels.children) {
       el.style.setProperty('left', `${el.dataset.x}px`); el.style.setProperty('top', `${el.dataset.y}px`);
@@ -925,7 +928,7 @@
   function drawHud() {
     const bots = team.bots || [];
     const cost = bots.reduce((s, b) => s + (b.today?.cost || 0), 0);
-    // 顶栏只放楼里看不出来的：时间天气、今天花的钱、有新版时的更新按钮。
+    // 顶栏只放楼里看不出来的：时间天气、有新版时的更新按钮。
     // 在干活看工位、等你的信看大堂信件架、没人接的事看看板、盖会议室点工地、招人点空工位、返回点窗口的 ×
     const vEl = $('#version'), upd = vEl && !/^v?\d+(\.\d+)*$/.test(vEl.textContent.trim()) ? vEl.textContent.trim() : '';
     // 钟点按所在地（和天一致）；有天气就跟一句气温和天气
@@ -936,7 +939,6 @@
       <div class="g-brand"><i class="g-logo"></i><span>MASS 大楼</span></div>
       <div class="g-time">${mo + 1}/${da} 周${wk} ${String(hh).padStart(2, '0')}:${String(mi).padStart(2, '0')}${WX ? ` ${wxName()}${Math.round(WX.temp)}°` : ''}</div>
       <div class="g-stats">
-        <span class="g-stat coin" title="所有 bot 今天调模型一共花的钱">今天花 $${cost.toFixed(2)}</span>
       </div>
       <div class="g-acts">
         ${upd ? `<button class="g-btn" data-act="version">${esc(upd)}</button>` : ''}
@@ -958,28 +960,28 @@
       if (grp) grp.append(el);
     }
   }
-  // 工具房：一面挂满工具的墙。一件工具一张卡：图标、名字、拉杆开关，下面一行现在的状态，再下面是它自己的几个小设置。
+  // 工具房：一块开关板。一件工具一行，四列对齐：图标 | 名字 | 现在的状态和它自己的小设置（横着排） | 开关。
+  // 内容少的工具只占一行高，不再给每件工具一张大卡片。
   // 原来的输入框、开关原样搬进卡片（app.js 按 id 认它们，事件都还在），不另做一套。
   const TOOLS = [
+    // 内容少的两个并一行（半宽）；浏览器、截图东西多，各占一整行（wide）
     { name: '真实天气', icon: 'i_calendar', sw: '#f-weather', live: () => WX ? `${WX.city} · ${wxName()} ${Math.round(WX.temp)}°` : '跟着本机时钟' },
     { name: '不息屏', icon: 'i_energy', sw: '#f-awake' },
-    { name: '浏览器', icon: 'i_search', sw: '#f-browser', more: ['#f-browser-login', '#f-headed-row'] },
-    { name: '截图', icon: 'i_note', sw: '#f-shot', state: '#f-shot-state', more: ['#f-shot-more', '#f-shot-chat'] },
     { name: '派活接口', icon: 'i_key', sw: '#f-mcp', state: '#f-mcp-state', more: ['#f-mcp-copy'] },
     { name: '键鼠共享', icon: 'i_wrench', sw: '#f-df', state: '#f-df-state', more: ['#f-df-act', '#f-df-more'], row: '#f-df-row' },
-    { name: '界面风格', icon: 'i_gear', more: ['#f-theme'] },
-    { name: '版本', icon: 'i_clock', live: () => $('#version')?.textContent || '', act: ['检查更新', () => click('#version')] },
+    { name: '浏览器', icon: 'i_search', sw: '#f-browser', more: ['#f-browser-login', '#f-headed-row'], wide: true },
+    { name: '截图', icon: 'i_note', sw: '#f-shot', state: '#f-shot-state', more: ['#f-shot-more', '#f-shot-chat'], wide: true },
   ];
   function toolWall() {
     const grp = $('#settings .set-group[data-group="功能"]');
     if (!grp || grp.querySelector('.tool-wall')) return;
     const wall = document.createElement('div'); wall.className = 'tool-wall';
     for (const t of TOOLS) {
-      const card = document.createElement('div'); card.className = 'tool-card';
-      card.innerHTML = `<div class="tool-head"><img class="tool-ico" src="../assets/ui/${t.icon}.png" alt=""><b>${esc(t.name)}</b></div><div class="tool-state"></div><div class="tool-more"></div>`;
-      const head = card.firstChild, state = card.children[1], more = card.children[2];
+      const card = document.createElement('div'); card.className = `tool-card${t.wide ? ' wide' : ''}`;
+      card.innerHTML = `<img class="tool-ico" src="../assets/ui/${t.icon}.png" alt=""><b class="tool-name">${esc(t.name)}</b><div class="tool-mid"><div class="tool-state"></div><div class="tool-more"></div></div><div class="tool-sw"></div>`;
+      const state = card.querySelector('.tool-state'), more = card.querySelector('.tool-more');
       const sw = t.sw && $(t.sw);
-      if (sw) head.append(sw);
+      if (sw) card.querySelector('.tool-sw').append(sw);
       if (t.state && $(t.state)) state.append($(t.state));
       if (t.live) { const sp = document.createElement('span'); sp.className = 'tool-live'; state.append(sp); t.liveEl = sp; }
       for (const sel of t.more || []) {
@@ -999,7 +1001,13 @@
     // 原来的行只剩空壳，藏起来
     for (const el of [...grp.children]) if (el.tagName !== 'H2') el.classList.add('tool-old');
     grp.append(wall);
-    $('#settings .set-group[data-group="外观"]')?.classList.add('tool-old');
+    // 截图那行：两个键帽各配一个短名字，「快捷键」改叫「截图键」，「聊天里截图」缩成「聊天里」
+    const n1 = $('#f-shot-more .set-name'), n2 = $('#f-shot-chat .set-name');
+    if (n1) n1.textContent = '截图键';
+    if (n2) n2.textContent = '聊天里';
+    // 文件夹：点文件夹本身就能换，不另挂一个「换…」
+    const dir = $('#f-dir'), pick = $('#f-dir-pick');
+    if (dir && pick) { dir.title = '点一下换文件夹'; dir.addEventListener('click', () => pick.click()); pick.classList.add('tool-old'); }
   }
   function toolLive() { for (const t of TOOLS) if (t.liveEl) { const v = t.live(); if (t.liveEl.textContent !== v) t.liveEl.textContent = v; } }
 
@@ -1032,14 +1040,15 @@
       if (!items.length) continue;
       const bt = box.getBoundingClientRect(), padB = parseFloat(getComputedStyle(box).paddingBottom) || 0;
       const first = items[0].getBoundingClientRect().top;
-      const limit = bt.bottom - padB - 44 - first;      // 一页能放多高（底下留翻页那条）
+      // 窗口按内容收高：一页能放多高按屏幕底来算，不按窗口现在多高（不然窗口越收越矮、翻页越来越多）
+      const limit = Math.max(bt.bottom - padB, innerHeight - 40) - 44 - first;
       const pages = []; let top = null;
       for (const x of items) {
         const r = x.getBoundingClientRect();
         if (top === null || (r.bottom - top > limit && pages[pages.length - 1].length)) { pages.push([]); top = r.top; }
         pages[pages.length - 1].push(x);
       }
-      if (pages.length < 2 && bt.bottom - padB >= items[items.length - 1].getBoundingClientRect().bottom) continue;
+      if (pages.length < 2) continue;   // 一页放得下：不要「1 / 1」
       const n = Math.min(pageOf.get(box) || 0, pages.length - 1);
       pageOf.set(box, n);
       pages.forEach((pg, i) => { if (i !== n) pg.forEach(x => x.classList.add('g-off')); });
@@ -1188,6 +1197,7 @@
     document.body.append(cv, labels, hud);
     $('#main').prepend(bar);
     bar.lastChild.addEventListener('click', leave);
+    labels.addEventListener('click', e => { if (e.target.closest('.g-stone')) click('#version'); });
     hud.addEventListener('click', e => {
       const b = e.target.closest('[data-act], [data-go]');
       if (!b) return;

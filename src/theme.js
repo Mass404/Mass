@@ -1,25 +1,6 @@
-// 界面风格：原样 / 纸质（工牌、纸条、便签）/ 像素办公室。只换样子，页面结构和数据不变。
-// 记在本机（localStorage），不跟着同步：每台电脑自己挑。放在 <head> 里最先跑，免得先闪一下原样。
+// 界面风格只剩一种：像素大楼（用户 12-17 定，旧的「原样」「纸质」去掉了）。
+// 放在 <head> 里最先跑，免得先闪一下没套样式的页面。game.js 看 data-theme="pixel" 才把大楼搭起来。
 (() => {
-  const KEY = 'mass.theme', THEMES = ['plain', 'paper', 'pixel'];
-  const read = () => { try { const t = localStorage.getItem(KEY); return THEMES.includes(t) ? t : 'plain'; } catch { return 'plain'; } };
-  const apply = t => {
-    document.documentElement.dataset.theme = t;
-    window.dispatchEvent(new CustomEvent('mass-theme', { detail: t }));
-  };
-  apply(read());
-  window.MassTheme = {
-    get: read,
-    set(t) {
-      if (!THEMES.includes(t)) return;
-      try { localStorage.setItem(KEY, t); } catch { /* 存不了也照样换 */ }
-      apply(t);
-    },
-  };
-  document.addEventListener('DOMContentLoaded', () => {
-    const pick = document.getElementById('f-theme');
-    if (!pick) return;
-    pick.value = read();
-    pick.addEventListener('change', () => window.MassTheme.set(pick.value));
-  });
+  document.documentElement.dataset.theme = 'pixel';
+  try { localStorage.removeItem('mass.theme'); } catch { /* 旧版存的风格，用不上了 */ }
 })();

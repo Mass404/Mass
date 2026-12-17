@@ -414,3 +414,83 @@ body.g-on .g-close {
   image-rendering: pixelated;
 }
 body.g-on .g-close:hover { background-color: #d84a3a !important; }
+
+/* ================================================================ 工具房开关板（12-17 第二版）：一件工具一行，四列对齐 */
+.tool-wall { display: flex !important; flex-direction: column; gap: 0; height: auto; padding: 18px 22px; max-width: 980px; margin: 0 auto; }
+.tool-card {
+  display: grid !important; grid-template-columns: 36px 7em minmax(0, 1fr) auto; align-items: center; column-gap: 14px;
+  min-height: 64px !important; padding: 10px 14px !important; background: none; box-shadow: none !important;
+  border-bottom: 2px dashed #d9c4a0;
+}
+.tool-card:last-child { border-bottom: 0; }
+.tool-card:hover { background: #fff3d6; }
+.tool-card > .tool-name { font-weight: 400; color: #3b2a2a; font-size: var(--fs, 16px); }
+.tool-ico { width: 32px; height: 32px; }
+.tool-mid { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-width: 0; }
+.tool-mid .tool-state:empty, .tool-mid .tool-more:empty { display: none; }
+.tool-mid .tool-state { min-height: 0; }
+.tool-mid .tool-more { flex-direction: row !important; flex-wrap: wrap; align-items: center; gap: 8px 16px !important; margin: 0 !important; }
+.tool-mid .tool-more .tool-row { width: auto !important; gap: 8px; }
+.tool-sw { justify-self: end; display: flex; }
+/* 截图：键帽、键帽、文件夹横着一排 */
+.tool-mid .tool-more #f-shot-more, .tool-mid .tool-more #f-shot-chat { display: flex !important; align-items: center; gap: 8px; }
+.tool-mid .tool-more #f-shot-more .set-pair { display: flex; flex-direction: row; gap: 8px; align-items: center; }
+.tool-mid .tool-more #f-shot-more #f-dir { width: 12em !important; flex: none; }
+.tool-mid .tool-more #f-shot-more > .set-name { display: none; }   /* 「快捷键」三个字：键帽本身就说明了 */
+.tool-mid .tool-more #f-shot-chat .set-name { color: #8a6a50; }
+
+/* 奠基石：门口的版本号 */
+#g-labels .g-stone { transform: translate(-50%, -100%) !important;
+  position: absolute; transform: translate(-50%, -100%); pointer-events: auto; cursor: pointer; border: 0;
+  padding: 3px 8px; font: inherit; font-size: var(--fs1, 12px) !important; letter-spacing: .06em; color: #e8e2d6;
+  background: #7d7468; box-shadow: inset 0 0 0 2px #3b3530, inset 0 -3px 0 #5d554b, inset 0 2px 0 #9a9184;
+}
+#g-labels .g-stone:hover { background: #8f8578; color: #fffaee; }
+#g-labels .g-stone.ready { background: #4f9e5c; color: #fffaee; }
+
+/* 开关板第二轮：行矮一点；键帽按字宽；截图一行排成「截图键 Alt+A · 聊天里 Ctrl+Shift+A · 文件夹 换…」 */
+.tool-card { min-height: 54px !important; padding: 6px 14px !important; }
+.tool-wall { padding: 10px 22px; }
+body.g-on :is(#f-hotkey, #f-chatkey) { field-sizing: content; width: auto !important; min-width: 4em; }
+.tool-mid .tool-more #f-shot-more, .tool-mid .tool-more #f-shot-more .set-pair { display: contents !important; }
+.tool-mid .tool-more #f-shot-more > .set-name { display: inline !important; order: 1; color: #8a6a50; }
+.tool-mid .tool-more #f-hotkey { order: 2; margin-right: 10px; }
+.tool-mid .tool-more #f-shot-chat { order: 3; margin-right: 10px; }
+.tool-mid .tool-more #f-dir { order: 4; width: 11em !important; }
+.tool-mid .tool-more #f-dir-pick { order: 5; }
+.tool-mid .tool-more { column-gap: 8px !important; }
+/* 中间一列左边对齐：链接、小标签都不带左内边距 */
+.tool-mid .link-quiet, .tool-mid .set-name, .tool-mid .tool-row, .tool-mid .tool-state > * { padding-left: 0 !important; margin-left: 0 !important; }
+.tool-mid .set-value:empty { display: none !important; }
+.tool-mid .tool-state:not(:has(> :not(:empty))) { display: none !important; }
+
+/* 开关板第三轮：两列，内容少的半宽并排，浏览器、截图整行 */
+.tool-wall { display: grid !important; grid-template-columns: 1fr 1fr; column-gap: 28px; max-width: 1100px; }
+.tool-card.wide { grid-column: 1 / -1; }
+.tool-card { border-bottom: 2px dashed #d9c4a0 !important; }
+.tool-card:last-child { border-bottom: 0 !important; }
+/* 文件夹整块可以点 */
+body.g-on #f-dir { cursor: pointer !important; }
+body.g-on #f-dir:hover { box-shadow: inset 0 0 0 2px #8a6240 !important; background-color: #f6e8c8 !important; }
+/* 卡片里的文字链接改成小像素按钮（登录网站、复制连接命令） */
+.tool-mid .link-quiet {
+  height: 30px; padding: 0 12px !important; border: 0 !important; cursor: pointer; text-decoration: none !important; color: #3b2a2a !important;
+  background: #fff3d6 !important; box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 -5px 0 #e0c89a !important; border-bottom: 0 !important;
+}
+.tool-mid .link-quiet::after { display: none !important; }
+.tool-mid .link-quiet:hover { background: #ffe08a !important; }
+.tool-mid .link-quiet:active { box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 3px 0 #e0c89a !important; }
+/* 设置类房间内容不多：窗口按内容高，不撑到屏幕底下留一大片空 */
+body.g-on.g-room:has(#settings:not([hidden])) #main { bottom: auto; }
+body.g-on.g-room #settings .settings-body, body.g-on.g-room #settings .set-group.on { flex: none; }
+body.g-on.g-room #settings .tool-wall { padding-bottom: 18px; }
+html body.g-on .tool-mid button.link-quiet { color: #3b2a2a !important; }
+body.g-on.g-room:has(#settings:not([hidden])) #main { bottom: auto; max-height: calc(100vh - var(--g-top, 54px) - 10px); }
+/* 房间窗口木框换成按九宫格画的 frame_wood（铜角整块在角格里，不再被切开错位）；里沿深线 + 暗影把纸面和木框分开 */
+body.g-on.g-room #main {
+  border: calc(12 * var(--ap1, 2px)) solid transparent !important;
+  border-image: url(../assets/ui/frame_wood.png) 12 / calc(12 * var(--ap1, 2px)) stretch !important;
+  background: #fff8e8 padding-box !important;
+}
+/* 其他设置房间：行贴着木框了，左右留白 */
+body.g-on.g-room #settings .set-group.on:not([data-group="功能"]) { padding: 12px 22px 16px; }
