@@ -96,7 +96,8 @@
   // ================================================================ 楼的布局（美术像素）
   // 楼是横排的格子：一层 COLS 格，一格 UNIT 宽（大房间的底图正好一格）；房间按登记顺序一格一格往里填，满了换一层
   const UNIT = 349, COLS = 2, GAP = 0;   // 左右两半之间不留缝：每层是一整层，只是隔成几间
-  const WALL = 10, ELEV = 26, FH = 56, ROOF = 46, TOP = 34, BOTTOM = 26, WORLD_W = 1600;
+  // ROOF：整条楼顶图（roof_wide）铺满楼宽时差不多 90 高，再留 10 给楼梯间屋顶上的 MASS 招牌
+  const WALL = 10, ELEV = 26, FH = 56, ROOF = 100, TOP = 34, BOTTOM = 26, WORLD_W = 1600;
   const W = COLS * UNIT + (COLS - 1) * GAP + 2 * WALL + ELEV + 1;
   const BX = Math.round((WORLD_W - W) / 2);
   const IX0 = BX + WALL, IX1 = BX + W - WALL - ELEV - 1, EX = IX1 + 1;   // 室内左右、电梯井左边
@@ -379,10 +380,13 @@
     if (!RK[r.kind]?.open_air) rect(g, C.edge, r.x, r.y, r.w, r.h);   // 底图边上透明的地方不要露出楼的砖色（天台露天，不垫）
     for (let x = r.x; x < r.x + r.w; x += a.width) hd(g, a, x, r.y + r.h - a.height);
   }
+  // 整条楼顶（roof_wide，GPT 画的一整张，不重复）：拉到整栋楼宽，底边对齐楼板，比天台那一行高的部分伸进天空
+  const roofWide = r => { const a = artOf('roof_wide'); if (!a?.width) return null; const h = Math.round(r.w * a.height / a.width); return { a, h, y: r.y + r.h - h }; };
   function paintRoom(g, r, t, hov) {
     const d = RK[r.kind];
     if (!d) return;
     if (r.locked) return lockedRoom(g, r);
+    if (r.kind === 'roof') { const rw = roofWide(r); if (rw) { hd(g, rw.a, r.x, rw.y, r.w, rw.h, 0, 0, rw.a.width, rw.a.height); d.live?.(g, r, t, hov); return; } }
     const a = d.art && artOf(d.art);
     if (a) drawArt(g, a, r); else d.base?.(g, r, t, hov);
     d.live?.(g, r, t, hov);
@@ -416,6 +420,15 @@
     },
     live(g, r, t) {            // 天线红灯、MASS 招牌
       const base = r.y + r.h, ax = r.x + r.w - 60;
+      const rw = roofWide(r);
+      if (rw) {                   // 整条楼顶：MASS 招牌立在楼梯间小屋的屋顶上
+        const sx = Math.round(r.x + r.w * .705), sb = Math.round(rw.y + rw.h * .147);
+        rect(g, C.edge, sx + 6, sb - 6, 2, 6); rect(g, C.edge, sx + 26, sb - 6, 2, 6);
+        rect(g, C.edge, sx, sb - 20, 34, 14); rect(g, '#fff6da', sx + 1, sb - 19, 32, 12);
+        const lit = f(t, 1600) % 8 !== 0;
+        'MASS'.split('').forEach((ch, i) => glyph(g, ch, sx + 3 + i * 7, sb - 17, lit ? '#c2392c' : '#e7b3a8'));
+        return;
+      }
       if (artOf('roof')) {        // 底图自带天线和小屋：招牌立在右边空地上
         const sx = r.x + 322;
         rect(g, C.edge, sx + 6, base - 12, 2, 6); rect(g, C.edge, sx + 26, base - 12, 2, 6);

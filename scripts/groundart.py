@@ -42,3 +42,22 @@ soil()
 for n in 'abcd':
     city('city_' + n)
 print('ok')
+
+
+def roof():
+    """整条楼顶：抠掉绿天，从最高的东西裁到楼板顶（下面的砖墙和窗不要），游戏里铺满整栋楼宽"""
+    im = Image.open('art_drafts/roof/roof_wide.png').convert('RGBA')
+    a = np.array(im).astype(int)
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    green = (g > 150) & (g - r > 80) & (g - b > 80)
+    edge = (g > 120) & (g - np.maximum(r, b) > 40) & ~green
+    a[..., 3][green] = 0
+    a[..., 1][edge] = np.maximum(a[..., 0][edge], a[..., 2][edge])
+    out = Image.fromarray(a.clip(0, 255).astype('uint8'))
+    top = out.getchannel('A').getbbox()[1]
+    slab = round(out.height * 455 / 600)          # 楼板下沿（再往下是砖墙和窗）
+    out = out.crop((0, top, out.width, slab))
+    out.save(OUT + 'roof_wide.png')
+
+
+roof()
