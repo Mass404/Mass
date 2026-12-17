@@ -26,7 +26,11 @@ sealed class PinForm : Form
         Cursor = Cursors.SizeAll;
         var menu = new ContextMenuStrip();
         menu.Items.Add("复制", null, (_, _) => Clip.Set(image));
-        menu.Items.Add("保存", null, (_, _) => { var path = Clip.SaveFile(image); Host.Current?.Notify($"已保存：{Path.GetFileName(path)}\n点这里打开文件夹", onClick: () => Host.OpenFolder(path)); });
+        menu.Items.Add("保存", null, (_, _) =>
+        {
+            try { var path = Clip.SaveFile(image); Host.Current?.Notify($"已保存：{Path.GetFileName(path)}\n点这里打开文件夹", onClick: () => Host.OpenFolder(path)); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.ExternalException) { MessageBox.Show(this, $"存不进 {Program.SaveDir}：{ex.Message}", "Mass 截图", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        });
         menu.Items.Add("原始大小", null, (_, _) => Zoom(1, new Point(0, 0)));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("关闭（双击 / Esc）", null, (_, _) => Close());

@@ -10,5 +10,25 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
     <ApplicationIcon>..\..\build\icon.ico</ApplicationIcon>
+    <!-- 一个 exe 带着 .NET 运行时：装 Mass 的电脑不用另装 .NET。WinForms 不能裁剪 -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
   </PropertyGroup>
+
+  <!-- 随包发的 .NET 运行时的许可和第三方声明：从这次用到的运行时包里拷到 exe 旁边的 licenses，拷不到就让发布失败 -->
+  <Target Name="CopyRuntimeLicenses" AfterTargets="Publish">
+    <ItemGroup>
+      <_RuntimePackDir Include="@(ResolvedRuntimePack->'%(PackageDirectory)')" Pack="%(ResolvedRuntimePack.FrameworkName)" />
+    </ItemGroup>
+    <ItemGroup>
+      <_RuntimeNotice Include="%(_RuntimePackDir.Identity)\LICENSE*" Pack="%(_RuntimePackDir.Pack)" />
+      <_RuntimeNotice Include="%(_RuntimePackDir.Identity)\THIRD-PARTY-NOTICES*" Pack="%(_RuntimePackDir.Pack)" />
+    </ItemGroup>
+    <RemoveDir Directories="$(PublishDir)licenses" />
+    <Error Condition="'@(_RuntimeNotice)' == ''" Text="没找到 .NET 运行时的许可文件，不能发" />
+    <Copy SourceFiles="@(_RuntimeNotice)" DestinationFiles="@(_RuntimeNotice->'$(PublishDir)licenses\%(Pack)\%(Filename)%(Extension)')" />
+  </Target>
 </Project>

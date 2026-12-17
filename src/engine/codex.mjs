@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { massTools, register } from './tools.mjs';
 import secretenv from '../secretenv.js';
+import attach from '../attach.js';
 
 let exePath = '';
 const codexHome = () => process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
@@ -111,10 +112,14 @@ class CodexSession {
   async turn(text) {
     const turn = ++this.turnNo;
     this.push({ role: 'user', content: [{ type: 'text', text }], timestamp: Date.now() });
-    let input = text;
+    // 用户附的图原生传（--image=路径；用等号，不然 --image 会把后面的参数也当成图），文字里不再带路径。
+    // 只认聊天会话自己附图目录里的：派来的活、定时的正文也走这里，里面写什么路径都当普通文字
+    const said = this.mode === 'chat' ? attach.own(this.bot.imageDir, text) : null;
+    const images = (said?.files || []).map(f => `--image=${f}`);
+    let input = said ? (said.text || '看看这张图。') : text;
     const found = this.hooks?.brainFor?.(text);
-    if (found) input = `${text}\n\n<mass-brain>\n大脑里可能相关的记忆（用不上就不管）：\n${found}\n</mass-brain>`;
-    const args = this.threadId ? ['exec', 'resume', ...this.args(), this.threadId, '-'] : ['exec', ...this.args(), '-C', this.bot.workdir, '-'];
+    if (found) input = `${input}\n\n<mass-brain>\n大脑里可能相关的记忆（用不上就不管）：\n${found}\n</mass-brain>`;
+    const args = this.threadId ? ['exec', 'resume', ...this.args(), ...images, this.threadId, '-'] : ['exec', ...this.args(), ...images, '-C', this.bot.workdir, '-'];
     const child = spawn(exePath, args, { cwd: this.bot.workdir, windowsHide: true, env: secretenv.clean(process.env) });
     this.child = child;
     child.stdin.end(input);

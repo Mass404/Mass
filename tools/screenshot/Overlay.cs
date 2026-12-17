@@ -41,8 +41,13 @@ sealed class Overlay : Form
 
     bool HasSel => sel.Width > 0 && sel.Height > 0;
 
-    public Overlay(ScreenShot shot)
+    // 给 Mass 聊天截的（--capture）：✓ 不进剪贴板，写进这个文件；没有钉图和保存
+    readonly string? output;
+    public bool Captured { get; private set; }
+
+    public Overlay(ScreenShot shot, string? output = null)
     {
+        this.output = output;
         this.shot = shot;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
@@ -182,13 +187,17 @@ sealed class Overlay : Form
         ("pin", "钉在屏幕上"), ("save", "保存 Ctrl+S"), ("cancel", "退出 Esc"), ("done", "复制 回车 / 双击"),
     ];
 
+    static readonly (string Id, string Tip)[] CaptureItems =
+        [.. Items.Where(i => i.Id is not ("pin" or "save")).Select(i => i.Id == "done" ? (i.Id, "发给 bot 回车 / 双击") : i)];
+
     Rectangle barBox, optionsBox;
 
     void LayoutBars()
     {
         buttons = [];
+        var items = output is null ? Items : CaptureItems;
         int b = (int)(30 * s), gap = (int)(2 * s), pad = (int)(5 * s), sep = (int)(9 * s);
-        var width = pad * 2 + Items.Sum(i => i.Id == "|" ? sep : b + gap) - gap;
+        var width = pad * 2 + items.Sum(i => i.Id == "|" ? sep : b + gap) - gap;
         var height = b + pad * 2;
         var screen = ScreenOf(sel);
         var x = Math.Clamp(sel.Right - width, screen.X + 2, Math.Max(screen.X + 2, screen.Right - width - 2));
@@ -202,7 +211,7 @@ sealed class Overlay : Form
         y = Math.Max(screen.Y + 2, y);
         barBox = new Rectangle(x, y, width, height);
         var cx = x + pad;
-        foreach (var (id, tip) in Items)
+        foreach (var (id, tip) in items)
         {
             if (id == "|") { cx += sep; continue; }
             buttons.Add(new Button(id, tip, new Rectangle(cx, y + pad, b, b)));
@@ -652,13 +661,28 @@ sealed class Overlay : Form
     {
         if (!HasSel) return;
         using var image = Render();
-        Clip.Set(image);
+        if (output is null) Clip.Set(image);
+        else
+        {
+            try
+            {
+                image.Save(output + ".part", ImageFormat.Png);
+                File.Move(output + ".part", output, true);
+                Captured = true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ExternalException)
+            {
+                MessageBox.Show(this, $"存不下这张图：{ex.Message}", "Mass 截图", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+        }
         Close();
     }
 
     void Save()
     {
         if (!HasSel) return;
+        if (output is not null) { Copy(); return; }
         using var image = Render();
         try
         {
@@ -675,7 +699,7 @@ sealed class Overlay : Form
 
     void Pin()
     {
-        if (!HasSel) return;
+        if (!HasSel || output is not null) return;
         var image = Render();
         var at = new Point(sel.X + shot.Bounds.X, sel.Y + shot.Bounds.Y);
         Close();

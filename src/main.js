@@ -14,6 +14,7 @@ const vault = require('./vault');
 const projects = require('./projects');
 const redactMod = require('./redact');
 const { redact } = redactMod;
+const attach = require('./attach');
 const workops = require('./workops');
 const workOps = workops.make(() => dataDir());
 const workForBot = (name, onStart) => workops.forBot(workOps, name, onStart);
@@ -333,11 +334,16 @@ function briefArgs(args) {
   return Object.values(args).filter(v => typeof v === 'string' || typeof v === 'number').join(' · ').slice(0, 300);
 }
 
-function simplify(messages) {
+// imageDir：聊天里这个 bot 的附图目录。不传（运行的记录）或路径不在里面，那一块就照原文显示
+function simplify(messages, imageDir = '') {
   const out = [];
   const tools = new Map();
   for (const m of messages) {
-    if (m.role === 'user') out.push({ kind: 'user', text: textOf(m.content) });
+    if (m.role === 'user') {
+      const raw = textOf(m.content);
+      const said = attach.own(imageDir, raw);
+      out.push(said ? { kind: 'user', text: said.text, images: said.files.map(attach.idOf) } : { kind: 'user', text: raw });
+    }
     else if (m.role === 'assistant') {
       const text = textOf(m.content);
       if (text) out.push({ kind: 'assistant', text });
@@ -391,8 +397,9 @@ function usageLine(u) {
 
 // by：谁在派活，运行（delegation.begin 那条，带 run）或一段聊天（delegation.owner()）
 // access：这次运行额外能碰的目录（jobQueue.runAccess）。readRoots 不给写文件的工具
+// imageDir：聊天里这个 bot 放附图的目录，只给 read 这一个工具（命令行也不给）
 const READ_TOOLS = new Set(['read', 'grep', 'find', 'ls', 'bash', 'powershell']);
-function hooksFor(botId, by, onAsk, depth = 0, access = null) {
+function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
   const bot = () => store.get(dataDir(), botId);
   return {
     askBot: (name, task, work) => delegation.delegate(bot(), name, task, depth, by, work),
@@ -420,6 +427,8 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null) {
       const shown = new Set();   // 这一段对话里带过的不再带
       return prompt => {
         const d = dataDir();
+        prompt = attach.split(prompt).text;   // 附图的路径不拿来搜
+        if (!prompt.trim()) return '';
         const topic = brain.withoutScopeWords(prompt);   // 项目名只用来定项目，不拿来比内容
         // 这次说到了哪个项目（或 bot 就在那个项目里干活）：规范只带这个项目的；经验也只在这个项目和通用的里面找，免得别的项目碰巧同词的混进来
         const b = bot();
@@ -438,6 +447,7 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null) {
     guard: (toolName, input) => {
       const b = bot();
       const extra = access ? [...access.roots, ...(READ_TOOLS.has(toolName) ? access.readRoots : [])] : [];
+      if (imageDir && toolName === 'read') extra.push(imageDir);
       const hit = boundary.check(toolName, input, { cwd: b.workdir, roots: [...b.roots, ...extra] });
       if (!hit) return null;
       if (onAsk && onAsk(`想用 ${hit.path}，这不在它能用的文件夹里。`, ['允许这个文件夹', '不允许'], hit.folder) !== false) {   // 定时 / 同事的活：没人在看，问题进收件箱，这一轮停下
@@ -478,10 +488,10 @@ function chatFiles(bot) {
     .sort((a, b) => b.mtime - a.mtime);
 }
 
-function transcript(messages) {
+function transcript(messages, imageDir = '') {
   const lines = [];
-  for (const m of simplify(messages)) {
-    if (m.kind === 'user') lines.push(`用户：${m.text}`);
+  for (const m of simplify(messages, imageDir)) {
+    if (m.kind === 'user') lines.push(`用户：${m.text}${m.images ? `（附了 ${m.images.length} 张图）` : ''}`);
     else if (m.kind === 'assistant') lines.push(`你：${m.text}`);
     else if (m.kind === 'tool') lines.push(`（用了 ${m.name}：${m.args}${m.isError ? '，出错' : ''}）`);
   }
@@ -508,7 +518,7 @@ async function wrapUp(bot, file, { run = null } = {}) {
     const answer = await engine.ask(bot, {
       agentDir: agentDir(),
       system: `你是「${bot.name}」，职责：${bot.duty || '（没写）'}。${run ? `一次活「${run.title}」刚做完` : '一段和用户的对话刚结束'}，原文过几天会删掉，只有记忆和一行流水会长期留下。`,
-      prompt: `## 现在的记忆（编号）\n${lines.map((l, i) => `${i + 1}. ${l.replace(/^- /, '')}`).join('\n') || '（空）'}\n\n## 刚结束的${run ? '活' : '对话'}\n${transcript(messages)}\n\n` +
+      prompt: `## 现在的记忆（编号）\n${lines.map((l, i) => `${i + 1}. ${l.replace(/^- /, '')}`).join('\n') || '（空）'}\n\n## 刚结束的${run ? '活' : '对话'}\n${transcript(messages, run ? '' : attach.dirFor(imagesRoot(), bot.id))}\n\n` +
         '1. add：从这里找出过几个月还成立、记忆里还没有的、只关于你自己怎么干活的经验（你的做法、你踩过的坑）。不要：这件事做到哪了、还差什么、在等用户回什么；能用哪些文件夹、有什么权限；只对这一次成立的事。\n' +
         '   brain：对谁都有用的（用户明确说的规则和偏好、定下的决定、某件事的正确做法），而且这段里没有用 brain_propose 交过的，最多 2 条，宁缺勿滥：[{"kind":"约定|规范|经验","title":"一句话","body":"补充"}]。\n' +
         '2. drop：现在的记忆里哪些条目要删（给编号）。这几类一律删，不管内容对不对：讲某件活做到哪了、没做完、在等用户的；讲能用哪些文件夹、有没有权限、被批准了什么的。另外删：被这段证明是错的；和别的条目说反了的旧说法（留新的）。用户的偏好和定下的做法拿不准就别删。\n' +
@@ -542,6 +552,7 @@ async function wrapUp(bot, file, { run = null } = {}) {
 
 // 每次 tick：结束闲了 2 小时的对话，收尾没收尾的段，删掉 7 天前的原文
 function sweepChats(now) {
+  try { attach.sweep(imagesRoot(), now, KEEP_MS); } catch (e) { console.error('清理聊天附图失败', e.message); }
   for (const bot of store.list(dataDir())) {
     const chat = chats.get(bot.id);
     if (chat && !chat.session.isStreaming && now - chat.lastAt > IDLE_MS) {
@@ -646,13 +657,15 @@ async function openChat(botId, fresh) {
     if (latest && !isWrapped(bot, latest.file) && Date.now() - latest.mtime <= IDLE_MS) sessionFile = latest.file;
   }
   const owner = delegation.owner();
-  const session = await engine.open(bot, { agentDir: agentDir(), fresh: !sessionFile, sessionFile, recent: store.recentText(bot), colleagues: colleaguesText(botId), machine: machineText(), pinned: pinnedText(), hooks: hooksFor(botId, owner) });
+  const imageDir = attach.dirFor(imagesRoot(), botId);
+  fs.mkdirSync(imageDir, { recursive: true });   // Claude Code 的 --add-dir 要它已经在
+  const session = await engine.open({ ...bot, readRoots: [imageDir], imageDir }, { agentDir: agentDir(), fresh: !sessionFile, sessionFile, recent: store.recentText(bot), colleagues: colleaguesText(botId), machine: machineText(), pinned: pinnedText(), hooks: hooksFor(botId, owner, undefined, 0, null, imageDir) });
   const chat = { session, owner, unsubscribe: null, lastAt: Date.now() };
   chat.unsubscribe = session.subscribe(e => {
     if (e.type === 'message_update' && e.assistantMessageEvent.type === 'text_delta') send(botId, { type: 'delta', text: e.assistantMessageEvent.delta });
     else if (e.type === 'tool_execution_start') send(botId, { type: 'tool', id: e.toolCallId, name: e.toolName, args: briefArgs(e.args) });
     else if (e.type === 'tool_execution_end') send(botId, { type: 'toolDone', id: e.toolCallId, isError: e.isError, result: textOf(e.result?.content).slice(0, 4000) });
-    else if (e.type === 'agent_settled') { chat.lastAt = Date.now(); send(botId, { type: 'idle', messages: simplify(session.messages) }); }
+    else if (e.type === 'agent_settled') { chat.lastAt = Date.now(); send(botId, { type: 'idle', messages: simplify(session.messages, imageDir) }); }
   });
   chats.set(botId, chat);
   return chat;
@@ -1252,17 +1265,24 @@ handle('chat:open', async (id, fresh) => {
     return { messages: [], busy: false };
   }
   const { session } = await openChat(id, !!fresh);
-  return { messages: simplify(session.messages), busy: session.isStreaming };
+  return { messages: simplify(session.messages, attach.dirFor(imagesRoot(), id)), busy: session.isStreaming };
 });
-handle('chat:send', async (id, text) => {
-  needRun(store.get(dataDir(), id));
+handle('chat:send', async (id, text, images) => {
+  const bot = store.get(dataDir(), id);
+  needRun(bot);
+  if (images?.length) {   // 界面只给编号，路径在这里拼
+    needVision(bot);
+    const files = images.map(x => attach.fileFor(imagesRoot(), id, x));
+    if (!files.every(f => fs.existsSync(f))) throw new Error('这张图不在了，重新截一张');
+    text = attach.compose(String(text || ''), files);
+  }
   const chat = await openChat(id, false);
   const { session } = chat;
   chat.lastAt = Date.now();
   if (session.isStreaming) { await session.followUp(text); return 'queued'; }
   chat.owner.stopped = false;   // 上一轮按过「停」，新的一轮照常能派活
   send(id, { type: 'busy' });
-  session.prompt(text).catch(error => send(id, { type: 'idle', error: error.message, messages: simplify(session.messages) }));
+  session.prompt(text).catch(error => send(id, { type: 'idle', error: error.message, messages: simplify(session.messages, attach.dirFor(imagesRoot(), id)) }));
   return 'sent';
 });
 handle('chat:abort', async id => { const chat = chats.get(id); if (chat) await stopLive(chat.owner, chat.session); return true; });
@@ -1887,6 +1907,8 @@ function open() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   win.loadFile(path.join(__dirname, 'index.html'));
+  const look = !app.isPackaged && /^[a-z]$/.exec(process.env.MASS_DEV_BADGES || '')?.[0];   // 开发用：「团队」页的几套样子（src/dev/）
+  if (look) win.webContents.on('did-finish-load', () => win.webContents.executeJavaScript(`document.body.append(Object.assign(document.createElement('script'), { src: 'dev/team.js' })); document.body.lastChild.dataset.variant = '${look}'; 0`));
   win.on('show', () => { winShown = true; });
   win.once('ready-to-show', () => { if (!startHidden) win.show(); });
   win.on('close', event => {
@@ -1898,6 +1920,7 @@ function open() {
 
 function showWindow(inbox) {
   if (!win) return;
+  cancelCapture();   // 选区卡住、窗口还透明着：从托盘或再双击 Mass 能救回来
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
@@ -2003,14 +2026,117 @@ function applyScreenshot() {
   shotProc = p;
 }
 
+// 键鼠共享（见 deskflow.js）：默认关，这台各自开。没开过的电脑上它什么都不做
+let deskflow = null;
+
+function startDeskflow() {
+  if (process.platform !== 'win32') return;
+  const df = require('./deskflow');
+  deskflow = df.make({
+    userData: app.getPath('userData'), dataDir, me: () => device().id, devices,
+    load: () => settings().deskflow,
+    save: v => saveSettings({ ...settings(), deskflow: v }),
+    fetchBuf: async url => {
+      const r = await require('electron').net.fetch(url, { signal: AbortSignal.timeout(180000) });
+      if (!r.ok) throw new Error(`下载失败 ${r.status}`);
+      return Buffer.from(await r.arrayBuffer());
+    },
+    procs: df.systemProcs(),
+    onChange: updateFeatures,
+    hooks: { clipboard: df.clipboardHelper({ exe: shotExe }) },   // 借截图程序的 exe 跑，跟截图开没开无关
+  });
+  deskflow.tick();   // 上次崩了留下的那份也是这里认出来
+  setInterval(() => deskflow.tick(), 5000);
+}
+
+const needDeskflow = () => { if (!deskflow) throw new Error('这台电脑用不了键鼠共享'); return deskflow; };
+handle('deskflow:set', async patch => {
+  const p = {};
+  for (const k of ['on', 'peer', 'server', 'side', 'port', 'clip']) if (patch && k in patch) p[k] = patch[k];
+  await needDeskflow().set(p);
+  return featureState();
+});
+handle('deskflow:allow', async fp => { await needDeskflow().allow(fp); return featureState(); });
+handle('deskflow:takeover', async () => { await needDeskflow().takeover(); return featureState(); });
+
+// 聊天里的截图和粘贴的图：存在这台电脑的 userData 里（见 attach.js）
+const imagesRoot = () => path.join(app.getPath('userData'), 'chat-images');
+
+function needVision(bot) {
+  if (!/^(claude|codex)\//.test(bot.model)) throw new Error(`${modelName(bot.model)} 看不了图，换成 Claude 或 Codex 的模型`);
+}
+
+const thumbOf = img => {
+  const { width, height } = img.getSize();
+  return (Math.max(width, height) > 320 ? img.resize(width >= height ? { width: 320 } : { height: 320 }) : img).toDataURL();
+};
+
+// 一次只截一张。另起一份截图程序（--capture），跟常驻的那份、别的 Mass 的那份都不相干。
+let capture = null;   // { child } 正在选区
+
+function cancelCapture() {
+  if (capture?.child) { try { capture.child.kill(); } catch { /* 已经退了 */ } }
+}
+
+/** 选区截一张给这个 bot 的聊天。返回 { id, thumb }；用户按 Esc 返回 null */
+async function captureShot(botId) {
+  if (capture) return null;
+  const bot = store.get(dataDir(), botId);
+  needRun(bot);
+  needVision(bot);
+  if (!featureOn('screenshot')) throw new Error('截图在设置里关着');
+  if (!fs.existsSync(shotExe())) throw new Error('没有截图程序');
+  const id = attach.newId();
+  const file = attach.fileFor(imagesRoot(), botId, id);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  capture = {};
+  // 让开用透明而不是隐藏：Mass 还是前台，它起的选区窗口才拿得到键盘（Esc、回车）
+  win.setOpacity(0);
+  try {
+    const code = await new Promise((resolve, reject) => {
+      // --parent：万一是旧版的截图程序（不认 --capture），它会安静退出，不会去叫别的 Mass 的那份
+      const child = require('child_process').spawn(shotExe(), ['--capture', file, '--delay', '250', '--parent', String(process.pid)], { stdio: 'ignore' });
+      capture.child = child;
+      child.on('error', reject);
+      child.on('exit', resolve);
+    });
+    if (code === 2 || code === null) return null;
+    if (code !== 0 || !fs.existsSync(file)) throw new Error('没截成');
+    return { id, thumb: thumbOf(nativeImage.createFromPath(file)) };
+  } finally {
+    capture = null;
+    fs.rmSync(`${file}.part`, { force: true });
+    if (win && !win.isDestroyed()) { win.setOpacity(1); win.show(); win.focus(); }
+  }
+}
+
+handle('shot:capture', id => captureShot(id));
+handle('shot:paste', (id, bytes) => {
+  needVision(store.get(dataDir(), id));
+  const img = nativeImage.createFromBuffer(Buffer.from(bytes));
+  if (img.isEmpty()) throw new Error('读不出这张图');
+  return { id: attach.save(imagesRoot(), id, img.toPNG()), thumb: thumbOf(img) };
+});
+handle('shot:drop', (id, imageId) => { attach.drop(imagesRoot(), id, imageId); return true; });
+handle('shot:thumb', (id, imageId) => {
+  const img = nativeImage.createFromPath(attach.fileFor(imagesRoot(), id, imageId));
+  return img.isEmpty() ? '' : thumbOf(img);
+});
+
+/** 聊天截图的快捷键（只在 Mass 窗口里生效），和全局的不能是同一组 */
+function checkShotKeys(global, chat) {
+  const norm = k => String(k).toLowerCase().split('+').map(x => x.trim()).sort().join('+');
+  if (norm(global) === norm(chat)) throw new Error('两个快捷键不能一样');
+}
+
 function featureState() {
   const s = settings();
   return {
     keepAwake: featureOn('keepAwake'), screenshot: featureOn('screenshot'), awake: awakeId !== null && powerSaveBlocker.isStarted(awakeId),
-    shotHotkey: s.shotHotkey || 'Alt+A', shotDir: s.shotDir || '',
+    shotHotkey: s.shotHotkey || 'Alt+A', shotDir: s.shotDir || '', chatShotKey: s.chatShotKey || 'Ctrl+Shift+A',
     shotStatus: readJson(shotStatusPath(), null), shotReady: fs.existsSync(shotExe()),
     browser: featureOn('browser'), browserReady: browserReady(), browserHeaded: s.browserHeaded === true,
-    codex: codexFeature(), claude: claudeFeature(),
+    codex: codexFeature(), claude: claudeFeature(), deskflow: deskflow ? { ...deskflow.view(), me: device().id } : null,
     mcp: featureOn('mcp'), mcpError: mcpState.error, mcpCommand: featureOn('mcp') ? mcpInfo().command : '',
   };
 }
@@ -2020,6 +2146,8 @@ function setFeature(patch) {
   for (const k of ['keepAwake', 'screenshot', 'browser', 'browserHeaded', 'mcp']) if (k in patch) s[k] = !!patch[k];
   if ('shotHotkey' in patch) s.shotHotkey = String(patch.shotHotkey || '').trim() || 'Alt+A';
   if ('shotDir' in patch) s.shotDir = String(patch.shotDir || '').trim();
+  if ('chatShotKey' in patch) s.chatShotKey = String(patch.chatShotKey || '').trim() || 'Ctrl+Shift+A';
+  if ('shotHotkey' in patch || 'chatShotKey' in patch) checkShotKeys(s.shotHotkey || 'Alt+A', s.chatShotKey || 'Ctrl+Shift+A');
   saveSettings(s);
   if ('keepAwake' in patch) applyKeepAwake();
   if ('browser' in patch || 'browserHeaded' in patch) applyBrowser();
@@ -2166,6 +2294,7 @@ app.whenReady().then(async () => {
   if (app.isPackaged && settings().autoStart === undefined) setAutoStart(true);
   applyKeepAwake();
   applyScreenshot();
+  startDeskflow();
   applyBrowser();
   applyMcp();
   initUpdater();
@@ -2183,6 +2312,8 @@ app.whenReady().then(async () => {
 app.on('before-quit', () => {
   quitting = true;
   stopScreenshot();
+  deskflow?.shutdown();
+  cancelCapture();
   for (const id of [...chats.keys()]) closeChat(id);
 });
 

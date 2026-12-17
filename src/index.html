@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:">
   <title>Mass</title>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -64,8 +64,10 @@
         </aside>
       </div>
       <form id="composer" class="composer">
+        <div id="attach" class="attach" hidden></div>
         <div class="composer-box">
           <textarea id="input" rows="1"></textarea>
+          <button id="shot" class="send shot" type="button" title="截图" aria-label="截图" hidden><i class="ico" data-ico="shot"></i></button>
           <button id="send" class="send" type="submit" title="发送" aria-label="发送"><i class="ico" data-ico="send"></i></button>
           <button id="stop" class="send stop" type="button" title="停止" aria-label="停止" hidden><i class="ico" data-ico="stop"></i></button>
         </div>
@@ -99,6 +101,15 @@
         <label class="set-row sub" id="f-headed-row"><span class="set-name">显示窗口</span><span class="set-value"></span><input type="checkbox" class="switch" id="f-headed"></label>
         <label class="set-row"><span class="set-name">截图</span><span class="set-value" id="f-shot-state"></span><input type="checkbox" class="switch" id="f-shot"></label>
         <div class="set-row sub" id="f-shot-more"><span class="set-name">快捷键</span><span class="set-pair"><input id="f-hotkey" readonly><input id="f-dir" readonly></span><button type="button" id="f-dir-pick" class="link-quiet">换…</button></div>
+        <div class="set-row sub" id="f-shot-chat"><span class="set-name">聊天里截图</span><input id="f-chatkey" readonly></div>
+        <label class="set-row" id="f-df-row" hidden><span class="set-name">键鼠共享</span><span class="set-value"><span id="f-df-state"></span><button type="button" id="f-df-act" class="link-quiet" hidden></button></span><input type="checkbox" class="switch" id="f-df"></label>
+        <div id="f-df-more" hidden>
+          <div class="set-row sub"><span class="set-name">另一台</span><select id="f-df-peer"></select></div>
+          <div class="set-row sub" data-df-paired><span class="set-name">键鼠接在</span><select id="f-df-server"></select></div>
+          <div class="set-row sub" data-df-paired><span class="set-name">另一台在</span><select id="f-df-side"><option value="left">左边</option><option value="right">右边</option><option value="up">上边</option><option value="down">下边</option></select></div>
+          <div class="set-row sub" data-df-paired><span class="set-name">端口</span><input id="f-df-port" inputmode="numeric" autocomplete="off"></div>
+          <label class="set-row sub"><span class="set-name">剪贴板回传</span><span class="set-value"></span><input type="checkbox" class="switch" id="f-df-clip"></label>
+        </div>
         <label class="set-row"><span class="set-name">派活接口</span><span class="set-value"><span id="f-mcp-state"></span><button type="button" id="f-mcp-copy" class="link-quiet">复制连接命令</button></span><input type="checkbox" class="switch" id="f-mcp"></label>
 
         <h2>设备</h2>

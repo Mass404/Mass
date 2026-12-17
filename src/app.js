@@ -64,6 +64,7 @@ const ICONS = {
   left: '<path d="M12 5l-5 5 5 5"/>',
   right: '<path d="M8 5l5 5-5 5"/>',
   arrow: '<path d="M3.5 10h13M12.5 6l4 4-4 4"/>',
+  shot: '<path d="M3.5 7V5a1.5 1.5 0 0 1 1.5-1.5h2M13 3.5h2A1.5 1.5 0 0 1 16.5 5v2M16.5 13v2a1.5 1.5 0 0 1-1.5 1.5h-2M7 16.5H5A1.5 1.5 0 0 1 3.5 15v-2"/><circle cx="10" cy="10" r="2.75"/>',
 };
 const ico = name => `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 function paintIcons(root = document) { for (const el of root.querySelectorAll('i.ico[data-ico]')) if (!el.firstChild) el.innerHTML = ico(el.dataset.ico); }
@@ -144,7 +145,9 @@ function toolHtml(t) {
 }
 
 function itemHtml(m) {
-  if (m.kind === 'user') return `<div class="msg user">${esc(m.text)}</div>`;
+  if (m.kind === 'user') return m.images?.length
+    ? `<div class="msg user"><div class="msg-images">${m.images.map(id => `<img alt="" data-shot="${esc(id)}">`).join('')}</div>${m.text ? `<div class="msg-text">${esc(m.text)}</div>` : ''}</div>`
+    : `<div class="msg user">${esc(m.text)}</div>`;
   if (m.kind === 'assistant') return `<div class="msg bot">${md(m.text)}</div>`;
   if (m.kind === 'tool') return toolHtml(m);
   if (m.kind === 'error') return `<div class="msg error">${esc(m.text)}</div>`;
@@ -155,7 +158,24 @@ function renderLog(messages) {
   const bot = bots.find(b => b.id === current);
   $('#log').innerHTML = messages.length ? messages.map(itemHtml).join('')
     : bot ? `<div class="chat-empty">${avatar(bot.name, 'big')}<div class="chat-empty-name">${esc(bot.name)}</div><div class="chat-empty-duty">${esc(bot.duty || '')}</div></div>` : '';
+  loadShotThumbs();
   scrollDown();
+}
+
+// 消息里的图只有编号，缩略图现向主进程要；过了 7 天删掉的就不显示
+const shotThumbs = new Map();   // 图编号 → data URL
+async function loadShotThumbs() {
+  const bot = current;
+  for (const img of document.querySelectorAll('#log img[data-shot]:not([src])')) {
+    const id = img.dataset.shot;
+    let url = shotThumbs.get(id);
+    if (!url) {
+      const r = await window.mass.shotThumb(bot, id);
+      url = r.ok ? r.value : '';
+      if (url) shotThumbs.set(id, url);
+    }
+    if (url) img.src = url; else img.remove();
+  }
 }
 
 function scrollDown() {
@@ -183,6 +203,7 @@ async function selectBot(id) {
   $('#bot-model').textContent = modelLabel(bot.model);
   $('#bot-note').textContent = !bot.here ? `在 ${bot.deviceName} 上` : appState.runnable.includes(bot.model) ? '' : `本机跑不了 ${modelLabel(bot.model)}`;
   $('#composer').hidden = !bot.here;
+  renderAttach();
   renderRunStops();
   renderBots();
   loadPanel();
@@ -904,16 +925,97 @@ window.mass.onEvent(e => {
 
 async function sendMessage() {
   const text = $('#input').value.trim();
-  if (!text || !current) return;
+  const id = current;
+  const images = attachments.get(id) || [];
+  if ((!text && !images.length) || !id) return;
   $('#input').value = '';
-  $('#composer').classList.remove('has-text');
+  attachments.delete(id);
+  renderAttach();
   autosize();
-  $('#log').insertAdjacentHTML('beforeend', itemHtml({ kind: 'user', text }));
+  $('#log').insertAdjacentHTML('beforeend', itemHtml({ kind: 'user', text, images: images.map(x => x.id) }));
   $('#log').lastElementChild?.classList.add('enter');
-  liveText(current).text = null;
+  loadShotThumbs();
+  liveText(id).text = null;
   scrollDown();
-  try { await call(window.mass.send(current, text)); }
-  catch (error) { $('#log').insertAdjacentHTML('beforeend', `<div class="msg error">${esc(error.message)}</div>`); }
+  try { await call(window.mass.send(id, text, images.map(x => x.id))); }
+  catch (error) {
+    if (images.length) {   // 没发出去：图挂回输入框，字也放回去
+      attachments.set(id, [...images, ...(attachments.get(id) || [])]);
+      if (id === current && !$('#input').value) { $('#input').value = text; autosize(); }
+      renderAttach();
+    }
+    $('#log').insertAdjacentHTML('beforeend', `<div class="msg error">${esc(error.message)}</div>`);
+  }
+}
+
+// ---------------------------------------------------------------- 聊天里截图 / 粘图
+const attachments = new Map();   // bot 编号 → [{ id, thumb }]，挂在输入框上还没发的
+let shotSetup = { ready: false, key: '' };
+
+function renderAttach() {
+  const list = attachments.get(current) || [];
+  $('#attach').hidden = !list.length;
+  $('#attach').innerHTML = list.map(x => `<span class="attach-item"><img alt="" data-id="${esc(x.id)}"><button type="button" data-drop="${esc(x.id)}" aria-label="去掉">${ico('close')}</button></span>`).join('');
+  for (const [i, img] of [...$('#attach').querySelectorAll('img')].entries()) img.src = list[i].thumb;
+  $('#composer').classList.toggle('has-text', !!$('#input').value.trim() || !!list.length);
+  $('#shot').hidden = !shotSetup.ready;
+}
+
+function addAttachment(id, image) {
+  shotThumbs.set(image.id, image.thumb);
+  attachments.set(id, [...(attachments.get(id) || []), image]);
+  renderAttach();
+}
+
+async function shootToChat() {
+  const id = current;
+  if (!id || !shotSetup.ready) return;
+  try {
+    const image = await call(window.mass.shotCapture(id));
+    if (image) addAttachment(id, image);
+  } catch (error) { toast(error.message); }
+  if (id === current) $('#input').focus();
+}
+
+/** 按下的组合键写成「Ctrl+Shift+A」；不算快捷键的（光修饰键、光一个字母）返回 '' */
+function keyCombo(e) {
+  if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) return '';
+  const mods = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Win'].filter(Boolean);
+  if (!mods.length && !/^F\d+$/.test(e.key)) return '';
+  const key = e.code.startsWith('Key') ? e.code.slice(3) : e.code.startsWith('Digit') ? e.code.slice(5) : e.key;
+  return [...mods, key].join('+');
+}
+
+$('#shot').addEventListener('click', shootToChat);
+document.addEventListener('keydown', e => {
+  if (view !== 'chat' || !current || $('#composer').hidden || e.repeat || e.isComposing || document.querySelector('dialog[open]')) return;
+  if (!shotSetup.key || keyCombo(e) !== shotSetup.key) return;
+  e.preventDefault();
+  shootToChat();
+});
+$('#attach').addEventListener('click', e => {
+  const b = e.target.closest('[data-drop]');
+  if (!b || !current) return;
+  window.mass.shotDrop(current, b.dataset.drop);
+  attachments.set(current, (attachments.get(current) || []).filter(x => x.id !== b.dataset.drop));
+  renderAttach();
+  $('#input').focus();
+});
+$('#input').addEventListener('paste', async e => {
+  const files = [...(e.clipboardData?.items || [])].filter(x => x.kind === 'file' && x.type.startsWith('image/')).map(x => x.getAsFile()).filter(Boolean);
+  if (!files.length || !current || e.clipboardData.getData('text/plain')) return;   // 带文字的（从表格、网页复制的）照常粘文字
+  e.preventDefault();
+  const id = current;
+  for (const file of files) {
+    try { addAttachment(id, await call(window.mass.shotPaste(id, new Uint8Array(await file.arrayBuffer())))); }
+    catch (error) { toast(error.message); return; }
+  }
+});
+window.mass.features().then(r => { if (r.ok) applyShotSetup(r.value); });
+
+function applyShotSetup(f) {
+  shotSetup = f.screenshot && f.shotReady ? { ready: true, key: f.chatShotKey } : { ready: false, key: '' };
+  renderAttach();
 }
 
 function autosize() {
@@ -1228,7 +1330,7 @@ $('#input').addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendMessage(); }
 });
 $('#input').addEventListener('input', autosize);
-$('#input').addEventListener('input', () => $('#composer').classList.toggle('has-text', !!$('#input').value.trim()));
+$('#input').addEventListener('input', () => $('#composer').classList.toggle('has-text', !!$('#input').value.trim() || !!attachments.get(current)?.length));
 paintIcons();
 $('#stop').addEventListener('click', async e => {
   if (!current) return;
@@ -1457,15 +1559,71 @@ function showFeatures(f) {
   $('#f-headed').checked = f.browserHeaded;
   $('#f-shot').disabled = !f.shotReady;
   $('#f-shot-more').hidden = !f.screenshot;
+  $('#f-shot-chat').hidden = !f.screenshot || !f.shotReady;
+  $('#f-chatkey').value = f.chatShotKey;
+  applyShotSetup(f);
   $('#f-hotkey').value = f.shotHotkey;
   $('#f-dir').value = f.shotDir;
   $('#f-dir').placeholder = '图片\\截图';
   const st = f.shotStatus;
   $('#f-shot-state').textContent = !f.shotReady ? '没有截图程序' : !f.screenshot || !st ? '' : st.ok ? '' : st.error;
+  showDeskflow(f.deskflow);
 }
 
+function showDeskflow(d) {
+  $('#f-df-row').hidden = !d;
+  $('#f-df-more').hidden = !d?.on;
+  if (!d) return;
+  $('#f-df').checked = d.on;
+  $('#f-df-clip').checked = d.clip;
+  $('#f-df-state').textContent = d.state;
+  const act = $('#f-df-act');
+  act.hidden = d.busy || !(d.held || d.changed);
+  act.textContent = d.held ? '切换到 Mass' : '重新放行';
+  act.dataset.act = d.held ? 'takeover' : 'allow';
+  act.dataset.fp = d.changed;
+  const peer = d.peers.find(p => p.id === d.peer);
+  const options = (sel, list, value) => {
+    sel.innerHTML = list.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
+    sel.value = value;
+  };
+  options($('#f-df-peer'), [...(peer ? [] : [['', '']]), ...d.peers.map(p => [p.id, p.name])], peer ? d.peer : '');
+  for (const row of document.querySelectorAll('[data-df-paired]')) row.hidden = !peer;
+  if (!peer) return;
+  const server = $('#f-df-server');
+  options(server, [[d.me, '这台'], [peer.id, peer.name]], d.here ? d.me : peer.id);
+  $('#f-df-side').value = d.side;
+  if (document.activeElement !== $('#f-df-port')) $('#f-df-port').value = d.port;
+}
+
+async function setDeskflow(run) {
+  try { showFeatures(await call(run())); }
+  catch (error) {
+    toast(error.message);
+    const r = await window.mass.features();
+    if (!r.ok) return;
+    showFeatures(r.value);
+    if (r.value.deskflow) $('#f-df-port').value = r.value.deskflow.port;   // 回车提交的框还有焦点，上面不会动它
+  }
+}
+
+$('#f-df').addEventListener('change', e => setDeskflow(() => window.mass.deskflowSet({ on: e.target.checked })));
+for (const k of ['peer', 'server', 'side']) $(`#f-df-${k}`).addEventListener('change', e => { if (e.target.value) setDeskflow(() => window.mass.deskflowSet({ [k]: e.target.value })); });
+$('#f-df-port').addEventListener('change', e => setDeskflow(() => window.mass.deskflowSet({ port: Number(e.target.value) })));
+$('#f-df-clip').addEventListener('change', e => setDeskflow(() => window.mass.deskflowSet({ clip: e.target.checked })));
+$('#f-df-act').addEventListener('click', e => {
+  e.preventDefault();
+  const { act, fp } = e.target.dataset;
+  setDeskflow(() => (act === 'takeover' ? window.mass.deskflowTakeover() : window.mass.deskflowAllow(fp)));
+});
+
 async function setFeature(patch) {
-  try { showFeatures(await call(window.mass.setFeature(patch))); } catch (error) { toast(error.message); }
+  try { showFeatures(await call(window.mass.setFeature(patch))); }
+  catch (error) {   // 没改成：框里换回原来的值
+    toast(error.message);
+    const r = await window.mass.features();
+    if (r.ok) showFeatures(r.value);
+  }
 }
 
 $('#f-awake').addEventListener('change', e => setFeature({ keepAwake: e.target.checked }));
@@ -1504,19 +1662,18 @@ $('#f-dir-pick').addEventListener('click', async () => {
   if (dir) setFeature({ shotDir: dir });
 });
 
-// 快捷键：点进框里直接按组合键
-$('#f-hotkey').addEventListener('keydown', e => {
-  if (e.key === 'Tab') return;
-  e.preventDefault();
-  if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) return;
-  if (e.key === 'Escape') { e.target.blur(); return; }
-  const mods = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Win'].filter(Boolean);
-  if (!mods.length && !/^F\d+$/.test(e.key)) return;   // 光一个字母太容易误按
-  const key = e.code.startsWith('Key') ? e.code.slice(3) : e.code.startsWith('Digit') ? e.code.slice(5) : e.key;
-  const text = [...mods, key].join('+');
-  e.target.value = text;
-  setFeature({ shotHotkey: text });
-});
+// 两个快捷键（全局 / 聊天里）：点进框里直接按组合键
+for (const [id, field] of [['#f-hotkey', 'shotHotkey'], ['#f-chatkey', 'chatShotKey']]) {
+  $(id).addEventListener('keydown', e => {
+    if (e.key === 'Tab') return;
+    e.preventDefault();
+    if (e.key === 'Escape') { e.target.blur(); return; }
+    const text = keyCombo(e);
+    if (!text) return;   // 光一个字母太容易误按
+    e.target.value = text;
+    setFeature({ [field]: text });
+  });
+}
 
 // 左下角版本号：平时是版本，点了检查更新；在下就显示进度；下好了变成「更新到 x」，点了装
 function showVersion(state) {

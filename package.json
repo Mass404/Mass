@@ -1,7 +1,7 @@
 {
   "name": "mass",
   "productName": "Mass",
-  "version": "0.1.65",
+  "version": "0.1.66",
   "description": "Mass 工作站",
   "private": true,
   "main": "src/main.js",
@@ -43,8 +43,8 @@
         "from": "tools/screenshot/bin/publish",
         "to": "screenshot",
         "filter": [
-          "**/*",
-          "!*.pdb"
+          "MassScreenshot.exe",
+          "licenses/**/*"
         ]
       },
       {
