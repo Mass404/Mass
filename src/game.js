@@ -50,42 +50,39 @@
   const leadBot = () => (team.bots || []).find(b => b.lead);
 
   // ================================================================ 楼的布局（美术像素）
-  const W = 384, WALL = 4, ELEV = 26, FH = 56, ROOF = 40, TOP = 34, BOTTOM = 26, WORLD_W = 720;
+  const W = 384, WALL = 4, ELEV = 26, FH = 56, ROOF = 46, TOP = 34, BOTTOM = 26, WORLD_W = 720;
   const BX = Math.round((WORLD_W - W) / 2);
   const IX0 = BX + WALL, IX1 = BX + W - WALL - ELEV - 1, EX = IX1 + 1;   // 室内左右、电梯井左边
   const DESK_STEP = 62, MEET_N = 4;
   let L = null;   // { floors, rooms, worldH, groundY }
 
+  // 楼从房间登记表（ROOMS，在下面）排出来：登记里有 order 的占整层，order 小的在上面；
+  // floors() 说这种房间要几层（会议室、工作间按数据变多），split() 把一层分成几间。
   function relayout() {
     const bots = (team.bots || []).filter(b => !b.lead), projs = projects();
     const perRow = Math.floor((IX1 - IX0 - 8) / DESK_STEP);
-    const officeN = Math.max(1, Math.ceil(bots.length / perRow));
-    const meetSlots = projs.length + 1;                          // 最后一间是「盖新会议室」的工地
-    const meetN = Math.ceil(meetSlots / MEET_N);
-    // 从上往下
-    const list = [{ key: 'roof', kind: 'roof', h: ROOF }, { key: 'server', kind: 'server', h: FH }, { key: 'shop', kind: 'shop', h: FH }, { key: 'archive', kind: 'archive', h: FH }];
-    for (let i = meetN - 1; i >= 0; i--) list.push({ key: `meet${i}`, kind: 'meet', i, h: FH });
-    for (let i = officeN - 1; i >= 0; i--) list.push({ key: `office${i}`, kind: 'office', i, h: FH });
-    list.push({ key: 'lobby', kind: 'lobby', h: FH }, { key: 'vault', kind: 'vault', h: FH });
+    const ctx = { bots, projs, perRow };
+    const list = [];
+    for (const d of ROOMS) {
+      if (d.order == null) continue;
+      const n = Math.max(1, d.floors ? d.floors(ctx) : 1);
+      for (let i = n - 1; i >= 0; i--) list.push({ key: d.multi ? `${d.kind}${i}` : d.kind, kind: d.kind, i, h: d.h || FH });
+    }
     let y = TOP;
     for (const fl of list) { fl.y = y; y += fl.h; }
-    const groundY = list.find(x => x.kind === 'lobby').y + FH;
+    const gfl = list.find(x => RK[x.kind].ground) || list[list.length - 1];
+    const groundY = gfl.y + gfl.h;
     const rooms = [];
-    const room = (fl, kind, x, w, extra = {}) => rooms.push({ kind, fl: fl.key, x, y: fl.y + (fl.kind === 'roof' ? 0 : 4), w, h: fl.h - (fl.kind === 'roof' ? 0 : 4), ...extra });
     for (const fl of list) {
-      if (fl.kind === 'meet') {
-        const w = Math.floor((IX1 - IX0) / MEET_N);
-        for (let j = 0; j < MEET_N; j++) {
-          const n = fl.i * MEET_N + j;
-          if (n < projs.length) room(fl, 'meet', IX0 + j * w, w, { proj: projs[n], label: projs[n].name });
-          else if (n === projs.length) room(fl, 'build', IX0 + j * w, w, { label: '盖新会议室' });
-          else room(fl, 'empty', IX0 + j * w, w);
-        }
-      } else if (fl.kind === 'office') {
-        room(fl, 'office', IX0, IX1 - IX0, { row: fl.i });
-      } else if (fl.kind === 'roof') {
-        room(fl, 'roof', BX, W);
-      } else room(fl, fl.kind, IX0, IX1 - IX0);
+      const d = RK[fl.kind], roof = !!d.open_air;
+      const x0 = d.full ? BX : IX0, w0 = d.full ? W : IX1 - IX0;
+      const parts = d.split ? d.split(fl, ctx) : [{ kind: d.kind }];
+      const w = Math.floor(w0 / parts.length);
+      parts.forEach((p, j) => {
+        const def = RK[p.kind];
+        rooms.push({ kind: p.kind, fl: fl.key, x: x0 + j * w, y: fl.y + (roof ? 0 : 4), w: j === parts.length - 1 ? w0 - j * w : w, h: fl.h - (roof ? 0 : 4),
+          locked: !!def?.locked?.(), ...p.extra });
+      });
     }
     // 桌子：每个 bot 一张；主管的桌子就是前台
     const desks = new Map();
@@ -95,7 +92,7 @@
     });
     const lobby = list.find(x => x.kind === 'lobby');
     const lead = leadBot();
-    if (lead) desks.set(lead.id, { fl: 'lobby', x: IX0 + 72, line: lobby.y + FH - 4, front: true });
+    if (lead) desks.set(lead.id, { fl: 'lobby', x: IX0 + 104, line: lobby.y + FH - 4, front: true });
     const grew = !L || L.worldH !== y + BOTTOM;
     L = { floors: list, rooms, desks, worldH: y + BOTTOM, groundY, lobby, perRow };
     syncActors();
@@ -111,7 +108,7 @@
   const SPEED = 38;           // 美术像素 / 秒
   function targetOf(b, queueIdx) {
     const d = L.desks.get(b.id);
-    if ((b.state === 'waiting' || b.state === 'error') && !b.lead) return { fl: 'lobby', x: IX0 + 140 + queueIdx * 20, mode: 'queue' };
+    if ((b.state === 'waiting' || b.state === 'error') && !b.lead) return { fl: 'lobby', x: IX0 + 160 + queueIdx * 20, mode: 'queue' };
     return d ? { fl: d.fl, x: d.x + 6, mode: 'sit' } : { fl: 'lobby', x: IX0 + 200, mode: 'queue' };
   }
   function syncActors() {
@@ -221,39 +218,210 @@
     rect(g, '#ffffff66', x + 2, y + 2, 1, h - 6); rect(g, '#ffffff66', x + 11, y + 2, 1, h - 6);
   }
 
-  // ================================================================ 每种房间
-  const ROOM = {
-    lobby(g, r, t) {
-      walls(g, r.x, r.y, r.w, r.h, C.lobby, C.lobby2);
-      for (let x = r.x; x < r.x + r.w; x += 8) { rect(g, C.lobby2, x, r.y + r.h - 4, 4, 4); rect(g, '#cfc6b8', x + 4, r.y + r.h - 4, 4, 4); }
-      const line = r.y + r.h - 4;
-      glassDoor(g, r.x + 2, line); glassDoor(g, r.x + 20, line);
-      put(g, 'PLANT', r.x + 40, line - 32);
-      // 信件架：等你的事一封信一格
-      const mx = r.x + 66, my = r.y + 6;
-      rect(g, C.edge, mx, my, 34, 18); rect(g, '#a77d55', mx + 1, my + 1, 32, 16);
-      for (let i = 0; i < 8; i++) {
-        const cx = mx + 2 + (i % 4) * 8, cy = my + 2 + Math.floor(i / 4) * 8;
-        rect(g, '#7a5638', cx, cy, 7, 7);
-        if (i < waiting()) { rect(g, '#fffaee', cx + 1, cy + 2, 5, 4); rect(g, '#d63f31', cx + 3, cy + 3, 1, 1); }
-      }
-      // 前台：主管坐这
-      const lead = leadBot(), a = lead && actors.get(lead.id);
-      if (lead && a && a.mode === 'sit' && a.fl === 'lobby') sprite(g, lead.face, lead.state === 'working' ? 3 + f(t, 300) % 2 : 3, 0, IX0 + 78, line - 49, false, 28);
-      put(g, 'DESK_FRONT', IX0 + 72, line - 32);
-      put(g, 'props/notepad', IX0 + 102, line - 28); put(g, 'props/mug', IX0 + 76, line - 28);
-      if (waiting()) bubble(g, IX0 + 92, line - 62 + f(t, 900) % 2, '!', '#e39a1d');
-      // 任务看板：没人接的事
-      const bx = r.x + 190, by = r.y + 6, n = (team.todos || []).length;
-      rect(g, C.edge, bx, by, 40, 22); rect(g, '#c79a62', bx + 1, by + 1, 38, 20);
-      stickies(g, bx + 3, by + 3, n, 7);
-      put(g, 'CLOCK', r.x + 240, r.y - 4);
-      put(g, 'SOFA_FRONT', r.x + r.w - 76, line - 16); put(g, 'LARGE_PLANT', r.x + r.w - 40, line - 48);
+  // ================================================================ 房间登记表
+  // 一个功能一个房间（用户 12-17 定）：新功能在这里登记一条，楼就多一间，不用改楼的代码。
+  //   kind      房间种类（唯一）
+  //   name      牌子上的字（字符串或 r => 字符串）
+  //   order     占整层时的上下顺序（小的在上）；不写就不单独占层（比如会议室那层里的工地）
+  //   floors    ctx => 要几层（默认 1）；multi 为真时每层的 key 带序号
+  //   split     (fl, ctx) => 这一层分成几间：[{ kind, extra }]
+  //   ground    这一层的地板就是街面；open_air 没有楼板（天台）；full 占楼的整个宽度（含外墙）
+  //   art       底图文件名（assets/building/<art>.png）；有底图就画底图，没有就用 base 画
+  //   base      没有底图时的代码画法；live 跟着数据变的东西（信、便签、指示灯），底图上面再画
+  //   open      点进去做什么（替你点原来的按钮）；shows 这个房间对应哪个页面（app.js 自己换页时镜头跟过去）
+  //   badge     牌子上的数：r => { n, warn }
+  //   locked    () => 真：功能还没开，画成锁着的门，点了不进
+  const ROOMS = [], RK = {};
+  function defineRoom(d) {
+    if (RK[d.kind]) ROOMS.splice(ROOMS.indexOf(RK[d.kind]), 1);
+    ROOMS.push(d); RK[d.kind] = d;
+    ROOMS.sort((x, y) => (x.order ?? 1e9) - (y.order ?? 1e9));
+    if (L) relayout();
+  }
+  // 底图：assets/building/ 下的 png，和房间一样大（宽可以是一格，横着重复）
+  const ART = {};
+  function artOf(name) {
+    let i = ART[name];
+    if (!i) { i = ART[name] = new Image(); i.onload = () => soon(); i.src = `../assets/building/${name}.png`; }
+    return i.naturalWidth ? i : null;
+  }
+  function drawArt(g, a, r) {
+    rect(g, C.edge, r.x, r.y, r.w, r.h);   // 底图边上透明的地方不要露出楼的砖色
+    for (let x = r.x; x < r.x + r.w; x += a.width) g.drawImage(a, x, r.y + r.h - a.height);
+  }
+  function paintRoom(g, r, t, hov) {
+    const d = RK[r.kind];
+    if (!d) return;
+    if (r.locked) return lockedRoom(g, r);
+    const a = d.art && artOf(d.art);
+    if (a) drawArt(g, a, r); else d.base?.(g, r, t, hov);
+    d.live?.(g, r, t, hov);
+  }
+  function lockedRoom(g, r) {
+    const a = artOf('locked');
+    if (a) return drawArt(g, a, r);
+    walls(g, r.x, r.y, r.w, r.h, '#6d6660', '#625b55', false);
+    floorboards(g, r.x, r.y + r.h, r.w, '#5d5953', '#4c4944');
+    const cx = Math.round(r.x + r.w / 2), line = r.y + r.h - 4;
+    rect(g, C.edge, cx - 10, line - 34, 20, 34); rect(g, '#8a6240', cx - 9, line - 33, 18, 33);
+    rect(g, '#f0ad2c', cx - 3, line - 20, 6, 5); rect(g, C.edge, cx - 2, line - 23, 4, 3);
+  }
+  const vis = id => !$(id)?.hidden;
+
+  defineRoom({
+    kind: 'roof', art: 'roof', name: '天台 · 设备', order: 0, h: ROOF, open_air: true, full: true,
+    open: () => settingsAt('设备'),
+    base(g, r) {               // 天台：卫星锅（同步）、天线、水箱
+      const base = r.y + r.h;
+      rect(g, C.slab, r.x - 4, base - 4, r.w + 8, 4); rect(g, C.brick2, r.x, base - 8, r.w, 4);
+      const dx = r.x + 40;
+      rect(g, '#7d8a96', dx + 9, base - 20, 3, 12);
+      for (let k = 0; k < 10; k++) rect(g, '#d6d9dc', dx + k, base - 30 + Math.abs(k - 5), 2, 12 - Math.abs(k - 5) * 2);
+      rect(g, '#3a3d46', dx + 4, base - 26, 1, 1);
+      rect(g, C.edge, r.x + r.w - 60, base - 36, 1, 28);
+      const wx = r.x + 150;
+      rect(g, C.edge, wx, base - 30, 28, 22); rect(g, '#7a5a40', wx + 1, base - 29, 26, 20);
+      for (let i = 0; i < 4; i++) rect(g, '#5c4334', wx + 1, base - 26 + i * 5, 26, 1);
+      rect(g, C.edge, wx + 3, base - 8, 2, 4); rect(g, C.edge, wx + 23, base - 8, 2, 4);
     },
-    office(g, r, t) {
+    live(g, r, t) {            // 天线红灯、MASS 招牌
+      const base = r.y + r.h, ax = r.x + r.w - 60;
+      if (artOf('roof')) {        // 底图自带天线和小屋：招牌立在右边空地上
+        const sx = r.x + 322;
+        rect(g, C.edge, sx + 6, base - 12, 2, 6); rect(g, C.edge, sx + 26, base - 12, 2, 6);
+        rect(g, C.edge, sx, base - 26, 34, 14); rect(g, '#fff6da', sx + 1, base - 25, 32, 12);
+        const lit = f(t, 1600) % 8 !== 0;
+        'MASS'.split('').forEach((ch, i) => glyph(g, ch, sx + 3 + i * 7, base - 23, lit ? '#c2392c' : '#e7b3a8'));
+        return;
+      }
+      rect(g, f(t, 700) % 2 ? '#ff5a4a' : '#8a2a22', ax - 1, base - 38, 3, 2);
+      const sx = Math.round(r.x + r.w / 2 - 30);
+      rect(g, C.edge, sx + 8, base - 12, 2, 4); rect(g, C.edge, sx + 50, base - 12, 2, 4);
+      rect(g, C.edge, sx, base - 30, 60, 18); rect(g, '#fff6da', sx + 1, base - 29, 58, 16);
+      const lit = f(t, 1600) % 8 !== 0;
+      'MASS'.split('').forEach((ch, i) => glyph(g, ch, sx + 10 + i * 11, base - 26, lit ? '#c2392c' : '#e7b3a8'));
+    },
+  });
+
+  defineRoom({
+    kind: 'server', art: 'server', name: '机房 · 引擎', order: 10,
+    open: () => settingsAt('引擎'),
+    base(g, r) {
+      walls(g, r.x, r.y, r.w, r.h, C.server, C.server2, false);
+      floorboards(g, r.x, r.y + r.h, r.w, '#3a3d46', '#2c2f37');
+      for (let y = r.y + 6; y < r.y + r.h - 8; y += 9) rect(g, '#454c59', r.x, y, r.w, 1);
+      for (let x = r.x + 10; x < r.x + r.w - 10; x += 22) rect(g, '#2b6cb0', x, r.y + 2, 14, 1);   // 走线槽
+    },
+    live(g, r, t) {            // 三台引擎服务器、一排小机柜，灯在闪
+      if (artOf('server')) return;   // 底图上的机柜灯以后按位置叠，先不画
+      const line = r.y + r.h - 4;
+      for (let i = 0; i < 3; i++) rack(g, r.x + 14 + i * 34, line - 44, 44, t, i, 24);
+      for (let x = r.x + 124, i = 3; x + 14 < r.x + r.w - 10; x += 18, i++) rack(g, x, line - 34, 34, t, i);
+    },
+  });
+
+  defineRoom({
+    kind: 'shop', art: 'shop', name: '工具房 · 设置', order: 20,
+    open: () => settingsAt('功能'),
+    base(g, r) {               // 工具房：工作台、洞洞板、相机、浏览器终端、拉杆
+      walls(g, r.x, r.y, r.w, r.h, C.shop, C.shop2);
+      floorboards(g, r.x, r.y + r.h, r.w, '#8f8577', '#7a7064');
+      const line = r.y + r.h - 4, pb = r.x + 10;
+      rect(g, C.edge, pb, r.y + 4, 50, 24); rect(g, '#d9b98a', pb + 1, r.y + 5, 48, 22);
+      for (let i = 0; i < 6; i++) for (let j = 0; j < 3; j++) rect(g, '#b99566', pb + 4 + i * 8, r.y + 8 + j * 7, 1, 1);
+      rect(g, '#7d8a96', pb + 6, r.y + 9, 2, 12); rect(g, '#c2392c', pb + 18, r.y + 10, 8, 3); rect(g, '#7d8a96', pb + 32, r.y + 8, 3, 14); rect(g, '#f0ad2c', pb + 40, r.y + 12, 6, 6);
+      put(g, 'DESK_FRONT', pb + 2, line - 32); put(g, 'props/magnifier', pb + 8, line - 28); put(g, 'props/can', pb + 30, line - 29);
+      const tx = r.x + 92;
+      rect(g, C.edge, tx, line - 40, 30, 40); rect(g, '#5d6470', tx + 1, line - 39, 28, 39);
+      rect(g, '#1b2a33', tx + 4, line - 36, 22, 14); rect(g, '#5fbf6f', tx + 6, line - 34, 10, 2); rect(g, '#a9cdf0', tx + 6, line - 30, 16, 1); rect(g, '#a9cdf0', tx + 6, line - 27, 12, 1);
+      rect(g, '#3a3d46', tx + 4, line - 18, 22, 6);
+      const cx = r.x + 140;
+      put(g, 'props/camera', cx, line - 38);
+      rect(g, '#4a4d57', cx + 6, line - 28, 1, 24); rect(g, '#4a4d57', cx + 2, line - 6, 1, 6); rect(g, '#4a4d57', cx + 10, line - 6, 1, 6);
+      const lx = r.x + 168;
+      rect(g, C.edge, lx, r.y + 8, 62, 30); rect(g, '#7d8a96', lx + 1, r.y + 9, 60, 28);
+      for (let i = 0; i < 5; i++) {
+        const up = (i * 3 + 1) % 4 !== 0;
+        rect(g, '#3a3d46', lx + 6 + i * 11, r.y + 14, 4, 18);
+        rect(g, up ? '#5fbf6f' : '#d63f31', lx + 5 + i * 11, up ? r.y + 14 : r.y + 26, 6, 5);
+      }
+      put(g, 'PLANT', r.x + r.w - 22, line - 32);
+    },
+  });
+
+  defineRoom({
+    kind: 'archive', art: 'archive', name: '资料库 · 大脑', order: 30, shows: '#brain',
+    open: () => click('#brain-link'),
+    base(g, r) {
+      walls(g, r.x, r.y, r.w, r.h, C.archive, C.archive2);
+      floorboards(g, r.x, r.y + r.h);
+      const line = r.y + r.h - 4;
+      for (let x = r.x + 4, i = 0; x + 32 <= r.x + r.w - 4; x += 34, i++) {
+        if (i === 5) { put(g, 'DESK_FRONT', x - 6, line - 32); put(g, 'props/lamp', x + 2, line - 46); put(g, 'props/books', x + 22, line - 44); x += 14; continue; }
+        put(g, 'DOUBLE_BOOKSHELF', x, line - 36);
+      }
+    },
+  });
+
+  // 会议室：一个项目一间，一层 MEET_N 间；最后一间是「盖新会议室」的工地，再往后空着
+  defineRoom({
+    kind: 'meet', art: 'meet', order: 40, multi: true, shows: '#project',
+    name: r => r.proj.name,
+    floors: ctx => Math.ceil((ctx.projs.length + 1) / MEET_N),
+    split: (fl, ctx) => Array.from({ length: MEET_N }, (_, j) => {
+      const n = fl.i * MEET_N + j;
+      if (n < ctx.projs.length) return { kind: 'meet', extra: { proj: ctx.projs[n] } };
+      return { kind: n === ctx.projs.length ? 'build' : 'empty' };
+    }),
+    pick: () => { const id = $('#projects .proj-item.active')?.dataset.id; return L.rooms.find(x => x.kind === 'meet' && x.proj.id === id); },
+    badge: r => ({ n: r.proj.open }),
+    open: r => click($(`#projects .proj-item[data-id="${CSS.escape(r.proj.id)}"]`)),
+    base(g, r) {
+      const act = r.proj && $(`#projects .proj-item.active[data-id="${CSS.escape(r.proj.id)}"]`);
+      walls(g, r.x, r.y, r.w, r.h, act ? C.meet : C.meet2, act ? C.meet2 : C.meet);
+      floorboards(g, r.x, r.y + r.h, r.w, C.floor2, C.slab);
+      const cx = Math.round(r.x + r.w / 2);
+      put(g, 'WHITEBOARD', cx - 16, r.y + 2);
+      put(g, 'DESK_FRONT', cx - 24, r.y + r.h - 34);
+      put(g, 'CUSHIONED_CHAIR_BACK', cx - 30, r.y + r.h - 18); put(g, 'CUSHIONED_CHAIR_BACK', cx + 14, r.y + r.h - 18);
+      rect(g, C.slab, r.x + r.w - 1, r.y, 1, r.h);
+    },
+    live(g, r) { if (artOf('meet')) stickies(g, r.x + 26, r.y + 12, r.proj?.open || 0, 7); else stickies(g, Math.round(r.x + r.w / 2) - 10, r.y + 9, r.proj?.open || 0); },   // 白板上一件没做完的事一张便签
+  });
+  defineRoom({
+    kind: 'build', name: '＋ 盖新会议室', art: 'site',
+    open: () => click('#new-project'), stay: true,
+    base(g, r, t, hover) {      // 工地：点了盖一间新的会议室
+      walls(g, r.x, r.y, r.w, r.h, '#bfb4a3', '#b2a693', false);
+      for (let x = r.x - 40; x < r.x + r.w; x += 12) for (let k = 0; k < 4; k++) rect(g, '#a99c88', x + k * 3 + (r.y % 3), r.y + 4 + k * 10, 6, 1);
+      floorboards(g, r.x, r.y + r.h, r.w, '#8d8174', '#776b5f');
+      for (let i = 0; i < 9; i++) { rect(g, i % 2 ? '#2f2a26' : '#f0ad2c', r.x + 6 + i * 6, r.y + r.h - 9, 6, 3); }
+      rect(g, C.slab, r.x + r.w - 1, r.y, 1, r.h);
+    },
+    live(g, r, t, hover) {
+      const cx = Math.round(r.x + r.w / 2), cy = Math.round(r.y + r.h / 2) - 2;
+      rect(g, hover ? '#4f9e5c' : '#7d7064', cx - 6, cy - 1, 13, 3); rect(g, hover ? '#4f9e5c' : '#7d7064', cx - 1, cy - 6, 3, 13);
+    },
+  });
+  defineRoom({
+    kind: 'empty', inert: true, art: 'meet',
+    live(g, r) { if (artOf('meet')) { g.globalAlpha = .35; rect(g, '#2b2228', r.x, r.y, r.w, r.h); g.globalAlpha = 1; } },
+    base(g, r) { walls(g, r.x, r.y, r.w, r.h, C.meet2, C.meet, false); floorboards(g, r.x, r.y + r.h, r.w, C.floor2, C.slab); put(g, 'BOOKSHELF', r.x + 8, r.y + r.h - 20); put(g, 'PLANT', r.x + r.w - 22, r.y + r.h - 36); },
+  });
+
+  // 工作间：一个 bot 一张桌，一层放不下就往上加一层
+  defineRoom({
+    kind: 'office', order: 50, multi: true, desks: true, shows: '#team',
+    name: r => (r.row ? `工作间 ${r.row + 1}` : '工作间 · 团队'),
+    floors: ctx => Math.ceil(ctx.bots.length / ctx.perRow),
+    split: fl => [{ kind: 'office', extra: { row: fl.i } }],
+    open: () => click('#team-link'),
+    base(g, r) {
       walls(g, r.x, r.y, r.w, r.h, C.office, C.office2);
       floorboards(g, r.x, r.y + r.h);
       put(g, 'SMALL_PAINTING', r.x + r.w - 30, r.y - 8);
+    },
+    live(g, r, t) {
       for (const [id, d] of L.desks) {
         if (d.fl !== r.fl) continue;
         const a = actors.get(id);
@@ -264,74 +432,48 @@
       const used = [...L.desks.values()].filter(d => d.fl === r.fl && !d.front).length;
       if (used < L.perRow) { put(g, 'COFFEE', r.x + r.w - 26, r.y + r.h - 20); put(g, 'PLANT', r.x + r.w - 44, r.y + r.h - 36); }
     },
-    meet(g, r, t, hover) {
-      const act = r.proj && $(`#projects .proj-item.active[data-id="${CSS.escape(r.proj.id)}"]`);
-      walls(g, r.x, r.y, r.w, r.h, act ? C.meet : C.meet2, act ? C.meet2 : C.meet);
-      floorboards(g, r.x, r.y + r.h, r.w, C.floor2, C.slab);
-      const cx = Math.round(r.x + r.w / 2);
-      put(g, 'WHITEBOARD', cx - 16, r.y + 2);
-      stickies(g, cx - 10, r.y + 9, r.proj?.open || 0);
-      put(g, 'DESK_FRONT', cx - 24, r.y + r.h - 34);
-      put(g, 'CUSHIONED_CHAIR_BACK', cx - 30, r.y + r.h - 18); put(g, 'CUSHIONED_CHAIR_BACK', cx + 14, r.y + r.h - 18);
-      rect(g, C.slab, r.x + r.w - 1, r.y, 1, r.h);
+  });
+
+  // 大堂：信件架（等你的事一封信一格）、前台（主管）、任务看板（没人接的事）
+  defineRoom({
+    kind: 'lobby', art: 'lobby', name: '1F 大堂 · 现在', order: 60, ground: true, desks: true, shows: '#inbox',
+    badge: () => ({ n: waiting(), warn: true }),
+    open: () => click('#inbox-link'),
+    // 底图上的位置（房间左上角起，美术像素）：信件架 4×3 格、看板、前台
+    spots: { rack: [150, 11], board: [204, 11], counter: 104 },
+    base(g, r) {
+      walls(g, r.x, r.y, r.w, r.h, C.lobby, C.lobby2);
+      for (let x = r.x; x < r.x + r.w; x += 8) { rect(g, C.lobby2, x, r.y + r.h - 4, 4, 4); rect(g, '#cfc6b8', x + 4, r.y + r.h - 4, 4, 4); }
+      const line = r.y + r.h - 4, s = RK.lobby.spots;
+      glassDoor(g, r.x + 2, line); glassDoor(g, r.x + 20, line);
+      put(g, 'PLANT', r.x + 40, line - 32);
+      const mx = r.x + s.rack[0], my = r.y + s.rack[1];
+      rect(g, C.edge, mx, my, 48, 24); rect(g, '#a77d55', mx + 1, my + 1, 46, 22);
+      for (let i = 0; i < 12; i++) rect(g, '#7a5638', mx + 2 + (i % 4) * 11.7, my + 2 + Math.floor(i / 4) * 7.3, 9, 6);
+      const bx = r.x + s.board[0], by = r.y + s.board[1];
+      rect(g, C.edge, bx, by, 38, 24); rect(g, '#c79a62', bx + 1, by + 1, 36, 22);
+      put(g, 'DESK_FRONT', r.x + s.counter, line - 32);
+      put(g, 'CLOCK', r.x + 280, r.y - 4);
+      put(g, 'SOFA_FRONT', r.x + r.w - 76, line - 16); put(g, 'LARGE_PLANT', r.x + r.w - 40, line - 48);
     },
-    build(g, r, t, hover) {      // 工地：点了盖一间新的会议室
-      walls(g, r.x, r.y, r.w, r.h, '#bfb4a3', '#b2a693', false);
-      for (let x = r.x - 40; x < r.x + r.w; x += 12) for (let k = 0; k < 4; k++) rect(g, '#a99c88', x + k * 3 + (r.y % 3), r.y + 4 + k * 10, 6, 1);
-      floorboards(g, r.x, r.y + r.h, r.w, '#8d8174', '#776b5f');
-      const cx = Math.round(r.x + r.w / 2), cy = Math.round(r.y + r.h / 2) - 2;
-      for (let i = 0; i < 9; i++) { rect(g, i % 2 ? '#2f2a26' : '#f0ad2c', r.x + 6 + i * 6, r.y + r.h - 9, 6, 3); }
-      rect(g, hover ? '#4f9e5c' : '#7d7064', cx - 6, cy - 1, 13, 3); rect(g, hover ? '#4f9e5c' : '#7d7064', cx - 1, cy - 6, 3, 13);
-      rect(g, C.slab, r.x + r.w - 1, r.y, 1, r.h);
-    },
-    empty(g, r) { walls(g, r.x, r.y, r.w, r.h, C.meet2, C.meet, false); floorboards(g, r.x, r.y + r.h, r.w, C.floor2, C.slab); put(g, 'BOOKSHELF', r.x + 8, r.y + r.h - 20); put(g, 'PLANT', r.x + r.w - 22, r.y + r.h - 36); },
-    archive(g, r) {
-      walls(g, r.x, r.y, r.w, r.h, C.archive, C.archive2);
-      floorboards(g, r.x, r.y + r.h);
-      const line = r.y + r.h - 4;
-      for (let x = r.x + 4, i = 0; x + 32 <= r.x + r.w - 4; x += 34, i++) {
-        if (i === 5) { put(g, 'DESK_FRONT', x - 6, line - 32); put(g, 'props/lamp', x + 2, line - 46); put(g, 'props/books', x + 22, line - 44); x += 14; continue; }
-        put(g, 'DOUBLE_BOOKSHELF', x, line - 36);
+    live(g, r, t) {
+      const s = RK.lobby.spots, mx = r.x + s.rack[0], my = r.y + s.rack[1];
+      for (let i = 0; i < Math.min(12, waiting()); i++) {   // 等你的事：一封信一格
+        const cx = Math.round(mx + 2 + (i % 4) * 11.7), cy = Math.round(my + 2 + Math.floor(i / 4) * 7.3);
+        rect(g, '#fffaee', cx + 1, cy + 1, 7, 4); rect(g, '#d63f31', cx + 4, cy + 2, 1, 1);
       }
+      // 前台：主管坐在台子后面，只露出上半身
+      const lead = leadBot(), a = lead && actors.get(lead.id), px = r.x + s.counter + 13;
+      if (lead && a && a.mode === 'sit' && a.fl === 'lobby') sprite(g, lead.face, lead.state === 'working' ? 3 + f(t, 300) % 2 : 3, 0, px, r.y + 10, false, 20);
+      if (waiting()) bubble(g, px + 14, r.y + 1 + f(t, 900) % 2, '!', '#e39a1d');
+      stickies(g, r.x + s.board[0] + 3, r.y + s.board[1] + 3, (team.todos || []).length, 7);   // 没人接的事
     },
-    shop(g, r, t) {               // 工具房：工作台、洞洞板、相机、浏览器终端、拉杆
-      walls(g, r.x, r.y, r.w, r.h, C.shop, C.shop2);
-      floorboards(g, r.x, r.y + r.h, r.w, '#8f8577', '#7a7064');
-      const line = r.y + r.h - 4;
-      const pb = r.x + 10;   // 洞洞板
-      rect(g, C.edge, pb, r.y + 4, 50, 24); rect(g, '#d9b98a', pb + 1, r.y + 5, 48, 22);
-      for (let i = 0; i < 6; i++) for (let j = 0; j < 3; j++) rect(g, '#b99566', pb + 4 + i * 8, r.y + 8 + j * 7, 1, 1);
-      rect(g, '#7d8a96', pb + 6, r.y + 9, 2, 12); rect(g, '#c2392c', pb + 18, r.y + 10, 8, 3); rect(g, '#7d8a96', pb + 32, r.y + 8, 3, 14); rect(g, '#f0ad2c', pb + 40, r.y + 12, 6, 6);
-      put(g, 'DESK_FRONT', pb + 2, line - 32); put(g, 'props/magnifier', pb + 8, line - 28); put(g, 'props/can', pb + 30, line - 29);
-      // 浏览器终端
-      const tx = r.x + 92;
-      rect(g, C.edge, tx, line - 40, 30, 40); rect(g, '#5d6470', tx + 1, line - 39, 28, 39);
-      rect(g, '#1b2a33', tx + 4, line - 36, 22, 14); rect(g, '#5fbf6f', tx + 6, line - 34, 10, 2); rect(g, '#a9cdf0', tx + 6, line - 30, 16, 1); rect(g, '#a9cdf0', tx + 6, line - 27, 12, 1);
-      rect(g, '#3a3d46', tx + 4, line - 18, 22, 6);
-      // 相机三脚架
-      const cx = r.x + 140;
-      put(g, 'props/camera', cx, line - 38);
-      rect(g, '#4a4d57', cx + 6, line - 28, 1, 24); rect(g, '#4a4d57', cx + 2, line - 6, 1, 6); rect(g, '#4a4d57', cx + 10, line - 6, 1, 6);
-      // 拉杆面板（不息屏、跨机……）
-      const lx = r.x + 168;
-      rect(g, C.edge, lx, r.y + 8, 62, 30); rect(g, '#7d8a96', lx + 1, r.y + 9, 60, 28);
-      for (let i = 0; i < 5; i++) {
-        const up = (i * 3 + 1) % 4 !== 0;
-        rect(g, '#3a3d46', lx + 6 + i * 11, r.y + 14, 4, 18);
-        rect(g, up ? '#5fbf6f' : '#d63f31', lx + 5 + i * 11, up ? r.y + 14 : r.y + 26, 6, 5);
-      }
-      put(g, 'PLANT', r.x + r.w - 22, line - 32);
-    },
-    server(g, r, t) {             // 机房：三台引擎服务器，一排小机柜
-      walls(g, r.x, r.y, r.w, r.h, C.server, C.server2, false);
-      floorboards(g, r.x, r.y + r.h, r.w, '#3a3d46', '#2c2f37');
-      for (let y = r.y + 6; y < r.y + r.h - 8; y += 9) rect(g, '#454c59', r.x, y, r.w, 1);
-      const line = r.y + r.h - 4;
-      for (let i = 0; i < 3; i++) rack(g, r.x + 14 + i * 34, line - 44, 44, t, i, 24);
-      for (let x = r.x + 124, i = 3; x + 14 < r.x + r.w - 10; x += 18, i++) rack(g, x, line - 34, 34, t, i);
-      for (let x = r.x + 10; x < r.x + r.w - 10; x += 22) rect(g, '#2b6cb0', x, r.y + 2, 14, 1);   // 走线槽
-    },
-    vault(g, r, t) {              // 地下：金库门、档案柜
+  });
+
+  defineRoom({
+    kind: 'vault', art: 'vault', name: 'B1 金库 · 数据', order: 70,
+    open: () => settingsAt('数据'),
+    base(g, r) {              // 地下：金库门、档案柜
       walls(g, r.x, r.y, r.w, r.h, C.vault, C.vault2, false);
       for (let y = r.y + 2; y < r.y + r.h; y += 8) for (let x = r.x + ((y / 8) % 2 ? 0 : 8); x < r.x + r.w; x += 16) rect(g, C.vault2, x, y, 15, 1);
       floorboards(g, r.x, r.y + r.h, r.w, '#5d5953', '#4c4944');
@@ -339,33 +481,13 @@
       for (let yy = -R; yy <= R; yy++) { const w = Math.round(Math.sqrt(R * R - yy * yy)); rect(g, '#3d3a36', vx + R - w, vy + R + yy, w * 2, 1); }
       for (let yy = -R + 3; yy <= R - 3; yy++) { const w = Math.round(Math.sqrt((R - 3) ** 2 - yy * yy)); rect(g, '#9aa1a8', vx + R - w, vy + R + yy, w * 2, 1); }
       rect(g, '#5d6470', vx + R - 1, vy + 6, 2, 24); rect(g, '#5d6470', vx + 6, vy + R - 1, 24, 2); rect(g, '#f0ad2c', vx + R - 2, vy + R - 2, 4, 4);
-      for (let i = 0; i < 5; i++) {   // 档案柜
+      for (let i = 0; i < 5; i++) {
         const x = r.x + 100 + i * 22;
         rect(g, C.edge, x, line - 34, 18, 34); rect(g, '#8d949b', x + 1, line - 33, 16, 33);
         for (let k = 0; k < 3; k++) { rect(g, '#6f767e', x + 2, line - 31 + k * 11, 14, 9); rect(g, '#d6d9dc', x + 7, line - 27 + k * 11, 4, 1); }
       }
     },
-    roof(g, r, t) {               // 天台：卫星锅（同步）、天线、水箱
-      const base = r.y + r.h;
-      rect(g, C.slab, r.x - 4, base - 4, r.w + 8, 4); rect(g, C.brick2, r.x, base - 8, r.w, 4);
-      const dx = r.x + 40;
-      rect(g, '#7d8a96', dx + 9, base - 20, 3, 12);
-      for (let k = 0; k < 10; k++) rect(g, '#d6d9dc', dx + k, base - 30 + Math.abs(k - 5), 2, 12 - Math.abs(k - 5) * 2);
-      rect(g, '#3a3d46', dx + 4, base - 26, 1, 1);
-      const ax = r.x + r.w - 60;
-      rect(g, C.edge, ax, base - 36, 1, 28); rect(g, f(t, 700) % 2 ? '#ff5a4a' : '#8a2a22', ax - 1, base - 38, 3, 2);
-      const wx = r.x + 150;
-      rect(g, C.edge, wx, base - 30, 28, 22); rect(g, '#7a5a40', wx + 1, base - 29, 26, 20);
-      for (let i = 0; i < 4; i++) rect(g, '#5c4334', wx + 1, base - 26 + i * 5, 26, 1);
-      rect(g, C.edge, wx + 3, base - 8, 2, 4); rect(g, C.edge, wx + 23, base - 8, 2, 4);
-      // 招牌
-      const sx = Math.round(r.x + r.w / 2 - 30);
-      rect(g, C.edge, sx + 8, base - 12, 2, 4); rect(g, C.edge, sx + 50, base - 12, 2, 4);
-      rect(g, C.edge, sx, base - 30, 60, 18); rect(g, '#fff6da', sx + 1, base - 29, 58, 16);
-      const lit = f(t, 1600) % 8 !== 0;
-      'MASS'.split('').forEach((ch, i) => glyph(g, ch, sx + 10 + i * 11, base - 26, lit ? '#c2392c' : '#e7b3a8'));
-    },
-  };
+  });
 
   // ================================================================ 整栋楼画到一张美术分辨率的图上
   const buf = document.createElement('canvas');
@@ -398,7 +520,7 @@
     // 房间
     for (const r of L.rooms) {
       g.save(); g.beginPath(); g.rect(r.x, r.y, r.w, r.h); g.clip();
-      ROOM[r.kind](g, r, t, hover === r);
+      paintRoom(g, r, t, hover === r);
       g.restore();
     }
     // 电梯井、轿厢
@@ -500,10 +622,11 @@
     const g = cv.getContext('2d');
     g.imageSmoothingEnabled = false;
     const sk = sky();
-    g.fillStyle = sk.top; g.fillRect(0, 0, W2, H2);
-    // 楼以外的地方：天接着天，地接着地
-    const gyS = toScreen(0, L.groundY).y * dpr;
-    g.fillStyle = sk.bot; g.fillRect(0, Math.max(0, gyS - 400 * cam.s / 2), W2, H2);
+    // 楼以外的地方：天接着天（同一条渐变），地接着地
+    const gyS = toScreen(0, L.groundY).y * dpr, top = toScreen(0, 0).y * dpr;
+    const grad = g.createLinearGradient(0, top, 0, gyS);
+    grad.addColorStop(0, sk.top); grad.addColorStop(1, sk.bot);
+    g.fillStyle = grad; g.fillRect(0, 0, W2, H2);
     g.fillStyle = C.earth; g.fillRect(0, gyS, W2, H2 - gyS);
     const a = viewArea(), o = toScreen(0, 0);
     g.save();
@@ -513,13 +636,9 @@
   }
 
   // ================================================================ 房间上的牌子（网页元素，字清楚）
-  const ROOM_NAME = {
-    lobby: '1F 大堂 · 现在', office: '工作间 · 团队', archive: '资料库 · 大脑', shop: '工具房 · 设置', server: '机房 · 引擎', vault: 'B1 金库 · 数据', roof: '天台 · 设备', build: '＋ 盖新会议室',
-  };
   function nameOf(r) {
-    if (r.kind === 'meet') return r.proj.name;
-    if (r.kind === 'office') return r.row ? `工作间 ${r.row + 1}` : ROOM_NAME.office;
-    return ROOM_NAME[r.kind] || '';
+    const n = RK[r.kind]?.name;
+    return typeof n === 'function' ? n(r) : n || '';
   }
   let labelKey = '';
   function placeLabels() {
@@ -529,14 +648,16 @@
     const dpr = devicePixelRatio || 1, u = cam.s / dpr;
     const out = [];
     for (const r of L.rooms) {
-      if (r.kind === 'empty') continue;
-      const p = toScreen(r.x + 3, r.y + 3);
-      out.push(`<span class="g-plate${r.kind === 'build' ? ' build' : ''}" data-x="${Math.round(p.x)}" data-y="${Math.round(p.y)}">${esc(nameOf(r))}${r.kind === 'meet' && r.proj.open ? `<b>${r.proj.open}</b>` : ''}${r.kind === 'lobby' && waiting() ? `<b class="warn">${waiting()}</b>` : ''}</span>`);
+      if (RK[r.kind]?.inert || !nameOf(r)) continue;
+      const p = toScreen(r.x + 3, r.y + 3), bd = !r.locked && RK[r.kind].badge?.(r), va = viewArea();
+      if (p.y < va.y - 4 || p.y > va.y + va.h - 12) continue;   // 镜头外（比如被房间窗口盖住）的牌子不放
+      out.push(`<span class="g-plate${r.kind === 'build' ? ' build' : ''}${r.locked ? ' locked' : ''}" data-x="${Math.round(p.x)}" data-y="${Math.round(p.y)}">${esc(nameOf(r))}${bd?.n ? `<b${bd.warn ? ' class="warn"' : ''}>${bd.n}</b>` : ''}</span>`);
     }
     if (u >= 1.4) for (const [id, d] of L.desks) {
       const b = (team.bots || []).find(x => x.id === id);
       if (!b) continue;
-      const p = toScreen(d.x + 24, d.line + 1);
+      const p = toScreen(d.x + 24, d.line + 1), va = viewArea();
+      if (p.y < va.y || p.y > va.y + va.h - 10) continue;
       out.push(`<span class="g-name ${b.state}" data-x="${Math.round(p.x)}" data-y="${Math.round(p.y)}" data-c="1">${esc(b.name)}</span>`);
     }
     labels.innerHTML = out.join('');
@@ -580,18 +701,11 @@
     });
   }
   function enter(r, deskId) {
-    if (r.kind === 'empty') return;
-    if (r.kind === 'build') { click('#new-project'); return; }
+    const d = RK[r.kind];
+    if (!d || d.inert || r.locked) return;
     if (deskId) click($(`#bots .bot-item[data-id="${CSS.escape(deskId)}"]`));
-    else if (r.kind === 'lobby') click('#inbox-link');
-    else if (r.kind === 'office') click('#team-link');
-    else if (r.kind === 'meet') click($(`#projects .proj-item[data-id="${CSS.escape(r.proj.id)}"]`));
-    else if (r.kind === 'archive') click('#brain-link');
-    else if (r.kind === 'server') settingsAt('引擎');
-    else if (r.kind === 'shop') settingsAt('功能');
-    else if (r.kind === 'vault') settingsAt('数据');
-    else if (r.kind === 'roof') settingsAt('设备');
-    focusRoom(r, deskId);
+    else d.open?.(r);
+    if (!d.stay) focusRoom(r, deskId);
   }
   function focusRoom(r, deskId) {
     let box = r;
@@ -618,13 +732,12 @@
   // app.js 自己换了页（比如卡片里点了项目名）：镜头跟过去
   function follow() {
     if (!on() || !roomMode || !L) return;
-    const vis = id => !$(id)?.hidden;
     let r = null, desk = null;
     if (vis('#chat')) { desk = $('#bots .bot-item.active')?.dataset.id; const d = desk && L.desks.get(desk); r = d && L.rooms.find(x => x.fl === d.fl); }
-    else if (vis('#project')) { const id = $('#projects .proj-item.active')?.dataset.id; r = L.rooms.find(x => x.kind === 'meet' && x.proj.id === id); }
-    else if (vis('#inbox')) r = L.rooms.find(x => x.kind === 'lobby');
-    else if (vis('#brain')) r = L.rooms.find(x => x.kind === 'archive');
-    else if (vis('#team')) r = L.rooms.find(x => x.kind === 'office');
+    else {
+      const d = ROOMS.find(x => x.shows && vis(x.shows));
+      if (d) r = d.pick ? d.pick() : L.rooms.find(x => x.kind === d.kind);
+    }
     if (!r) return;
     const key = roomKey(r) + (desk || '');
     if (key === roomMode.key + (roomMode.deskId || '')) return;
@@ -638,7 +751,7 @@
     if (e.clientX < a.x || e.clientX > a.x + a.w || e.clientY < a.y || e.clientY > a.y + a.h) return {};
     const r = L.rooms.find(x => p.x >= x.x && p.x < x.x + x.w && p.y >= x.y && p.y < x.y + x.h) || null;
     let desk = null;
-    if (r?.kind === 'office' || r?.kind === 'lobby') for (const [id, d] of L.desks) if (d.fl === r.fl && p.x >= d.x - 2 && p.x < d.x + 50 && p.y >= d.line - 52) desk = id;
+    if (RK[r?.kind]?.desks) for (const [id, d] of L.desks) if (d.fl === r.fl && p.x >= d.x - 2 && p.x < d.x + 50 && p.y >= d.line - 52) desk = id;
     return { r, desk };
   }
 
@@ -680,7 +793,7 @@
     });
     cv.addEventListener('mousemove', e => {
       const { r, desk } = hit(e);
-      const h = r && r.kind !== 'empty' ? r : null;
+      const h = r && !RK[r.kind]?.inert && !r.locked ? r : null;
       if (h !== hover) { hover = h; soon(); }
       cv.style.setProperty('cursor', h || desk ? 'pointer' : 'default');
     });
@@ -726,6 +839,7 @@
       return !!r;
     },
     home: () => leave(),
+    addRoom: defineRoom,   // 新功能登记一间房：见上面「房间登记表」
   };
   window.addEventListener('mass-theme', e => (e.detail === 'pixel' ? mount() : unmount()));
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();

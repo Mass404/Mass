@@ -86,3 +86,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## building/ 大楼房间底图
+
+lobby.png、archive.png、shop.png、server.png、vault.png、roof.png、meet.png、site.png、locked.png
+
+- 来源：Mass 原创。按 Mass 的美术标准让图像模型（Codex 出图）画，再由脚本去背景、缩到游戏像素、减色；没有使用第三方素材
+- 作者：Mass
+- 许可证：Mass 原创，GPL-3.0

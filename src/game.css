@@ -68,3 +68,4 @@ body.g-on #g-bar {
 .g-close:hover { background: #ffcf6e; }
 :root[data-theme="pixel"] body.g-on #main > section { box-shadow: none !important; margin: 0 !important; border-top: 0 !important; flex: 1; min-height: 0; }
 :root[data-theme="pixel"] body.g-on #main > section::before, :root[data-theme="pixel"] body.g-on #main > section::after { display: none !important; }
+.g-plate.locked { opacity: .6; }
