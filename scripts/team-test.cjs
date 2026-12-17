@@ -435,7 +435,17 @@ async function remoteTests() {
 function staticTests() {
   const pkg = read(path.join(SRC, '..', 'package.json')), files = pkg.build.files;
   ok('打包带 assets/team 和署名', files.includes('assets/team/**/*') && files.includes('assets/CREDITS.md'));
-  ok('打包排除 src/dev', files.indexOf('!src/dev{,/**/*}') > files.indexOf('src/**/*'));
+  ok('开发用的原型删干净了', !fs.existsSync(path.join(SRC, 'dev')) && !files.some(f => f.includes('src/dev')));
+  // 办公室一屏放下：几种窗口、几种人数，都不超出；放大倍率按物理像素取整
+  const Seats = require(path.join(SRC, 'teamseats.js'));
+  const fits = [[760, 644, 1.5, 6], [1060, 864, 1.5, 6], [1400, 1000, 1, 3], [760, 644, 1.5, 8], [1200, 800, 2, 1], [1060, 864, 1, 16]].every(([w, h, dpr, n]) => {
+    const f = Seats.fit(w, h, dpr, n), rows = Math.ceil(n / f.cols);
+    return Number.isInteger(f.k) && f.s === f.k / dpr && f.cols * 52 * f.s <= w && Seats.tall(rows, f.s) <= h;
+  });
+  ok('办公室：常见窗口和人数下宽高都放得下', fits);
+  const one = Seats.fit(1600, 1000, 1, 1);
+  ok('办公室：只有一个人也不放得过大', one.s <= 8);
+  ok('办公室：小窗口人又多，宁可超出也不缩到字看不清', Seats.fit(700, 520, 1, 12).s >= 2.75);
   const html = fs.readFileSync(path.join(SRC, 'index.html'), 'utf8');
   ok('CSP 没放宽', html.includes(`content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:"`));
   ok('团队入口在「现在」下面', /id="inbox-link"[^\n]*\n\s*<button id="team-link"/.test(html));

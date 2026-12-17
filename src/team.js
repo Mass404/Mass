@@ -9,6 +9,8 @@
   const rack = wall.firstChild;
   const tray = document.createElement('aside');
   tray.className = 'tb-tray';
+  tray.innerHTML = '<div class="tb-slips"></div><nav class="tb-pager" hidden><button type="button" data-page="-1" aria-label="上一页">‹</button><span></span><button type="button" data-page="1" aria-label="下一页">›</button></nav>';
+  const slipBox = tray.firstChild, pager = tray.lastChild;
   page.append(wall, tray);
 
   const svg = d => `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
@@ -66,6 +68,27 @@
     spot.classList.add('spot');
     spotTimer = setTimeout(() => { spot?.classList.remove('spot'); spot = null; }, 1600);
   }
+
+  // ------------------------------------------------ 工牌墙一屏放下：每种列数都试一遍，取缩得最少的；一样时取列少的
+  // 一张证 212 宽，挂绳露出 37 高 + 证 310（主管 335）；列间 24、排间 16。悬停会放大 3.5%，四周留一点
+  const MIN_K = .55;   // 再小字就看不清了：只有人多到这一步才不得不滚
+  function fitWall() {
+    const cs = getComputedStyle(wall);
+    const W = wall.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 16;
+    const H = wall.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - 16;
+    if (wall.hidden || W <= 0 || H <= 0) return;
+    const n = Math.max(1, data.bots.length), lead = data.bots.some(b => b.lead) ? 25 : 0;
+    let best = null;
+    for (let cols = 1; cols <= n; cols++) {
+      const rows = Math.ceil(n / cols);
+      const k = Math.min(1, W / (cols * 212 + (cols - 1) * 24), H / (rows * 347 + lead + (rows - 1) * 16));
+      if (!best || k > best.k + 1e-3) best = { cols, k };
+    }
+    rack.style.setProperty('--cols', best.cols);
+    rack.style.setProperty('--k', Math.max(MIN_K, best.k).toFixed(3));
+    wall.style.overflowY = best.k < MIN_K ? 'auto' : '';
+  }
+  new ResizeObserver(fitWall).observe(wall);
 
   let data = { bots: [], todos: [] };
   const flipped = new Set();
@@ -156,6 +179,7 @@
     });
     for (const id of [...hangs.keys()]) if (!data.bots.some(b => b.id === id)) { hangs.delete(id); flipped.delete(id); }
     arrange(rack, els);
+    fitWall();
     office.render(data.bots);
 
     const list = data.todos.map(t => {
@@ -173,8 +197,45 @@
     });
     for (const id of [...slips.keys()]) if (!data.todos.some(t => t.id === id)) slips.delete(id);
     if (drag && !slips.has(drag.id)) finishDrag();   // 拖着的工夫这件事被别处派走了
-    arrange(tray, list);
+    arrange(slipBox, list);
+    paginate();
   }
+
+  // ------------------------------------------------ 右栏放不下就分页，不滚
+  let trayPage = 0;
+  function paginate() {
+    const slips = [...slipBox.children];
+    for (const el of slips) el.hidden = false;
+    pager.hidden = true;
+    const room = slipBox.clientHeight;
+    if (!room || slipBox.scrollHeight <= room + 1) { trayPage = 0; return; }
+    pager.hidden = false;
+    const avail = slipBox.clientHeight, gap = parseFloat(getComputedStyle(slipBox).rowGap) || 0;
+    const pages = [[]];
+    let used = 0;
+    for (const el of slips) {
+      const h = el.offsetHeight;
+      if (pages.at(-1).length && used + h > avail) { pages.push([]); used = 0; }
+      pages.at(-1).push(el);
+      used += h + gap;
+    }
+    if (drag) {   // 拖着的那张所在的页别翻走
+      const i = pages.findIndex(p => p.includes(drag.src));
+      if (i >= 0) trayPage = i;
+    }
+    trayPage = Math.min(trayPage, pages.length - 1);
+    pages.forEach((p, i) => { for (const el of p) el.hidden = i !== trayPage; });
+    pager.children[1].textContent = `${trayPage + 1} / ${pages.length}`;
+    pager.children[0].disabled = trayPage === 0;
+    pager.children[2].disabled = trayPage === pages.length - 1;
+  }
+  pager.addEventListener('click', e => {
+    const b = e.target.closest('[data-page]');
+    if (!b) return;
+    trayPage = Math.max(0, trayPage + Number(b.dataset.page));
+    paginate();
+  });
+  new ResizeObserver(() => paginate()).observe(tray);
 
   let seq = 0, timer = null;
   async function load() {

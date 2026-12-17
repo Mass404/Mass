@@ -41,21 +41,31 @@
   }
 
   const need = cols => cols * 52 + 12;   // 这么多列要几个像素格宽
-  const READABLE = 2.75;                 // 再小，桌前工牌上的字就放不下了：先减列
+  const READABLE = 2.75;                 // 再小，桌前工牌上的字就放不下了
+  const BIGGEST = 8;                     // 人少时也别放得比这更大
+  // 这么多排要多高（CSS 像素）：后墙 40 格 + 每排桌子 51 格，外加每排桌前工牌约 60px（不跟着放大）
+  const tall = (rows, s) => s * (40 + rows * 51) + rows * 60;
 
-  /** 一个素材像素占几个 CSS 像素、摆几列。放大倍率按物理像素取整；高度不够不再缩，让它滚 */
+  /**
+   * 一个素材像素占几个 CSS 像素、摆几列。放大倍率按物理像素取整。
+   * 宽和高都要放得下（不出滚动条）：每种列数都试一遍，取放得最大的；一样大时取列少的。
+   * bot 多到工牌字都放不下了才不得不超出。
+   */
   function fit(width, height, dpr, count) {
-    let cols = Math.max(1, Math.min(3, count)), kw;
-    for (;; cols--) {
-      kw = Math.floor(width / need(cols) * dpr + 1e-6);
-      if (cols === 1 || kw / dpr >= READABLE) break;
+    const n = Math.max(1, count);
+    let best = null;
+    for (let cols = 1; cols <= n; cols++) {
+      const rows = Math.ceil(n / cols);
+      const kw = Math.floor(width / need(cols) * dpr + 1e-6);
+      const kh = Math.floor((height - rows * 60) / (40 + rows * 51) * dpr + 1e-6);
+      const k = Math.min(kw, kh, Math.floor(BIGGEST * dpr));
+      if (!best || k > best.k) best = { cols, k };
     }
-    const kh = Math.max(Math.floor(height / 156 * dpr + 1e-6), Math.ceil(READABLE * dpr - 1e-6));
-    const k = Math.max(1, Math.min(kw, kh));
-    return { cols, k, s: k / dpr };
+    const k = Math.max(1, best.k, Math.ceil(READABLE * dpr - 1e-6));
+    return { cols: best.cols, k, s: k / dpr };
   }
 
-  const api = { propsFor, rowsFor, fit, SETS };
+  const api = { propsFor, rowsFor, fit, tall, SETS };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.MassSeats = api;
 })();

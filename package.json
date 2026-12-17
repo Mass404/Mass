@@ -17,7 +17,6 @@
     "productName": "Mass",
     "files": [
       "src/**/*",
-      "!src/dev{,/**/*}",
       "assets/team/**/*",
       "assets/CREDITS.md",
       "package.json"

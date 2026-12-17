@@ -167,7 +167,7 @@ window.MassOffice = ({ page, label, hue, money, icon, arrange, onPick }) => {
     const RW = room.clientWidth, RH = room.clientHeight;
     if (room.hidden || !RW || !RH) return;
     const { cols, s: S } = Seats.fit(RW, RH, devicePixelRatio, bots.length);
-    const W = Math.ceil(RW / S), H0 = Math.ceil(RH / S);
+    const W = Math.ceil(RW / S), H0 = Math.floor(RH / S);   // 高往下取整：往上取会多出不到一格，冒出滚动条
     const ph = Math.ceil(58 / S);   // 桌前工牌占几个像素格
     const rows = Seats.rowsFor(bots, cols), pitch = 48 + ph + 3;
     const total = Math.max(1, rows.length) * pitch;
