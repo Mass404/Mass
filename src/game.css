@@ -36,10 +36,11 @@ body.g-on #empty { display: none; }
   box-shadow: 0 0 0 2px #2e2019, inset 0 -2px 0 #e0c89a; white-space: nowrap;
 }
 .g-stat::before { content: ''; width: 10px; height: 10px; flex: none; }
-.g-stat.coin::before { background: #f0ad2c; box-shadow: inset -2px -2px 0 #c77d10; border-radius: 50%; }
-.g-stat.busy::before { background: #5fbf6f; box-shadow: inset -2px -2px 0 #356f3f; }
-.g-stat.mail::before { background: #fffaee; box-shadow: inset 0 0 0 1px #8c6f4e, inset 0 -5px 0 #e9dcc0; }
-.g-stat.todo::before { background: #fbe07a; box-shadow: inset -2px -2px 0 #d9b43a; }
+.g-stat::before { width: 16px; height: 16px; background: center / 16px 16px no-repeat; image-rendering: pixelated; }
+.g-stat.coin::before { background-image: url(../assets/ui/i_coin.png); }
+.g-stat.busy::before { background-image: url(../assets/ui/i_energy.png); }
+.g-stat.mail::before { background-image: url(../assets/ui/i_mail.png); }
+.g-stat.todo::before { background-image: url(../assets/ui/i_note.png); }
 button.g-stat.mail.hot { background: #ffcf6e; animation: g-blink 1.2s steps(1) infinite; }
 @keyframes g-blink { 50% { background: #fff3d6; } }
 .g-acts { display: flex; gap: 8px; }
@@ -69,3 +70,86 @@ body.g-on #g-bar {
 :root[data-theme="pixel"] body.g-on #main > section { box-shadow: none !important; margin: 0 !important; border-top: 0 !important; flex: 1; min-height: 0; }
 :root[data-theme="pixel"] body.g-on #main > section::before, :root[data-theme="pixel"] body.g-on #main > section::after { display: none !important; }
 .g-plate.locked { opacity: .6; }
+
+/* 团队窗口：楼里已经有工作间，窗口里只放角色卡，不再切到旧办公室 */
+body.g-on #team .tb-looks { display: none; }
+body.g-on #team .tb-pixface { width: 100%; height: 100%; object-fit: contain; object-position: 50% 100%; image-rendering: pixelated; background: #f1e6cf; }
+
+/* ---------------------------------------------------------------- 界面套件（assets/ui，定调图 uikit_wide 切出来的）：按 3 倍放大的九宫格 */
+#g-hud, .g-stat, .g-btn, body.g-on.g-room #main, .g-close { image-rendering: pixelated; }
+#g-hud { border: 18px solid transparent; border-image: url(../assets/ui/hud.png) 6 / 18px stretch; background: #fff3d6 padding-box; padding: 0 2px; height: 52px; color: #3b2a2a; box-shadow: 0 2px 0 rgb(0 0 0 / .35); }
+#g-hud .g-brand { color: #c2392c; }
+#g-hud .g-time { margin: -6px 0; }
+#g-hud .g-stat { box-shadow: none; background: none; border: 15px solid transparent; border-image: url(../assets/ui/btn_cream.png) 5 fill / 15px stretch; padding: 0 4px; margin: -8px 0; }
+button.g-stat.mail.hot { background: none; border-image-source: url(../assets/ui/btn_cream_down.png); animation: g-blink2 1.2s steps(1) infinite; }
+@keyframes g-blink2 { 50% { border-image-source: url(../assets/ui/btn_cream.png); } }
+#g-hud .g-btn, #g-hud .g-btn.back, #g-hud .g-btn.ver { box-shadow: none; background: none; border: 15px solid transparent; border-image: url(../assets/ui/btn_green.png) 5 fill / 15px stretch; padding: 0 4px; margin: -8px 0; text-shadow: 0 1px 0 #2e5a2a; }
+.g-btn:hover { filter: none; border-image-source: url(../assets/ui/btn_green_hover.png); }
+.g-btn:active { transform: translateY(2px); box-shadow: none; border-image-source: url(../assets/ui/btn_green_down.png); }
+#g-hud .g-btn.back { border-image-source: url(../assets/ui/btn_cream.png); color: #a3271d; text-shadow: none; }
+#g-hud .g-btn.back:hover { border-image-source: url(../assets/ui/btn_cream_hover.png); }
+#g-hud .g-btn.ver { border-image-source: url(../assets/ui/btn_cream_down.png); color: #3b2a2a; text-shadow: none; }
+body.g-on.g-room #main { box-shadow: 6px 6px 0 0 rgb(0 0 0 / .35); background: none; border: 27px solid transparent; border-image: url(../assets/ui/panel_wood.png) 9 / 27px stretch; background: #6b4a33 padding-box; }
+body.g-on.g-room #main > * { margin-left: -12px !important; margin-right: -12px !important; }
+body.g-on #g-bar { background: none; box-shadow: none; margin: -14px -12px 6px; height: 30px; color: #ffe08a; text-shadow: 0 2px 0 #2e2019; }
+body.g-on.g-room #main > section { background: #fffaee; box-shadow: 0 0 0 3px #3b2a2a !important; margin: 0 -12px -12px !important; }
+.g-close { width: 36px; height: 36px; background: url(../assets/ui/close.png) center / 36px 36px no-repeat; box-shadow: none; font-size: 0; image-rendering: pixelated; }
+.g-close:hover { background-color: transparent; filter: brightness(1.15); }
+#g-hud > *, #g-hud .g-stat, #g-hud .g-btn { white-space: nowrap; flex: none; }
+#g-hud .g-stats { flex: 1; min-width: 0; gap: 4px; }
+#g-hud { gap: 10px; }
+body.g-on #g-bar { padding-left: 22px; }
+
+/* ---------------------------------------------------------------- 像素头像：和楼里的小人是同一套 */
+body.g-on .avatar.pix { background: #f1e6cf; overflow: hidden; padding: 0; box-shadow: 0 0 0 2px #3b2a2a; border-radius: 0; }
+body.g-on .avatar.pix img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 0; image-rendering: pixelated; }
+
+/* ---------------------------------------------------------------- 大堂：等你的信是一段 RPG 对话框 */
+body.g-on #inbox .card-wrap { max-width: 900px; margin: 3vh auto 24px; }
+body.g-on #inbox .run.card {
+  position: relative; display: block; min-height: 180px; padding: 6px 8px 6px 156px; border-radius: 0; background: #fff3d6 padding-box;
+  border: 27px solid transparent; border-image: url(../assets/ui/panel_cream.png) 9 / 27px stretch; box-shadow: 6px 6px 0 rgb(0 0 0 / .25);
+  image-rendering: pixelated; font-family: var(--pix); color: #3b2a2a;
+}
+body.g-on #inbox .card-portrait { position: absolute; left: -6px; top: -6px; width: 136px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+body.g-on #inbox .card-portrait img { width: 128px; height: 160px; object-fit: cover; object-position: 50% 0; image-rendering: pixelated; background: #e9d8b4; box-shadow: 0 0 0 3px #3b2a2a, inset 0 -6px 0 #d8c29a; }
+body.g-on #inbox .card-portrait span { margin-top: -22px; padding: 4px 12px 3px; background: #3b2a2a; color: #ffe08a; font: 700 14px/1 var(--pix); letter-spacing: .1em; box-shadow: 0 0 0 2px #8c6f4e; }
+body.g-on #inbox .run.card .card-head .route .avatar.sm { display: none; }
+body.g-on #inbox .run.card .run-text { font-size: 15px; line-height: 1.8; }
+body.g-on #inbox .run.card .run-text p:last-child::after { content: '▼'; display: inline-block; margin-left: 6px; color: #c2392c; font-size: 11px; animation: g-bob .8s steps(2) infinite; }
+@keyframes g-bob { 50% { transform: translateY(3px); } }
+body.g-on #inbox .run.card .options { flex-direction: column; align-items: stretch; gap: 4px; }
+body.g-on #inbox .run.card .options .chip-btn { text-align: left; padding: 6px 12px 6px 28px; background: transparent; box-shadow: none; position: relative; font-size: 14px; }
+body.g-on #inbox .run.card .options .chip-btn::before { content: '▶'; position: absolute; left: 8px; color: #c2392c; opacity: 0; }
+body.g-on #inbox .run.card .options .chip-btn:hover { background: #ffe7b0; }
+body.g-on #inbox .run.card .options .chip-btn:hover::before { opacity: 1; }
+body.g-on #inbox .card-nav { font-family: var(--pix); color: #3b2a2a; }
+
+/* ---------------------------------------------------------------- 开关是拉杆：绿灯推上去是开，红灯拉下来是关 */
+body.g-on .switch { appearance: none; width: 42px; height: 46px; border-radius: 0; margin: -10px 0; background: url(../assets/ui/lever_off.png) center bottom / 42px 38px no-repeat; image-rendering: pixelated; cursor: pointer; box-shadow: none; transition: none; }
+body.g-on .switch::after { display: none; }
+body.g-on .switch:checked { background-image: url(../assets/ui/lever_on.png); background-size: 42px 46px; }
+body.g-on .switch:active { transform: translateY(1px); }
+
+/* ---------------------------------------------------------------- 会议室：进行中的事是白板上的便利贴 */
+body.g-on #project .pw-row {
+  display: inline-flex; flex-direction: column; align-items: flex-start; gap: 6px; vertical-align: top; width: 200px; min-height: 92px; margin: 0 10px 12px 0; padding: 12px 12px 10px;
+  background: #fbe07a; color: #3b2a2a; border: 0; border-radius: 0; box-shadow: inset 0 -4px 0 #d9b43a, 3px 3px 0 rgb(0 0 0 / .18); font-family: var(--pix); cursor: pointer; position: relative;
+}
+body.g-on #project .pw-row::before { content: ''; position: absolute; top: -5px; left: 50%; width: 10px; height: 10px; margin-left: -5px; background: #c2392c; box-shadow: inset -2px -2px 0 #8a2a22; border-radius: 50%; }
+body.g-on #project .pw-row:nth-child(3n+1) { background: #ffc1b0; box-shadow: inset 0 -4px 0 #e39a8a, 3px 3px 0 rgb(0 0 0 / .18); transform: rotate(-1deg); }
+body.g-on #project .pw-row:nth-child(3n+2) { background: #bfe3b4; box-shadow: inset 0 -4px 0 #8cc07e, 3px 3px 0 rgb(0 0 0 / .18); transform: rotate(1deg); }
+body.g-on #project .pw-row:hover { transform: translateY(-2px); filter: brightness(1.04); }
+body.g-on #project .pw-row .pw-title { white-space: normal; line-height: 1.5; font-size: 14px; }
+body.g-on #project .pw-row .run-time { margin-top: auto; font-size: 11px; opacity: .7; }
+body.g-on #project .pw-row.rule { background: #fffaee; box-shadow: inset 0 0 0 2px #8c6f4e; transform: none; }
+body.g-on #project h3 { font-family: var(--pix); color: #3b2a2a; }
+
+/* ---------------------------------------------------------------- 资料库：每条记忆是书架上一本书，书脊颜色按种类 */
+body.g-on #brain .brain-item { border: 0; border-radius: 0; margin: 0 0 6px; background: #fff3d6; box-shadow: inset 10px 0 0 var(--spine, #8a2a22), inset 12px 0 0 #3b2a2a, 0 0 0 2px #3b2a2a, 2px 3px 0 2px rgb(0 0 0 / .2); padding-left: 14px; }
+body.g-on #brain .brain-item .run-title { font-family: var(--pix); color: #fffaee; background: var(--spine, #8a2a22); padding: 2px 8px; box-shadow: 0 0 0 2px #3b2a2a; }
+body.g-on #brain .brain-item .run-preview { color: #3b2a2a; font-family: var(--pix); }
+body.g-on #brain .brain-item.open { background: #fffaee; }
+body.g-on #brain .brain-item[data-kind="约定"] { --spine: #2f6aa8; }
+body.g-on #brain .brain-item[data-kind="规范"] { --spine: #356f3f; }
+body.g-on #brain .brain-item[data-kind="经验"] { --spine: #a3271d; }

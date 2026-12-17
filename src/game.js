@@ -871,6 +871,8 @@
   }
   // 别处（通知、测试）要直接进某个房间：go('lobby') / go('meet', 项目编号) / go('desk', bot 编号)
   window.MassGame = {
+    /** 名字 → 人物编号（像素头像用），不认识的给 null */
+    faceOf(name) { const b = (team.bots || []).find(x => x.name === name || x.id === name); return b ? b.face ?? 0 : null; },
     go(kind, id) {
       if (!cv || !L) return false;
       if (kind === 'desk') { const d = L.desks.get(id); const r = d && L.rooms.find(x => x.fl === d.fl); if (r) enter(r, id); return !!r; }

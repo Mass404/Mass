@@ -72,7 +72,13 @@ function paintIcons(root = document) { for (const el of root.querySelectorAll('i
 
 // 头像：名字第一个字，颜色按名字算（同名同色，换电脑也一样）
 function hue(name) { let h = 0; for (const c of String(name)) h = (h * 31 + c.codePointAt(0)) % 360; return h; }
-const avatar = (name, cls = '') => `<span class="avatar ${cls}" data-h="${hue(name)}">${esc([...String(name || '?')][0] || '?')}</span>`;
+// 大楼（游戏外壳）开着时，认识的 bot 用像素头像（assets/team/b/face_N.png），和楼里的小人是同一个人
+const pixFace = name => (document.body.classList.contains('g-on') ? window.MassGame?.faceOf?.(name) ?? null : null);
+const avatar = (name, cls = '') => {
+  const f = pixFace(name);
+  if (f !== null) return `<span class="avatar pix ${cls}"><img src="../assets/team/b/face_${f}.png" alt="" draggable="false"></span>`;
+  return `<span class="avatar ${cls}" data-h="${hue(name)}">${esc([...String(name || '?')][0] || '?')}</span>`;
+};
 // 页面不许内联 style（CSP），颜色用脚本设：新出现的头像都补上
 const paintAvatars = root => { for (const el of root.querySelectorAll('.avatar[data-h]')) el.style.setProperty('--h', el.dataset.h); };
 new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) { if (n.matches('.avatar[data-h]')) paintAvatars(n.parentNode); else paintAvatars(n); } }).observe(document.body, { childList: true, subtree: true });
@@ -424,6 +430,13 @@ function cardQueue() {
   return inbox.filter(needsMe).sort((a, b) => cardRank(a) - cardRank(b) || (b.updatedAt || '').localeCompare(a.updatedAt || ''));
 }
 
+// 大楼里的信件是一段 RPG 对话：左边说话人的大头像和名牌（只在游戏外壳里）
+function portraitHtml(r) {
+  const f = r.type === 'brain' ? null : pixFace(r.botName);
+  if (f === null) return '';
+  return `<div class="card-portrait"><img src="../assets/team/b/face_${f}.png" alt="" draggable="false"><span>${esc(r.botName)}</span></div>`;
+}
+
 function renderCard(queue) {
   cardIndex = Math.max(0, Math.min(cardIndex, queue.length - 1));
   const r = queue[cardIndex];
@@ -438,6 +451,7 @@ function renderCard(queue) {
       <button class="link-quiet card-all" data-act="list">全部</button>
     </div>
     <article class="run card open ${r.status} ${r.id === lastCard ? '' : `enter-${cardDir || 'fade'}`}" data-run="${esc(r.id)}" data-bot="${esc(r.botId)}">
+      ${portraitHtml(r)}
       <header class="card-head">${who}<span class="run-time">${when(r.updatedAt || r.startedAt)}</span>${usageText(r.usage) ? `<span class="run-usage">${usageText(r.usage)}</span>` : ''}</header>
       ${runBody(r)}
       ${ok ? `<div class="card-actions">${ok}</div>` : ''}
@@ -1373,7 +1387,7 @@ const day = iso => iso ? new Date(iso).toLocaleDateString('sv') : '';
 
 function brainRow(e) {
   const open = brainOpen === e.id;
-  return `<article class="run brain-item ${open ? 'open' : ''}" data-id="${esc(e.id)}">
+  return `<article class="run brain-item ${open ? 'open' : ''}" data-id="${esc(e.id)}" data-kind="${esc(e.kind || '')}">
     <div class="run-row" data-act="b-toggle">
       <span class="run-title">${esc(e.kind)}</span>
       <span class="run-preview ${e.pinned ? 'pinned' : ''}">${esc(e.title)}</span>

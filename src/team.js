@@ -101,7 +101,7 @@
     const t = b.today;
     return `
       <div class="tb-head"><span class="tb-org">MASS</span><span class="tb-slot"></span><span class="tb-led" title="${LABEL[b.state]}"></span></div>
-      <div class="tb-photo"><span class="tb-px"><img src="../assets/team/a/avatar-${b.face + 1}.svg" alt="" draggable="false"></span>${emote[b.state] || ''}</div>
+      <div class="tb-photo"><span class="tb-px">${document.body.classList.contains('g-on') ? `<img class="tb-pixface" src="../assets/team/b/face_${b.face}.png" alt="" draggable="false">` : `<img src="../assets/team/a/avatar-${b.face + 1}.svg" alt="" draggable="false">`}</span>${emote[b.state] || ''}</div>
       <div class="tb-name">${esc(b.name)}</div>
       <div class="tb-duty" title="${esc(b.duty)}">${esc(b.duty)}</div>
       <div class="tb-prog"><i></i></div>
@@ -254,8 +254,8 @@
   window.mass.onEvent(e => { if (['changed', 'synced', 'busy', 'idle'].includes(e.type)) soon(); });
   setInterval(() => { if (view === 'team' && !document.hidden) load(); }, 30000);   // 那台掉线、跨了零点这类没有事件
 
-  // 进来先看哪种：像素办公室主题里先看办公室，别的先看工牌
-  const firstLook = () => (document.documentElement.dataset.theme === 'pixel' ? 'office' : 'badges');
+  // 进来先看哪种：大楼（像素主题）里办公室就在楼上，窗口里看工牌（角色卡）；别的主题也先看工牌
+  const firstLook = () => 'badges';
   nav.addEventListener('click', () => { current = null; renderProjects(); setLook(firstLook()); showView('team'); renderBots(); load(); });
   setLook(firstLook());
 

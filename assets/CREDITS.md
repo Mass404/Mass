@@ -94,3 +94,8 @@ lobby.png、archive.png、shop.png、server.png、vault.png、roof.png、meet.pn
 - 来源：Mass 原创。按 Mass 的美术标准让图像模型（Codex 出图）画，再由脚本去背景、按格子中心取色缩到游戏像素，颜色换成 team/b 人物和家具调色板里最近的颜色；没有使用第三方图像
 - 作者：Mass
 - 许可证：Mass 原创，GPL-3.0
+
+## ui/ 界面套件、team/b/face_*.png 像素头像
+
+- ui/*.png：Mass 原创。出图模型（Codex）按 Mass 美术标准画的定调图 uikit_wide，脚本切开、按格子中心取色缩回游戏像素、颜色映射到 team/b 的调色板。许可证 GPL-3.0。
+- team/b/face_*.png：从同目录 char_*.png 正面站立那一帧裁出的头像（scripts/faces.py），许可证随 char_*.png。
