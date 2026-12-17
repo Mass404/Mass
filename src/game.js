@@ -620,7 +620,7 @@
   // ================================================================ 镜头
   const cam = { x: WORLD_W / 2, y: 300, s: 2, tx: 0, ty: 0, ts: 2, from: null, t0: 0 };
   let cv = null, labels = null, hud = null, hover = null, roomMode = null;
-  const HUD_H = 44;
+  const HUD_H = 52;   // 和 game.css 的 --hud-h 一样高
   function viewArea() {     // 能看楼的那块（CSS 像素）：进了房间就是顶上一条，窗口在下面
     const w = innerWidth, h = innerHeight - HUD_H;
     return roomMode ? { x: 0, y: HUD_H, w, h: roomMode.areaH } : { x: 0, y: HUD_H, w, h };
@@ -628,7 +628,7 @@
   function fitCam(rect, pad = 1.1, maxK = 8) {
     const a = viewArea(), dpr = devicePixelRatio || 1;
     const k = Math.min(a.w * dpr / (rect.w * pad), a.h * dpr / (rect.h * pad));
-    const ki = k >= 3 ? Math.min(maxK, Math.floor(k)) : Math.min(maxK, k);   // 放得大时取整数倍，像素才齐；小了就按能放下的来
+    const ki = k >= 1 ? Math.min(maxK, Math.floor(k)) : k;   // 总取整数倍（按设备像素），像素才齐、不发糊；实在放不下才缩小
     return { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2, s: ki, area: a };
   }
   function aim(target, instant) {
@@ -653,6 +653,16 @@
   function toWorld(sx, sy) {
     const a = viewArea(), dpr = devicePixelRatio || 1;
     return { x: (sx - a.x - a.w / 2) * dpr / cam.s + cam.x, y: (sy - a.y - a.h / 2) * dpr / cam.s + cam.y };
+  }
+
+  // 像素字只在 12 的整数倍设备像素上清楚、像素边框要整数倍放大：按屏幕缩放挑一个整数倍，换算成 CSS 像素给样式用
+  function crisp() {
+    const dpr = devicePixelRatio || 1;
+    let n = 1, best = 1e9;
+    for (let k = 1; k <= 4; k++) { const css = 12 * k / dpr; if (css >= 11 && Math.abs(css - 14) < best) { best = Math.abs(css - 14); n = k; } }
+    const st = document.documentElement.style;
+    st.setProperty('--fs', `${12 * n / dpr}px`); st.setProperty('--fs1', `${12 * Math.max(1, Math.floor(dpr)) / dpr}px`); st.setProperty('--fs2', `${24 * n / dpr}px`);
+    st.setProperty('--ap', `${2 * n / dpr}px`); st.setProperty('--ap1', `${n / dpr}px`);
   }
 
   function render(now) {
@@ -856,7 +866,9 @@
     const watch = new MutationObserver(() => { if (on() && cv) { relayout(); follow(); } });
     watch.observe($('#side'), { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'hidden'] });
     for (const id of ['#inbox', '#team', '#brain', '#project', '#settings', '#chat']) watch.observe($(id), { attributes: true, attributeFilter: ['hidden'] });
+    crisp(); matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener?.('change', crisp);
     addEventListener('resize', () => {
+      crisp();
       if (!cv) return;
       if (roomMode) { const r = L.rooms.find(x => roomKey(x) === roomMode.key); if (r) focusRoom(r, roomMode.deskId); }
       else home(true);

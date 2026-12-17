@@ -77,14 +77,14 @@ body.g-on #team .tb-pixface { width: 100%; height: 100%; object-fit: contain; ob
 
 /* ---------------------------------------------------------------- 界面套件（assets/ui，定调图 uikit_wide 切出来的）：按 3 倍放大的九宫格 */
 #g-hud, .g-stat, .g-btn, body.g-on.g-room #main, .g-close { image-rendering: pixelated; }
-#g-hud { border: 18px solid transparent; border-image: url(../assets/ui/hud.png) 6 / 18px stretch; background: #fff3d6 padding-box; padding: 0 2px; height: 52px; color: #3b2a2a; box-shadow: 0 2px 0 rgb(0 0 0 / .35); }
+#g-hud { border: calc(6 * var(--ap1, 2px)) solid transparent; border-image: url(../assets/ui/hud.png) 6 / calc(6 * var(--ap1, 2px)) stretch; background: #fff3d6 padding-box; padding: 0 2px; height: 52px; color: #3b2a2a; box-shadow: 0 2px 0 rgb(0 0 0 / .35); }
 #g-hud .g-brand { color: #c2392c; }
 #g-hud .g-time { margin: -6px 0; }
-body.g-on.g-room #main { box-shadow: 6px 6px 0 0 rgb(0 0 0 / .35); background: none; border: 27px solid transparent; border-image: url(../assets/ui/panel_wood.png) 9 / 27px stretch; background: #6b4a33 padding-box; }
+body.g-on.g-room #main { box-shadow: 6px 6px 0 0 rgb(0 0 0 / .35); background: none; border: calc(9 * var(--ap, 3px)) solid transparent; border-image: url(../assets/ui/panel_wood.png) 9 / calc(9 * var(--ap, 3px)) stretch; background: #6b4a33 padding-box; }
 body.g-on.g-room #main > * { margin-left: -12px !important; margin-right: -12px !important; }
 body.g-on #g-bar { background: none; box-shadow: none; margin: -14px -12px 6px; height: 30px; color: #ffe08a; text-shadow: 0 2px 0 #2e2019; }
 body.g-on.g-room #main > section { background: #fffaee; box-shadow: 0 0 0 3px #3b2a2a !important; margin: 0 -12px -12px !important; }
-.g-close { width: 36px; height: 36px; background: url(../assets/ui/close.png) center / 36px 36px no-repeat; box-shadow: none; font-size: 0; image-rendering: pixelated; }
+.g-close { width: calc(18 * var(--ap1, 2px)); height: calc(18 * var(--ap1, 2px)); background: url(../assets/ui/close.png) center / 100% 100% no-repeat; box-shadow: none; font-size: 0; image-rendering: pixelated; }
 .g-close:hover { background-color: transparent; filter: brightness(1.15); }
 #g-hud > *, #g-hud .g-stat, #g-hud .g-btn { white-space: nowrap; flex: none; }
 #g-hud .g-stats { flex: 1; min-width: 0; gap: 4px; }
@@ -99,7 +99,7 @@ body.g-on .avatar.pix img { width: 100%; height: 100%; object-fit: cover; object
 body.g-on #inbox .card-wrap { max-width: 900px; margin: 3vh auto 24px; }
 body.g-on #inbox .run.card {
   position: relative; display: block; min-height: 180px; padding: 6px 8px 6px 156px; border-radius: 0; background: #fff3d6 padding-box;
-  border: 27px solid transparent; border-image: url(../assets/ui/panel_cream.png) 9 / 27px stretch; box-shadow: 6px 6px 0 rgb(0 0 0 / .25);
+  border: calc(9 * var(--ap, 3px)) solid transparent; border-image: url(../assets/ui/panel_cream.png) 9 / calc(9 * var(--ap, 3px)) stretch; box-shadow: 6px 6px 0 rgb(0 0 0 / .25);
   image-rendering: pixelated; font-family: var(--pix); color: #3b2a2a;
 }
 body.g-on #inbox .card-portrait { position: absolute; left: -6px; top: -6px; width: 136px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
@@ -148,10 +148,10 @@ body.g-on #brain .brain-item[data-kind="经验"] { --spine: #a3271d; }
 /* ---------------------------------------------------------------- 字：Fusion Pixel 12px（OFL，assets/fonts）。像素字只在 12 的整数倍才清楚，所以正文 12、标题 24 */
 @font-face { font-family: "Fusion Pixel 12"; src: url(../assets/fonts/fusion-pixel-12px.woff2) format("woff2"); font-display: block; }
 body.g-on, body.g-on :is(button, input, textarea, select, #g-hud, #g-labels *, #main *):not(.ico):not(svg *) { font-family: "Fusion Pixel 12", "SimSun", monospace !important; letter-spacing: 0 !important; -webkit-font-smoothing: none; font-weight: 400 !important; }
-body.g-on #main *, body.g-on #g-hud *, body.g-on #g-labels * { font-size: 12px !important; line-height: 1.75 !important; }
-body.g-on #main :is(h1, .proj-title h1, .work-title, .settings-head h1, #g-bar, #g-bar *, .card-portrait span), body.g-on #g-hud .g-brand { font-size: 24px !important; line-height: 1.25 !important; }
-body.g-on #main .run.card .run-text, body.g-on #main .run.card .run-text * { font-size: 24px !important; line-height: 1.5 !important; }
-body.g-on #main .run.card .options .chip-btn { font-size: 24px !important; line-height: 1.4 !important; }
+body.g-on #main *, body.g-on #g-hud *, body.g-on #g-labels * { font-size: var(--fs, 12px) !important; line-height: 1.75 !important; }
+body.g-on #main :is(h1, .proj-title h1, .work-title, .settings-head h1, #g-bar, #g-bar *, .card-portrait span), body.g-on #g-hud .g-brand { font-size: var(--fs2, 24px) !important; line-height: 1.25 !important; }
+body.g-on #main .run.card .run-text, body.g-on #main .run.card .run-text * { font-size: var(--fs2, 24px) !important; line-height: 1.5 !important; }
+body.g-on #main .run.card .options .chip-btn { font-size: var(--fs2, 24px) !important; line-height: 1.4 !important; }
 
 /* 「改」「完整记录」「更早 n 件」这类文字链接：红褐色加下划点 */
 body.g-on #main .link-quiet:not(:is(#brain-tabs *, #brain-kinds *, .card-all, .list-head *, .more)) { color: #a3502d !important; border-bottom: 2px dotted #d8a77a; border-radius: 0; padding: 0 2px; }
@@ -216,3 +216,8 @@ body.g-on #main .search .ico { position: static !important; transform: none !imp
 body.g-on #main .search input { flex: 1; height: 100%; padding: 0 !important; background: transparent !important; border: 0 !important; box-shadow: none !important; }
 body.g-on #main #brain .search + nav, body.g-on #main :is(#brain-tabs, #brain-kinds) { display: flex; align-items: center; gap: 8px; }
 body.g-on :where(#main .card-nav .icon, #main .send) svg { width: 16px; height: 16px; }
+
+/* 屏幕缩放不是整数（比如 150%）时，字和边框按设备像素取整：--fs / --fs2 / --ap / --ap1 由 game.js 按 devicePixelRatio 算 */
+body.g-on #g-hud { box-sizing: border-box; height: var(--hud-h, 52px); }
+body.g-on #g-hud :is(.g-stat, .g-btn) { height: calc(var(--hud-h, 52px) - 20px) !important; }
+body.g-on #g-labels * { font-size: var(--fs1, 12px) !important; line-height: 1 !important; }
