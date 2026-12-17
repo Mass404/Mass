@@ -22,8 +22,10 @@ const { blockReason, appendLog } = require('./autoinstall');
 // 环境变量里的 key（测试用）读一次就从 process.env 删掉、不再放回，bot 的 shell 继承不到
 const envKeys = require('./secretenv').take(process.env);
 
-// 只开一个：再双击时把已有的窗口拿到前面
-if (!app.requestSingleInstanceLock()) app.quit();
+// 只开一个：再双击时把已有的窗口拿到前面。
+// 没抢到锁要立刻退：app.quit() 在 ready 之前不会真退，后面的启动照样往下走，
+// 可能半路卡住、又一直占着锁，之后怎么点 Mass 都打不开（2026-12-17 这台电脑上出过）
+if (!app.requestSingleInstanceLock()) app.exit(0);
 
 let win = null;
 let engine = null;
