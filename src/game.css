@@ -80,15 +80,6 @@ body.g-on #team .tb-pixface { width: 100%; height: 100%; object-fit: contain; ob
 #g-hud { border: 18px solid transparent; border-image: url(../assets/ui/hud.png) 6 / 18px stretch; background: #fff3d6 padding-box; padding: 0 2px; height: 52px; color: #3b2a2a; box-shadow: 0 2px 0 rgb(0 0 0 / .35); }
 #g-hud .g-brand { color: #c2392c; }
 #g-hud .g-time { margin: -6px 0; }
-#g-hud .g-stat { box-shadow: none; background: none; border: 15px solid transparent; border-image: url(../assets/ui/btn_cream.png) 5 fill / 15px stretch; padding: 0 4px; margin: -8px 0; }
-button.g-stat.mail.hot { background: none; border-image-source: url(../assets/ui/btn_cream_down.png); animation: g-blink2 1.2s steps(1) infinite; }
-@keyframes g-blink2 { 50% { border-image-source: url(../assets/ui/btn_cream.png); } }
-#g-hud .g-btn, #g-hud .g-btn.back, #g-hud .g-btn.ver { box-shadow: none; background: none; border: 15px solid transparent; border-image: url(../assets/ui/btn_green.png) 5 fill / 15px stretch; padding: 0 4px; margin: -8px 0; text-shadow: 0 1px 0 #2e5a2a; }
-.g-btn:hover { filter: none; border-image-source: url(../assets/ui/btn_green_hover.png); }
-.g-btn:active { transform: translateY(2px); box-shadow: none; border-image-source: url(../assets/ui/btn_green_down.png); }
-#g-hud .g-btn.back { border-image-source: url(../assets/ui/btn_cream.png); color: #a3271d; text-shadow: none; }
-#g-hud .g-btn.back:hover { border-image-source: url(../assets/ui/btn_cream_hover.png); }
-#g-hud .g-btn.ver { border-image-source: url(../assets/ui/btn_cream_down.png); color: #3b2a2a; text-shadow: none; }
 body.g-on.g-room #main { box-shadow: 6px 6px 0 0 rgb(0 0 0 / .35); background: none; border: 27px solid transparent; border-image: url(../assets/ui/panel_wood.png) 9 / 27px stretch; background: #6b4a33 padding-box; }
 body.g-on.g-room #main > * { margin-left: -12px !important; margin-right: -12px !important; }
 body.g-on #g-bar { background: none; box-shadow: none; margin: -14px -12px 6px; height: 30px; color: #ffe08a; text-shadow: 0 2px 0 #2e2019; }
@@ -162,36 +153,6 @@ body.g-on #main :is(h1, .proj-title h1, .work-title, .settings-head h1, #g-bar, 
 body.g-on #main .run.card .run-text, body.g-on #main .run.card .run-text * { font-size: 24px !important; line-height: 1.5 !important; }
 body.g-on #main .run.card .options .chip-btn { font-size: 24px !important; line-height: 1.4 !important; }
 
-/* ---------------------------------------------------------------- 小控件统一成界面套件：输入框 / 标签页 / 小按钮 / 翻页箭头 / 发送 / 小标题 */
-body.g-on #main :is(.composer-box, .reply, .search, .set-row input:not(.switch), dialog input, .proj-edit input, .proj-edit textarea, .proj-edit select, .new-work, .pw-note input, .work-title-input) {
-  border-radius: 0 !important; background: #fffaee padding-box !important; box-shadow: none !important; outline: none;
-  border: 12px solid transparent !important; border-image: url(../assets/ui/input.png) 4 / 12px stretch !important; image-rendering: pixelated;
-}
-body.g-on #main .reply textarea, body.g-on #main .composer-box textarea, body.g-on #main .search input { background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 0 4px; color: #3b2a2a; }
-body.g-on #main .search { padding-left: 22px; }
-body.g-on #main .search .ico { left: -4px; }
-body.g-on #main :is(.reply, .composer-box) { display: flex; align-items: center; gap: 6px; padding: 0 !important; }
-body.g-on #main .send, body.g-on #main .icon.send {
-  flex: none; width: 54px !important; height: 30px !important; border-radius: 0 !important; color: #fffaee !important; background: none !important; box-shadow: none !important; margin: -6px -6px -6px 0;
-  border: 12px solid transparent !important; border-image: url(../assets/ui/btn_green.png) 5 fill / 12px stretch !important; image-rendering: pixelated; padding: 0;
-}
-body.g-on #main .send:hover { border-image-source: url(../assets/ui/btn_green_hover.png) !important; }
-body.g-on #main .send:active { border-image-source: url(../assets/ui/btn_green_down.png) !important; transform: translateY(1px); }
-/* 标签页、筛选：米色小牌子，选中的按下去 */
-body.g-on #main :is(#brain-tabs, #brain-kinds) .link-quiet, body.g-on #main .card-all, body.g-on #main .list-head .link-quiet, body.g-on #main .more {
-  border-radius: 0 !important; background: none !important; box-shadow: none !important; color: #3b2a2a !important; padding: 0 6px !important; margin: 0 2px;
-  border: 12px solid transparent !important; border-image: url(../assets/ui/btn_cream.png) 5 fill / 12px stretch !important; image-rendering: pixelated;
-}
-body.g-on #main :is(#brain-tabs, #brain-kinds) .link-quiet:hover { border-image-source: url(../assets/ui/btn_cream_hover.png) !important; }
-body.g-on #main :is(#brain-tabs, #brain-kinds) .link-quiet.on { border-image-source: url(../assets/ui/btn_cream_down.png) !important; color: #fffaee !important; text-shadow: 0 1px 0 #3b2a2a; }
-/* 翻页箭头、小图标按钮：米色方块 */
-body.g-on #main .card-nav .icon, body.g-on #main .tb-pager button, body.g-on #main header .icon {
-  width: 36px !important; height: 36px !important; border-radius: 0 !important; background: none !important; color: #3b2a2a !important; padding: 0;
-  border: 12px solid transparent !important; border-image: url(../assets/ui/btn_cream.png) 5 fill / 12px stretch !important; image-rendering: pixelated;
-}
-body.g-on #main .card-nav .icon:hover { border-image-source: url(../assets/ui/btn_cream_hover.png) !important; }
-body.g-on #main .card-nav .icon[disabled] { opacity: .35; }
-body.g-on #main .card-nav { gap: 8px; }
 /* 「改」「完整记录」「更早 n 件」这类文字链接：红褐色加下划点 */
 body.g-on #main .link-quiet:not(:is(#brain-tabs *, #brain-kinds *, .card-all, .list-head *, .more)) { color: #a3502d !important; border-bottom: 2px dotted #d8a77a; border-radius: 0; padding: 0 2px; }
 body.g-on #main .link-quiet:not(:is(#brain-tabs *, #brain-kinds *, .card-all, .list-head *, .more)):hover { color: #c2392c !important; border-bottom-color: #c2392c; }
@@ -204,7 +165,54 @@ body.g-on #main :is(.now-row, .run-row, .ev-row, .pp-row) { border-bottom: 0 !im
 body.g-on #main :is(.now-row, .run-row, .ev-row):hover { background-color: #fff0cc !important; }
 /* 窗口标题用 24px：标题条加高一点，不顶出木框 */
 body.g-on.g-room #main #g-bar { height: 40px; margin: -8px -12px 4px; align-items: center; }
-body.g-on #main .search .ico { left: 2px; top: 50%; }
-body.g-on #main .search { padding-left: 24px !important; }
 /* 头像里的字母块（不认识的人）也换成像素字方块 */
 body.g-on #main .avatar:not(.pix) { border-radius: 0 !important; box-shadow: 0 0 0 2px #3b2a2a !important; }
+
+/* ================================================================ 按钮和输入框：用 CSS 画的干净像素边（2px 黑边、切掉的方角、上亮下暗），不用切图拉伸 */
+body.g-on {
+  --px-ink: #3b2a2a; --px-cream: #fff3d6; --px-cream-hi: #fffdf5; --px-cream-lo: #e0c89a; --px-cream-hover: #ffe7b0;
+  --px-green: #5fae5c; --px-green-hi: #8fd07f; --px-green-lo: #3f7f3d;
+  --px-notch: polygon(2px 0, calc(100% - 2px) 0, 100% 2px, 100% calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 0 calc(100% - 2px), 0 2px);
+}
+/* 底子用 :where 不加分量，绿色、按下这些变化才压得过它（全靠 !important 盖住旧样式） */
+body.g-on :where(#g-hud .g-btn, #g-hud .g-stat, #main .chip-btn, #main .send, #main .card-nav .icon, #main .card-all, #main .list-head .link-quiet, #main .more, #main #brain-tabs .link-quiet, #main #brain-kinds .link-quiet, #main .tb-pager button) {
+  display: inline-flex !important; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box;
+  height: 32px !important; min-width: 32px; margin: 0 !important; padding: 0 12px !important; border: 0 !important; border-radius: 0 !important;
+  background: var(--px-cream) !important; color: var(--px-ink) !important; text-shadow: none !important; filter: none !important; transform: none;
+  box-shadow: inset 0 0 0 2px var(--px-ink), inset 0 -6px 0 var(--px-cream-lo), inset 0 4px 0 var(--px-cream-hi) !important;
+  clip-path: var(--px-notch); cursor: pointer; animation: none;
+}
+body.g-on :where(#g-hud .g-btn, #g-hud .g-stat, #main .chip-btn, #main .send, #main .card-nav .icon, #main .card-all, #main .list-head .link-quiet, #main .more, #main #brain-tabs .link-quiet, #main #brain-kinds .link-quiet):hover:not([disabled]) { background: var(--px-cream-hover) !important; }
+body.g-on :where(#g-hud .g-btn, #g-hud .g-stat, #main .chip-btn, #main .send, #main .card-nav .icon, #main .card-all, #main #brain-tabs .link-quiet, #main #brain-kinds .link-quiet):active:not([disabled]),
+body.g-on #main :is(#brain-tabs, #brain-kinds) .link-quiet.on {
+  background: var(--px-cream-lo) !important; box-shadow: inset 0 0 0 2px var(--px-ink), inset 0 4px 0 #c9ad7c !important; transform: translateY(1px);
+}
+/* 主要按钮（招人、盖会议室、发送、知道了）：绿色 */
+body.g-on :is(#g-hud .g-btn:not(.back):not(.ver), #main .send, #main .chip-btn.primary) {
+  background: var(--px-green) !important; color: #fffdf2 !important; text-shadow: 0 2px 0 var(--px-green-lo) !important;
+  box-shadow: inset 0 0 0 2px var(--px-ink), inset 0 -6px 0 var(--px-green-lo), inset 0 4px 0 var(--px-green-hi) !important;
+}
+body.g-on :is(#g-hud .g-btn:not(.back):not(.ver), #main .send, #main .chip-btn.primary):hover { background: #6fc06b !important; }
+body.g-on #g-hud .g-btn.back { color: #a3271d !important; }
+body.g-on #g-hud .g-stat { cursor: default; }
+body.g-on #g-hud button.g-stat { cursor: pointer; }
+body.g-on #g-hud button.g-stat.mail.hot { animation: g-hot 1.2s steps(1) infinite !important; }
+@keyframes g-hot { 50% { background: #ffcf6e; } }
+body.g-on #g-hud .g-stats { gap: 6px; }
+body.g-on #main .card-nav .icon, body.g-on #main .send { width: 32px !important; padding: 0 !important; }
+body.g-on #main .card-nav .icon[disabled] { opacity: .4; cursor: default; }
+body.g-on #main .card-nav { align-items: center; gap: 8px; }
+
+/* 输入框：米白底、2px 黑边、上沿一道暗线（凹进去）；发送按钮放在框里右侧，上下居中 */
+body.g-on #main :is(.composer-box, .reply, .search, .set-row input:not(.switch), dialog input, .proj-edit input, .proj-edit textarea, .proj-edit select, .new-work, .pw-note input, .work-title-input) {
+  box-sizing: border-box; border: 0 !important; border-radius: 0 !important; background: #fffdf5 !important; outline: none;
+  box-shadow: inset 0 0 0 2px var(--px-ink), inset 0 4px 0 #e9dcc0 !important; clip-path: var(--px-notch);
+}
+body.g-on #main :is(.composer-box, .reply) { display: flex !important; align-items: center; gap: 8px; min-height: 44px; padding: 6px 6px 6px 12px !important; }
+body.g-on #main :is(.composer-box, .reply) textarea { flex: 1; align-self: center; background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 2px 0 !important; color: var(--px-ink); min-height: 0; }
+body.g-on #main :is(.composer-box, .reply):focus-within { box-shadow: inset 0 0 0 2px #c2392c, inset 0 4px 0 #e9dcc0 !important; }
+body.g-on #main .search { display: flex; align-items: center; height: 36px; padding: 0 10px !important; gap: 8px; }
+body.g-on #main .search .ico { position: static !important; transform: none !important; flex: none; color: #8c6f4e; }
+body.g-on #main .search input { flex: 1; height: 100%; padding: 0 !important; background: transparent !important; border: 0 !important; box-shadow: none !important; }
+body.g-on #main #brain .search + nav, body.g-on #main :is(#brain-tabs, #brain-kinds) { display: flex; align-items: center; gap: 8px; }
+body.g-on :where(#main .card-nav .icon, #main .send) svg { width: 16px; height: 16px; }
