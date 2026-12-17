@@ -99,3 +99,8 @@ lobby.png、archive.png、shop.png、server.png、vault.png、roof.png、meet.pn
 
 - ui/*.png：Mass 原创。出图模型（Codex）按 Mass 美术标准画的定调图 uikit_wide，脚本切开、按格子中心取色缩回游戏像素、颜色映射到 team/b 的调色板。许可证 GPL-3.0。
 - team/b/face_*.png：从同目录 char_*.png 正面站立那一帧裁出的头像（scripts/faces.py），许可证随 char_*.png。
+
+## fonts/fusion-pixel-12px.woff2
+
+- Fusion Pixel Font 12px proportional（简体中文），作者 TakWolf，https://github.com/TakWolf/fusion-pixel-font ，版本 2026.11.10。
+- 许可证 SIL Open Font License 1.1，全文见 fonts/OFL-fusion-pixel.txt。
