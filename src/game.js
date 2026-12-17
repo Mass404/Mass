@@ -95,7 +95,7 @@
 
   // ================================================================ 楼的布局（美术像素）
   // 楼是横排的格子：一层 COLS 格，一格 UNIT 宽（大房间的底图正好一格）；房间按登记顺序一格一格往里填，满了换一层
-  const UNIT = 349, COLS = 2, GAP = 2;
+  const UNIT = 349, COLS = 2, GAP = 0;   // 左右两半之间不留缝：每层是一整层，只是隔成几间
   const WALL = 10, ELEV = 26, FH = 56, ROOF = 46, TOP = 34, BOTTOM = 26, WORLD_W = 1600;
   const W = COLS * UNIT + (COLS - 1) * GAP + 2 * WALL + ELEV + 1;
   const BX = Math.round((WORLD_W - W) / 2);
@@ -670,8 +670,20 @@
     // 地面、地下
     rect(g, C.street, 0, L.groundY, WORLD_W, 4); rect(g, '#5a5856', 0, L.groundY + 4, WORLD_W, 2);
     for (let x = 6; x < WORLD_W; x += 20) rect(g, '#d6d2c4', x, L.groundY + 1, 8, 1);
-    rect(g, C.earth, 0, L.groundY + 6, WORLD_W, H - L.groundY - 6);
-    for (let i = 0; i < 120; i++) rect(g, C.earth2, (i * 131) % WORLD_W, L.groundY + 8 + (i * 37) % (H - L.groundY - 10), 2, 1);
+    // 地下：GPT 画的土层平铺，顶上接一条草皮表土（没有图时退回平涂）
+    const soil = artOf('soil'), soilTop = artOf('soil_top');
+    if (soil?.width) {
+      const y0 = L.groundY + 6;
+      const y1 = H + 800;   // 往下多铺一截：镜头拉到楼底也看不到空
+      g.save(); g.beginPath(); g.rect(-400, y0, WORLD_W + 800, y1 - y0); g.clip();
+      for (let y = y0; y < y1; y += soil.width) for (let x = -400; x < WORLD_W + 400; x += soil.width) hd(g, soil, x, y);
+      if (soilTop?.width) for (let x = -400; x < WORLD_W + 400; x += soilTop.width) hd(g, soilTop, x, y0);
+      g.fillStyle = 'rgba(40,22,18,.28)'; g.fillRect(-400, y0, WORLD_W + 800, y1 - y0);   // 压暗一点，不抢楼里的戏
+      g.restore();
+    } else {
+      rect(g, C.earth, 0, L.groundY + 6, WORLD_W, H - L.groundY - 6);
+      for (let i = 0; i < 120; i++) rect(g, C.earth2, (i * 131) % WORLD_W, L.groundY + 8 + (i * 37) % (H - L.groundY - 10), 2, 1);
+    }
     // 人行道、路灯、长椅、树（有底图才画）
     const pv = artOf('pavement');
     if (pv) for (let x = 0; x < WORLD_W; x += pv.width) hd(g, pv, x, L.groundY - 2);
@@ -736,7 +748,8 @@
       g.restore();
     };
     column(BX, WALL); column(BX + W - WALL, WALL);
-    for (let k = 1; k < COLS; k++) { const x = IX0 + k * UNIT + (k - 1) * GAP; rect(g, C.slab, x, top, GAP, bot - top); }
+    // 房间之间的隔墙：每间房相邻处一道一样的细墙（左右两半之间也一样，不再是一根贯通的柱子）
+    for (const r of L.rooms) if (r.x > IX0 + 1 && r.kind !== 'roof') { rect(g, '#5e3a2a', r.x - 1, r.y, 2, r.h); }
     // 夜里窗户亮灯（剖面看不到窗户，用每层外墙边上的暖光表示有人）
     if (sk.lit) { g.globalAlpha = sk.lit * .5; for (const fl of L.floors) if (fl.kind !== 'roof') rect(g, sk.win, BX - 2, fl.y + 10, 2, fl.h - 20); g.globalAlpha = 1; }
     // 悬停的房间：一圈亮框
@@ -782,8 +795,37 @@
     if (w.fog) { const gr = g.createLinearGradient(0, gy * .45, 0, gy); gr.addColorStop(0, 'rgba(230,232,235,0)'); gr.addColorStop(1, 'rgba(230,232,235,.75)'); g.fillStyle = gr; g.fillRect(0, 0, WORLD_W, gy); }
     if (w.storm && t && (t / 97 | 0) % 83 === 0) { g.fillStyle = 'rgba(255,255,240,.5)'; g.fillRect(0, 0, WORLD_W, gy); }   // 偶尔一道闪
   }
+  // 背后的城市：GPT 画的天际线（city_a 老城区 / b 市中心 / c 海边山城 / d 南方居民楼），每天换一张；
+  // 天黑按天色压暗、蒙一层天空色（远处的楼更像在夜里）。没有图时退回代码画的方块楼
+  const CITY = ['city_a', 'city_b', 'city_c', 'city_d'];
+  const cityTint = new Map();
+  function cityArt(sk) {
+    const day = Math.floor((Date.now() + (WX?.offset || 0) * 1000) / 864e5);
+    const a = artOf(CITY[day % CITY.length]);
+    if (!a?.width) return null;
+    const dark = Math.round((sk.lit || 0) * 8) / 8, key = `${a.img.src}|${dark}|${sk.far}`;
+    let c = cityTint.get(key);
+    if (!c) {
+      if (cityTint.size > 24) cityTint.clear();
+      c = document.createElement('canvas'); c.width = a.img.naturalWidth; c.height = a.img.naturalHeight;
+      const x = c.getContext('2d'); x.drawImage(a.img, 0, 0);
+      x.globalCompositeOperation = 'source-atop';
+      x.globalAlpha = .18 + dark * .5; x.fillStyle = sk.far; x.fillRect(0, 0, c.width, c.height);   // 远景蒙一层天色
+      if (dark) { x.globalAlpha = dark * .45; x.fillStyle = '#0d0c24'; x.fillRect(0, 0, c.width, c.height); }
+      cityTint.set(key, c);
+    }
+    return { a, c };
+  }
   function city(g, sk, t) {
     const gy = L.groundY;
+    const art = cityArt(sk);
+    if (art) {
+      const { a, c } = art, was = g.imageSmoothingEnabled;
+      g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+      for (let x = -((cam.x * .15) % a.width) - a.width; x < WORLD_W; x += a.width) g.drawImage(c, Math.round(x), gy - a.height + 2, a.width, a.height);
+      g.imageSmoothingEnabled = was;
+      return;
+    }
     const row = (seed, c, hmin, hmax, wmin, wmax, winAlpha) => {
       let x = -10, i = seed;
       while (x < WORLD_W) {
@@ -928,6 +970,15 @@
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
   // ================================================================ HUD：数字都是真的
+  // 右上角版本号：新版是自己在后台下的（每 15 分钟问一次）。下好了换成绿色「有更新」，点了装；在下就显示进度
+  function verBtn(vEl, upd) {
+    const t = vEl?.textContent.trim() || '';
+    if (!t) return '';
+    if (vEl.classList.contains('ready')) return `<button class="g-ver ready" data-act="version" title="新版已经下好，点一下装上（装完自动重开）">有更新 · ${esc(t.replace(/^更新到\s*/, 'v'))}</button>`;
+    if (/%$/.test(t)) return `<span class="g-ver busy" title="新版在后台下载">下载新版 ${esc(t.split(' ').pop())}</span>`;
+    if (upd) return `<span class="g-ver busy">${esc(upd)}</span>`;
+    return `<button class="g-ver" data-act="version" title="点一下检查更新">v${esc(t.replace(/^v/, ''))}</button>`;
+  }
   function drawHud() {
     const bots = team.bots || [];
     const cost = bots.reduce((s, b) => s + (b.today?.cost || 0), 0);
@@ -944,8 +995,7 @@
       <div class="g-stats">
       </div>
       <div class="g-acts">
-        ${upd ? `<button class="g-btn" data-act="version">${esc(upd)}</button>`
-        : vEl?.textContent.trim() ? `<button class="g-ver" data-act="version" title="点一下检查更新">v${esc(vEl.textContent.trim().replace(/^v/, ''))}</button>` : ''}
+        ${verBtn(vEl, upd)}
       </div>`;
     if (hud.dataset.html !== html) { hud.innerHTML = html; hud.dataset.html = html; }
     if (roomMode?.kind === 'shop') toolLive();
