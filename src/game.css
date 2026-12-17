@@ -262,3 +262,5 @@ body.g-on.g-room #inbox .now-foot { margin-top: 14px; }
 body.g-on.g-room #inbox .run.card .card-head { flex-wrap: wrap; }
 body.g-on.g-room #inbox .run.card .card-head .card-meta { flex: 1 0 100%; min-width: 0; }
 body.g-on.g-room #inbox .run.card .card-head .card-title { white-space: normal; overflow: visible; text-overflow: clip; display: block; -webkit-line-clamp: 3; }
+/* 左上角的牌子用应用图标（楼顶招牌） */
+.g-logo { width: 24px; height: 24px; background: url(../assets/icon/icon_64.png) center / contain no-repeat; box-shadow: none; }
