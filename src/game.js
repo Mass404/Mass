@@ -172,7 +172,26 @@
   }
   function floorboards(g, x, y, w, c = C.floor, c2 = C.floor2) { rect(g, c, x, y - 4, w, 4); rect(g, c2, x, y - 4, w, 1); for (let i = x + 5; i < x + w; i += 16) rect(g, c2, i, y - 3, 1, 3); }
   // 人：站、走（第三行是侧面走路，往左就镜像）、坐
+  // 新人物是高清图（256 高 = 游戏里 32 高），按屏幕大小平滑缩小着画；动作先用上下轻晃代替（走路帧以后补）
+  const HERO = {};
+  function hero(face) {
+    let h = HERO[face];
+    if (!h) { h = HERO[face] = new Image(); h.onload = () => soon(); h.src = `../assets/team/c/char_${face}.png`; }
+    return h.naturalWidth ? h : null;
+  }
   function sprite(g, face, col, row, x, y, flip = false, rows = 32) {
+    const h = hero(face ?? 0);
+    if (h) {
+      const k = h.naturalHeight / 32, w = h.naturalWidth / k;
+      const bob = row === 2 ? (col % 2 ? -1 : 0) : col === 4 || col === 6 ? .5 : 0;   // 走路一步一颠，打字、看书轻轻动
+      const cx = Math.round(x) + 8, top = Math.round(y) + bob;
+      const was = g.imageSmoothingEnabled;
+      g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+      g.save(); g.translate(cx, top); if (flip) g.scale(-1, 1);
+      g.drawImage(h, 0, 0, h.naturalWidth, rows * k, -w / 2, 0, w, rows);
+      g.restore(); g.imageSmoothingEnabled = was;
+      return;
+    }
     const s = img[`char_${face ?? 0}`];
     if (!s?.naturalWidth) return;
     if (!flip) return g.drawImage(s, col * 16, row * 32, 16, rows, Math.round(x), Math.round(y), 16, rows);
@@ -239,15 +258,28 @@
     if (L) relayout();
   }
   // 底图：assets/building/ 下的 png，和房间一样大（宽可以是一格，横着重复）
-  const ART = {};
+  // 底图都是高清版（assets/building/hd，游戏尺寸 × HD），不按像素格子还原：直接按屏幕大小平滑缩小着画，放大看也清楚
+  const HD = 4, ART = {};
   function artOf(name) {
-    let i = ART[name];
-    if (!i) { i = ART[name] = new Image(); i.onload = () => soon(); i.src = `../assets/building/${name}.png`; }
-    return i.naturalWidth ? i : null;
+    let a = ART[name];
+    if (!a) {
+      const i = new Image();
+      a = ART[name] = { img: i, width: 0, height: 0 };
+      i.onload = () => { a.width = i.naturalWidth / HD; a.height = i.naturalHeight / HD; soon(); };
+      i.src = `../assets/building/hd/${name}.png`;
+    }
+    return a.width ? a : null;
+  }
+  /** 画高清图：位置、大小都按游戏像素算；sx..sh 是图上的一块（也按游戏像素） */
+  function hd(g, a, x, y, w = a.width, h = a.height, sx = 0, sy = 0, sw = w, sh = h) {
+    const was = g.imageSmoothingEnabled;
+    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+    g.drawImage(a.img, sx * HD, sy * HD, sw * HD, sh * HD, x, y, w, h);
+    g.imageSmoothingEnabled = was;
   }
   function drawArt(g, a, r) {
     if (!RK[r.kind]?.open_air) rect(g, C.edge, r.x, r.y, r.w, r.h);   // 底图边上透明的地方不要露出楼的砖色（天台露天，不垫）
-    for (let x = r.x; x < r.x + r.w; x += a.width) g.drawImage(a, x, r.y + r.h - a.height);
+    for (let x = r.x; x < r.x + r.w; x += a.width) hd(g, a, x, r.y + r.h - a.height);
   }
   function paintRoom(g, r, t, hov) {
     const d = RK[r.kind];
@@ -422,7 +454,7 @@
       walls(g, r.x, r.y, r.w, r.h, C.office, C.office2);
       floorboards(g, r.x, r.y + r.h);
       if (a) {
-        for (let k = 0; k < L.perRow; k++) g.drawImage(a, r.x + k * DESK_STEP, r.y + r.h - a.height);
+        for (let k = 0; k < L.perRow; k++) hd(g, a, r.x + k * DESK_STEP, r.y + r.h - a.height);
         const cx = r.x + L.perRow * DESK_STEP;
         put(g, 'COFFEE', cx + 6, r.y + r.h - 20); put(g, 'PLANT', cx + 20, r.y + r.h - 36);
       } else put(g, 'SMALL_PAINTING', r.x + r.w - 30, r.y - 8);
@@ -443,7 +475,7 @@
         if (seated && b) {
           const col = st === 'working' ? 3 + f(t, 300) % 2 : st === 'idle' ? 5 + f(t, 1400) % 2 : st === 'offline' ? 3 : 3;
           sprite(g, b.face, col, 0, d.x + 23, ty + (st === 'offline' ? 15 : 11), false, 28);
-          g.drawImage(a, 0, 27, a.width, a.height - 27, d.x, ty + 27, a.width, a.height - 27);
+          hd(g, a, d.x, ty + 27, a.width, a.height - 27, 0, 27, a.width, a.height - 27);
         }
         if (seated && st === 'working') {   // 进度条一来一回：不知道做到几成
           rect(g, C.edge, d.x + 21, ty + 38, 20, 4); rect(g, '#5b4436', d.x + 22, ty + 39, 18, 2);
@@ -516,12 +548,8 @@
   });
 
   // ================================================================ 整栋楼画到一张美术分辨率的图上
-  const buf = document.createElement('canvas');
-  function drawWorld(t) {
+  function drawWorld(t, g) {
     const H = L.worldH, sk = sky();
-    if (buf.width !== WORLD_W) buf.width = WORLD_W;
-    if (buf.height !== H) buf.height = H;
-    const g = buf.getContext('2d');
     g.imageSmoothingEnabled = false;
     // 天
     for (let y = 0; y < L.groundY; y += 4) {
@@ -539,8 +567,8 @@
     for (let i = 0; i < 120; i++) rect(g, C.earth2, (i * 131) % WORLD_W, L.groundY + 8 + (i * 37) % (H - L.groundY - 10), 2, 1);
     // 人行道、路灯、长椅、树（有底图才画）
     const pv = artOf('pavement');
-    if (pv) for (let x = 0; x < WORLD_W; x += pv.width) g.drawImage(pv, x, L.groundY - 2);
-    const prop = (n, x) => { const a = artOf(n); if (a) g.drawImage(a, Math.round(x), L.groundY - a.height); };
+    if (pv) for (let x = 0; x < WORLD_W; x += pv.width) hd(g, pv, x, L.groundY - 2);
+    const prop = (n, x) => { const a = artOf(n); if (a) hd(g, a, Math.round(x), L.groundY - a.height); };
     prop('tree', BX - 130); prop('lamp', BX - 70); prop('bench', BX - 52);
     prop('bench', BX + W + 26); prop('lamp', BX + W + 60); prop('tree', BX + W + 92);
     // 楼体：外墙、每层楼板
@@ -559,7 +587,7 @@
     const shaft = artOf('shaft'), sTop = L.floors[1].y, sBot = L.worldH - BOTTOM;
     if (shaft) {   // 电梯井：底图一节一节往下接
       g.save(); g.beginPath(); g.rect(EX, sTop, ELEV, sBot - sTop); g.clip();
-      for (let y = sTop; y < sBot; y += shaft.height) g.drawImage(shaft, EX, y);
+      for (let y = sTop; y < sBot; y += shaft.height) hd(g, shaft, EX, y);
       g.restore();
     }
     for (const fl of L.floors) {
@@ -570,7 +598,7 @@
     }
     const ey = Math.round(elev.y || L.lobby.y + FH - 46);
     const car = artOf('car');
-    if (car) g.drawImage(car, EX + 3, ey + 42 - car.height);
+    if (car) hd(g, car, EX + 3, ey + 42 - car.height);
     else { rect(g, C.edge, EX + 1, ey, ELEV - 2, 42); rect(g, '#c9b28a', EX + 2, ey + 1, ELEV - 4, 40); rect(g, '#f6e7b8', EX + 4, ey + 3, ELEV - 8, 3); }
     // 人：走路、排队、坐电梯（坐着的人画在桌子那里）
     for (const a of actors.values()) {
@@ -637,7 +665,24 @@
     if (instant || still.matches) { cam.x = target.x; cam.y = target.y; cam.s = target.s; cam.from = null; }
   }
   function buildingRect() { const top = L.floors[0].y - 6; return { x: BX - 16, y: top, w: W + 32, h: L.worldH - top }; }
-  function home(instant) { aim(fitCam(buildingRect(), 1.04, 4), instant); }
+  // 默认镜头：不框整栋楼，对准两三层高（大堂和上面两层），楼宽占满；滚轮上下移动看别的楼层
+  let homeY = null;
+  function homeRect() {
+    const fl = L.floors.findIndex(f => f.kind === 'lobby'), hi = L.floors[Math.max(1, fl - 2)] || L.floors[0];
+    const lo = L.floors[fl] || L.floors[L.floors.length - 1];
+    return { x: BX - 4, y: hi.y, w: W + 8, h: lo.y + lo.h - hi.y };
+  }
+  function clampY(y, s) {
+    const a = viewArea(), dpr = devicePixelRatio || 1, half = a.h * dpr / s / 2;
+    const top = L.floors[0].y - 30 + half, bot = L.worldH + 10 - half;
+    return top > bot ? (top + bot) / 2 : Math.min(bot, Math.max(top, y));
+  }
+  function home(instant) {
+    const c = fitCam(homeRect(), 1.03, 8);
+    if (homeY != null) c.y = homeY;
+    c.y = clampY(c.y, c.s);
+    aim(c, instant);
+  }
   function tick(now) {
     if (!cam.from) return;
     const k = Math.min(1, (now - cam.t0) / 420), e = 1 - (1 - k) ** 3;
@@ -681,7 +726,8 @@
     const a = viewArea(), o = toScreen(0, 0);
     g.save();
     g.beginPath(); g.rect(a.x * dpr, a.y * dpr, a.w * dpr, a.h * dpr); g.clip();
-    g.drawImage(buf, Math.round(o.x * dpr), Math.round(o.y * dpr), Math.round(WORLD_W * cam.s), Math.round(L.worldH * cam.s));
+    g.setTransform(cam.s, 0, 0, cam.s, Math.round(o.x * dpr), Math.round(o.y * dpr));
+    drawWorld(now, g);
     g.restore();
   }
 
@@ -814,7 +860,7 @@
     step(dt); tick(now);
     if (now - lastDraw > 30 || cam.from) {
       lastDraw = now;
-      drawWorld(still.matches ? 0 : now); render(now); placeLabels(); drawHud();
+      render(still.matches ? 0 : now); placeLabels(); drawHud();
     }
     const moving = cam.from || [...actors.values()].some(a => a.path.length);
     if (!document.hidden && (moving || !still.matches)) raf = requestAnimationFrame(frame);
@@ -848,6 +894,15 @@
       cv.style.setProperty('cursor', h || desk ? 'pointer' : 'default');
     });
     cv.addEventListener('mouseleave', () => { hover = null; soon(); });
+    // 滚轮：在楼外看时上下移动镜头（不是滚动条，是镜头）；房间特写时不动
+    cv.addEventListener('wheel', e => {
+      if (roomMode || !L) return;
+      e.preventDefault();
+      const dpr = devicePixelRatio || 1;
+      homeY = clampY((cam.ty ?? cam.y) + e.deltaY * dpr / cam.s * .6, cam.s);
+      aim({ x: cam.tx ?? cam.x, y: homeY, s: cam.ts ?? cam.s }, true);
+      soon();
+    }, { passive: false });
     cv.addEventListener('click', e => { const { r, desk } = hit(e); if (r) enter(r, desk); else if (roomMode) leave(); });
     relayout();
     home(true);

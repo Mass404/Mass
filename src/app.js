@@ -76,7 +76,7 @@ function hue(name) { let h = 0; for (const c of String(name)) h = (h * 31 + c.co
 const pixFace = name => (document.body.classList.contains('g-on') ? window.MassGame?.faceOf?.(name) ?? null : null);
 const avatar = (name, cls = '') => {
   const f = pixFace(name);
-  if (f !== null) return `<span class="avatar pix ${cls}"><img src="../assets/team/b/face_${f}.png" alt="" draggable="false"></span>`;
+  if (f !== null) return `<span class="avatar pix ${cls}"><img src="../assets/team/c/face_${f}.png" alt="" draggable="false"></span>`;
   return `<span class="avatar ${cls}" data-h="${hue(name)}">${esc([...String(name || '?')][0] || '?')}</span>`;
 };
 // 页面不许内联 style（CSP），颜色用脚本设：新出现的头像都补上
@@ -434,7 +434,7 @@ function cardQueue() {
 function portraitHtml(r) {
   const f = r.type === 'brain' ? null : pixFace(r.botName);
   if (f === null) return '';
-  return `<div class="card-portrait"><img src="../assets/team/b/face_${f}.png" alt="" draggable="false"><span>${esc(r.botName)}</span></div>`;
+  return `<div class="card-portrait"><img src="../assets/team/c/face_${f}.png" alt="" draggable="false"><span>${esc(r.botName)}</span></div>`;
 }
 
 function renderCard(queue) {

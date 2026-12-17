@@ -104,3 +104,8 @@ lobby.png、archive.png、shop.png、server.png、vault.png、roof.png、meet.pn
 
 - Fusion Pixel Font 12px proportional（简体中文），作者 TakWolf，https://github.com/TakWolf/fusion-pixel-font ，版本 2026.11.10。
 - 许可证 SIL Open Font License 1.1，全文见 fonts/OFL-fusion-pixel.txt。
+
+## team/c/、building/hd/ 高清人物和底图
+
+- team/c/char_*.png、face_*.png：Mass 原创人物（六人定妆），出图模型（Codex）按 Mass 美术标准画，scripts/cast.py 裁出、直接高质量缩小。许可证 GPL-3.0。
+- building/hd/*.png：building/ 底图的高清版（游戏尺寸 × 4），scripts/hdart.py 从同一批原稿直接高质量缩小。许可证 GPL-3.0。
