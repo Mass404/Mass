@@ -151,17 +151,25 @@ def b1room(name, src):
     want = 174 / 52
     if im.width / im.height > want:   # 比格子扁：裁两边，不压（12-17 用户：横着压了金库看着变形）
         w = round(im.height * want)
-        # 裁口落在空墙上，不切到东西（12-17 用户圈了被切半的盆栽、柜子）：每列算一下中间那段有多「忙」，挑两边都最空的那一刀
-        g = np.asarray(im.convert('L')).astype(float)
-        band = g[int(im.height * .25):int(im.height * .92)]
-        busy = np.abs(np.diff(band, axis=0)).sum(0) + np.abs(np.diff(band, axis=1, append=band[:, -1:])).sum(0)
-        busy = np.convolve(busy, np.ones(9) / 9, 'same')   # 一刀附近几列都空才算空
-        x0 = min(range(im.width - w + 1), key=lambda x: busy[x] + busy[min(x + w - 1, im.width - 1)])
+        # 裁口落在空墙上，不切到东西（12-17 用户圈了被切半的盆栽、柜子、书架）：墙色 = 中段最常见的颜色，
+        # 一列里九成以上是墙色才算「空墙列」；两刀都落在空墙列上、尽量居中。找不到再退回挑最空的两列
+        a = np.asarray(im).astype(int)[int(im.height * .2):int(im.height * .9)]
+        q = (a // 12).reshape(-1, 3)
+        keys, counts = np.unique(q[:, 0] * 10000 + q[:, 1] * 100 + q[:, 2], return_counts=True)
+        k = keys[counts.argmax()]; wall = np.array([k // 10000, k // 100 % 100, k % 100]) * 12 + 6
+        near = (np.abs(a - wall).sum(2) < 60).mean(0)
+        # 砖墙、瓷砖墙有灰缝，一列到不了全是墙色：取一刀附近 7 列里最不像墙的那列当这一刀的分，两刀取差的那个，挑分最高的；
+        # 分差不多时靠中间
+        loc = np.array([near[max(0, x - 3):x + 4].min() for x in range(im.width)])
+        mid = (im.width - w) // 2
+        x0 = max(range(im.width - w + 1), key=lambda x: min(loc[x], loc[x + w - 1]) - abs(x - mid) / im.width * .1)
+        print('  ', name, '裁口墙色占比', round(min(loc[x0], loc[x0 + w - 1]), 2))
         im = im.crop((x0, 0, x0 + w, im.height))
     im.resize((174 * HD, 52 * HD), Image.LANCZOS).save(OUT + name + '.png')
     print(name, box, im.size)
 
 
-for n in ['server', 'shop', 'archive']:   # 12-17 第二轮 b1r_*（不画人、按 174×52 的比例）
+for n in ['shop', 'archive']:   # 12-17 第二轮 b1r_*（不画人、按 174×52 的比例）
     b1room(n, f'art_drafts/b1/b1r_{n}.png')
+b1room('server', 'art_drafts/b1/b1r4_server.png')   # 机房第四轮单独重画（第二轮太扁，裁哪边都切到东西）
 b1room('vault', 'art_drafts/b1/b1r3_vault.png' if os.path.exists('art_drafts/b1/b1r3_vault.png') else 'art_drafts/b1/b1r_vault.png')   # 金库第三轮单独重画
