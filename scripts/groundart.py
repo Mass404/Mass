@@ -61,3 +61,12 @@ def roof():
 
 
 roof()
+
+
+def cubicle():
+    """工作间隔间：一格 70×52（游戏像素），整张缩到 280×208"""
+    im = Image.open('art_drafts/office/cubicle.png').convert('RGB')
+    im.resize((70 * HD, 52 * HD), Image.LANCZOS).save(OUT + 'cubicle.png')
+
+
+cubicle()

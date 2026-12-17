@@ -102,6 +102,7 @@
   const BX = Math.round((WORLD_W - W) / 2);
   const IX0 = BX + WALL, IX1 = BX + W - WALL - ELEV - 1, EX = IX1 + 1;   // 室内左右、电梯井左边
   const DESK_STEP = 62, MEET_N = 4, HIRE = '__hire';
+  const cubicleArt = () => { const c = artOf('cubicle'); return c?.width ? c : artOf('desk'); };
   // 工作间里的第 k 张桌子：perRow 个隔间平均铺满整间（不在右边剩一条空），隔间之间是木隔板
   const deskX = (r, k, perRow) => Math.round(r.x + k * (r.w / perRow) + (r.w / perRow - DESK_STEP) / 2);   // HIRE：空工位，点了招人
   let L = null;   // { floors, rooms, worldH, groundY }
@@ -116,7 +117,7 @@
     let cur = null, rowN = 0;
     const newRow = (key, kind, h) => { cur = { key, kind, h, items: [], used: 0 }; list.push(cur); return cur; };
     for (const d of ROOMS) {
-      if (d.order == null) continue;
+      if (d.order == null || d.b1) continue;
       const n = Math.max(1, d.floors ? d.floors(ctx) : 1);
       for (let i = 0; i < n; i++) {   // 第一间在左上，往右、往下排
         const it = { d, kind: d.kind, i };
@@ -125,7 +126,11 @@
         if (d.ground) newRow(d.kind, d.kind, FH);
         else if (!cur || cur.full || cur.used + span > COLS) newRow(`row${rowN++}`, 'row', FH);
         it.span = span; cur.items.push(it); cur.used += span;
-        if (d.ground) cur.full = true, cur.ground = true;   // 大堂那层不再往里填别的大房间，后面的进地下
+        if (d.ground) {   // 大堂那层不再往里填别的大房间；紧跟着地下一层：机房、工具房、资料库、金库四个小间并排
+          cur.full = true, cur.ground = true;
+          const b1 = ROOMS.filter(x => x.b1).sort((a, b) => a.order - b.order);
+          if (b1.length) { newRow('b1', 'row', FH).items.push({ d: { split: () => b1.map(x => ({ kind: x.kind })) }, kind: 'b1', span: COLS }); cur.used = COLS; cur.full = true; }
+        }
       }
     }
     let y = TOP;
@@ -451,7 +456,7 @@
   });
 
   defineRoom({
-    kind: 'server', art: 'server', name: '机房 · 引擎', order: 10,
+    kind: 'server', art: 'server', b1: true, name: '机房 · 引擎', order: 10,
     open: () => settingsAt('引擎'),
     base(g, r) {
       walls(g, r.x, r.y, r.w, r.h, C.server, C.server2, false);
@@ -468,7 +473,7 @@
   });
 
   defineRoom({
-    kind: 'shop', art: 'shop', name: '工具房 · 设置', order: 20,
+    kind: 'shop', art: 'shop', b1: true, name: '工具房 · 设置', order: 20,
     open: () => settingsAt('功能'),
     base(g, r) {               // 工具房：工作台、洞洞板、相机、浏览器终端、拉杆
       walls(g, r.x, r.y, r.w, r.h, C.shop, C.shop2);
@@ -497,7 +502,7 @@
   });
 
   defineRoom({
-    kind: 'archive', art: 'archive', name: '资料库 · 大脑', order: 30, shows: '#brain',
+    kind: 'archive', art: 'archive', b1: true, name: '资料库 · 大脑', order: 30, shows: '#brain',
     open: () => click('#brain-link'),
     base(g, r) {
       walls(g, r.x, r.y, r.w, r.h, C.archive, C.archive2);
@@ -568,20 +573,16 @@
     open: () => click('#team-link'),
     // 有底图时：perRow 个隔间（desk.png，62 宽）平均铺满整间，隔间之间一根木隔板
     base(g, r) {
-      const a = artOf('desk');
+      const a = cubicleArt();
       walls(g, r.x, r.y, r.w, r.h, C.office, C.office2);
       floorboards(g, r.x, r.y + r.h);
       if (a) {
         const step = r.w / L.perRow;
-        // 隔间图 62 宽、隔间比它宽：两边靠柱子的一窄条纯墙面拉宽补上，桌子不变形，隔间两侧的柱子正好落在墙柱下面
-        const y = r.y + r.h - a.height, E = 6, S = 4;
+        // 一格隔间一张图（cubicle，GPT 按格子 70×52 画的），差一两像素就拉一下；没有新图时用旧的 desk
+        const y = r.y + r.h - a.height;
         for (let k = 0; k < L.perRow; k++) {
-          const x0 = Math.round(r.x + k * step), x1 = Math.round(r.x + (k + 1) * step), half = (x1 - x0 - a.width) / 2;
-          hd(g, a, x0, y, E, a.height, 0, 0, E, a.height);
-          hd(g, a, x0 + E, y, S + half, a.height, E, 0, S, a.height);
-          hd(g, a, x0 + E + S + half, y, a.width - 2 * (E + S), a.height, E + S, 0, a.width - 2 * (E + S), a.height);
-          hd(g, a, x1 - E - S - half, y, S + half, a.height, a.width - E - S, 0, S, a.height);
-          hd(g, a, x1 - E, y, E, a.height, a.width - E, 0, E, a.height);
+          const x0 = Math.round(r.x + k * step), x1 = Math.round(r.x + (k + 1) * step);
+          hd(g, a, x0, y, x1 - x0, a.height, 0, 0, a.width, a.height);
         }
         for (let k = 1; k < L.perRow; k++) {   // 隔板：深色木条 + 一道亮边
           const gx = Math.round(r.x + k * step) - 2;
@@ -590,7 +591,7 @@
       } else put(g, 'SMALL_PAINTING', r.x + r.w - 30, r.y - 8);
     },
     live(g, r, t) {
-      const a = artOf('desk');
+      const a = cubicleArt(), step = r.w / L.perRow;
       for (const [id, d] of L.desks) {
         if (d.fl !== r.fl) continue;
         if (d.hire) { bubble(g, d.x + 24, d.line - 50 + f(t, 700) % 2, '+', '#4f9e5c'); continue; }
@@ -606,7 +607,8 @@
         if (seated && b) {
           const col = st === 'working' ? 3 + f(t, 300) % 2 : st === 'idle' ? 5 + f(t, 1400) % 2 : st === 'offline' ? 3 : 3;
           sprite(g, b.face, col, 0, d.x + 23, ty + (st === 'offline' ? 15 : 11), false, 28);
-          hd(g, a, d.x, ty + 27, a.width, a.height - 27, 0, 27, a.width, a.height - 27);
+          const k = Math.floor((d.x + DESK_STEP / 2 - r.x) / step), x0 = Math.round(r.x + k * step), x1 = Math.round(r.x + (k + 1) * step);
+          hd(g, a, x0, ty + 27, x1 - x0, a.height - 27, 0, 27, a.width, a.height - 27);
         }
         if (seated && st === 'working') {   // 进度条一来一回：不知道做到几成
           rect(g, C.edge, d.x + 21, ty + 38, 20, 4); rect(g, '#5b4436', d.x + 22, ty + 39, 18, 2);
@@ -660,7 +662,7 @@
   });
 
   defineRoom({
-    kind: 'vault', art: 'vault', name: 'B1 金库 · 数据', order: 70,
+    kind: 'vault', art: 'vault', b1: true, name: '金库 · 数据', order: 70,
     open: () => settingsAt('数据'),
     base(g, r) {              // 地下：金库门、档案柜
       walls(g, r.x, r.y, r.w, r.h, C.vault, C.vault2, false);
