@@ -111,11 +111,12 @@
         <div class="set-row sub" id="f-shot-chat"><span class="set-name">聊天里截图</span><input id="f-chatkey" readonly></div>
         <label class="set-row" id="f-df-row" hidden><span class="set-name">键鼠共享</span><span class="set-value"><span id="f-df-state"></span><button type="button" id="f-df-act" class="link-quiet" hidden></button></span><input type="checkbox" class="switch" id="f-df"></label>
         <div id="f-df-more" hidden>
-          <div class="set-row sub"><span class="set-name">另一台</span><select id="f-df-peer"></select></div>
+          <div class="set-row sub" id="f-df-peer-row"><span class="set-name">另一台</span><select id="f-df-peer"></select></div>
+          <span class="df-none" id="f-df-none" hidden title="另一台电脑也装上 Mass、登同一个 GitHub，就会出现在这里">还没有另一台电脑</span>
           <div class="set-row sub" data-df-paired><span class="set-name">键鼠接在</span><select id="f-df-server"></select></div>
           <div class="set-row sub" data-df-paired><span class="set-name">另一台在</span><select id="f-df-side"><option value="left">左边</option><option value="right">右边</option><option value="up">上边</option><option value="down">下边</option></select></div>
-          <div class="set-row sub" data-df-paired><span class="set-name">端口</span><input id="f-df-port" inputmode="numeric" autocomplete="off"></div>
-          <label class="set-row sub"><span class="set-name">剪贴板回传</span><span class="set-value"></span><input type="checkbox" class="switch" id="f-df-clip"></label>
+          <div class="set-row sub" id="f-df-port-row" hidden><span class="set-name">端口</span><input id="f-df-port" inputmode="numeric" autocomplete="off"></div>
+          <label class="set-row sub" data-df-paired><span class="set-name">剪贴板回传</span><span class="set-value"></span><input type="checkbox" class="switch" id="f-df-clip"></label>
         </div>
         <label class="set-row"><span class="set-name">派活接口</span><span class="set-value"><span id="f-mcp-state"></span><button type="button" id="f-mcp-copy" class="link-quiet">复制连接命令</button></span><input type="checkbox" class="switch" id="f-mcp"></label>
 

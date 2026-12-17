@@ -1624,7 +1624,10 @@ function showDeskflow(d) {
     sel.value = value;
   };
   options($('#f-df-peer'), [...(peer ? [] : [['', '']]), ...d.peers.map(p => [p.id, p.name])], peer ? d.peer : '');
+  $('#f-df-peer-row').hidden = !d.peers.length;   // 没有别的电脑：一句话说清楚，不摆空下拉框
+  $('#f-df-none').hidden = !!d.peers.length;
   for (const row of document.querySelectorAll('[data-df-paired]')) row.hidden = !peer;
+  $('#f-df-port-row').hidden = !peer || !/端口|占用/.test(d.state || '');   // 端口平时不用管，出了端口的问题才露出来
   if (!peer) return;
   const server = $('#f-df-server');
   options(server, [[d.me, '这台'], [peer.id, peer.name]], d.here ? d.me : peer.id);
