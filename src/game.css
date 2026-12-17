@@ -494,3 +494,50 @@ body.g-on.g-room #main {
 }
 /* 其他设置房间：行贴着木框了，左右留白 */
 body.g-on.g-room #settings .set-group.on:not([data-group="功能"]) { padding: 12px 22px 16px; }
+
+/* ================================================================ 机房、金库：和工具房同一块开关板 */
+#settings .set-group.on .tool-wall { padding: 10px 22px 16px; }
+body.g-on.g-room #settings .set-group.on:has(.tool-wall) { padding: 0 !important; }
+.tool-mid input:not([type=checkbox]) { width: 100% !important; min-width: 12em; }
+.tool-wall .tool-card:not(.wide) .tool-mid input:not([type=checkbox]) { min-width: 8em; }
+.tool-mid .tool-more { flex: 1; min-width: 0; }
+.tool-mid .tool-more > input { flex: 1; }
+.tool-sw { gap: 8px; align-items: center; }
+.tool-sw .link-quiet:empty, .tool-sw [hidden] { display: none !important; }
+.tool-sw .link-quiet {
+  height: 30px; padding: 0 12px !important; border: 0 !important; cursor: pointer; text-decoration: none !important; color: #3b2a2a !important;
+  background: #fff3d6 !important; box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 -5px 0 #e0c89a !important; white-space: nowrap;
+}
+.tool-sw .link-quiet:hover { background: #ffe08a !important; }
+.tool-sw .link-quiet::after { display: none !important; }
+.tool-mid .set-value, .tool-mid #s-sync-state { color: #8a6a50; }
+body.g-on #s-data { cursor: pointer !important; padding-left: 34px !important;
+  background: #fffaee url(../assets/ui/i_folder.png) 8px center / 18px 18px no-repeat !important; }
+body.g-on #s-data:hover { background-color: #f6e8c8 !important; }
+#settings #s-more { display: none !important; }
+
+/* ================================================================ 天台：一台设备一张卡 */
+body.g-on.g-room #settings .set-group[data-group="设备"].on { padding: 14px 22px 18px !important; }
+#s-devices { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
+.dev-card { padding: 12px 14px; background: #fff3d6; box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 -5px 0 #e0c89a; display: flex; flex-direction: column; gap: 8px; }
+.dev-card.me { grid-column: 1 / -1; background: #fffaee; }
+.dev-head { display: flex; align-items: center; gap: 10px; padding-left: 30px; min-height: 24px;
+  background: url(../assets/ui/i_server.png) left center / 22px 22px no-repeat; image-rendering: pixelated; }
+.dev-head b { font-weight: 400; color: #3b2a2a; }
+.dev-tag { padding: 1px 8px; background: #4f9e5c; color: #fffaee; font-size: var(--fs1, 13px); box-shadow: inset 0 0 0 2px #2f6b3a; }
+.dev-line { display: grid; grid-template-columns: 3em minmax(0, 1fr); gap: 10px; align-items: start; }
+.dev-k { color: #8a6a50; line-height: 26px; }
+.dev-v { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 26px; }
+.dev-v .chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; background: #efe2c4; color: #3b2a2a;
+  box-shadow: inset 0 0 0 2px #c9b48e; font-size: var(--fs1, 13px); }
+.dev-v .chip.note { background: #fff8c8; box-shadow: inset 0 0 0 2px #d9b84a; }
+.dev-v .chip button { border: 0; background: none; padding: 0; cursor: pointer; color: #b04a3a; font: inherit; line-height: 1; }
+.dev-v .note-add { display: inline-flex; gap: 8px; flex: 1; min-width: 16em; }
+.dev-v .note-add input { flex: 1; min-width: 0; }
+.dev-v .note-add .link-quiet { height: 30px; padding: 0 12px !important; border: 0 !important; color: #3b2a2a !important; text-decoration: none !important;
+  background: #fff3d6 !important; box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 -5px 0 #e0c89a !important; }
+.dev-v .note-add .link-quiet::after { display: none !important; }
+/* 藏着的子行（授权码、新口令）真的藏着；输入框统一高度和左右内边距 */
+#settings .tool-wall [hidden] { display: none !important; }
+body.g-on.g-room #settings :is(.tool-mid, .dev-v) input:not([type=checkbox]) { height: 34px !important; padding: 0 10px !important; box-sizing: border-box; }
+body.g-on.g-room #settings #s-data { padding-left: 34px !important; }

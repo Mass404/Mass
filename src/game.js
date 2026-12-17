@@ -972,16 +972,31 @@
     { name: '浏览器', icon: 'i_search', sw: '#f-browser', more: ['#f-browser-login', '#f-headed-row'], wide: true },
     { name: '截图', icon: 'i_note', sw: '#f-shot', state: '#f-shot-state', more: ['#f-shot-more', '#f-shot-chat'], wide: true },
   ];
-  function toolWall() {
-    const grp = $('#settings .set-group[data-group="功能"]');
+  // 机房：三台引擎，一台一行；右边是它的动作按钮（安装 / 登录 / 退出），登录要的授权码出现在中间
+  const keyHint = () => { const k = $('#s-key'); if (k && !k.placeholder) k.placeholder = '贴上 API key，回车存好'; return ''; };
+  const ENGINES = [
+    { name: 'OpenCode Go', icon: 'i_key', more: ['#s-key'], live: keyHint, wide: true },
+    { name: 'Codex', icon: 'i_server', state: '#f-codex-state', sw: ['#f-codex-act'], more: ['#f-codex-code-row'] },
+    { name: 'Claude Code', icon: 'i_server', state: '#f-claude-state', sw: ['#f-claude-act'], more: ['#f-claude-code-row'] },
+  ];
+  // 金库：数据放哪、跟 GitHub 同步、钥匙口令。「高级」折叠去掉，同步仓库直接摆出来
+  const VAULT = [
+    { name: '数据目录', icon: 'i_folder', more: ['#s-data'], wide: true },
+    { name: 'GitHub', icon: 'i_book', state: '#s-gh-state', more: ['#s-sync-state'], sw: ['#s-gh-act', '#s-gh-alt'] },
+    { name: '同步仓库', icon: 'i_server', more: ['#s-sync'], sw: ['#s-sync-now'] },
+    { name: '钥匙口令', icon: 'i_key', more: ['#s-vault', '#s-vault-new-row'], sw: ['#s-vault-change'], wide: true },
+  ];
+  const BOARDS = { 功能: TOOLS, 引擎: ENGINES, 数据: VAULT };
+  function toolWall() { for (const [g, list] of Object.entries(BOARDS)) board(g, list); }
+  function board(group, list) {
+    const grp = $(`#settings .set-group[data-group="${group}"]`);
     if (!grp || grp.querySelector('.tool-wall')) return;
     const wall = document.createElement('div'); wall.className = 'tool-wall';
-    for (const t of TOOLS) {
+    for (const t of list) {
       const card = document.createElement('div'); card.className = `tool-card${t.wide ? ' wide' : ''}`;
       card.innerHTML = `<img class="tool-ico" src="../assets/ui/${t.icon}.png" alt=""><b class="tool-name">${esc(t.name)}</b><div class="tool-mid"><div class="tool-state"></div><div class="tool-more"></div></div><div class="tool-sw"></div>`;
       const state = card.querySelector('.tool-state'), more = card.querySelector('.tool-more');
-      const sw = t.sw && $(t.sw);
-      if (sw) card.querySelector('.tool-sw').append(sw);
+      for (const sel of [].concat(t.sw || [])) { const sw = $(sel); if (sw) card.querySelector('.tool-sw').append(sw); }
       if (t.state && $(t.state)) state.append($(t.state));
       if (t.live) { const sp = document.createElement('span'); sp.className = 'tool-live'; state.append(sp); t.liveEl = sp; }
       for (const sel of t.more || []) {
@@ -1001,6 +1016,11 @@
     // 原来的行只剩空壳，藏起来
     for (const el of [...grp.children]) if (el.tagName !== 'H2') el.classList.add('tool-old');
     grp.append(wall);
+    if (group === '数据') {   // 数据目录：点框本身就换，不另挂「换…」
+      const d = $('#s-data'), pk = $('#s-data-pick');
+      if (d && pk) { d.title = '点一下换数据目录'; d.addEventListener('click', () => pk.click()); }
+    }
+    if (group !== '功能') return;
     // 截图那行：两个键帽各配一个短名字，「快捷键」改叫「截图键」，「聊天里截图」缩成「聊天里」
     const n1 = $('#f-shot-more .set-name'), n2 = $('#f-shot-chat .set-name');
     if (n1) n1.textContent = '截图键';
@@ -1009,7 +1029,7 @@
     const dir = $('#f-dir'), pick = $('#f-dir-pick');
     if (dir && pick) { dir.title = '点一下换文件夹'; dir.addEventListener('click', () => pick.click()); pick.classList.add('tool-old'); }
   }
-  function toolLive() { for (const t of TOOLS) if (t.liveEl) { const v = t.live(); if (t.liveEl.textContent !== v) t.liveEl.textContent = v; } }
+  function toolLive() { for (const t of [...TOOLS, ...ENGINES, ...VAULT]) if (t.liveEl) { const v = t.live(); if (t.liveEl.textContent !== v) t.liveEl.textContent = v; } }
 
   function settingsAt(title) {
     groupSettings(); toolWall(); toolLive();

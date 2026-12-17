@@ -1125,13 +1125,20 @@ $('#f-pick').addEventListener('click', async () => {
 
 // ---------------------------------------------------------------- 设置
 function renderDevices(state) {
+  // 一台设备一张卡：名字、能用的模型、（本机）装了的工具和给 bot 看的备注
+  const chips = list => list.map(x => `<span class="chip">${esc(x)}</span>`).join('');
   $('#s-devices').innerHTML = state.devices.map(d => {
-    const head = `<div class="device"><span>${esc(d.name)}${d.id === state.device.id ? ' · 本机' : ''}</span><span class="muted">${esc(d.models.map(modelLabel).join('、') || '没有可用模型')}</span></div>`;
-    if (d.id !== state.device.id) return head;
-    const tools = Object.entries(d.tools || {});
-    const has = tools.filter(([, v]) => v).map(([k]) => k).join(' ');
-    const notes = (d.notes || []).map((n, i) => `<div class="allow-row"><span>${esc(n)}</span><button type="button" class="link-quiet" data-note="${i}" aria-label="去掉">×</button></div>`).join('');
-    return head + `<div class="device-more">${has ? `<div class="muted">${esc(has)}</div>` : ''}${notes}<div class="note-add"><input id="s-note" autocomplete="off"><button type="button" class="link-quiet" id="s-note-add">记一条</button></div></div>`;
+    const me = d.id === state.device.id;
+    const models = d.models.map(modelLabel);
+    const line = (k, v) => `<div class="dev-line"><span class="dev-k">${k}</span><span class="dev-v">${v}</span></div>`;
+    let body = line('模型', models.length ? chips(models) : '<span class="muted">没有可用模型</span>');
+    if (me) {
+      const has = Object.entries(d.tools || {}).filter(([, v]) => v).map(([k]) => k);
+      if (has.length) body += line('工具', chips(has));
+      const notes = (d.notes || []).map((n, i) => `<span class="chip note">${esc(n)}<button type="button" data-note="${i}" aria-label="去掉">×</button></span>`).join('');
+      body += line('备注', `${notes}<span class="note-add"><input id="s-note" autocomplete="off" placeholder="给 bot 记一条这台电脑的事"><button type="button" class="link-quiet" id="s-note-add">记一条</button></span>`);
+    }
+    return `<div class="dev-card${me ? ' me' : ''}"><div class="dev-head"><b>${esc(d.name)}</b>${me ? '<span class="dev-tag">本机</span>' : ''}</div>${body}</div>`;
   }).join('');
 }
 
