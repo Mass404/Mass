@@ -264,3 +264,153 @@ body.g-on.g-room #inbox .run.card .card-head .card-meta { flex: 1 0 100%; min-wi
 body.g-on.g-room #inbox .run.card .card-head .card-title { white-space: normal; overflow: visible; text-overflow: clip; display: block; -webkit-line-clamp: 3; }
 /* 左上角的牌子用应用图标（楼顶招牌） */
 .g-logo { width: 24px; height: 24px; background: url(../assets/icon/icon_64.png) center / contain no-repeat; box-shadow: none; }
+
+/* ---------------------------------------------------------------- 工具房：挂满工具的墙，一件工具一张卡，一页放下 */
+.tool-old { display: none !important; }
+.tool-wall { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 14px; height: 100%; padding: 4px 2px 12px; box-sizing: border-box; }
+.tool-card[hidden] { display: none; }
+.tool-card {
+  position: relative; display: flex; flex-direction: column; gap: 6px; min-height: 0; padding: 12px 12px 10px;
+  background: #fff3d6; box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 -5px 0 #e8d3a8, 3px 3px 0 rgb(59 42 42 / .25);
+}
+.tool-card::before { content: ""; position: absolute; top: -6px; left: 50%; width: 10px; height: 10px; margin-left: -5px; background: #8a6240; box-shadow: 0 0 0 2px #3b2a2a; border-radius: 50%; }   /* 挂钉 */
+.tool-head { display: flex; align-items: center; gap: 8px; }
+.tool-head b { flex: 1; font-weight: 400; color: #3b2a2a; }
+.tool-ico { width: 32px; height: 32px; image-rendering: pixelated; flex: none; }
+.tool-head .switch { margin: 0 !important; flex: none; }
+.tool-state { color: #8a6a50; font-size: var(--fs1, 12px) !important; min-height: 1.2em; }
+.tool-state:empty { display: none; }
+.tool-more { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: auto; }
+.tool-more:empty { display: none; }
+.tool-more .tool-row { display: flex !important; align-items: center; gap: 6px; padding: 0 !important; margin: 0 !important; border: 0 !important; min-height: 0 !important; width: 100%; }
+.tool-more .tool-row .set-name { flex: none; min-width: 0 !important; width: auto !important; padding: 0 !important; font-size: var(--fs1, 12px) !important; color: #6b4a33; }
+.tool-more .tool-row .set-value:empty { display: none; }
+.tool-more .tool-row input:not(.switch), .tool-more select { min-width: 0; width: 100%; height: 28px !important; font-size: var(--fs1, 12px) !important; }
+.tool-more .set-pair { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
+.tool-more .tool-row .link-quiet, .tool-more > .link-quiet { font-size: var(--fs1, 12px) !important; }
+.tool-more #f-shot-more { flex-wrap: wrap; }
+body.g-on.g-room #settings .set-group[data-group="功能"].on > h2 { display: none; }
+/* 空工位上的「招人」牌子 */
+#g-labels .g-name.hire { background: #4f9e5c !important; color: #fffaee !important; cursor: pointer; }
+
+/* ---------------------------------------------------------------- 像素下拉框（替换系统自带的 select） */
+body.g-on select.px-hidden { display: none !important; }
+.px-select { display: none; }
+body.g-on .px-select { position: relative; display: inline-flex; min-width: 0; max-width: 100%; vertical-align: middle; }
+body.g-on .px-select button {
+  height: 30px; padding: 0 12px; border: 0; cursor: pointer; font: inherit; font-size: var(--fs1, 12px) !important; color: #3b2a2a; white-space: nowrap;
+  background: #fff3d6; box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 -5px 0 #e0c89a;
+}
+body.g-on .px-select button:hover:not(:disabled) { background: #ffe08a; }
+body.g-on .px-select button:disabled { opacity: .5; cursor: default; }
+body.g-on .px-select.seg button + button { margin-left: -2px; }
+body.g-on .px-select.seg button.on { background: #4f9e5c; color: #fffaee; box-shadow: inset 0 0 0 2px #2e2019, inset 0 -5px 0 #357343; }
+body.g-on .px-select .px-cur { width: 100%; text-align: left; padding-right: 28px; overflow: hidden; text-overflow: ellipsis; }
+body.g-on .px-select .px-cur::after { content: ""; position: absolute; right: 11px; top: 12px; border: 5px solid transparent; border-top-color: #3b2a2a; }
+body.g-on .px-select .px-list {
+  display: none; position: absolute; z-index: 30; left: 0; top: calc(100% - 2px); min-width: 100%; max-height: none;
+  flex-direction: column; background: #fff3d6; box-shadow: 0 0 0 2px #3b2a2a, 4px 4px 0 rgb(0 0 0 / .3);
+}
+body.g-on .px-select.open .px-list { display: flex; }
+body.g-on .px-select .px-list button { box-shadow: none; text-align: left; height: 28px; }
+body.g-on .px-select .px-list button.on { background: #ffe08a; }
+body.g-on .px-select.open .px-cur { background: #ffe08a; }
+.tool-more .px-select { width: 100%; }
+.tool-more .px-select.seg { width: auto; }
+
+/* ---------------------------------------------------------------- 开关：像素拨动开关（凹槽 + 方块拨钮，开是绿的、写「开」） */
+body.g-on input.switch {
+  appearance: none !important; position: relative; flex: none; width: 58px !important; height: 28px !important; margin: 0 !important; padding: 0 !important;
+  border: 0 !important; border-radius: 0 !important; cursor: pointer; transition: none !important; image-rendering: auto;
+  background: #cbb898 !important; box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 4px 0 #a8916d !important;
+}
+body.g-on input.switch::before {
+  content: "关"; position: absolute; right: 8px; top: 0; line-height: 28px; font-size: var(--fs1, 12px); color: #6b5640;
+}
+body.g-on input.switch::after {
+  content: "" !important; display: block !important; position: absolute; left: 3px; top: 3px; width: 22px; height: 22px; border-radius: 0 !important; transform: none !important;
+  background: #fff3d6 !important; box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 -4px 0 #e0c89a !important; transition: left .08s steps(2) !important;
+}
+body.g-on input.switch:checked { background: #4f9e5c !important; box-shadow: inset 0 0 0 2px #2e2019, inset 0 4px 0 #357343 !important; }
+body.g-on input.switch:checked::before { content: "开"; left: 9px; right: auto; color: #fffaee; }
+body.g-on input.switch:checked::after { left: 33px; }
+body.g-on input.switch:disabled { opacity: .45; cursor: default; }
+body.g-on input.switch:focus-visible { outline: 2px dashed #c2392c; outline-offset: 2px; }
+
+/* 快捷键：像键盘上的键帽；文件夹：一个带夹子的标签 */
+body.g-on :is(#f-hotkey, #f-chatkey) {
+  width: auto !important; min-width: 0; max-width: 100%; height: 30px !important; padding: 0 10px !important; text-align: center; cursor: pointer;
+  font-size: var(--fs1, 12px) !important; color: #3b2a2a !important; letter-spacing: .04em;
+  background: #fffaee !important; border: 0 !important; border-radius: 0 !important;
+  box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 -6px 0 #d9c4a0, 0 2px 0 #3b2a2a !important;
+}
+body.g-on :is(#f-hotkey, #f-chatkey):focus { background: #ffe08a !important; outline: 0; }
+body.g-on #f-dir {
+  flex: 1; height: 28px !important; padding: 0 8px 0 28px !important; cursor: default; font-size: var(--fs1, 12px) !important; color: #6b4a33 !important;
+  background: #f1e2c2 url(../assets/ui/i_folder.png) 6px center / 16px 16px no-repeat !important; image-rendering: auto;
+  border: 0 !important; border-radius: 0 !important; box-shadow: inset 0 0 0 2px #b89a72 !important; text-overflow: ellipsis;
+}
+/* 截图卡：三行，每行「名字 · 键帽 / 文件夹」 */
+.tool-more #f-shot-more, .tool-more #f-shot-chat { display: grid !important; grid-template-columns: 4.5em minmax(0, 1fr) auto; align-items: center; gap: 6px; }
+.tool-more #f-shot-more .set-pair { display: contents; }
+.tool-more #f-shot-more #f-hotkey { grid-column: 2; grid-row: 1; justify-self: start; }
+.tool-more #f-shot-more #f-dir { grid-column: 1 / 3; grid-row: 2; width: 100% !important; }
+.tool-more #f-shot-more #f-dir-pick { grid-column: 3; grid-row: 2; }
+.tool-more #f-shot-chat #f-chatkey { justify-self: start; }
+.tool-more #f-shot-more .set-name, .tool-more #f-shot-chat .set-name { grid-column: 1; }
+/* 卡片按内容高，不硬撑满 */
+.tool-wall { grid-auto-rows: auto; align-content: start; }
+.tool-card { min-height: 150px; }
+
+/* ================================================================ 细节一轮（12-17）：标题条、关闭钮、开关、卡片 */
+/* 标题条整个放进木框里面，不压框角的花纹；关闭钮在条里竖直居中 */
+body.g-on.g-room #main > #g-bar {
+  margin: 0 0 10px !important; height: 44px; padding: 0 8px 0 16px; box-sizing: border-box;
+  background: #5c4334; box-shadow: inset 0 -3px 0 #3b2a2a, inset 0 3px 0 #7a5a44;
+  font-size: var(--fs2, 24px) !important; line-height: 1;
+}
+body.g-on.g-room #main > section { margin: 0 !important; }
+body.g-on .g-close {
+  width: 30px; height: 30px; padding: 0; flex: none; cursor: pointer; border: 0; image-rendering: auto;
+  background: #c2392c !important; color: #fffaee; font: 400 var(--fs, 16px)/30px "Fusion Pixel 12", monospace !important; text-align: center; text-shadow: none;
+  box-shadow: inset 0 0 0 2px #2e2019, inset 0 -5px 0 #8a2a22, inset 0 3px 0 #e2624f !important; filter: none !important;
+}
+body.g-on .g-close:hover { background: #d84a3a !important; }
+body.g-on .g-close:active { box-shadow: inset 0 0 0 2px #2e2019, inset 0 3px 0 #8a2a22 !important; padding-top: 2px; }
+
+/* 开关：选择器写重一点，压过像素主题里旧的拉杆图 */
+html body.g-on input.switch.switch {
+  width: 66px !important; height: 30px !important; background: #cbb898 !important; background-image: none !important;
+  box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 4px 0 #a8916d !important;
+}
+html body.g-on input.switch.switch::before { content: "关"; position: absolute; left: auto; right: 9px; top: 0; line-height: 30px; font-size: var(--fs, 16px); color: #6b5640; }
+html body.g-on input.switch.switch::after {
+  content: "" !important; display: block !important; position: absolute !important; left: 4px !important; top: 4px !important; right: auto !important; bottom: auto !important;
+  width: 22px !important; height: 22px !important; margin: 0 !important; border: 0 !important; border-radius: 0 !important; transform: none !important;
+  background: #fff3d6 !important; box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 -4px 0 #e0c89a !important;
+}
+html body.g-on input.switch.switch:checked { background: #4f9e5c !important; box-shadow: inset 0 0 0 2px #2e2019, inset 0 4px 0 #357343 !important; }
+html body.g-on input.switch.switch:checked::before { content: "开"; left: 10px; right: auto; color: #fffaee; }
+html body.g-on input.switch.switch:checked::after { left: 40px !important; }
+html body.g-on input.switch.switch:hover::after { background: #ffe08a !important; }
+
+/* 卡片：去掉挂钉（半个压在边框上看着像没对齐）；外边距和卡片间距一样宽；字统一用正文大小 */
+.tool-card::before { display: none; }
+.tool-wall { gap: 16px; padding: 16px; }
+body.g-on.g-room #settings .settings-body { padding: 0 !important; }
+.tool-card { padding: 14px; gap: 10px; box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 -5px 0 #e8d3a8, 4px 4px 0 rgb(59 42 42 / .2); }
+.tool-head { gap: 10px; min-height: 32px; }
+.tool-head b, .tool-state, .tool-more .tool-row .set-name, .tool-more .link-quiet, .tool-more > .link-quiet { font-size: var(--fs, 16px) !important; line-height: 1.25 !important; }
+.tool-state { color: #8a6a50; }
+.tool-more { gap: 8px; }
+body.g-on :is(#f-hotkey, #f-chatkey), body.g-on #f-dir, body.g-on .px-select button { font-size: var(--fs, 16px) !important; }
+body.g-on :is(#f-hotkey, #f-chatkey) { height: 32px !important; }
+.tool-more #f-shot-more, .tool-more #f-shot-chat { grid-template-columns: 5em minmax(0, 1fr) auto; }
+body.g-on .g-close { margin-right: 4px; font-size: var(--fs2, 24px) !important; line-height: 28px !important; }
+/* 关闭钮的 ×：7×7 的像素叉，画成图，不靠字体（字体里的 × 太小还偏下） */
+body.g-on .g-close {
+  font-size: 0 !important; color: transparent;
+  background: #c2392c url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 7' shape-rendering='crispEdges'%3E%3Cpath fill='%23fffaee' d='M0 0h2v1h1v1h1v-1h1v-1h2v2h-1v1h-1v1h1v1h1v2h-2v-1h-1v-1h-1v1h-1v1h-2v-2h1v-1h1v-1h-1v-1h-1z'/%3E%3C/svg%3E") center / 14px 14px no-repeat !important;
+  image-rendering: pixelated;
+}
+body.g-on .g-close:hover { background-color: #d84a3a !important; }

@@ -100,7 +100,7 @@
   const W = COLS * UNIT + (COLS - 1) * GAP + 2 * WALL + ELEV + 1;
   const BX = Math.round((WORLD_W - W) / 2);
   const IX0 = BX + WALL, IX1 = BX + W - WALL - ELEV - 1, EX = IX1 + 1;   // 室内左右、电梯井左边
-  const DESK_STEP = 62, MEET_N = 4;
+  const DESK_STEP = 62, MEET_N = 4, HIRE = '__hire';   // HIRE：空工位，点了招人
   let L = null;   // { floors, rooms, worldH, groundY }
 
   // 楼从房间登记表（ROOMS，在下面）排出来：按 order 从上往下，一间占 span 格（默认 1），一层填满了换下一层；
@@ -154,6 +154,10 @@
       const r = offices.find(o => o.row === Math.floor(k / perRow));
       if (r) desks.set(b.id, { fl: r.fl, x: r.x + (k % perRow) * DESK_STEP, line: r.y + r.h - 4 + 0 });
     });
+    // 招人的地方：最后一间工作间的下一张空桌；桌子都坐满了就是茶水角（不为一个招人牌子多盖一整间）
+    { const k = bots.length, last = offices[offices.length - 1], r = offices.find(o => o.row === Math.floor(k / perRow));
+      if (r) desks.set(HIRE, { fl: r.fl, x: r.x + (k % perRow) * DESK_STEP, line: r.y + r.h - 4, hire: true });
+      else if (last) desks.set(HIRE, { fl: last.fl, x: last.x + perRow * DESK_STEP - 12, line: last.y + last.h - 4, hire: true }); }
     const lobby = list.find(x => x.kind === 'lobby');
     const lobbyRoom = rooms.find(r => r.kind === 'lobby');
     const lead = leadBot();
@@ -541,7 +545,7 @@
   defineRoom({
     kind: 'office', order: 50, multi: true, desks: true, shows: '#team',
     name: r => (r.row ? `工作间 ${r.row + 1}` : '工作间 · 团队'),
-    floors: ctx => Math.ceil(ctx.bots.length / ctx.perRow),
+    floors: ctx => Math.max(1, Math.ceil(ctx.bots.length / ctx.perRow)),
     split: it => [{ kind: 'office', extra: { row: it.i } }],
     open: () => click('#team-link'),
     // 有底图时：一格一个隔间（desk.png，62 宽），排满 perRow 格，剩下的地方是茶水角
@@ -559,6 +563,7 @@
       const a = artOf('desk');
       for (const [id, d] of L.desks) {
         if (d.fl !== r.fl) continue;
+        if (d.hire) { bubble(g, d.x + 24, d.line - 50 + f(t, 700) % 2, '+', '#4f9e5c'); continue; }
         const ac = actors.get(id), b = ac?.b, seated = ac && ac.mode === 'sit' && ac.fl === r.fl;
         if (!a) {
           deskAt(g, b, d.x + 8, d.line, t, seated);
@@ -903,8 +908,9 @@
     }
     if (u >= 1.4) for (const [id, d] of L.desks) {
       const b = (team.bots || []).find(x => x.id === id);
-      if (!b) continue;
+      if (!b && !d.hire) continue;
       const p = toScreen(d.x + (d.front ? 24 : 31), d.line + 1), va = viewArea();
+      if (d.hire) { if (p.y >= va.y && p.y <= va.y + va.h - 10) out.push(`<span class="g-name hire" data-x="${Math.round(p.x)}" data-y="${Math.round(p.y)}" data-c="1">＋ 招人</span>`); continue; }
       if (p.y < va.y || p.y > va.y + va.h - 10) continue;
       out.push(`<span class="g-name ${b.state}" data-x="${Math.round(p.x)}" data-y="${Math.round(p.y)}" data-c="1">${esc(b.name)}</span>`);
     }
@@ -919,7 +925,9 @@
   function drawHud() {
     const bots = team.bots || [];
     const cost = bots.reduce((s, b) => s + (b.today?.cost || 0), 0);
-    const busy = bots.filter(b => b.state === 'working').length;
+    // 顶栏只放楼里看不出来的：时间天气、今天花的钱、有新版时的更新按钮。
+    // 在干活看工位、等你的信看大堂信件架、没人接的事看看板、盖会议室点工地、招人点空工位、返回点窗口的 ×
+    const vEl = $('#version'), upd = vEl && !/^v?\d+(\.\d+)*$/.test(vEl.textContent.trim()) ? vEl.textContent.trim() : '';
     // 钟点按所在地（和天一致）；有天气就跟一句气温和天气
     const d = WX ? new Date(Date.now() + WX.offset * 1000) : new Date(), U = !!WX;
     const [mo, da, dw, hh, mi] = U ? [d.getUTCMonth(), d.getUTCDate(), d.getUTCDay(), d.getUTCHours(), d.getUTCMinutes()] : [d.getMonth(), d.getDate(), d.getDay(), d.getHours(), d.getMinutes()];
@@ -928,24 +936,19 @@
       <div class="g-brand"><i class="g-logo"></i><span>MASS 大楼</span></div>
       <div class="g-time">${mo + 1}/${da} 周${wk} ${String(hh).padStart(2, '0')}:${String(mi).padStart(2, '0')}${WX ? ` ${wxName()}${Math.round(WX.temp)}°` : ''}</div>
       <div class="g-stats">
-        <span class="g-stat coin" title="今天花的钱">$${cost.toFixed(2)}</span>
-        <span class="g-stat busy" title="正在干活">${busy}/${bots.length} 在干活</span>
-        <button class="g-stat mail${waiting() ? ' hot' : ''}" data-go="lobby" title="等你回话">${waiting()} 封等你</button>
-        <span class="g-stat todo" title="没人接的事">${(team.todos || []).length} 件没人接</span>
+        <span class="g-stat coin" title="所有 bot 今天调模型一共花的钱">今天花 $${cost.toFixed(2)}</span>
       </div>
       <div class="g-acts">
-        ${roomMode ? '<button class="g-btn back" data-act="home">返回大楼</button>' : ''}
-        <button class="g-btn" data-act="hire">招人</button>
-        <button class="g-btn" data-act="build">盖会议室</button>
-        <button class="g-btn ver" data-act="version">${esc($('#version')?.textContent || '')}</button>
+        ${upd ? `<button class="g-btn" data-act="version">${esc(upd)}</button>` : ''}
       </div>`;
     if (hud.dataset.html !== html) { hud.innerHTML = html; hud.dataset.html = html; }
+    if (roomMode?.kind === 'shop') toolLive();
   }
 
   // ================================================================ 点房间：替你点原来的按钮，镜头推进去
   const click = sel => { const el = typeof sel === 'string' ? $(sel) : sel; el?.click(); };
   // 设置拆到各个房间：机房只放引擎、金库只放数据、工具房放功能和外观、天台放设备；别的组藏起来
-  const SET_ROOM = { 引擎: ['引擎'], 数据: ['数据'], 功能: ['功能', '外观'], 设备: ['设备'] };
+  const SET_ROOM = { 引擎: ['引擎'], 数据: ['数据'], 功能: ['功能'], 设备: ['设备'] };
   function groupSettings() {
     const body = $('#settings .settings-body');
     if (!body || body.querySelector('.set-group')) return;
@@ -955,8 +958,53 @@
       if (grp) grp.append(el);
     }
   }
+  // 工具房：一面挂满工具的墙。一件工具一张卡：图标、名字、拉杆开关，下面一行现在的状态，再下面是它自己的几个小设置。
+  // 原来的输入框、开关原样搬进卡片（app.js 按 id 认它们，事件都还在），不另做一套。
+  const TOOLS = [
+    { name: '真实天气', icon: 'i_calendar', sw: '#f-weather', live: () => WX ? `${WX.city} · ${wxName()} ${Math.round(WX.temp)}°` : '跟着本机时钟' },
+    { name: '不息屏', icon: 'i_energy', sw: '#f-awake' },
+    { name: '浏览器', icon: 'i_search', sw: '#f-browser', more: ['#f-browser-login', '#f-headed-row'] },
+    { name: '截图', icon: 'i_note', sw: '#f-shot', state: '#f-shot-state', more: ['#f-shot-more', '#f-shot-chat'] },
+    { name: '派活接口', icon: 'i_key', sw: '#f-mcp', state: '#f-mcp-state', more: ['#f-mcp-copy'] },
+    { name: '键鼠共享', icon: 'i_wrench', sw: '#f-df', state: '#f-df-state', more: ['#f-df-act', '#f-df-more'], row: '#f-df-row' },
+    { name: '界面风格', icon: 'i_gear', more: ['#f-theme'] },
+    { name: '版本', icon: 'i_clock', live: () => $('#version')?.textContent || '', act: ['检查更新', () => click('#version')] },
+  ];
+  function toolWall() {
+    const grp = $('#settings .set-group[data-group="功能"]');
+    if (!grp || grp.querySelector('.tool-wall')) return;
+    const wall = document.createElement('div'); wall.className = 'tool-wall';
+    for (const t of TOOLS) {
+      const card = document.createElement('div'); card.className = 'tool-card';
+      card.innerHTML = `<div class="tool-head"><img class="tool-ico" src="../assets/ui/${t.icon}.png" alt=""><b>${esc(t.name)}</b></div><div class="tool-state"></div><div class="tool-more"></div>`;
+      const head = card.firstChild, state = card.children[1], more = card.children[2];
+      const sw = t.sw && $(t.sw);
+      if (sw) head.append(sw);
+      if (t.state && $(t.state)) state.append($(t.state));
+      if (t.live) { const sp = document.createElement('span'); sp.className = 'tool-live'; state.append(sp); t.liveEl = sp; }
+      for (const sel of t.more || []) {
+        const el = $(sel);
+        if (!el) continue;
+        if (el.classList.contains('set-row')) el.classList.add('tool-row');
+        else for (const sub of el.querySelectorAll?.('.set-row') || []) sub.classList.add('tool-row');
+        more.append(el);
+      }
+      if (t.act) { const b = document.createElement('button'); b.type = 'button'; b.className = 'link-quiet'; b.textContent = t.act[0]; b.addEventListener('click', t.act[1]); more.append(b); }
+      if (t.row) {   // 这台电脑用不了的工具（比如键鼠共享）：原来那行藏着，卡片也藏
+        const src = $(t.row), sync = () => { card.hidden = !!src?.hidden; };
+        sync(); if (src) new MutationObserver(sync).observe(src, { attributes: true, attributeFilter: ['hidden'] });
+      }
+      wall.append(card);
+    }
+    // 原来的行只剩空壳，藏起来
+    for (const el of [...grp.children]) if (el.tagName !== 'H2') el.classList.add('tool-old');
+    grp.append(wall);
+    $('#settings .set-group[data-group="外观"]')?.classList.add('tool-old');
+  }
+  function toolLive() { for (const t of TOOLS) if (t.liveEl) { const v = t.live(); if (t.liveEl.textContent !== v) t.liveEl.textContent = v; } }
+
   function settingsAt(title) {
-    groupSettings();
+    groupSettings(); toolWall(); toolLive();
     if ($('#settings')?.hidden) click('#open-settings');   // 已经开着再点会关上
     const want = SET_ROOM[title] || [title];
     $('#settings')?.classList.add('g-split');
@@ -976,9 +1024,10 @@
     if (!on() || !roomMode) return;
     for (const p of PAGES) for (const box of document.querySelectorAll(p.box)) {
       if (!box.offsetParent) continue;
-      const items = [...box.querySelectorAll(p.item)];
+      let items = [...box.querySelectorAll(p.item)];
       let pager = box.querySelector(':scope > .g-pager');
       items.forEach(x => x.classList.remove('g-off'));
+      items = items.filter(x => x.getClientRects().length);   // 本来就藏着的不算
       if (pager) pager.hidden = true;
       if (!items.length) continue;
       const bt = box.getBoundingClientRect(), padB = parseFloat(getComputedStyle(box).paddingBottom) || 0;
@@ -1009,11 +1058,52 @@
       pager.firstChild.disabled = n === 0; pager.lastChild.disabled = n === pages.length - 1;
     }
   }
+  // 下拉框：系统自带的那个白框和楼里格格不入。原来的 <select> 留着（app.js 认它），旁边换一个像素的：
+  // 选项少（≤3）就是一排按钮直接点；多的是一块像素按钮，点开一张像素小单子。选了就改原来的值并发 change。
+  const PXS = new Map();   // select → 像素控件
+  function pixSelects() {
+    if (!on()) return;
+    for (const sel of document.querySelectorAll('select')) {
+      let px = PXS.get(sel);
+      if (!px) {
+        px = document.createElement('div'); px.className = 'px-select';
+        px.addEventListener('click', e => {
+          const b = e.target.closest('button');
+          if (!b) return;
+          if (b.dataset.v != null) {
+            if (sel.value !== b.dataset.v) { sel.value = b.dataset.v; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+            px.classList.remove('open'); syncPx(sel, px); return;
+          }
+          for (const o of document.querySelectorAll('.px-select.open')) if (o !== px) o.classList.remove('open');
+          px.classList.toggle('open');
+        });
+        sel.classList.add('px-hidden'); sel.after(px); PXS.set(sel, px);
+      }
+      syncPx(sel, px);
+    }
+  }
+  function syncPx(sel, px) {
+    const opts = [...sel.options].map(o => [o.value, o.textContent.trim()]);
+    if (px.previousElementSibling !== sel) sel.after(px);   // select 被搬走了（比如搬进工具卡），跟过去
+    const key = sel.value + '|' + opts.map(o => o.join('=')).join(',') + '|' + sel.disabled;
+    if (px.dataset.key === key) return;
+    px.dataset.key = key;
+    const seg = opts.length > 0 && opts.length <= 3 && opts.reduce((n, [, t]) => n + t.length, 0) <= 14;
+    px.classList.toggle('seg', seg);
+    const btn = ([v, t]) => `<button type="button" data-v="${esc(v)}" class="${v === sel.value ? 'on' : ''}">${esc(t || '—')}</button>`;
+    if (seg) { px.innerHTML = opts.map(btn).join(''); return; }
+    const cur = opts.find(([v]) => v === sel.value)?.[1] || (opts.length ? '选一个' : '没有可选的');
+    px.innerHTML = `<button type="button" class="px-cur"${opts.length ? '' : ' disabled'}>${esc(cur)}</button><div class="px-list">${opts.map(btn).join('')}</div>`;
+  }
+  document.addEventListener('click', e => { if (!e.target.closest('.px-select')) for (const o of document.querySelectorAll('.px-select.open')) o.classList.remove('open'); });
+  document.addEventListener('change', e => { const px = PXS.get(e.target); if (px) syncPx(e.target, px); });
+
   let fitQueued = 0;
-  function queueFit() { if (!fitQueued) fitQueued = requestAnimationFrame(() => { fitQueued = 0; fitPages(); }); }
+  function queueFit() { if (!fitQueued) fitQueued = requestAnimationFrame(() => { fitQueued = 0; pixSelects(); fitPages(); }); }
   function enter(r, deskId) {
     const d = RK[r.kind];
     if (!d || d.inert || r.locked) return;
+    if (deskId === HIRE) return click('#new-bot');
     if (deskId) click($(`#bots .bot-item[data-id="${CSS.escape(deskId)}"]`));
     else d.open?.(r);
     if (!d.stay) focusRoom(r, deskId);
@@ -1124,7 +1214,7 @@
     relayout();
     home(true);
     loadWeather(); setInterval(loadWeather, 15 * 60e3);
-    groupSettings();
+    groupSettings(); pixSelects(); setInterval(pixSelects, 1000);   // app.js 直接改 value 不发事件：每秒对一下
     // 页面内容变了（新信、新便签）、窗口大小变了：重新分页；翻页条自己的变化不算
     new MutationObserver(ms => { if (ms.some(m => !m.target.closest?.('.g-pager'))) queueFit(); }).observe($('#main'), { childList: true, subtree: true });
     addEventListener('resize', queueFit);
