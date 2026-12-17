@@ -11,7 +11,11 @@ const root = path.resolve(import.meta.dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const { owner, repo } = pkg.build.publish[0];
 const version = pkg.version, tag = `v${version}`;
-const token = execFileSync('git', ['credential', 'fill'], { input: 'protocol=https\nhost=github.com\n\n', encoding: 'utf8' })
+// 远端地址里写了用户名（https://Mass404@github.com/...）就按它取：凭据管理器里有几个 GitHub 账号时，不带用户名会弹窗选账号、卡在那里
+const user = (() => {
+  try { return new URL(execFileSync('git', ['remote', 'get-url', 'origin'], { cwd: root, encoding: 'utf8' }).trim()).username; } catch { return ''; }
+})();
+const token = execFileSync('git', ['credential', 'fill'], { input: `protocol=https\nhost=github.com\n${user ? `username=${user}\n` : ''}\n`, encoding: 'utf8' })
   .match(/^password=(.*)$/m)?.[1];
 if (!token) { console.error('这台电脑上 git 没有 GitHub 登录'); process.exit(1); }
 
