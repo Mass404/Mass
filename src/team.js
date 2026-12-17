@@ -102,6 +102,7 @@
     return `
       <div class="tb-head"><span class="tb-org">MASS</span><span class="tb-slot"></span><span class="tb-led" title="${LABEL[b.state]}"></span></div>
       <div class="tb-photo"><span class="tb-px">${document.body.classList.contains('g-on') ? `<img class="tb-pixface" src="../assets/team/c/face_${b.face}.png" alt="" draggable="false">` : `<img src="../assets/team/a/avatar-${b.face + 1}.svg" alt="" draggable="false">`}</span>${emote[b.state] || ''}</div>
+      <div class="tb-info">
       <div class="tb-name">${esc(b.name)}</div>
       <div class="tb-duty" title="${esc(b.duty)}">${esc(b.duty)}</div>
       <div class="tb-prog"><i></i></div>
@@ -113,6 +114,7 @@
         ${t && t.cost > 0 ? `<span class="tb-cost" title="今天">${money(t.cost)}</span>` : ''}
         ${barcode(b.id)}
         ${t ? `<span class="tb-done" title="今天做完">${icons.done}${t.done}</span>` : ''}
+      </div>
       </div>
       <div class="tb-gloss"></div>`;
   }

@@ -869,7 +869,8 @@ function runSync() {
     try {
       // 手填的地址走原来的路，拿不到 token；只有登录后选的仓库才走 transport
       const remote = target.github ? { transport: ghTransport(target.github) } : { remote: target.remote };
-      const r = await sync.syncUntilPushed(dataDir(), { ...remote, deviceName: device().name });
+      const step = (i, text) => { syncState.step = { i, n: 4, text }; if (win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'sync-step', step: syncState.step }); };
+      const r = await sync.syncUntilPushed(dataDir(), { ...remote, deviceName: device().name, step });
       Object.assign(syncState, { at: new Date().toISOString(), error: null });
       if (r.pulled && win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'synced' });
       return r;
@@ -878,6 +879,8 @@ function runSync() {
       throw error;
     } finally {
       lastSync = Date.now();
+      syncState.step = null;
+      if (win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'sync-step', step: null, state: syncState });
     }
   });
   syncChain = job.catch(() => {});
@@ -1196,7 +1199,8 @@ async function ghWork(fn) {
 const ghLogin = github.makeLogin({
   clientId: gh.clientId, loginBase: gh.loginBase, fetch: (url, opts) => gh.fetch(url, opts),
   onChange: githubChanged,
-  onCode: () => require('electron').shell.openExternal(github.DEVICE_PAGE),
+  // 验证码先放进剪贴板，用户在 GitHub 页面上直接粘贴，不用对着抄
+  onCode: code => { try { require('electron').clipboard.writeText(code); } catch { /* 剪贴板用不了就照旧手抄 */ } return require('electron').shell.openExternal(github.DEVICE_PAGE); },
   onToken: async (token, alive) => {
     const login = await github.whoami({ fetch: gh.fetch, apiBase: gh.apiBase, token });
     if (!alive()) return;   // 问名字的工夫被取消了

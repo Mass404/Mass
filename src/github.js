@@ -31,7 +31,7 @@ const wait = (ms, signal) => new Promise(resolve => {
 });
 
 /**
- * 一次只有一个登录在跑。onCode() 拿到验证码时调；onToken(token, alive) 授权成功时调（取消了就不调，alive() 查期间有没有被取消）；onChange() 状态变了就调。
+ * 一次只有一个登录在跑。onCode(code) 拿到验证码时调；onToken(token, alive) 授权成功时调（取消了就不调，alive() 查期间有没有被取消）；onChange() 状态变了就调。
  */
 function makeLogin({ clientId, loginBase, fetch, onCode, onToken, onChange = () => {}, sleep = wait, now = Date.now }) {
   let cur = null;      // { ctrl, code, done }
@@ -56,7 +56,7 @@ function makeLogin({ clientId, loginBase, fetch, onCode, onToken, onChange = () 
     if (!d.device_code || !d.user_code) throw new Error('GitHub 没给验证码' + (d.error ? `：${d.error}` : ''));
     job.code = String(d.user_code);
     onChange();
-    await onCode();
+    await onCode(job.code);
     let interval = Number(d.interval) || 5;
     const deadline = now() + (Number(d.expires_in) || 900) * 1000;
     for (;;) {

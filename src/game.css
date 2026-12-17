@@ -541,3 +541,191 @@ body.g-on.g-room #settings .set-group[data-group="设备"].on { padding: 14px 22
 #settings .tool-wall [hidden] { display: none !important; }
 body.g-on.g-room #settings :is(.tool-mid, .dev-v) input:not([type=checkbox]) { height: 34px !important; padding: 0 10px !important; box-sizing: border-box; }
 body.g-on.g-room #settings #s-data { padding-left: 34px !important; }
+
+/* ================================================================ 工位窗口（12-17）
+   标题条已经写着「主管 的工位」：头像不再重复；名字是改名入口，留着但做成小字；模型做成小标签；
+   右边三个图标配上字（定时 / 记忆 / 新对话），像素按钮 */
+body.g-on #chat .chat-head #bot-avatar { display: none; }
+body.g-on #chat .chat-head { padding: 10px 22px !important; gap: 10px; align-items: center; }
+body.g-on #chat .chat-head #bot-name { font-size: var(--fs, 16px) !important; color: #3b2a2a; }
+body.g-on #chat .chat-head #bot-name::after { content: ' ✎'; color: #b0907a; }
+body.g-on #chat .chat-head #bot-model:not(:empty) { padding: 2px 8px; background: #efe2c4; box-shadow: inset 0 0 0 2px #c9b48e; color: #5a4636; font-size: var(--fs1, 13px) !important; }
+body.g-on #chat .chat-head #bot-note.g-moved { display: none; }
+body.g-on #chat .chat-head .icon { width: auto !important; height: 32px; padding: 0 10px !important; gap: 6px; display: inline-flex; align-items: center;
+  background: #fff3d6 !important; box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 -5px 0 #e0c89a !important; color: #3b2a2a !important; border: 0 !important; }
+body.g-on #chat .chat-head .icon::after { content: attr(title); font-size: var(--fs1, 13px); }
+body.g-on #chat .chat-head .icon:hover { background: #ffe08a !important; }
+body.g-on #chat .chat-head .icon[aria-pressed="true"], body.g-on #chat .chat-head .icon.on { background: #ffe08a !important; }
+#g-engine-tip { display: flex; align-items: center; gap: 12px; margin: 0 auto 10px; max-width: 100%; padding: 10px 14px;
+  background: #fff1e0; box-shadow: inset 0 0 0 2px #b0503a, inset 0 -4px 0 #f0c8b0; color: #7a2e20; }
+#g-engine-tip[hidden] { display: none; }
+#g-engine-tip img { width: 24px; height: 24px; image-rendering: pixelated; flex: none; }
+#g-engine-tip span { flex: 1; min-width: 0; }
+#g-engine-tip button { flex: none; height: 32px; padding: 0 14px; border: 0; cursor: pointer; font: inherit; color: #fffaee;
+  background: #4f9e5c; box-shadow: inset 0 0 0 2px #2f6b3a, inset 0 -4px 0 #3c7f48; }
+#g-engine-tip button:hover { background: #5cb46a; }
+
+/* ================================================================ 工作间：员工卡片（12-17 重做）
+   不要挂绳、洞洞板、条码、3D 摇晃：楼里每人已经有自己的桌子了，这里是一张张横着的员工卡，
+   左边头像，右边名字 + 状态灯、职责、模型和所在电脑、今天做完几件 / 花了多少。点一下翻到背面看最近做的事。
+   右边一列是没人接的事，拖到卡片上派给他。 */
+body.g-on #main #team { flex-direction: row; gap: 0; }
+body.g-on #main #team .tb-wall { background: none !important; padding: 18px 20px !important; overflow: hidden; }
+body.g-on #main #team .tb-rack { zoom: 1 !important; margin: 0 !important; width: 100%; align-content: start;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)) !important; gap: 14px !important; }
+body.g-on #main #team :is(.tb-peg, .tb-strap, .tb-gloss, .tb-bar, .tb-head, .tb-prog, .tb-stripe) { display: none !important; }
+body.g-on #main #team .tb-hang { transform: none !important; display: block; }
+body.g-on #main #team .tb-badge { width: 100% !important; height: 132px !important; transform: none !important; border-radius: 0; }
+body.g-on #main #team .tb-card { border-radius: 0; transform: none; transition: none; }
+body.g-on #main #team .tb-card.flipped .tb-front { display: none; }
+body.g-on #main #team .tb-card:not(.flipped) .tb-back { display: none; }
+body.g-on #main #team .tb-face { transform: none !important; backface-visibility: visible; border-radius: 0; border: 0;
+  background: #fff3d6 !important; box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 -5px 0 #e0c89a !important; }
+body.g-on #main #team .tb-badge:hover .tb-face { background: #fff8e4 !important; box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 -5px 0 #e0c89a, 0 0 0 3px #ffd36a !important; }
+body.g-on #main #team .tb-hang.lead .tb-face { box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 -5px 0 #e9c56a !important; background: #fff0c8 !important; }
+body.g-on #main #team .tb-front {
+  display: grid !important; grid-template-columns: 92px minmax(0, 1fr); grid-template-rows: auto auto 1fr auto;
+  column-gap: 14px; padding: 12px 14px 14px 12px; align-items: start; text-align: left;
+}
+body.g-on #main #team .tb-photo { grid-row: 1 / 5; width: 92px !important; height: 104px !important; margin: 0 !important; border-radius: 0 !important;
+  box-shadow: inset 0 0 0 2px #3b2a2a !important; overflow: hidden; position: relative; background: #f1e6cf; }
+body.g-on #main #team .tb-photo .tb-px { position: absolute; inset: 2px; }
+body.g-on #main #team .tb-name { grid-column: 2; margin: 0 !important; text-align: left; font-size: var(--fs, 16px) !important; color: #3b2a2a; display: flex; align-items: center; gap: 8px; }
+body.g-on #main #team .tb-duty { grid-column: 2; margin: 2px 0 0 !important; text-align: left; color: #8a6a50; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+body.g-on #main #team .tb-facts { grid-column: 2; align-self: end; display: flex !important; flex-wrap: wrap; gap: 6px; margin: 0 !important; justify-content: flex-start; }
+body.g-on #main #team .tb-facts span { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; background: #efe2c4; box-shadow: inset 0 0 0 2px #c9b48e; color: #5a4636; max-width: 100%; }
+body.g-on #main #team .tb-facts svg { width: 13px; height: 13px; flex: none; }
+body.g-on #main #team .tb-foot { grid-column: 2; display: flex !important; gap: 12px; margin: 6px 0 0 !important; justify-content: flex-start; color: #5a4636; min-height: 1.4em; }
+body.g-on #main #team .tb-foot svg { width: 13px; height: 13px; }
+body.g-on #main #team .tb-done, body.g-on #main #team .tb-cost { display: inline-flex; align-items: center; gap: 4px; }
+/* 状态灯：名字后面一个小方块 */
+body.g-on #main #team .tb-hang .tb-name::after { content: ''; width: 10px; height: 10px; flex: none; background: #b8ad98; box-shadow: inset 0 0 0 2px rgb(0 0 0 / .25); }
+body.g-on #main #team .tb-hang.s-working .tb-name::after { background: #4f9e5c; }
+body.g-on #main #team .tb-hang.s-waiting .tb-name::after { background: #e8a92a; }
+body.g-on #main #team .tb-hang.s-error .tb-name::after { background: #c84a3a; }
+body.g-on #main #team .tb-hang.s-offline .tb-face { filter: grayscale(.6); }
+body.g-on #main #team .tb-emote { position: absolute; right: 4px; top: 4px; }
+/* 背面：最近做的事 */
+body.g-on #main #team .tb-back { padding: 10px 14px; display: flex; flex-direction: column; gap: 4px; overflow: hidden; }
+body.g-on #main #team .tb-back-head { display: flex; justify-content: space-between; color: #3b2a2a; }
+body.g-on #main #team .tb-back ul { margin: 0; padding: 0; list-style: none; overflow: hidden; flex: 1; }
+body.g-on #main #team .tb-back li { display: flex; gap: 8px; align-items: center; white-space: nowrap; }
+body.g-on #main #team .tb-back li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* 右边：没人接的事 */
+body.g-on #main #team .tb-tray { order: 2; flex: none; width: 280px; padding: 18px 18px 18px 0 !important; background: none !important; border: 0 !important; }
+body.g-on #main #team .tb-tray::before { content: '没人接的事 · 拖到人身上派给他'; display: block; margin-bottom: 10px; color: #8a6a50; }
+body.g-on #main #team .tb-slips { gap: 8px !important; }
+body.g-on #main #team .tb-slip { transform: none !important; border-radius: 0 !important; padding: 8px 12px !important;
+  background: #fff8c8 !important; box-shadow: inset 0 0 0 2px #d9b84a, inset 0 -4px 0 #f0dc8a !important; }
+body.g-on #main #team .tb-slip::before { display: none !important; }
+body.g-on #main #team .tb-slip:hover { background: #fff1a0 !important; }
+body.g-on #main #team .tb-slip-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+body.g-on #main #team .tb-front > * { position: static !important; transform: none !important; }
+body.g-on #main #team .tb-front .tb-photo { position: relative !important; }
+body.g-on #main #team .tb-card .tb-name { grid-row: 1; font-size: var(--fs, 16px) !important; line-height: 1.4 !important; }
+body.g-on #main #team .tb-card .tb-duty { grid-row: 2; font-size: var(--fs1, 13px) !important; }
+body.g-on #main #team .tb-card .tb-facts { grid-row: 3; }
+body.g-on #main #team .tb-card .tb-foot { grid-row: 4; background: none !important; border: 0 !important; padding: 0 !important; }
+body.g-on #main #team .tb-photo .tb-emote { position: absolute !important; right: 4px; top: 4px; }
+body.g-on #main #team .tb-slip-title { font-size: var(--fs, 16px); line-height: 1.4; }
+body.g-on #main #team .tb-slip-from { font-size: var(--fs1, 13px); color: #8a6a50; }
+
+/* 同步进度条 */
+#s-sync-state { display: inline-flex; align-items: center; gap: 8px; }
+#s-sync-state .sync-prog { display: inline-block; width: 120px; height: 12px; background: #efe2c4; box-shadow: inset 0 0 0 2px #3b2a2a; position: relative; }
+#s-sync-state .sync-prog i { position: absolute; left: 2px; top: 2px; bottom: 2px; width: 0; background: #4f9e5c; transition: width .35s ease-out; }
+/* 键鼠共享开着：另一台、接在哪、方向、端口、剪贴板回传横着一排；「切换到 Mass」按钮挪到总开关左边 */
+.tool-mid .tool-more #f-df-more:not([hidden]) { display: flex !important; flex-wrap: wrap; align-items: center; gap: 8px 20px; }
+.tool-mid .tool-more #f-df-more .tool-row { display: inline-flex !important; align-items: center; gap: 8px; }
+.tool-mid .tool-more #f-df-more #f-df-port { width: 6em !important; min-width: 0; }
+.tool-mid .tool-more #f-df-more .set-value:empty { display: none !important; }
+/* 键鼠共享开着、下面多出一串设置时占整行 */
+.tool-wall .tool-card:has(#f-df-more:not([hidden])) { grid-column: 1 / -1; }
+/* 版本号：顶栏最右边一个小灰牌，点了检查更新 */
+#g-hud .g-acts { margin-left: auto; }
+#g-hud .g-ver { border: 0; cursor: pointer; font: inherit; font-size: var(--fs1, 13px) !important; padding: 2px 8px; color: #8a7a68; background: none; }
+#g-hud .g-ver:hover { color: #3b2a2a; background: #f3e4c4; }
+/* 员工卡正面：左头像、右一列信息（flex，不靠 grid 行） */
+body.g-on #main #team .tb-front { display: flex !important; flex-direction: row; gap: 14px; align-items: stretch; }
+body.g-on #main #team .tb-front .tb-photo { flex: none; }
+body.g-on #main #team .tb-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+body.g-on #main #team .tb-info > * { grid-column: auto !important; grid-row: auto !important; margin: 0 !important; }
+body.g-on #main #team .tb-info .tb-facts { margin-top: auto !important; }
+body.g-on #main #team .tb-card .tb-info .tb-duty { font-size: var(--fs, 16px) !important; }
+body.g-on #main #team .tb-card .tb-info :is(.tb-facts, .tb-foot) span { font-size: var(--fs1, 12px) !important; }
+body.g-on #main #team .tb-info .tb-facts { justify-content: flex-start !important; }
+body.g-on #main #team .tb-card .tb-info :is(.tb-facts, .tb-foot) :is(span, b, em) { font-size: 13px !important; }
+body.g-on #main #team .tb-info .tb-foot { order: 9; }
+body.g-on #main #team .tb-front .tb-photo { box-shadow: none !important; outline: 2px solid #3b2a2a; outline-offset: -2px; }
+body.g-on #main #team .tb-front .tb-photo .tb-px { inset: 0; }
+body.g-on #chat .chat-head .icon::after, body.g-on #chat .chat-head #bot-model:not(:empty) { font-size: 14px !important; }
+body.g-on #main #composer .send[hidden] { display: none !important; }
+/* ================================================================ 过渡动画（12-17）
+   开窗口：镜头推进的同时窗口从下面升上来，内容晚一点淡入；关窗口：往下收 + 淡出，跟镜头拉远一起；
+   换页、翻员工卡、在窗口里换内容：短的滑入/翻转，不再一下跳过去。系统设了「减少动态效果」就都不放。 */
+body.g-on.g-room #main { animation: g-rise .28s cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes g-rise { from { opacity: 0; transform: translateY(40px) scale(.985); } to { opacity: 1; transform: none; } }
+body.g-on.g-room #main > section:not([hidden]) { animation: g-fade .24s ease-out .06s both; }
+@keyframes g-fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+body.g-on.g-room.g-leaving #main { animation: g-sink .2s cubic-bezier(.4, 0, 1, 1) both; pointer-events: none; }
+@keyframes g-sink { to { opacity: 0; transform: translateY(36px) scale(.985); } }
+.g-turn.g-next > :not(.g-off):not(.g-pager):not(h2) { animation: g-in-r .22s ease-out both; }
+.g-turn.g-prev > :not(.g-off):not(.g-pager):not(h2) { animation: g-in-l .22s ease-out both; }
+@keyframes g-in-r { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: none; } }
+@keyframes g-in-l { from { opacity: 0; transform: translateX(-18px); } to { opacity: 1; transform: none; } }
+body.g-on #main #team .tb-card.flipped .tb-back, body.g-on #main #team .tb-card:not(.flipped) .tb-front { animation: g-flip .22s ease-out; }
+@keyframes g-flip { from { transform: scaleX(.2); opacity: .4; } to { transform: none; opacity: 1; } }
+#settings .tool-card, .px-select .px-list, #g-engine-tip { transition: background-color .15s, box-shadow .15s; }
+body.g-on input.switch, body.g-on input.switch::before { transition: background-color .15s, transform .15s ease-out, left .15s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  body.g-on.g-room #main, body.g-on.g-room #main > section, .g-turn > *, body.g-on #main #team .tb-face { animation: none !important; }
+}
+/* 员工卡上的 ? / !：和楼里头顶一样的白色对话气泡（圆角、深色描边、左下一个小尾巴、彩色粗字） */
+body.g-on #main #team .tb-photo .tb-emote {
+  position: absolute !important; right: 4px; top: 4px; left: auto; width: 30px; height: 26px; padding: 0; margin: 0; transform: none !important;
+  display: flex; align-items: center; justify-content: center; border-radius: 8px; background: #fffdf5 !important;
+  border: 2px solid #3b2a2a; box-shadow: 2px 2px 0 rgb(0 0 0 / .18) !important; animation: g-bob 1.4s ease-in-out infinite;
+}
+body.g-on #main #team .tb-photo .tb-emote::before { display: none !important; }
+body.g-on #main #team .tb-photo .tb-emote::after {
+  content: ''; position: absolute; left: 5px; bottom: -8px; width: 0; height: 0;
+  border: 4px solid transparent; border-top: 5px solid #3b2a2a; border-left: 2px solid #3b2a2a; transform: skewX(-20deg);
+}
+body.g-on #main #team .tb-photo .tb-emote b { font: 900 18px/1 "Segoe UI", "Microsoft YaHei", sans-serif !important; color: #e39a1d; background: none !important; }
+body.g-on #main #team .s-error .tb-photo .tb-emote b { color: #d63f31; }
+@keyframes g-bob { 50% { transform: translateY(-2px); } }
+/* 名字顶上被切掉一截：信息列往下让一点 */
+body.g-on #main #team .tb-info { padding-top: 4px; }
+body.g-on #main #team .tb-card .tb-info .tb-name { line-height: 1.5 !important; overflow: visible; }
+/* ================================================================ 没人接的事：便签纸（12-17 第二版）
+   和别的像素控件一样 2px 深色描边；纸是暖黄，上面贴一条半透明胶带，右下角折一个角，下沿一道深一点的纸边；
+   标题和下面的便签左边对齐，翻页按钮统一一种样子 */
+body.g-on #main #team .tb-tray { padding: 18px 20px 18px 4px !important; display: flex; flex-direction: column; }
+body.g-on #main #team .tb-tray::before { padding: 0; margin: 0 0 14px; }
+body.g-on #main #team .tb-slips { margin: 0 !important; padding: 8px 0 0 !important; gap: 14px !important; }
+body.g-on #main #team .tb-slip {
+  position: relative; margin: 0 !important; padding: 12px 14px 12px !important; border: 0 !important;
+  background: linear-gradient(#fff3a6, #ffe98a) !important;
+  box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 -6px 0 #e9cc62, 3px 3px 0 rgb(59 42 42 / .18) !important;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%);
+}
+body.g-on #main #team .tb-slip::before {   /* 胶带 */
+  content: '' !important; display: block !important; position: absolute; left: 50%; top: -6px; width: 54px; height: 14px; margin-left: -27px;
+  background: rgb(255 255 255 / .55); box-shadow: inset 0 0 0 1px rgb(59 42 42 / .15); transform: rotate(-2deg); border-radius: 0 !important;
+}
+body.g-on #main #team .tb-slip::after {   /* 折角 */
+  content: ''; position: absolute; right: 0; bottom: 0; width: 14px; height: 14px;
+  background: linear-gradient(135deg, #d9b84a 50%, transparent 50%); box-shadow: none;
+}
+body.g-on #main #team .tb-slip:hover { background: linear-gradient(#fff7c0, #fff0a0) !important; transform: translateY(-2px) !important; }
+body.g-on #main #team .tb-slip-title { color: #3b2a2a; }
+body.g-on #main #team .tb-slip-from { display: block; margin-top: 6px; }
+/* 翻页：一种按钮样子，按得下去；到头了的那个变灰 */
+body.g-on #main .tb-pager { margin-top: auto; padding-top: 12px; display: flex; justify-content: center; align-items: center; gap: 12px; }
+body.g-on #main .tb-pager button, body.g-on #main .g-pager button {
+  width: 34px; height: 32px; padding: 0; border: 0 !important; border-radius: 0 !important; cursor: pointer; font: inherit; color: #3b2a2a;
+  background: #fff3d6 !important; box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 -5px 0 #e0c89a !important; transform: none !important;
+}
+body.g-on #main .tb-pager button:hover:not(:disabled), body.g-on #main .g-pager button:hover:not(:disabled) { background: #ffe08a !important; }
+body.g-on #main .tb-pager button:active:not(:disabled), body.g-on #main .g-pager button:active:not(:disabled) { box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 3px 0 #e0c89a !important; }
+body.g-on #main .tb-pager button:disabled, body.g-on #main .g-pager button:disabled { opacity: .4; cursor: default; }

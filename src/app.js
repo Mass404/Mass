@@ -899,6 +899,7 @@ window.mass.onEvent(e => {
   if (e.type === 'chatReset') { if (e.botId === current && view === 'chat') selectBot(current); return; }
   if (e.type === 'update') { refreshVersion(); return; }
   if (e.type === 'features') { window.mass.features().then(r => r.ok && showFeatures(r.value)); return; }
+  if (e.type === 'sync-step') { showSyncStep(e.step, e.state); return; }
   if (e.type === 'synced') { loadProjects(); loadBots().then(() => { loadInbox(); if (current && view === 'chat' && panel) loadPanel(); }); refreshAccount(); return; }
   if (e.type === 'github') { refreshAccount(); return; }
   if (e.type === 'showInbox') { $('#inbox-link').click(); return; }
@@ -1191,6 +1192,15 @@ function closeSettings() {
 $('#settings-close').addEventListener('click', closeSettings);
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && view === 'settings' && !document.querySelector('dialog[open]')) closeSettings(); });
 
+// 同步进度：第几步 / 共几步 + 一条进度条；同步完换回「同步于 几点」
+function showSyncStep(step, st) {
+  const el = $('#s-sync-state');
+  if (!step) { if (st) showSyncState(st, true); return; }
+  if (!el.querySelector('.sync-prog')) el.innerHTML = '<span class="sync-prog"><i></i></span><span class="sync-text"></span>';
+  el.querySelector('.sync-prog i').style.width = `calc((100% - 4px) * ${step.i / step.n})`;
+  el.querySelector('.sync-text').textContent = `${step.text}… ${step.i}/${step.n}`;
+}
+
 function showSyncState(st, on) {
   const at = st?.at ? new Date(st.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
   $('#s-sync-state').textContent = !on ? '' : st?.error ? st.error : at ? `同步于 ${at}` : '';
@@ -1206,7 +1216,7 @@ function showAccount(state) {
   shownRemote = remote;
   const button = (el, action, text) => { el.hidden = !action; el.dataset.action = action || ''; el.textContent = text || ''; el.disabled = action === 'none'; };
   let text = '', act = ['login', '用 GitHub 登录'], alt = [];
-  if (g.busy) { text = g.code; act = ['cancel', '取消']; }
+  if (g.busy) { text = g.code ? `验证码 ${g.code} 已复制，到 GitHub 页面粘贴` : '连 GitHub 中…'; act = ['cancel', '取消']; }
   else if (!g.loggedIn) { text = g.error || ''; if (!g.configured) act = ['none', '还没配置']; }
   else if (g.expired) { text = '登录过期'; act = g.configured ? ['login', '重新登录'] : ['none', '还没配置']; alt = ['logout', '退出登录']; }
   else if (g.working) { text = g.login; act = []; alt = ['logout', '退出登录']; }

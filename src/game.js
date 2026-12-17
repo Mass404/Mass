@@ -100,7 +100,9 @@
   const W = COLS * UNIT + (COLS - 1) * GAP + 2 * WALL + ELEV + 1;
   const BX = Math.round((WORLD_W - W) / 2);
   const IX0 = BX + WALL, IX1 = BX + W - WALL - ELEV - 1, EX = IX1 + 1;   // 室内左右、电梯井左边
-  const DESK_STEP = 62, MEET_N = 4, HIRE = '__hire';   // HIRE：空工位，点了招人
+  const DESK_STEP = 62, MEET_N = 4, HIRE = '__hire';
+  // 工作间里的第 k 张桌子：perRow 个隔间平均铺满整间（不在右边剩一条空），隔间之间是木隔板
+  const deskX = (r, k, perRow) => Math.round(r.x + k * (r.w / perRow) + (r.w / perRow - DESK_STEP) / 2);   // HIRE：空工位，点了招人
   let L = null;   // { floors, rooms, worldH, groundY }
 
   // 楼从房间登记表（ROOMS，在下面）排出来：按 order 从上往下，一间占 span 格（默认 1），一层填满了换下一层；
@@ -152,12 +154,11 @@
     const offices = rooms.filter(r => r.kind === 'office');
     bots.forEach((b, k) => {
       const r = offices.find(o => o.row === Math.floor(k / perRow));
-      if (r) desks.set(b.id, { fl: r.fl, x: r.x + (k % perRow) * DESK_STEP, line: r.y + r.h - 4 + 0 });
+      if (r) desks.set(b.id, { fl: r.fl, x: deskX(r, k % perRow, perRow), line: r.y + r.h - 4 + 0 });
     });
-    // 招人的地方：最后一间工作间的下一张空桌；桌子都坐满了就是茶水角（不为一个招人牌子多盖一整间）
-    { const k = bots.length, last = offices[offices.length - 1], r = offices.find(o => o.row === Math.floor(k / perRow));
-      if (r) desks.set(HIRE, { fl: r.fl, x: r.x + (k % perRow) * DESK_STEP, line: r.y + r.h - 4, hire: true });
-      else if (last) desks.set(HIRE, { fl: last.fl, x: last.x + perRow * DESK_STEP - 12, line: last.y + last.h - 4, hire: true }); }
+    // 招人的地方：下一张空桌。桌子都坐满了就在旁边一格再开一间工作间（楼是一格一格的，只多占一格）
+    { const k = bots.length, r = offices.find(o => o.row === Math.floor(k / perRow));
+      if (r) desks.set(HIRE, { fl: r.fl, x: deskX(r, k % perRow, perRow), line: r.y + r.h - 4, hire: true }); }
     const lobby = list.find(x => x.kind === 'lobby');
     const lobbyRoom = rooms.find(r => r.kind === 'lobby');
     const lead = leadBot();
@@ -545,18 +546,22 @@
   defineRoom({
     kind: 'office', order: 50, multi: true, desks: true, shows: '#team',
     name: r => (r.row ? `工作间 ${r.row + 1}` : '工作间 · 团队'),
-    floors: ctx => Math.max(1, Math.ceil(ctx.bots.length / ctx.perRow)),
+    floors: ctx => Math.ceil((ctx.bots.length + 1) / ctx.perRow),   // 总留一张空桌：点它招人
     split: it => [{ kind: 'office', extra: { row: it.i } }],
     open: () => click('#team-link'),
-    // 有底图时：一格一个隔间（desk.png，62 宽），排满 perRow 格，剩下的地方是茶水角
+    // 有底图时：perRow 个隔间（desk.png，62 宽）平均铺满整间，隔间之间一根木隔板
     base(g, r) {
       const a = artOf('desk');
       walls(g, r.x, r.y, r.w, r.h, C.office, C.office2);
       floorboards(g, r.x, r.y + r.h);
       if (a) {
-        for (let k = 0; k < L.perRow; k++) hd(g, a, r.x + k * DESK_STEP, r.y + r.h - a.height);
-        const cx = r.x + L.perRow * DESK_STEP;
-        put(g, 'COFFEE', cx + 6, r.y + r.h - 20); put(g, 'PLANT', cx + 20, r.y + r.h - 36);
+        const step = r.w / L.perRow;
+        for (let k = 0; k < L.perRow; k++) hd(g, a, deskX(r, k, L.perRow), r.y + r.h - a.height);
+        for (let k = 1; k < L.perRow; k++) {   // 隔板：深色木条 + 一道亮边
+          const gx = Math.round(r.x + k * step) - 2;
+          g.fillStyle = '#7a5434'; g.fillRect(gx, r.y + r.h - a.height, 4, a.height);
+          g.fillStyle = 'rgba(255,255,255,.18)'; g.fillRect(gx, r.y + r.h - a.height, 1, a.height);
+        }
       } else put(g, 'SMALL_PAINTING', r.x + r.w - 30, r.y - 8);
     },
     live(g, r, t) {
@@ -842,7 +847,8 @@
   }
   function tick(now) {
     if (!cam.from) return;
-    const k = Math.min(1, (now - cam.t0) / 420), e = 1 - (1 - k) ** 3;
+    // 慢起慢停（ease-in-out），比一下冲出去再刹住顺；缩放按对数插值，放大缩小速度均匀
+    const k = Math.min(1, (now - cam.t0) / 520), e = k < .5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2;
     cam.x = cam.from.x + (cam.tx - cam.from.x) * e; cam.y = cam.from.y + (cam.ty - cam.from.y) * e;
     cam.s = Math.exp(Math.log(cam.from.s) + (Math.log(cam.ts) - Math.log(cam.from.s)) * e);
     if (k >= 1) { cam.x = cam.tx; cam.y = cam.ty; cam.s = cam.ts; cam.from = null; }
@@ -895,7 +901,7 @@
   }
   let labelKey = '';
   function placeLabels() {
-    const key = `${cam.x}|${cam.y}|${cam.s}|${innerWidth}|${innerHeight}|${roomMode?.kind}|${L.rooms.length}|${waiting()}|${[...L.desks.keys()].join()}|${(team.bots || []).map(b => b.name + b.state).join()}|${$('#version')?.textContent}`;
+    const key = `${cam.x}|${cam.y}|${cam.s}|${innerWidth}|${innerHeight}|${roomMode?.kind}|${L.rooms.length}|${waiting()}|${[...L.desks.keys()].join()}|${(team.bots || []).map(b => b.name + b.state).join()}`;
     if (key === labelKey) return;
     labelKey = key;
     const dpr = devicePixelRatio || 1, u = cam.s / dpr;
@@ -914,9 +920,6 @@
       if (p.y < va.y || p.y > va.y + va.h - 10) continue;
       out.push(`<span class="g-name ${b.state}" data-x="${Math.round(p.x)}" data-y="${Math.round(p.y)}" data-c="1">${esc(b.name)}</span>`);
     }
-    // 奠基石：大楼左下角外墙根上一块小石牌，刻着版本号；点它检查更新（版本不放设置里）
-    { const p = toScreen(BX + WALL / 2, L.groundY - 8), va = viewArea(), v = $('#version')?.textContent?.trim() || '';
-      if (v && !roomMode && p.y > va.y && p.y < va.y + va.h - 10) out.push(`<button type="button" class="g-stone${$('#version')?.classList.contains('ready') ? ' ready' : ''}" data-x="${Math.round(p.x)}" data-y="${Math.round(p.y)}" title="点一下检查更新">${esc(v)}</button>`); }
     labels.innerHTML = out.join('');
     for (const el of labels.children) {
       el.style.setProperty('left', `${el.dataset.x}px`); el.style.setProperty('top', `${el.dataset.y}px`);
@@ -941,7 +944,8 @@
       <div class="g-stats">
       </div>
       <div class="g-acts">
-        ${upd ? `<button class="g-btn" data-act="version">${esc(upd)}</button>` : ''}
+        ${upd ? `<button class="g-btn" data-act="version">${esc(upd)}</button>`
+        : vEl?.textContent.trim() ? `<button class="g-ver" data-act="version" title="点一下检查更新">v${esc(vEl.textContent.trim().replace(/^v/, ''))}</button>` : ''}
       </div>`;
     if (hud.dataset.html !== html) { hud.innerHTML = html; hud.dataset.html = html; }
     if (roomMode?.kind === 'shop') toolLive();
@@ -968,7 +972,7 @@
     { name: '真实天气', icon: 'i_calendar', sw: '#f-weather', live: () => WX ? `${WX.city} · ${wxName()} ${Math.round(WX.temp)}°` : '跟着本机时钟' },
     { name: '不息屏', icon: 'i_energy', sw: '#f-awake' },
     { name: '派活接口', icon: 'i_key', sw: '#f-mcp', state: '#f-mcp-state', more: ['#f-mcp-copy'] },
-    { name: '键鼠共享', icon: 'i_wrench', sw: '#f-df', state: '#f-df-state', more: ['#f-df-act', '#f-df-more'], row: '#f-df-row' },
+    { name: '键鼠共享', icon: 'i_wrench', state: '#f-df-state', more: ['#f-df-more'], sw: ['#f-df-act', '#f-df'], row: '#f-df-row' },
     { name: '浏览器', icon: 'i_search', sw: '#f-browser', more: ['#f-browser-login', '#f-headed-row'], wide: true },
     { name: '截图', icon: 'i_note', sw: '#f-shot', state: '#f-shot-state', more: ['#f-shot-more', '#f-shot-chat'], wide: true },
   ];
@@ -982,8 +986,8 @@
   // 金库：数据放哪、跟 GitHub 同步、钥匙口令。「高级」折叠去掉，同步仓库直接摆出来
   const VAULT = [
     { name: '数据目录', icon: 'i_folder', more: ['#s-data'], wide: true },
-    { name: 'GitHub', icon: 'i_book', state: '#s-gh-state', more: ['#s-sync-state'], sw: ['#s-gh-act', '#s-gh-alt'] },
-    { name: '同步仓库', icon: 'i_server', more: ['#s-sync'], sw: ['#s-sync-now'] },
+    // 同步全靠 GitHub 登录选的仓库：手填仓库地址那一行去掉（输入框还在页面里藏着，app.js 照常读它）
+    { name: 'GitHub', icon: 'i_book', state: '#s-gh-state', more: ['#s-sync-state'], sw: ['#s-gh-act', '#s-gh-alt'], wide: true },
     { name: '钥匙口令', icon: 'i_key', more: ['#s-vault', '#s-vault-new-row'], sw: ['#s-vault-change'], wide: true },
   ];
   const BOARDS = { 功能: TOOLS, 引擎: ENGINES, 数据: VAULT };
@@ -1079,6 +1083,7 @@
           const d = +e.target.closest('button')?.dataset.d;
           if (!d) return;
           pageOf.set(box, Math.max(0, (pageOf.get(box) || 0) + d)); fitPages();
+          box.classList.remove('g-turn'); void box.offsetWidth; box.classList.add('g-turn', d > 0 ? 'g-next' : 'g-prev'); box.classList.toggle('g-prev', d < 0); box.classList.toggle('g-next', d > 0);
         });
         box.append(pager);
       }
@@ -1145,6 +1150,7 @@
     const k = Math.max(1, Math.min(8, Math.floor(innerWidth * dpr / (box.w * pad)), Math.floor(H * .26 * dpr / (box.h * pad))));
     const areaH = Math.ceil(box.h * pad * k / dpr);
     roomMode = { kind: r.kind, key: roomKey(r), deskId, areaH, box };
+    clearTimeout(leaveTimer); document.body.classList.remove('g-leaving');
     document.body.classList.add('g-room');
     document.body.style.setProperty('--g-top', `${HUD_H + areaH + 8}px`);
     queueFit();
@@ -1153,10 +1159,18 @@
     soon();
   }
   const roomKey = r => `${r.kind}:${r.proj?.id || r.fl}`;
+  // 关窗口：先让窗口往下收、淡出（和镜头拉远同时），收完再真的藏起来
+  let leaveTimer = 0;
   function leave() {
     if (!roomMode) return;
     roomMode = null;
-    document.body.classList.remove('g-room');
+    const body = document.body;
+    if (still.matches) body.classList.remove('g-room');
+    else {
+      body.classList.add('g-leaving');
+      clearTimeout(leaveTimer);
+      leaveTimer = setTimeout(() => { body.classList.remove('g-leaving'); if (!roomMode) body.classList.remove('g-room'); }, 200);
+    }
     $('#settings')?.classList.remove('g-split');
     home();
     soon();
@@ -1204,9 +1218,28 @@
   function soon() { if (!raf && on()) raf = requestAnimationFrame(frame); }
 
   // ================================================================ 开、关
+  // 工位窗口：「本机跑不了这个模型」不是名字旁边一行小红字，而是输入框上面一条说明 + 去机房的按钮
+  // （这时候发消息 bot 不会回，得先在机房接上引擎）
+  function deskSkin() {
+    const note = $('#bot-note'), form = $('#composer');
+    if (!note || !form || $('#g-engine-tip')) return;
+    const tip = document.createElement('div'); tip.id = 'g-engine-tip'; tip.hidden = true;
+    tip.innerHTML = '<img src="../assets/ui/i_server.png" alt=""><span></span><button type="button">去机房接引擎</button>';
+    tip.querySelector('button').addEventListener('click', () => window.MassGame.go('server'));
+    form.prepend(tip);
+    const sync = () => {
+      const t = note.textContent || '', bad = t.includes('跑不了');
+      tip.hidden = !bad; note.classList.toggle('g-moved', bad);
+      if (bad) tip.querySelector('span').textContent = `这台电脑还没接上能跑 ${t.replace(/^.*跑不了\s*/, '')} 的引擎，${$('#bot-name')?.textContent || 'bot'} 现在不会回话。`;
+    };
+    new MutationObserver(sync).observe(note, { childList: true, characterData: true, subtree: true });
+    sync();
+  }
+
   function mount() {
     if (cv) return;
     loadArt();
+    deskSkin();
     document.body.classList.add('g-on');
     cv = document.createElement('canvas'); cv.id = 'g-world'; cv.setAttribute('aria-hidden', 'true');
     labels = document.createElement('div'); labels.id = 'g-labels'; labels.setAttribute('aria-hidden', 'true');
@@ -1217,7 +1250,6 @@
     document.body.append(cv, labels, hud);
     $('#main').prepend(bar);
     bar.lastChild.addEventListener('click', leave);
-    labels.addEventListener('click', e => { if (e.target.closest('.g-stone')) click('#version'); });
     hud.addEventListener('click', e => {
       const b = e.target.closest('[data-act], [data-go]');
       if (!b) return;

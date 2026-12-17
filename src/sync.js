@@ -230,12 +230,15 @@ async function land(dir, target) {
  * 返回 { pulled: 远端有新东西被合进来, pushed, retry?: 要再来一次, why?: 因为什么落不下来 }
  * 远端二选一：remote（地址，直接当 origin）或 transport（github.js：fetch(dir) / push(dir)）。
  */
-async function sync(dir, { remote, transport, deviceName }) {
+// step(i, 文字)：同步走到第几步（1 整理 → 2 拉取 → 3 合并 → 4 推送），给界面画进度
+async function sync(dir, { remote, transport, deviceName, step = () => {} }) {
+  step(1, '整理本机改动');
   fs.mkdirSync(dir, { recursive: true });
   await checkGit(dir);
   if (fs.existsSync(path.join(dir, '.git'))) await clearMerge(dir);
   await ensureRepo(dir, remote, deviceName);
   await commitAll(dir, `${deviceName} 改动`);
+  step(2, '从 GitHub 拉取');
   if (transport) await transport.fetch(dir);
   else {
     const fetched = await git(dir, ['fetch', '-q', 'origin'], { allowFail: true });
@@ -244,6 +247,7 @@ async function sync(dir, { remote, transport, deviceName }) {
   const remoteHas = (await git(dir, ['rev-parse', '--verify', '-q', 'origin/main'], { allowFail: true })).code === 0;
   const localHas = (await git(dir, ['rev-parse', '--verify', '-q', 'HEAD'], { allowFail: true })).code === 0;
   let pulled = false;
+  step(3, '合并两边的改动');
   if (remoteHas && !localHas) {                                             // 本机还什么都没提交：直接用远端的（刚冒出来的同名文件不盖，下一轮提交了再合）
     const refused = await land(dir, 'origin/main');
     if (refused) return { pulled: false, pushed: false, retry: true, why: refused };
@@ -276,6 +280,7 @@ async function sync(dir, { remote, transport, deviceName }) {
   }
   const ahead = !remoteHas || (await git(dir, ['rev-list', '--count', 'origin/main..HEAD'])).out.trim() !== '0';
   if (!ahead) return { pulled, pushed: false };
+  step(4, '推送到 GitHub');
   const p = transport ? await transport.push(dir) : await git(dir, ['push', '-q', 'origin', 'HEAD:main'], { allowFail: true });
   if (p.code !== 0) {
     if (/rejected|fetch first|non-fast-forward/i.test(p.err)) return { pulled, pushed: false, retry: true };
