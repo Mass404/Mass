@@ -378,8 +378,12 @@
   }
   function drawArt(g, a, r) {
     if (!RK[r.kind]?.open_air) rect(g, C.edge, r.x, r.y, r.w, r.h);   // 底图边上透明的地方不要露出楼的砖色（天台露天，不垫）
+    if (r.w <= a.width * 1.15) return hd(g, a, r.x, r.y + r.h - a.height, r.w, a.height, 0, 0, a.width, a.height);   // 差一两像素就拉一下，不要切出半截墙
     for (let x = r.x; x < r.x + r.w; x += a.width) hd(g, a, x, r.y + r.h - a.height);
   }
+  // 相邻两间房共用一根墙柱：底图每间两边各自带柱子，挨在一起会成两根中间夹缝，这里在交界处盖一根 8 像素的整柱（颜色取自底图的柱子）
+  const POST = ['#3a2020', '#c2856f', '#ad7563', '#945e52', '#945e52', '#8f5a4e', '#6d433b', '#37211c'];
+  function sharedPost(g, x, y, h) { POST.forEach((c, i) => rect(g, c, x - 4 + i, y, 1, h)); }
   // 整条楼顶（roof_wide，GPT 画的一整张，不重复）：拉到整栋楼宽，底边对齐楼板，比天台那一行高的部分伸进天空
   const roofWide = r => { const a = artOf('roof_wide'); if (!a?.width) return null; const h = Math.round(r.w * a.height / a.width); return { a, h, y: r.y + r.h - h }; };
   function paintRoom(g, r, t, hov) {
@@ -569,11 +573,19 @@
       floorboards(g, r.x, r.y + r.h);
       if (a) {
         const step = r.w / L.perRow;
-        for (let k = 0; k < L.perRow; k++) hd(g, a, deskX(r, k, L.perRow), r.y + r.h - a.height);
+        // 隔间图 62 宽、隔间比它宽：两边靠柱子的一窄条纯墙面拉宽补上，桌子不变形，隔间两侧的柱子正好落在墙柱下面
+        const y = r.y + r.h - a.height, E = 6, S = 4;
+        for (let k = 0; k < L.perRow; k++) {
+          const x0 = Math.round(r.x + k * step), x1 = Math.round(r.x + (k + 1) * step), half = (x1 - x0 - a.width) / 2;
+          hd(g, a, x0, y, E, a.height, 0, 0, E, a.height);
+          hd(g, a, x0 + E, y, S + half, a.height, E, 0, S, a.height);
+          hd(g, a, x0 + E + S + half, y, a.width - 2 * (E + S), a.height, E + S, 0, a.width - 2 * (E + S), a.height);
+          hd(g, a, x1 - E - S - half, y, S + half, a.height, a.width - E - S, 0, S, a.height);
+          hd(g, a, x1 - E, y, E, a.height, a.width - E, 0, E, a.height);
+        }
         for (let k = 1; k < L.perRow; k++) {   // 隔板：深色木条 + 一道亮边
           const gx = Math.round(r.x + k * step) - 2;
-          g.fillStyle = '#7a5434'; g.fillRect(gx, r.y + r.h - a.height, 4, a.height);
-          g.fillStyle = 'rgba(255,255,255,.18)'; g.fillRect(gx, r.y + r.h - a.height, 1, a.height);
+          sharedPost(g, gx + 2, r.y, r.h);   // 和房间之间一样的墙柱
         }
       } else put(g, 'SMALL_PAINTING', r.x + r.w - 30, r.y - 8);
     },
@@ -722,15 +734,14 @@
     }
     // 电梯井、轿厢
     const shaft = artOf('shaft'), sTop = L.floors[1].y, sBot = L.worldH - BOTTOM;
-    if (shaft) {   // 电梯井：底图一节一节往下接
+    if (shaft) {   // 电梯井：每层一节（底图第 29–88 行：两道横梁之间两格），横梁正好压在每层楼板上
       g.save(); g.beginPath(); g.rect(EX, sTop, ELEV, sBot - sTop); g.clip();
-      for (let y = sTop; y < sBot; y += shaft.height) hd(g, shaft, EX, y);
+      for (const fl of L.floors) if (fl.kind !== 'roof') hd(g, shaft, EX, fl.y, ELEV, fl.h, 0, 29, shaft.width, 59);
       g.restore();
     }
     for (const fl of L.floors) {
       if (fl.kind === 'roof') continue;
       if (!shaft) { rect(g, '#3a3436', EX, fl.y + 4, ELEV, fl.h - 4); rect(g, '#2b2628', EX + 8, fl.y + 4, 1, fl.h - 4); rect(g, '#2b2628', EX + 17, fl.y + 4, 1, fl.h - 4); }
-      rect(g, '#8d949b', EX + 2, fl.y + fl.h - 38, 22, 34); rect(g, '#6f767e', EX + 12, fl.y + fl.h - 38, 1, 34);   // 每层的电梯门
       rect(g, '#f0ad2c', EX + 11, fl.y + 7, 3, 2);
     }
     const ey = Math.round(elev.y || L.lobby.y + FH - 46);
@@ -762,7 +773,8 @@
     };
     column(BX, WALL); column(BX + W - WALL, WALL);
     // 房间之间的隔墙：每间房相邻处一道一样的细墙（左右两半之间也一样，不再是一根贯通的柱子）
-    for (const r of L.rooms) if (r.x > IX0 + 1 && r.kind !== 'roof') { rect(g, '#5e3a2a', r.x - 1, r.y, 2, r.h); }
+    // 有底图的房间：上面的梁、下面的楼板照旧横穿过去；工作间没有梁，柱子顶天立地
+    for (const r of L.rooms) if (r.x > IX0 + 1 && r.kind !== 'roof') { const beam = !!RK[r.kind]?.art || r.locked; sharedPost(g, r.x, beam ? r.y + 4 : r.y, beam ? r.h - 7 : r.h); }
     // 夜里窗户亮灯（剖面看不到窗户，用每层外墙边上的暖光表示有人）
     if (sk.lit) { g.globalAlpha = sk.lit * .5; for (const fl of L.floors) if (fl.kind !== 'roof') rect(g, sk.win, BX - 2, fl.y + 10, 2, fl.h - 20); g.globalAlpha = 1; }
     // 悬停的房间：一圈亮框
@@ -864,7 +876,7 @@
 
   // ================================================================ 镜头
   const cam = { x: WORLD_W / 2, y: 300, s: 2, tx: 0, ty: 0, ts: 2, from: null, t0: 0 };
-  let cv = null, labels = null, hud = null, hover = null, roomMode = null;
+  let cv = null, labels = null, hud = null, hover = null, hoverKey = '', roomMode = null;
   const HUD_H = 52;   // 和 game.css 的 --hud-h 一样高
   function viewArea() {     // 能看楼的那块（CSS 像素）：进了房间就是顶上一条，窗口在下面
     const w = innerWidth, h = innerHeight - HUD_H;
@@ -1260,7 +1272,12 @@
     if (e.clientX < a.x || e.clientX > a.x + a.w || e.clientY < a.y || e.clientY > a.y + a.h) return {};
     const r = L.rooms.find(x => p.x >= x.x && p.x < x.x + x.w && p.y >= x.y && p.y < x.y + x.h) || null;
     let desk = null;
-    if (RK[r?.kind]?.desks) for (const [id, d] of L.desks) if (d.fl === r.fl && p.x >= d.x && p.x < d.x + (d.front ? 50 : DESK_STEP) && p.y >= d.line - 52) desk = id;
+    if (RK[r?.kind]?.desks) for (const [id, d] of L.desks) {
+      if (d.fl !== r.fl) continue;
+      if (d.front) { if (p.x >= d.x && p.x < d.x + 50 && p.y >= d.line - 52) desk = id; continue; }
+      const step = r.w / L.perRow, k = Math.floor((d.x + DESK_STEP / 2 - r.x) / step);   // 整格隔间都算这张桌
+      if (p.x >= r.x + k * step && p.x < r.x + (k + 1) * step) desk = id;
+    }
     return { r, desk };
   }
 
@@ -1321,11 +1338,16 @@
     });
     cv.addEventListener('mousemove', e => {
       const { r, desk } = hit(e);
-      const h = r && !RK[r.kind]?.inert && !r.locked ? r : null;
-      if (h !== hover) { hover = h; soon(); }
+      let h = r && !RK[r.kind]?.inert && !r.locked ? r : null;
+      if (h?.kind === 'office') {   // 工作间：亮的是鼠标下那一格隔间（点了进那个人的工位），不是整排
+        const step = h.w / L.perRow, d = desk && L.desks.get(desk), k = d ? Math.floor((d.x + DESK_STEP / 2 - h.x) / step) : -1;
+        h = k >= 0 ? { kind: 'office', fl: h.fl, desk, x: Math.round(h.x + k * step), y: h.y, w: Math.round(h.x + (k + 1) * step) - Math.round(h.x + k * step), h: h.h } : null;
+      }
+      const key = h ? `${h.fl}|${h.x}|${h.desk || ''}` : '';
+      if (key !== hoverKey) { hoverKey = key; hover = h; soon(); }
       cv.style.setProperty('cursor', h || desk ? 'pointer' : 'default');
     });
-    cv.addEventListener('mouseleave', () => { hover = null; soon(); });
+    cv.addEventListener('mouseleave', () => { hover = null; hoverKey = ''; soon(); });
     // 滚轮：在楼外看时上下移动镜头（不是滚动条，是镜头）；房间特写时不动
     cv.addEventListener('wheel', e => {
       if (roomMode || !L) return;
