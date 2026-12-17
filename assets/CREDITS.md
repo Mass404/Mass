@@ -89,8 +89,8 @@ SOFTWARE.
 
 ## building/ 大楼房间底图
 
-lobby.png、archive.png、shop.png、server.png、vault.png、roof.png、meet.png、site.png、locked.png
+lobby.png、archive.png、shop.png、server.png、vault.png、roof.png、meet.png、site.png、locked.png、desk.png、car.png、shaft.png、pavement.png、lamp.png、bench.png、tree.png
 
-- 来源：Mass 原创。按 Mass 的美术标准让图像模型（Codex 出图）画，再由脚本去背景、缩到游戏像素、减色；没有使用第三方素材
+- 来源：Mass 原创。按 Mass 的美术标准让图像模型（Codex 出图）画，再由脚本去背景、按格子中心取色缩到游戏像素，颜色换成 team/b 人物和家具调色板里最近的颜色；没有使用第三方图像
 - 作者：Mass
 - 许可证：Mass 原创，GPL-3.0

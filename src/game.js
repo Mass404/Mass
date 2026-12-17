@@ -50,7 +50,7 @@
   const leadBot = () => (team.bots || []).find(b => b.lead);
 
   // ================================================================ 楼的布局（美术像素）
-  const W = 384, WALL = 4, ELEV = 26, FH = 56, ROOF = 46, TOP = 34, BOTTOM = 26, WORLD_W = 720;
+  const W = 384, WALL = 4, ELEV = 26, FH = 56, ROOF = 46, TOP = 34, BOTTOM = 26, WORLD_W = 1400;
   const BX = Math.round((WORLD_W - W) / 2);
   const IX0 = BX + WALL, IX1 = BX + W - WALL - ELEV - 1, EX = IX1 + 1;   // 室内左右、电梯井左边
   const DESK_STEP = 62, MEET_N = 4;
@@ -88,7 +88,7 @@
     const desks = new Map();
     bots.forEach((b, k) => {
       const fl = list.find(x => x.key === `office${Math.floor(k / perRow)}`);
-      desks.set(b.id, { fl: fl.key, x: IX0 + 8 + (k % perRow) * DESK_STEP, line: fl.y + FH - 4 });
+      desks.set(b.id, { fl: fl.key, x: IX0 + (k % perRow) * DESK_STEP, line: fl.y + FH - 4 });
     });
     const lobby = list.find(x => x.kind === 'lobby');
     const lead = leadBot();
@@ -246,7 +246,7 @@
     return i.naturalWidth ? i : null;
   }
   function drawArt(g, a, r) {
-    rect(g, C.edge, r.x, r.y, r.w, r.h);   // 底图边上透明的地方不要露出楼的砖色
+    if (!RK[r.kind]?.open_air) rect(g, C.edge, r.x, r.y, r.w, r.h);   // 底图边上透明的地方不要露出楼的砖色（天台露天，不垫）
     for (let x = r.x; x < r.x + r.w; x += a.width) g.drawImage(a, x, r.y + r.h - a.height);
   }
   function paintRoom(g, r, t, hov) {
@@ -416,21 +416,47 @@
     floors: ctx => Math.ceil(ctx.bots.length / ctx.perRow),
     split: fl => [{ kind: 'office', extra: { row: fl.i } }],
     open: () => click('#team-link'),
+    // 有底图时：一格一个隔间（desk.png，62 宽），排满 perRow 格，剩下的地方是茶水角
     base(g, r) {
+      const a = artOf('desk');
       walls(g, r.x, r.y, r.w, r.h, C.office, C.office2);
       floorboards(g, r.x, r.y + r.h);
-      put(g, 'SMALL_PAINTING', r.x + r.w - 30, r.y - 8);
+      if (a) {
+        for (let k = 0; k < L.perRow; k++) g.drawImage(a, r.x + k * DESK_STEP, r.y + r.h - a.height);
+        const cx = r.x + L.perRow * DESK_STEP;
+        put(g, 'COFFEE', cx + 6, r.y + r.h - 20); put(g, 'PLANT', cx + 20, r.y + r.h - 36);
+      } else put(g, 'SMALL_PAINTING', r.x + r.w - 30, r.y - 8);
     },
     live(g, r, t) {
+      const a = artOf('desk');
       for (const [id, d] of L.desks) {
         if (d.fl !== r.fl) continue;
-        const a = actors.get(id);
-        deskAt(g, a?.b, d.x, d.line, t, a && a.mode === 'sit' && a.fl === r.fl);
-        if (a?.b.state === 'waiting' && a.mode === 'sit') bubble(g, d.x + 18, d.line - 62, '?', '#e39a1d');
-        if (a?.b.state === 'error' && a.mode === 'sit') bubble(g, d.x + 18, d.line - 62, '!', '#d63f31');
+        const ac = actors.get(id), b = ac?.b, seated = ac && ac.mode === 'sit' && ac.fl === r.fl;
+        if (!a) {
+          deskAt(g, b, d.x + 8, d.line, t, seated);
+          if (b?.state === 'waiting' && seated) bubble(g, d.x + 26, d.line - 62, '?', '#e39a1d');
+          if (b?.state === 'error' && seated) bubble(g, d.x + 26, d.line - 62, '!', '#d63f31');
+          continue;
+        }
+        // 人坐在桌子后面：先画人，再把底图上的显示器和桌子（第 27 行往下）盖回去，只露出头和肩
+        const ty = d.line + 4 - a.height, st = b?.state || 'offline';
+        if (seated && b) {
+          const col = st === 'working' ? 3 + f(t, 300) % 2 : st === 'idle' ? 5 + f(t, 1400) % 2 : st === 'offline' ? 3 : 3;
+          sprite(g, b.face, col, 0, d.x + 23, ty + (st === 'offline' ? 15 : 11), false, 28);
+          g.drawImage(a, 0, 27, a.width, a.height - 27, d.x, ty + 27, a.width, a.height - 27);
+        }
+        if (seated && st === 'working') {   // 进度条一来一回：不知道做到几成
+          rect(g, C.edge, d.x + 21, ty + 38, 20, 4); rect(g, '#5b4436', d.x + 22, ty + 39, 18, 2);
+          const k = f(t, 140) % 20, p = k <= 12 ? k : 24 - k;
+          rect(g, '#5fbf6f', d.x + 22 + p, ty + 39, 6, 2);
+        }
+        if (seated && st === 'offline') {
+          const k = still.matches ? -1 : f(t, 900) % 3;
+          glyph(g, 'z', d.x + 38, ty + 12 - (k === 0), '#8b7d6c'); glyph(g, 'z', d.x + 43, ty + 7 - (k === 1), '#8b7d6c');
+        }
+        if (st === 'waiting' && seated) bubble(g, d.x + 38, ty + 4 + f(t, 900) % 2, '?', '#e39a1d');
+        if (st === 'error' && seated) bubble(g, d.x + 38, ty + 4, '!', '#d63f31');
       }
-      const used = [...L.desks.values()].filter(d => d.fl === r.fl && !d.front).length;
-      if (used < L.perRow) { put(g, 'COFFEE', r.x + r.w - 26, r.y + r.h - 20); put(g, 'PLANT', r.x + r.w - 44, r.y + r.h - 36); }
     },
   });
 
@@ -503,7 +529,7 @@
       g.fillStyle = mix(sk.top, sk.bot, k); g.fillRect(0, y, WORLD_W, 4);
     }
     if (sk.night) for (let i = 0; i < 60; i++) { const x = (i * 97) % WORLD_W, y = (i * 53) % Math.round(L.groundY * .6); rect(g, (i + f(t, 1200)) % 7 ? '#c9c4ff' : '#ffffff', x, y, 1, 1); }
-    else for (const [x, y, w] of [[60, 40, 34], [480, 70, 46], [620, 30, 28], [250, 18, 30]]) { rect(g, '#ffffffcc', x, y, w, 6); rect(g, '#ffffffcc', x + 6, y - 4, w - 14, 4); }
+    else for (const [x, y, w] of [[60, 40, 34], [480, 70, 46], [620, 30, 28], [250, 18, 30], [900, 50, 40], [1150, 26, 30], [1320, 64, 36]]) { rect(g, '#ffffffcc', x, y, w, 6); rect(g, '#ffffffcc', x + 6, y - 4, w - 14, 4); }
     // 远处的楼
     city(g, sk, t);
     // 地面、地下
@@ -511,6 +537,12 @@
     for (let x = 6; x < WORLD_W; x += 20) rect(g, '#d6d2c4', x, L.groundY + 1, 8, 1);
     rect(g, C.earth, 0, L.groundY + 6, WORLD_W, H - L.groundY - 6);
     for (let i = 0; i < 120; i++) rect(g, C.earth2, (i * 131) % WORLD_W, L.groundY + 8 + (i * 37) % (H - L.groundY - 10), 2, 1);
+    // 人行道、路灯、长椅、树（有底图才画）
+    const pv = artOf('pavement');
+    if (pv) for (let x = 0; x < WORLD_W; x += pv.width) g.drawImage(pv, x, L.groundY - 2);
+    const prop = (n, x) => { const a = artOf(n); if (a) g.drawImage(a, Math.round(x), L.groundY - a.height); };
+    prop('tree', BX - 130); prop('lamp', BX - 70); prop('bench', BX - 52);
+    prop('bench', BX + W + 26); prop('lamp', BX + W + 60); prop('tree', BX + W + 92);
     // 楼体：外墙、每层楼板
     const top = L.floors[1].y, bot = L.worldH - BOTTOM;
     rect(g, C.brick, BX, top, W, bot - top);
@@ -524,19 +556,27 @@
       g.restore();
     }
     // 电梯井、轿厢
+    const shaft = artOf('shaft'), sTop = L.floors[1].y, sBot = L.worldH - BOTTOM;
+    if (shaft) {   // 电梯井：底图一节一节往下接
+      g.save(); g.beginPath(); g.rect(EX, sTop, ELEV, sBot - sTop); g.clip();
+      for (let y = sTop; y < sBot; y += shaft.height) g.drawImage(shaft, EX, y);
+      g.restore();
+    }
     for (const fl of L.floors) {
       if (fl.kind === 'roof') continue;
-      rect(g, '#3a3436', EX, fl.y + 4, ELEV, fl.h - 4); rect(g, '#2b2628', EX + 8, fl.y + 4, 1, fl.h - 4); rect(g, '#2b2628', EX + 17, fl.y + 4, 1, fl.h - 4);
+      if (!shaft) { rect(g, '#3a3436', EX, fl.y + 4, ELEV, fl.h - 4); rect(g, '#2b2628', EX + 8, fl.y + 4, 1, fl.h - 4); rect(g, '#2b2628', EX + 17, fl.y + 4, 1, fl.h - 4); }
       rect(g, '#8d949b', EX + 2, fl.y + fl.h - 38, 22, 34); rect(g, '#6f767e', EX + 12, fl.y + fl.h - 38, 1, 34);   // 每层的电梯门
       rect(g, '#f0ad2c', EX + 11, fl.y + 7, 3, 2);
     }
     const ey = Math.round(elev.y || L.lobby.y + FH - 46);
-    rect(g, C.edge, EX + 1, ey, ELEV - 2, 42); rect(g, '#c9b28a', EX + 2, ey + 1, ELEV - 4, 40); rect(g, '#f6e7b8', EX + 4, ey + 3, ELEV - 8, 3);
+    const car = artOf('car');
+    if (car) g.drawImage(car, EX + 3, ey + 42 - car.height);
+    else { rect(g, C.edge, EX + 1, ey, ELEV - 2, 42); rect(g, '#c9b28a', EX + 2, ey + 1, ELEV - 4, 40); rect(g, '#f6e7b8', EX + 4, ey + 3, ELEV - 8, 3); }
     // 人：走路、排队、坐电梯（坐着的人画在桌子那里）
     for (const a of actors.values()) {
       if (a.mode === 'sit') continue;
       const line = lineOf(a.fl);
-      if (a.mode === 'ride') { sprite(g, a.b.face, 1, 0, EX + 5, ey + 9, false, 32); continue; }
+      if (a.mode === 'ride') { sprite(g, a.b.face, 1, 0, EX + 5, ey + 8, false, 32); continue; }
       if (a.mode === 'walk') sprite(g, a.b.face, f(t, 160) % 3, 2, a.x - 8, line - 31, a.dir < 0);
       else {
         sprite(g, a.b.face, 0, 2, a.x - 8, line - 31, true);   // 排队：脸朝左（前台）
@@ -656,7 +696,7 @@
     if (u >= 1.4) for (const [id, d] of L.desks) {
       const b = (team.bots || []).find(x => x.id === id);
       if (!b) continue;
-      const p = toScreen(d.x + 24, d.line + 1), va = viewArea();
+      const p = toScreen(d.x + (d.front ? 24 : 31), d.line + 1), va = viewArea();
       if (p.y < va.y || p.y > va.y + va.h - 10) continue;
       out.push(`<span class="g-name ${b.state}" data-x="${Math.round(p.x)}" data-y="${Math.round(p.y)}" data-c="1">${esc(b.name)}</span>`);
     }
@@ -751,7 +791,7 @@
     if (e.clientX < a.x || e.clientX > a.x + a.w || e.clientY < a.y || e.clientY > a.y + a.h) return {};
     const r = L.rooms.find(x => p.x >= x.x && p.x < x.x + x.w && p.y >= x.y && p.y < x.y + x.h) || null;
     let desk = null;
-    if (RK[r?.kind]?.desks) for (const [id, d] of L.desks) if (d.fl === r.fl && p.x >= d.x - 2 && p.x < d.x + 50 && p.y >= d.line - 52) desk = id;
+    if (RK[r?.kind]?.desks) for (const [id, d] of L.desks) if (d.fl === r.fl && p.x >= d.x && p.x < d.x + (d.front ? 50 : DESK_STEP) && p.y >= d.line - 52) desk = id;
     return { r, desk };
   }
 
