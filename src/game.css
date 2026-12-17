@@ -1,0 +1,70 @@
+/* ================================================================ 像素主题的游戏外壳（game.js）：整栋楼占满窗口，顶上 HUD，房间的窗口浮在右边 */
+:root[data-theme="pixel"] body.g-on { display: block; overflow: hidden; background: #141530; }
+body.g-on #side { display: none; }
+body.g-on #empty { display: none; }
+#g-world { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 0; image-rendering: pixelated; }
+#g-labels { position: fixed; inset: 0; z-index: 1; pointer-events: none; overflow: hidden; }
+
+/* 房间牌子、工位名牌 */
+.g-plate, .g-name {
+  position: absolute; white-space: nowrap; font: 12px/1 "SimSun", "宋体", "NSimSun", monospace; letter-spacing: .05em;
+  color: #fffaee; background: #3b2a2a; padding: 3px 6px 2px; box-shadow: 0 0 0 1px #8c6f4e, 2px 2px 0 1px rgb(0 0 0 / .3);
+}
+.g-plate b { margin-left: 6px; padding: 0 4px; background: #4f9e5c; color: #fffdf2; font-weight: 400; }
+.g-plate b.warn { background: #e39a1d; }
+.g-plate.build { background: #f0ad2c; color: #3b2a2a; box-shadow: 0 0 0 1px #3b2a2a; }
+.g-name { transform: translateX(-50%); font-size: 11px; padding: 2px 5px 1px; }
+.g-name.working { background: #356f3f; }
+.g-name.waiting { background: #c77d10; }
+.g-name.error { background: #a3271d; }
+.g-name.offline { background: #6f6660; }
+
+/* HUD：深色木条 */
+#g-hud {
+  position: fixed; top: 0; left: 0; right: 0; height: 44px; z-index: 3; display: flex; align-items: center; gap: 18px; padding: 0 12px;
+  background: #4a3426; box-shadow: inset 0 -3px 0 #2e2019, inset 0 2px 0 #6b4c37, 0 2px 0 rgb(0 0 0 / .35);
+  font: 13px/1 "SimSun", "宋体", monospace; color: #fffaee; letter-spacing: .04em; user-select: none;
+}
+#g-hud button { font: inherit; color: inherit; cursor: pointer; border: 0; }
+#g-hud .g-stat { color: #3b2a2a; }
+.g-brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; letter-spacing: .2em; color: #ffe08a; }
+.g-logo { width: 18px; height: 18px; background: #c2392c; box-shadow: inset -3px -3px 0 #8a2a22, inset 3px 3px 0 #e2624f, 0 0 0 2px #2e2019; }
+.g-time { padding: 5px 10px 4px; background: #2e2019; box-shadow: inset 0 0 0 1px #6b4c37; color: #a8e0b4; font-variant-numeric: tabular-nums; }
+.g-stats { display: flex; gap: 8px; flex: 1; justify-content: center; }
+.g-stat {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px 4px; background: #fff3d6; color: #3b2a2a;
+  box-shadow: 0 0 0 2px #2e2019, inset 0 -2px 0 #e0c89a; white-space: nowrap;
+}
+.g-stat::before { content: ''; width: 10px; height: 10px; flex: none; }
+.g-stat.coin::before { background: #f0ad2c; box-shadow: inset -2px -2px 0 #c77d10; border-radius: 50%; }
+.g-stat.busy::before { background: #5fbf6f; box-shadow: inset -2px -2px 0 #356f3f; }
+.g-stat.mail::before { background: #fffaee; box-shadow: inset 0 0 0 1px #8c6f4e, inset 0 -5px 0 #e9dcc0; }
+.g-stat.todo::before { background: #fbe07a; box-shadow: inset -2px -2px 0 #d9b43a; }
+button.g-stat.mail.hot { background: #ffcf6e; animation: g-blink 1.2s steps(1) infinite; }
+@keyframes g-blink { 50% { background: #fff3d6; } }
+.g-acts { display: flex; gap: 8px; }
+.g-btn { padding: 6px 12px 5px; background: #4f9e5c; box-shadow: 0 0 0 2px #2e2019, inset 0 -3px 0 #356f3f; }
+.g-btn:hover { filter: brightness(1.1); }
+.g-btn:active { transform: translateY(2px); box-shadow: 0 0 0 2px #2e2019, inset 0 -1px 0 #356f3f; }
+.g-btn.back { background: #c2392c; box-shadow: 0 0 0 2px #2e2019, inset 0 -3px 0 #8a2a22; }
+.g-btn.ver { background: #6b4c37; box-shadow: 0 0 0 2px #2e2019, inset 0 -3px 0 #4a3426; color: #e0c89a; }
+
+/* 房间的窗口：一块米色面板，顶上一条标题 */
+body.g-on:not(.g-room) #main { display: none; }
+body.g-on.g-room #main {
+  position: fixed; z-index: 2; top: var(--g-top, 54px); left: max(10px, calc((100vw - 1100px) / 2)); right: max(10px, calc((100vw - 1100px) / 2)); bottom: 10px;
+  display: flex; flex-direction: column; padding: 0; background: #fffaee;
+  box-shadow: 0 0 0 3px #5c4334, 0 0 0 5px #2e2019, 6px 6px 0 5px rgb(0 0 0 / .35);
+  animation: g-pop .16s cubic-bezier(.2, .7, .2, 1);
+}
+@keyframes g-pop { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
+#g-bar { display: none; }
+body.g-on #g-bar {
+  flex: none; display: flex; align-items: center; justify-content: space-between; height: 34px; padding: 0 6px 0 14px;
+  background: #5c4334; box-shadow: inset 0 -3px 0 #3b2a2a, inset 0 2px 0 #7a5a44;
+  font: 700 14px/1 "SimSun", "宋体", monospace; letter-spacing: .12em; color: #ffe08a;
+}
+.g-close { width: 26px; height: 24px; border: 0; cursor: pointer; background: #fff3d6; color: #3b2a2a; font: 700 16px/1 monospace; box-shadow: 0 0 0 2px #2e2019, inset 0 -3px 0 #e0c89a; }
+.g-close:hover { background: #ffcf6e; }
+:root[data-theme="pixel"] body.g-on #main > section { box-shadow: none !important; margin: 0 !important; border-top: 0 !important; flex: 1; min-height: 0; }
+:root[data-theme="pixel"] body.g-on #main > section::before, :root[data-theme="pixel"] body.g-on #main > section::after { display: none !important; }
