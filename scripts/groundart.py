@@ -1,3 +1,4 @@
+import os
 """把 GPT 画的地面和城市天际线切成游戏用的 HD 图（assets/building/hd，HD=4：图上 4 像素 = 游戏里 1 像素）。
 - soil.png        地下土层，横竖无缝，游戏里 160 见方
 - soil_top.png    地表下面那条：草皮、草根、表土，渐变进土里；横向无缝，游戏里 160 宽
@@ -44,9 +45,12 @@ for n in 'abcd':
 print('ok')
 
 
-def roof():
+SLAB_MID = 0.785   # roof_mid 楼板下沿在图高的位置
+
+
+def roof(src='art_drafts/roof/roof_wide.png', slab_ratio=455 / 600):
     """整条楼顶：抠掉绿天，从最高的东西裁到楼板顶（下面的砖墙和窗不要），游戏里铺满整栋楼宽"""
-    im = Image.open('art_drafts/roof/roof_wide.png').convert('RGBA')
+    im = Image.open(src).convert('RGBA')
     a = np.array(im).astype(int)
     r, g, b = a[..., 0], a[..., 1], a[..., 2]
     green = (g > 150) & (g - r > 80) & (g - b > 80)
@@ -55,12 +59,12 @@ def roof():
     a[..., 1][edge] = np.maximum(a[..., 0][edge], a[..., 2][edge])
     out = Image.fromarray(a.clip(0, 255).astype('uint8'))
     top = out.getchannel('A').getbbox()[1]
-    slab = round(out.height * 455 / 600)          # 楼板下沿（再往下是砖墙和窗）
+    slab = round(out.height * slab_ratio)          # 楼板下沿（再往下是砖墙和窗）
     out = out.crop((0, top, out.width, slab))
     out.save(OUT + 'roof_wide.png')
 
 
-roof()
+roof('art_drafts/roof/roof_mid.png', SLAB_MID)   # 12-17 第三轮：东西缩到六成（用户：屋顶的东西都有点大）
 
 
 def cubicle():
@@ -130,3 +134,34 @@ def weather():
 
 
 weather()
+
+
+def b1room(name, src):
+    """地下一层小间：抠掉绿边裁到房间，缩到 174×52 游戏像素（696×208 HD）"""
+    im = Image.open(src).convert('RGB')
+    a = np.array(im).astype(int)
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    room = ~((g > 150) & (g - r > 80) & (g - b > 80))
+    # 房间框：大多数行/列都是房间的那一段（梁、楼板往外多伸一点的不算），再往里收几像素，绿边抠不干净的那圈不要
+    ys, xs = np.where(room)
+    sub = room[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+    cols = np.where(sub.mean(0) > .6)[0] + xs.min(); rows = np.where(sub.mean(1) > .6)[0] + ys.min()
+    box = [cols.min() + 4, rows.min() + 4, cols.max() - 3, rows.max() - 3]
+    im = im.crop(box)
+    want = 174 / 52
+    if im.width / im.height > want:   # 比格子扁：裁两边，不压（12-17 用户：横着压了金库看着变形）
+        w = round(im.height * want)
+        # 裁口落在空墙上，不切到东西（12-17 用户圈了被切半的盆栽、柜子）：每列算一下中间那段有多「忙」，挑两边都最空的那一刀
+        g = np.asarray(im.convert('L')).astype(float)
+        band = g[int(im.height * .25):int(im.height * .92)]
+        busy = np.abs(np.diff(band, axis=0)).sum(0) + np.abs(np.diff(band, axis=1, append=band[:, -1:])).sum(0)
+        busy = np.convolve(busy, np.ones(9) / 9, 'same')   # 一刀附近几列都空才算空
+        x0 = min(range(im.width - w + 1), key=lambda x: busy[x] + busy[min(x + w - 1, im.width - 1)])
+        im = im.crop((x0, 0, x0 + w, im.height))
+    im.resize((174 * HD, 52 * HD), Image.LANCZOS).save(OUT + name + '.png')
+    print(name, box, im.size)
+
+
+for n in ['server', 'shop', 'archive']:   # 12-17 第二轮 b1r_*（不画人、按 174×52 的比例）
+    b1room(n, f'art_drafts/b1/b1r_{n}.png')
+b1room('vault', 'art_drafts/b1/b1r3_vault.png' if os.path.exists('art_drafts/b1/b1r3_vault.png') else 'art_drafts/b1/b1r_vault.png')   # 金库第三轮单独重画

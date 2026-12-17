@@ -431,7 +431,7 @@
       const base = r.y + r.h, ax = r.x + r.w - 60;
       const rw = roofWide(r);
       if (rw) {                   // 整条楼顶：MASS 招牌立在楼梯间小屋的屋顶上
-        const sx = Math.round(r.x + r.w * .705), sb = Math.round(rw.y + rw.h * .147);
+        const sx = Math.round(r.x + r.w * .728 - 17), sb = Math.round(rw.y + rw.h * .132);   // roof_mid（12-17 东西缩到六成）里楼梯间小屋的屋顶
         rect(g, C.edge, sx + 6, sb - 6, 2, 6); rect(g, C.edge, sx + 26, sb - 6, 2, 6);
         rect(g, C.edge, sx, sb - 20, 34, 14); rect(g, '#fff6da', sx + 1, sb - 19, 32, 12);
         const lit = f(t, 1600) % 8 !== 0;
