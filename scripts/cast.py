@@ -39,3 +39,30 @@ def run(src, out='assets/team/c', H=256, FACE=128):
 
 if __name__ == '__main__':
     run(sys.argv[1])
+
+def walk(src, dst, H=256, n=4):
+    """侧面走路：一张图里同一个人一行 n 帧 → 一条等宽的帧带（每帧底对齐、左右居中，高 H 和正面图一样）"""
+    im = Image.open(src).convert('RGB'); a = np.asarray(im).astype(int)
+    bg = magenta(a)
+    col = (~bg).sum(0) > 2; spans = []; x = 0
+    while x < len(col):
+        if col[x]:
+            x0 = x
+            while x < len(col) and col[x]: x += 1
+            if x - x0 > 30: spans.append((x0, x))
+        x += 1
+    spans = spans[:n]
+    figs = []
+    for x0, x1 in spans:
+        c = a[:, x0:x1]; m = ~magenta(c, True)
+        ys = np.nonzero(m.any(1))[0]; c = c[ys.min():ys.max() + 1]; m = m[ys.min():ys.max() + 1]
+        rgb = np.where(m[..., None], c, np.array([59, 42, 42])).astype(np.uint8)
+        f = Image.fromarray(rgb); f.putalpha(Image.fromarray((m * 255).astype(np.uint8)).filter(ImageFilter.MinFilter(3)))
+        figs.append((f, ys.max()))
+    top = max(f.height for f, _ in figs); k = H / top
+    cw = max(round(f.width * k) for f, _ in figs) + 4
+    strip = Image.new('RGBA', (cw * len(figs), H))
+    for i, (f, _) in enumerate(figs):
+        g = f.resize((round(f.width * k), round(f.height * k)), Image.LANCZOS)
+        strip.alpha_composite(g, (i * cw + (cw - g.width) // 2, H - g.height))
+    strip.save(dst); return len(figs), strip.size

@@ -191,7 +191,23 @@
     if (!h) { h = HERO[face] = new Image(); h.onload = () => soon(); h.src = `../assets/team/c/char_${face}.png`; }
     return h.naturalWidth ? h : null;
   }
+  const WALK = {};
+  function walker(face) {
+    let h = WALK[face];
+    if (!h) { h = WALK[face] = new Image(); h.onload = () => soon(); h.src = `../assets/team/c/walk_${face}.png`; }
+    return h.naturalWidth ? h : null;
+  }
   function sprite(g, face, col, row, x, y, flip = false, rows = 32) {
+    const wk = row === 2 && walker(face ?? 0);
+    if (wk) {   // 侧面走路：帧带里 4 帧（朝右），往左走就镜像
+      const k = wk.naturalHeight / 32, cw = wk.naturalWidth / 4, w = cw / k;
+      const was = g.imageSmoothingEnabled;
+      g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+      g.save(); g.translate(Math.round(x) + 8, Math.round(y)); if (flip) g.scale(-1, 1);
+      g.drawImage(wk, (col % 4) * cw, 0, cw, rows * k, -w / 2, 0, w, rows);
+      g.restore(); g.imageSmoothingEnabled = was;
+      return;
+    }
     const h = hero(face ?? 0);
     if (h) {
       const k = h.naturalHeight / 32, w = h.naturalWidth / k;
@@ -617,9 +633,9 @@
       if (a.mode === 'sit') continue;
       const line = lineOf(a.fl);
       if (a.mode === 'ride') { sprite(g, a.b.face, 1, 0, EX + 5, ey + 8, false, 32); continue; }
-      if (a.mode === 'walk') sprite(g, a.b.face, f(t, 160) % 3, 2, a.x - 8, line - 31, a.dir < 0);
+      if (a.mode === 'walk') sprite(g, a.b.face, f(t, 150) % 4, 2, a.x - 8, line - 31, a.dir < 0);
       else {
-        sprite(g, a.b.face, 0, 2, a.x - 8, line - 31, true);   // 排队：脸朝左（前台）
+        sprite(g, a.b.face, 1, 2, a.x - 8, line - 31, true);   // 排队：脸朝左（前台）
         if (a.b.state === 'waiting') bubble(g, a.x - 4, line - 48 + f(t, 900) % 2, '?', '#e39a1d');
         if (a.b.state === 'error') bubble(g, a.x - 4, line - 48, '!', '#d63f31');
       }
