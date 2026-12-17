@@ -962,6 +962,13 @@ function inboxItems() {
       ...(q.job.via && !q.access ? { via: q.job.via } : {}), updatedAt: q.at, seen: false, work: workInfo(q.job.work),
     });
   }
+  // 你在「团队」页派到别台的：交回了和本机的活一样是一条结果
+  for (const r of jobQueue.userResults()) {
+    items.push({
+      id: `job:${r.job.id}:end`, status: r.status === 'done' ? 'done' : 'failed', botId: '', botName: r.who, title: firstLineOf(r.job.task).replace(/^用户把这件事派给你：/, ''),
+      text: r.text, ...(r.usage ? { usage: r.usage } : {}), updatedAt: r.at, seen: r.seen, work: workInfo(r.job.work),
+    });
+  }
   return items.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
 }
 
@@ -1380,6 +1387,26 @@ function nowData() {
   const away = jobQueue.openJobs().sort(byTime('at'));
   return { open: open.sort(byTime('lastEventAt')), done: done.sort(byTime('at')), loose, stops, away, busy, today, intervene };
 }
+// 「团队」页（src/team.js）
+const teamData = require('./teamdata');
+const team = teamData.make({
+  dataDir, store, place, canRun, active, jobQueue, syncOn, firstLineOf,
+  chatting: id => !!chats.get(id)?.session.isStreaming,
+  syncedAt: () => Date.parse(syncState.at) || 0,
+  facesFile: () => path.join(app.getPath('userData'), 'team-faces.json'),
+});
+handle('team:get', () => team.view(nowData().open));
+// 把一件没人在做的事拖给一个 bot。检查和开跑之间没有 await：连着拖两次，第二次查到的已经是「有人在做」
+handle('team:assign', (botId, workId) => {
+  const bot = store.get(dataDir(), String(botId));
+  const found = team.check(workId);
+  const r = dispatchTask(bot, {
+    task: teamData.taskFor(found), who: '你', via: null, first: found.work.title,
+    title: firstLineOf(redact(found.work.title)).slice(0, 60),
+    workFor: () => ({ project: found.project.id, id: found.work.id }),
+  });
+  return { id: r.id, status: r.status, device: bot.deviceName };
+});
 handle('jobs:act', (id, action) => {
   if (action === 'abandon') jobQueue.abandon(id);
   else if (jobQueue.stopJob(id) === 'stopping') setTimeout(() => notifyChanged(''), jobQueue.times.abandonMs + 1000).unref?.();   // 到点了让「放弃等待」冒出来
@@ -1390,6 +1417,8 @@ handle('jobs:act', (id, action) => {
 handle('jobs:trace', id => jobQueue.trace(id));
 handle('inbox:log', (id, runId) => simplify(engine.readMessages(store.getRun(store.get(dataDir(), id), runId).sessionFile)));
 handle('inbox:seen', (id, runId) => {
+  const ended = /^job:([a-z0-9]+):end$/.exec(String(runId));
+  if (ended) { jobQueue.seeResult(ended[1]); notifyChanged(''); return true; }
   const bot = store.get(dataDir(), id);
   store.saveRun(bot, { ...store.getRun(bot, runId), seen: true });
   notifyChanged(id);
@@ -1614,6 +1643,31 @@ async function stopTask(id) {
 }
 handle('task:stop', id => stopTask(String(id)));
 
+/**
+ * 把一件活派给一个 bot：MCP 的 task_send 和「团队」页拖事共用这一段。
+ * via 给了 = 外部 agent 派的（问题由它答）；不给 = 用户亲自派的，问题和结果都算用户的待处理。
+ * workFor() 给出挂在哪件事上，在检查都过了之后才调：被拒的不留「派活」记录、不新开事。
+ */
+function dispatchTask(bot, { task, who, via, first, title, workFor }) {
+  // 派给主管且事已开好：和 lead:ask 一样告诉它，免得它再 work_start 开第二件
+  const promptFor = at => (bot.lead && at ? `${task}\n\n${projects.leadOpenedNote(at.id, projects.getProject(dataDir(), at.project)?.name || at.project)}` : task);
+  if (!bot.here) {   // 绑在别台：写进队列，那台领了去跑
+    const { job } = jobQueue.dispatch({ target: bot, from: { bot: '', name: who, run: '' }, depth: 0, via, prep: () => {
+      const at = workFor();
+      return { work: at, task: promptFor(at) };
+    } });
+    notifyChanged('');   // 那台关着时没有同步带来的刷新，不通知「现在」页就一直没有这张单
+    return { id: job.id, bot: bot.name, status: 'queued', work: job.work.id };
+  }
+  needRun(bot);
+  if (active.has(bot.id)) throw new Error(`「${bot.name}」正在跑别的活，等它做完${via ? '（tasks 能看到）' : ''}`);
+  const run = { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), ...(via ? { via } : {}), scheduleId: null, title, startedAt: new Date().toISOString(), sessionFile: null, seen: false };
+  const at = workFor();
+  if (at) { run.work = at; logWork(at, { who, kind: '派活', text: first, ref: { run: run.id, bot: bot.name } }, bot.name); }
+  execRun(bot, run, promptFor(at), { fresh: true }).catch(e => console.error('派活失败', e.message));
+  return { id: run.id, bot: bot.name, status: 'running', work: run.work?.id };
+}
+
 const mcpApi = {
   bots: () => store.list(dataDir()).map(b => ({ name: b.name, duty: b.duty || '', busy: active.has(b.id), folders: b.roots || [b.dir] })),
   send: ({ bot: name, task, from, project, work }) => {
@@ -1621,26 +1675,12 @@ const mcpApi = {
     if (!bot) throw new Error(`没有叫「${name}」的 bot`);
     if (!String(task || '').trim()) throw new Error('task 是空的');
     const who = String(from || '').trim().slice(0, 30) || '外部 agent';
-    if (!bot.here) {   // 绑在别台：写进队列，那台领了去跑
-      const { job } = jobQueue.dispatch({ target: bot, from: { bot: '', name: who, run: '' }, depth: 0, via: who, prep: () => {
-        const at = attachWork({ project, work, task: String(task), bot, who, title: firstLineOf(task) });
-        const note = bot.lead && at ? `\n\n${projects.leadOpenedNote(at.id, projects.getProject(dataDir(), at.project)?.name || at.project)}` : '';
-        return { work: at, task: String(task) + note };
-      } });
-      notifyChanged('');   // 那台关着时没有同步带来的刷新，不通知「现在」页就一直没有这张单
-      return { id: job.id, bot: bot.name, status: 'queued', work: job.work.id };
-    }
-    needRun(bot);
-    if (active.has(bot.id)) throw new Error(`「${bot.name}」正在跑别的活，等它做完（tasks 能看到）`);
-    const run = { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), via: who, scheduleId: null, title: `来自${who}：${redact(String(task)).split('\n')[0].slice(0, 30)}`, startedAt: new Date().toISOString(), sessionFile: null, seen: false };
     const first = firstLineOf(task);
-    const at = attachWork({ project, work, task: String(task), bot, who, title: first });
-    if (at) { run.work = at; logWork(at, { who, kind: '派活', text: first, ref: { run: run.id, bot: bot.name } }, bot.name); }
-    // 派给主管且事已开好：和 lead:ask 一样告诉它，免得它再 work_start 开第二件
-    let prompt = String(task);
-    if (bot.lead && at) prompt += `\n\n${projects.leadOpenedNote(at.id, projects.getProject(dataDir(), at.project)?.name || at.project)}`;
-    execRun(bot, run, prompt, { fresh: true }).catch(e => console.error('派活失败', e.message));
-    return { id: run.id, bot: bot.name, status: 'running', work: run.work?.id };
+    return dispatchTask(bot, {
+      task: String(task), who, via: who, first,
+      title: `来自${who}：${redact(String(task)).split('\n')[0].slice(0, 30)}`,
+      workFor: () => attachWork({ project, work, task: String(task), bot, who, title: first }),
+    });
   },
   status: async (id, wait) => {
     let job = jobQueue.view(id);
@@ -1907,8 +1947,6 @@ function open() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   win.loadFile(path.join(__dirname, 'index.html'));
-  const look = !app.isPackaged && /^[a-z]$/.exec(process.env.MASS_DEV_BADGES || '')?.[0];   // 开发用：「团队」页的几套样子（src/dev/）
-  if (look) win.webContents.on('did-finish-load', () => win.webContents.executeJavaScript(`document.body.append(Object.assign(document.createElement('script'), { src: 'dev/team.js' })); document.body.lastChild.dataset.variant = '${look}'; 0`));
   win.on('show', () => { winShown = true; });
   win.once('ready-to-show', () => { if (!startHidden) win.show(); });
   win.on('close', event => {
@@ -1957,6 +1995,7 @@ function pendingCount() {
   for (const bot of store.list(dataDir())) n += store.runs(bot).filter(r => !r.via && (r.status === 'ask' || (r.status !== 'running' && !r.seen))).length;
   n += brain.pending(dataDir()).length;
   n += jobQueue.questions().filter(q => !q.job.via || q.access).length;
+  n += jobQueue.userResults().filter(r => !r.seen).length;
   return n;
 }
 

@@ -195,6 +195,9 @@ function create(dataDir, { from, to, work, task, depth, via }) {
   return job;
 }
 
+/** 用户自己在「团队」页拖出去的单：没有发起的运行，也不是外部 agent 派的 */
+const byUser = job => !job.unknown && !job.from.run && !job.via && job.from.name === '你';
+
 const deviceName = (dataDir, id) => place.registry(dataDir).find(d => d.id === id)?.name || id;
 const waitLabel = (dataDir, job) => `${job.to.name}@${deviceName(dataDir, job.to.device)}`;
 
@@ -259,7 +262,7 @@ const PROMPT_RULES = [
   '现在还不能跨电脑问答：别用 ask_user，问了这张单就直接结束；缺什么写在交回里。\n',
 ];
 function promptFor(job, outDir, canAsk) {
-  return `同事「${job.from.name}」从另一台电脑请你帮忙：\n\n${job.task}\n\n` +
+  return (byUser(job) ? `${job.task}\n\n` : `同事「${job.from.name}」从另一台电脑请你帮忙：\n\n${job.task}\n\n`) +
     `要给对方看的截图或文件，做完前复制到 ${outDir} ，会随交回一起带回去（单个 5MB、合计 20MB 以内，超了对方只拿得到路径）。没有就不用管。\n` +
     PROMPT_RULES[0] + PROMPT_RULES[canAsk ? 1 : 2] +
     `做完后把要交回的结果完整写在最后一条消息里，它会原样交给「${job.from.name}」。最后一条消息第一行先用一句话写结论，再写细节；只写对方用得上的，别铺开。`;
@@ -373,6 +376,11 @@ function make(deps) {
       else if ([waitLabel(d, job), job.to.name].includes(work.waiting) || (hadAsk && work.waiting === '你')) waiting = waitingFor(d, deps.me(), job.work.id) || (willWake(job) ? job.from.name : '你');
       projects.log(d, job.work.project, job.work.id, { id: eventId, who: job.to.name, kind: '交回', text, ref: { job: job.id, bot: job.to.name }, status: status === 'done' ? 'done' : 'failed', usage }, waiting === undefined ? {} : { waiting });
       kick();
+      // 你自己派的没有运行等着它：和本机的活跑完一样弹一下，收件箱里多一条
+      if (byUser(job) && FINAL.has(status)) {
+        deps.notify(`${waitLabel(d, job)}${status === 'done' ? '' : ' 出错了'}`, first);
+        deps.changed('');
+      }
     }
     reported.add(job.id);
   }
@@ -539,6 +547,30 @@ function make(deps) {
       out.push({ ...ask, job, at: typeof s.at === 'string' ? s.at : job.createdAt, who: waitLabel(d, job) });
     }
     return out;
+  }
+
+  // 你自己派到别台、那台交回了的（撤回、放弃等待是你自己点的，不算）。看没看过只记在这台
+  const readFileOf = () => path.join(deps.stateDir(), 'jobs-read.json');
+  function userResults() {
+    const me = deps.me(), d = dir(), read = readObj(readFileOf()) || {}, out = [];
+    for (const job of list(d)) {
+      if (!byUser(job) || job.from.device !== me || closedOf(d, job.id)) continue;
+      const s = readState(d, job.id);
+      if (!FINAL.has(s?.state)) continue;
+      const files = returnedFiles(d, job.id);
+      const text = [readResult(d, job.id).trimEnd(), ...(files ? ['', '带回来的文件：', ...files.map(f => `- ${f}`)] : [])].join('\n');
+      const u = s.usage, num = v => (Number.isFinite(v) ? v : 0);
+      out.push({
+        job, status: s.state, text, who: waitLabel(d, job), seen: read[job.id] === true,
+        at: typeof s.at === 'string' ? s.at : job.createdAt,
+        usage: u && typeof u === 'object' ? { input: num(u.input), output: num(u.output), cost: num(u.cost) } : null,
+      });
+    }
+    return out;
+  }
+  function seeResult(id) {
+    if (!mineJob(id)) throw new Error(`没有这张这台派出去的单：${id}`);
+    writeJson(readFileOf(), { ...(readObj(readFileOf()) || {}), [id]: true });
   }
 
   /** 答那台问的第 n 问。n 不传 = 现在这一问 */
@@ -1069,7 +1101,7 @@ function make(deps) {
   return {
     dispatch, dispatchFromBot, view, poll, hasOpen,
     pump, settle, withReply, recover, holdInterrupted, stopWaiting, runAccess,
-    stopJob, abandon, actionOf, openJobs, questions, answer, stopOwed, answerHere, stopHere, canAsk, trace, times,
+    stopJob, abandon, actionOf, openJobs, questions, userResults, seeResult, answer, stopOwed, answerHere, stopHere, canAsk, trace, times,
     waitingFor: workId => waitingFor(dir(), deps.me(), workId),
     idle: () => !inflight.size,
   };

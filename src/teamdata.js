@@ -1,0 +1,154 @@
+// 「团队」页要的数据和「把一件事拖给 bot」的检查。不碰 electron，读写和真正派活由主进程传进来。
+//
+// 数字从哪来：
+//   绑在本机的 bot：这台的 runs.json（不同步）。今天 = 本机零点起、按运行的 updatedAt 算，和「现在」页页底的用量同一个口径。
+//   绑在别台的 bot：那台的 runs.json 这里没有，只看得到同步来的单（jobs/）——状态、最近几件和每张单的花费来自单；
+//   今天花了多少、做完几件算不全（它在那台上的定时、聊天都不在里面），所以不给。
+const fs = require('fs');
+const path = require('path');
+const jobs = require('./jobs');
+const projects = require('./projects');
+
+const FACES = 6;
+const OFFLINE_MS = 30 * 60 * 1000;   // 开着的 Mass 每 10 分钟登记一次 lastSeen
+const RECENT = 4;
+
+/** 头像编号记在本机：改名、删别的 bot 都不换脸；新来的拿用得最少的那张 */
+function facesFor(file, bots) {
+  let saved = {};
+  try { saved = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { /* 还没有 */ }
+  const ok = n => Number.isInteger(n) && n >= 0 && n < FACES;
+  const used = Array(FACES).fill(0);
+  for (const b of bots) if (ok(saved[b.id])) used[saved[b.id]]++;
+  let dirty = false;
+  for (const b of bots) {
+    if (ok(saved[b.id])) continue;
+    const n = used.indexOf(Math.min(...used));
+    saved[b.id] = n;
+    used[n]++;
+    dirty = true;
+  }
+  if (dirty) {
+    try { fs.writeFileSync(file, JSON.stringify(saved, null, 2)); } catch (e) { console.error('记团队头像失败', e.message); }
+  }
+  return saved;
+}
+
+const taskTitle = t => String(t || '').replace(/^来自[^：:\n]{1,40}[：:]\s*/, '').split('\n').map(s => s.trim()).find(Boolean) || '';
+const costOf = u => (Number.isFinite(u?.cost) && u.cost > 0 ? u.cost : null);
+const RUN_KIND = { running: 'run', remote: 'run', ask: 'ask', waiting: 'wait', failed: 'bad', done: 'ok' };
+const JOB_KIND = { queued: 'wait', claimed: 'run', running: 'run', ask: 'ask', done: 'ok', failed: 'bad', lost: 'bad', stopped: 'bad', withdrawn: 'off', abandoned: 'off' };
+
+function make({ dataDir, store, place, canRun, active, chatting, jobQueue, syncOn, syncedAt, firstLineOf, facesFile, now = () => Date.now() }) {
+  const jobList = () => jobs.list(dataDir()).filter(j => !j.unknown);
+  const open = j => !jobs.isFinal(dataDir(), j.id);
+
+  /**
+   * 这件事现在有没有人在做或排着队：本机有没结束的运行（含停在问题上的）、有没结束的跨设备的单、
+   * 或者事上写着在等一个绑在别台的 bot（它在那台上跑的运行这里看不到）
+   */
+  function taker() {
+    const d = dataDir(), bots = store.list(d), taken = new Set();
+    for (const b of bots) for (const r of store.runs(b)) if (r.work && ['running', 'remote', 'ask'].includes(r.status)) taken.add(r.work.id);
+    for (const j of jobList()) if (open(j)) taken.add(j.work.id);
+    const away = new Set(bots.filter(b => !b.here).map(b => b.name));
+    return w => taken.has(w.id) || away.has(w.waiting);
+  }
+
+  const offline = (bot, reg) => {
+    const seen = Date.parse(reg.find(x => x.id === bot.device)?.lastSeen);
+    // 算到上次同步成功为止：这台自己断网不算那台不在线
+    return !syncOn() || !Number.isFinite(seen) || (syncedAt() || now()) - seen > OFFLINE_MS;
+  };
+
+  function local(bot, isToday) {
+    const runs = store.runs(bot);
+    const today = { cost: 0, done: 0 };
+    let last = null;
+    for (const r of runs) {
+      if (isToday(r.updatedAt)) {
+        today.cost += r.usage?.cost || 0;
+        if (r.status === 'done') today.done++;
+      }
+      if ((r.status === 'done' || r.status === 'failed') && !r.via && (!last || (r.updatedAt || '') >= (last.updatedAt || ''))) last = r;
+    }
+    const going = r => r.status === 'running' || r.status === 'remote';
+    const chat = chatting(bot.id);
+    let state = 'idle';
+    if (active.has(bot.id) || chat || runs.some(r => r.status === 'running')) state = 'working';
+    else if (runs.some(r => r.status === 'ask' && !r.via)) state = 'waiting';
+    else if (runs.some(r => r.status === 'remote')) state = 'working';
+    else if (last?.status === 'failed' && !last.seen) state = 'error';
+    const rank = r => (going(r) ? 0 : r.status === 'ask' ? 1 : 2);
+    const at = r => r.updatedAt || r.startedAt || '';
+    const recent = [...runs].sort((a, b) => rank(a) - rank(b) || at(b).localeCompare(at(a))).slice(0, Math.max(RECENT, runs.filter(going).length)).map(r => ({
+      key: r.id, title: taskTitle(r.title), kind: RUN_KIND[r.status] || 'ok', cost: costOf(r.usage),
+      ...(going(r) ? { stop: r.id } : {}),
+    }));
+    let deny = '';
+    if (active.has(bot.id)) deny = `「${bot.name}」正在跑别的活，等它做完`;
+    else if (!canRun(bot)) deny = `这台电脑跑不了 ${String(bot.model).split('/').slice(1).join('/') || bot.model}`;
+    return { state, today, recent, chat, deny };
+  }
+
+  function remote(bot, all, reg) {
+    const d = dataDir(), me = place.me();
+    const mine = all.filter(j => j.to.bot === bot.id).map(j => {
+      const s = jobs.readState(d, j.id), status = jobs.statusOf(d, j.id), final = jobs.isFinal(d, j.id);
+      return { j, status, final, at: (typeof s?.at === 'string' && s.at) || j.createdAt, cost: costOf(s?.usage) };
+    }).sort((a, b) => (a.final - b.final) || b.at.localeCompare(a.at));
+    let state = 'idle';
+    if (offline(bot, reg)) state = 'offline';
+    else if (mine.some(x => !x.final && x.status === 'ask')) state = 'waiting';
+    else if (mine.some(x => !x.final && (x.status === 'running' || x.status === 'claimed'))) state = 'working';
+    else if (['failed', 'lost'].includes(mine.find(x => x.final)?.status)) state = 'error';
+    const openN = mine.filter(x => !x.final).length;
+    const recent = mine.slice(0, Math.max(RECENT, openN)).map(x => {
+      const action = !x.final && x.j.from.device === me ? jobQueue.actionOf(x.j.id) : null;
+      return { key: x.j.id, title: taskTitle(firstLineOf(x.j.task)), kind: JOB_KIND[x.status] || 'ok', cost: x.cost, ...(action ? { job: x.j.id, action } : {}) };
+    });
+    return { state, today: null, recent, chat: false, deny: '' };
+  }
+
+  /** open：「现在」页那份没做完的事（nowData().open），同一个来源 */
+  function view(openWorks) {
+    const d = dataDir(), start = new Date(now());
+    start.setHours(0, 0, 0, 0);
+    const isToday = iso => !!iso && new Date(iso) >= start;
+    const bots = store.list(d), faces = facesFor(facesFile(), bots);
+    const reg = place.registry(d), all = jobList();
+    const cards = bots.map(b => ({
+      id: b.id, name: b.name, duty: b.duty || '', model: b.model, lead: !!b.lead,
+      device: b.deviceName || '', here: b.here, face: faces[b.id],
+      ...(b.here ? local(b, isToday) : remote(b, all, reg)),
+    }));
+    cards.sort((a, b) => b.lead - a.lead);
+    const taken = taker();
+    const todos = openWorks.filter(w => !taken(w)).map(w => ({ id: w.id, title: w.title, project: w.projectName }));
+    return { bots: cards, todos };
+  }
+
+  /** 能不能把这件事派出去；能就返回 { project, work }，不能就抛错。只查不写 */
+  function check(workId) {
+    if (typeof workId !== 'string' || !/^[\w-]{1,80}$/.test(workId)) throw new Error('没有这件事');
+    const f = projects.find(dataDir(), workId);
+    if (f.work.status === 'done') throw new Error('这件事已经完成了');
+    if (taker()(f.work)) throw new Error('这件事已经有人在做了');
+    return f;
+  }
+
+  return { view, check };
+}
+
+/** 拖给 bot 时发给它的话 */
+function taskFor({ project, work }) {
+  const said = String((work.events || []).find(e => e.kind === '提出')?.text || '').trim();
+  return [
+    `用户把这件事派给你：${work.title}`,
+    ...(said && said !== work.title ? ['', said] : []),
+    '',
+    `（这是项目「${project.name}」里的事 ${work.id}，前面做到哪了用 work 看。）`,
+  ].join('\n');
+}
+
+module.exports = { make, facesFor, taskFor, OFFLINE_MS };

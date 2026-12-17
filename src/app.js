@@ -51,6 +51,7 @@ function md(text) {
 // 线条图标（16px，跟字的颜色走）
 const ICONS = {
   now: '<circle cx="10" cy="10" r="6.5"/><circle cx="10" cy="10" r="2" fill="currentColor" stroke="none"/>',
+  team: '<rect x="4.5" y="4.5" width="11" height="13" rx="2"/><path d="M8 2.5v2h4v-2"/><circle cx="10" cy="9.5" r="1.8"/><path d="M7.5 14h5"/>',
   brain: '<path d="M8 4a2.5 2.5 0 0 0-2.5 2.5v.2A2.6 2.6 0 0 0 4 11a2.6 2.6 0 0 0 1.6 2.4A2.5 2.5 0 0 0 8 16.5h.5V4z"/><path d="M12 4a2.5 2.5 0 0 1 2.5 2.5v.2A2.6 2.6 0 0 1 16 11a2.6 2.6 0 0 1-1.6 2.4A2.5 2.5 0 0 1 12 16.5h-.5V4z"/>',
   plus: '<path d="M10 4v12M4 10h12"/>',
   gear: '<circle cx="10" cy="10" r="2.5"/><path d="M10 2.5v2M10 15.5v2M17.5 10h-2M4.5 10h-2M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4M15.3 15.3l-1.4-1.4M6.1 6.1 4.7 4.7"/>',
@@ -102,7 +103,7 @@ function renderBots() {
       ${avatar(b.name)}<span class="bot-name"><span class="bot-nm">${esc(b.name)}</span>${nowInfo.busy[b.id] ? `<span class="bot-doing">${esc(runTask({ title: nowInfo.busy[b.id] }, 16))}</span>` : ''}</span>
     </button>`).join('');
   $('#empty').innerHTML = bots.length ? '' : '<button id="empty-new" class="button primary">新建 bot</button>';
-  $('#empty').hidden = !!current || view === 'inbox' || view === 'brain' || view === 'project';
+  $('#empty').hidden = !!current || view === 'inbox' || view === 'team' || view === 'brain' || view === 'project';
   renderProjects();
 }
 
@@ -220,6 +221,8 @@ async function selectBot(id) {
 function showView(v) {
   view = v;
   $('#inbox').hidden = v !== 'inbox';
+  $('#team').hidden = v !== 'team';
+  $('#team-link').classList.toggle('active', v === 'team');
   $('#brain').hidden = v !== 'brain';
   $('#project').hidden = v !== 'project';
   $('#settings').hidden = v !== 'settings';
@@ -365,7 +368,7 @@ function runBody(r) {
     <div class="tl-box" data-tl="${esc(r.id)}">${traceCache.has(traceKey(r)) ? traceHtml(r, traceCache.get(traceKey(r))) : ''}</div>
     <div class="run-text ${r.status}">${md(main || '')}</div>
     ${r.status === 'ask' && (r.options || []).length ? `<div class="options">${r.options.map(o => `<button class="chip-btn" data-act="option">${esc(o)}</button>`).join('')}</div>` : ''}
-    <form class="reply"><textarea rows="1"></textarea><button class="send" type="submit" aria-label="发送">${ico('send')}</button></form>
+    ${/^job:.*:end$/.test(r.id) ? '' : `<form class="reply"><textarea rows="1"></textarea><button class="send" type="submit" aria-label="发送">${ico('send')}</button></form>`}
     ${r.id.startsWith('job:') ? '' : '<details class="run-log"><summary>完整记录</summary><div class="log"></div></details>'}
   </div>`;
 }
@@ -1160,6 +1163,7 @@ function closeSettings() {
   const { view: v, current: id } = beforeSettings;
   if (v === 'chat' && id && bots.some(b => b.id === id)) selectBot(id);
   else if (v === 'brain') $('#brain-link').click();
+  else if (v === 'team') $('#team-link').click();
   else if (v === 'project' && proj.id) openProject(proj.id, proj.work);
   else $('#inbox-link').click();
 }
