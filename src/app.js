@@ -1539,6 +1539,7 @@ $('#brain-list').addEventListener('submit', e => e.preventDefault());
 // ---------------------------------------------------------------- 设置：不息屏 / 截图（改了马上生效）
 function showFeatures(f) {
   $('#f-awake').checked = f.keepAwake;
+  $('#f-weather').checked = f.weather !== false;
   $('#f-shot').checked = f.screenshot;
   const cx = f.codex || {};
   // 引擎两行一个样：中间是状态，右边一个动作（安装 / 登录）
@@ -1645,6 +1646,7 @@ async function setFeature(patch) {
 }
 
 $('#f-awake').addEventListener('change', e => setFeature({ keepAwake: e.target.checked }));
+$('#f-weather').addEventListener('change', e => { setFeature({ weather: e.target.checked }); window.MassGame?.weather?.(); });
 $('#f-browser').addEventListener('change', e => setFeature({ browser: e.target.checked }));
 $('#f-codex-act').addEventListener('click', async e => {
   e.preventDefault();

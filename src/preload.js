@@ -79,6 +79,7 @@ contextBridge.exposeInMainWorld('mass', {
   inbox: () => ipcRenderer.invoke('inbox:list'),
   now: () => ipcRenderer.invoke('now:get'),
   team: () => ipcRenderer.invoke('team:get'),
+  weather: () => ipcRenderer.invoke('weather:get'),
   teamAssign: (botId, workId) => ipcRenderer.invoke('team:assign', botId, workId),
   jobAct: (id, action) => ipcRenderer.invoke('jobs:act', id, action),
   jobTrace: id => ipcRenderer.invoke('jobs:trace', id),

@@ -1397,6 +1397,35 @@ const team = teamData.make({
   syncedAt: () => Date.parse(syncState.at) || 0,
   facesFile: () => path.join(app.getPath('userData'), 'team-faces.json'),
 });
+// 大楼背景的天气：按本机公网 IP 估所在地（ipwho.is），再取 Open-Meteo 的当前天气和日出日落。都不要钥匙；
+// 地点一天取一次，天气 15 分钟取一次；设置里关了「真实天气」就不联网，背景只跟本机时钟走。
+const weatherCache = { at: 0, value: null, place: null, placeAt: 0 };
+async function getJson(url) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 8000);
+  try { const r = await fetch(url, { signal: ctl.signal }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return await r.json(); }
+  finally { clearTimeout(t); }
+}
+async function weatherNow() {
+  if (!featureOn('weather')) return null;
+  const now = Date.now();
+  if (weatherCache.value && now - weatherCache.at < 15 * 60e3) return weatherCache.value;
+  if (!weatherCache.place || now - weatherCache.placeAt > 24 * 3600e3) {
+    const g = await getJson('https://ipwho.is/?fields=success,city,latitude,longitude');
+    if (!g.success) throw new Error('定位失败');
+    weatherCache.place = { city: g.city || '', lat: g.latitude, lon: g.longitude }; weatherCache.placeAt = now;
+  }
+  const { lat, lon, city } = weatherCache.place;
+  const w = await getJson(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code,cloud_cover,precipitation,wind_speed_10m,is_day&daily=sunrise,sunset&timezone=auto&forecast_days=1`);
+  const c = w.current || {};
+  weatherCache.value = {
+    city, temp: c.temperature_2m, code: c.weather_code, cloud: c.cloud_cover, rain: c.precipitation, wind: c.wind_speed_10m, day: c.is_day === 1,
+    sunrise: w.daily?.sunrise?.[0] || '', sunset: w.daily?.sunset?.[0] || '', offset: w.utc_offset_seconds || 0,
+  };
+  weatherCache.at = now;
+  return weatherCache.value;
+}
+handle('weather:get', weatherNow);
+
 handle('team:get', () => team.view(nowData().open));
 // 把一件没人在做的事拖给一个 bot。检查和开跑之间没有 await：连着拖两次，第二次查到的已经是「有人在做」
 handle('team:assign', (botId, workId) => {
@@ -2178,13 +2207,14 @@ function featureState() {
     shotStatus: readJson(shotStatusPath(), null), shotReady: fs.existsSync(shotExe()),
     browser: featureOn('browser'), browserReady: browserReady(), browserHeaded: s.browserHeaded === true,
     codex: codexFeature(), claude: claudeFeature(), deskflow: deskflow ? { ...deskflow.view(), me: device().id } : null,
+    weather: featureOn('weather'),
     mcp: featureOn('mcp'), mcpError: mcpState.error, mcpCommand: featureOn('mcp') ? mcpInfo().command : '',
   };
 }
 
 function setFeature(patch) {
   const s = settings();
-  for (const k of ['keepAwake', 'screenshot', 'browser', 'browserHeaded', 'mcp']) if (k in patch) s[k] = !!patch[k];
+  for (const k of ['keepAwake', 'screenshot', 'browser', 'browserHeaded', 'mcp', 'weather']) if (k in patch) s[k] = !!patch[k];
   if ('shotHotkey' in patch) s.shotHotkey = String(patch.shotHotkey || '').trim() || 'Alt+A';
   if ('shotDir' in patch) s.shotDir = String(patch.shotDir || '').trim();
   if ('chatShotKey' in patch) s.chatShotKey = String(patch.chatShotKey || '').trim() || 'Ctrl+Shift+A';

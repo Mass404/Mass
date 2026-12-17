@@ -23,11 +23,55 @@
   const f = (t, n) => Math.floor(t / n);
 
   // ================================================================ 天色：按真实时间，白天、黄昏、夜里
+  // ================================================================ 天：所在地的时间和天气（主进程取，设置里能关）
+  let WX = null;   // { city, temp, code, cloud, rain, wind, day, sunrise, sunset, offset }
+  async function loadWeather() {
+    try { const r = await window.mass.weather?.(); WX = r?.ok ? r.value : null; } catch { WX = null; }
+    soon();
+  }
+  // 天气码（WMO）→ 画什么：云多少、雨、雪、雾、打雷
+  function wxKind() {
+    const c = WX?.code ?? 0;
+    return {
+      cloud: WX ? Math.max((WX.cloud ?? 0) / 100, c >= 3 ? .9 : c >= 2 ? .5 : c >= 1 ? .25 : 0) : .25,
+      rain: (c >= 51 && c <= 67) || (c >= 80 && c <= 82) || c >= 95 ? (c === 65 || c === 82 || c >= 95 ? 1 : c >= 61 ? .6 : .3) : 0,
+      snow: (c >= 71 && c <= 77) || c === 85 || c === 86 ? (c === 75 || c === 86 ? 1 : .5) : 0,
+      fog: c === 45 || c === 48, storm: c >= 95, wind: WX?.wind ?? 8,
+    };
+  }
+  function wxName() {
+    const c = WX?.code ?? 0;
+    return c === 0 ? '晴' : c <= 2 ? '多云' : c === 3 ? '阴' : c <= 48 ? '雾' : c <= 57 ? '毛毛雨' : c <= 67 ? '雨' : c <= 77 ? '雪' : c <= 82 ? '阵雨' : c <= 86 ? '阵雪' : '雷雨';
+  }
+  const SKY = {
+    day: { top: '#8fd0ee', bot: '#d6f0f6', far: '#a9c6d6', near: '#8fb0c4', win: '#d8ecf4', lit: 0 },
+    dusk: { top: '#5d5a9c', bot: '#f2a873', far: '#7a6390', near: '#5e4c74', win: '#ffd98a', lit: .35 },
+    night: { top: '#141530', bot: '#2c2b5a', far: '#25264a', near: '#1b1c38', win: '#ffd27a', lit: .55 },
+    grey: { top: '#7d8790', bot: '#b9c0c4', far: '#8e989f', near: '#76818a' },
+  };
+  const hourOf = iso => { const m = /T(\d\d):(\d\d)/.exec(iso || ''); return m ? +m[1] + m[2] / 60 : null; };
+  function blend(a, b, k) { const o = { ...a }; for (const key of ['top', 'bot', 'far', 'near', 'win']) if (b[key]) o[key] = mix(a[key], b[key], k).replace(/rgb\((\d+) (\d+) (\d+)\)/, (_, r, g, bl) => '#' + [r, g, bl].map(v => (+v).toString(16).padStart(2, '0')).join('')); o.lit = a.lit + ((b.lit ?? a.lit) - a.lit) * k; return o; }
   function sky() {
-    const h = new Date().getHours() + new Date().getMinutes() / 60;
-    if (h >= 7 && h < 17) return { top: '#8fd0ee', bot: '#d6f0f6', far: '#a9c6d6', near: '#8fb0c4', win: '#d8ecf4', lit: 0, night: false };
-    if ((h >= 17 && h < 19) || (h >= 5.5 && h < 7)) return { top: '#5d5a9c', bot: '#f2a873', far: '#7a6390', near: '#5e4c74', win: '#ffd98a', lit: .35, night: false };
-    return { top: '#141530', bot: '#2c2b5a', far: '#25264a', near: '#1b1c38', win: '#ffd27a', lit: .55, night: true };
+    const now = new Date();
+    let h = now.getHours() + now.getMinutes() / 60;
+    if (WX) h = ((now.getUTCHours() + now.getUTCMinutes() / 60 + WX.offset / 3600) % 24 + 24) % 24;   // 所在地的钟点
+    const rise = hourOf(WX?.sunrise) ?? 6, set = hourOf(WX?.sunset) ?? 18;
+    // 日出日落前后各一小时是霞光，慢慢过渡
+    let o;
+    const ramp = (x, a, b) => Math.min(1, Math.max(0, (x - a) / (b - a)));
+    if (h < rise - 1 || h > set + 1) o = { ...SKY.night };
+    else if (h < rise) o = blend(SKY.night, SKY.dusk, ramp(h, rise - 1, rise));
+    else if (h < rise + 1) o = blend(SKY.dusk, SKY.day, ramp(h, rise, rise + 1));
+    else if (h < set - 1) o = { ...SKY.day };
+    else if (h < set) o = blend(SKY.day, SKY.dusk, ramp(h, set - 1, set));
+    else o = blend(SKY.dusk, SKY.night, ramp(h, set, set + 1));
+    const w = wxKind(), dark = Math.min(.75, Math.max(0, w.cloud - .5) * .9 + w.rain * .35 + w.snow * .2 + (w.fog ? .3 : 0));
+    if (dark > 0) {   // 阴天、下雨：天往灰里去（夜里灰得少）
+      const night = h < rise - 1 || h > set + 1;
+      o = blend(o, night ? { top: '#1a1b26', bot: '#2a2b36', far: '#24252e', near: '#1c1d25' } : SKY.grey, dark);
+    }
+    o.night = o.lit > .45; o.w = w; o.h = h;
+    return o;
   }
 
   const C = {
@@ -50,51 +94,72 @@
   const leadBot = () => (team.bots || []).find(b => b.lead);
 
   // ================================================================ 楼的布局（美术像素）
-  const W = 384, WALL = 4, ELEV = 26, FH = 56, ROOF = 46, TOP = 34, BOTTOM = 26, WORLD_W = 1400;
+  // 楼是横排的格子：一层 COLS 格，一格 UNIT 宽（大房间的底图正好一格）；房间按登记顺序一格一格往里填，满了换一层
+  const UNIT = 349, COLS = 2, GAP = 2;
+  const WALL = 10, ELEV = 26, FH = 56, ROOF = 46, TOP = 34, BOTTOM = 26, WORLD_W = 1600;
+  const W = COLS * UNIT + (COLS - 1) * GAP + 2 * WALL + ELEV + 1;
   const BX = Math.round((WORLD_W - W) / 2);
   const IX0 = BX + WALL, IX1 = BX + W - WALL - ELEV - 1, EX = IX1 + 1;   // 室内左右、电梯井左边
   const DESK_STEP = 62, MEET_N = 4;
   let L = null;   // { floors, rooms, worldH, groundY }
 
-  // 楼从房间登记表（ROOMS，在下面）排出来：登记里有 order 的占整层，order 小的在上面；
-  // floors() 说这种房间要几层（会议室、工作间按数据变多），split() 把一层分成几间。
+  // 楼从房间登记表（ROOMS，在下面）排出来：按 order 从上往下，一间占 span 格（默认 1），一层填满了换下一层；
+  // 天台单独一层占满；大堂（ground）那层就是街面，它后面的（金库）在地下；一层没填满的格子是空房（以后的插件）。
   function relayout() {
     const bots = (team.bots || []).filter(b => !b.lead), projs = projects();
-    const perRow = Math.floor((IX1 - IX0 - 8) / DESK_STEP);
+    const perRow = Math.floor((UNIT - 8) / DESK_STEP);
     const ctx = { bots, projs, perRow };
     const list = [];
+    let cur = null, rowN = 0;
+    const newRow = (key, kind, h) => { cur = { key, kind, h, items: [], used: 0 }; list.push(cur); return cur; };
     for (const d of ROOMS) {
       if (d.order == null) continue;
       const n = Math.max(1, d.floors ? d.floors(ctx) : 1);
-      for (let i = n - 1; i >= 0; i--) list.push({ key: d.multi ? `${d.kind}${i}` : d.kind, kind: d.kind, i, h: d.h || FH });
+      for (let i = 0; i < n; i++) {   // 第一间在左上，往右、往下排
+        const it = { d, kind: d.kind, i };
+        if (d.open_air) { newRow(d.kind, 'roof', d.h || FH).items.push(it); cur.used = COLS; cur.full = true; continue; }
+        const span = Math.min(COLS, d.span || 1);
+        if (d.ground) newRow(d.kind, d.kind, FH);
+        else if (!cur || cur.full || cur.used + span > COLS) newRow(`row${rowN++}`, 'row', FH);
+        it.span = span; cur.items.push(it); cur.used += span;
+        if (d.ground) cur.full = true, cur.ground = true;   // 大堂那层不再往里填别的大房间，后面的进地下
+      }
     }
     let y = TOP;
     for (const fl of list) { fl.y = y; y += fl.h; }
-    const gfl = list.find(x => RK[x.kind].ground) || list[list.length - 1];
+    const gfl = list.find(x => x.ground) || list[list.length - 1];
     const groundY = gfl.y + gfl.h;
     const rooms = [];
     for (const fl of list) {
-      const d = RK[fl.kind], roof = !!d.open_air;
-      const x0 = d.full ? BX : IX0, w0 = d.full ? W : IX1 - IX0;
-      const parts = d.split ? d.split(fl, ctx) : [{ kind: d.kind }];
-      const w = Math.floor(w0 / parts.length);
-      parts.forEach((p, j) => {
-        const def = RK[p.kind];
-        rooms.push({ kind: p.kind, fl: fl.key, x: x0 + j * w, y: fl.y + (roof ? 0 : 4), w: j === parts.length - 1 ? w0 - j * w : w, h: fl.h - (roof ? 0 : 4),
-          locked: !!def?.locked?.(), ...p.extra });
-      });
+      if (fl.kind === 'roof') { rooms.push({ kind: fl.items[0].kind, fl: fl.key, x: BX, y: fl.y, w: W, h: fl.h, locked: !!fl.items[0].d.locked?.() }); continue; }
+      let x0 = IX0, used = 0;
+      const place = (it, span) => {
+        const w0 = span * UNIT + (span - 1) * GAP;
+        const parts = it.d?.split ? it.d.split(it, ctx) : [{ kind: it.kind }];
+        const w = Math.floor(w0 / parts.length);
+        parts.forEach((p, j) => {
+          const def = RK[p.kind];
+          rooms.push({ kind: p.kind, fl: fl.key, x: x0 + j * w, y: fl.y + 4, w: j === parts.length - 1 ? w0 - j * w : w, h: fl.h - 4,
+            locked: !!def?.locked?.(), ...p.extra });
+        });
+        x0 += w0 + GAP; used += span;
+      };
+      for (const it of fl.items) place(it, it.span);
+      while (used < COLS) place({ kind: 'spare' }, 1);
     }
-    // 桌子：每个 bot 一张；主管的桌子就是前台
+    // 桌子：每个 bot 一张，排在第 k / perRow 间工作间里；主管的桌子就是前台
     const desks = new Map();
+    const offices = rooms.filter(r => r.kind === 'office');
     bots.forEach((b, k) => {
-      const fl = list.find(x => x.key === `office${Math.floor(k / perRow)}`);
-      desks.set(b.id, { fl: fl.key, x: IX0 + (k % perRow) * DESK_STEP, line: fl.y + FH - 4 });
+      const r = offices.find(o => o.row === Math.floor(k / perRow));
+      if (r) desks.set(b.id, { fl: r.fl, x: r.x + (k % perRow) * DESK_STEP, line: r.y + r.h - 4 + 0 });
     });
     const lobby = list.find(x => x.kind === 'lobby');
+    const lobbyRoom = rooms.find(r => r.kind === 'lobby');
     const lead = leadBot();
-    if (lead) desks.set(lead.id, { fl: 'lobby', x: IX0 + 104, line: lobby.y + FH - 4, front: true });
+    if (lead && lobbyRoom) desks.set(lead.id, { fl: 'lobby', x: lobbyRoom.x + 104, line: lobby.y + FH - 4, front: true });
     const grew = !L || L.worldH !== y + BOTTOM;
-    L = { floors: list, rooms, desks, worldH: y + BOTTOM, groundY, lobby, perRow };
+    L = { floors: list, rooms, desks, worldH: y + BOTTOM, groundY, lobby, lobbyX: lobbyRoom?.x ?? IX0, perRow };
     syncActors();
     if (grew && cv && !roomMode) home(true);   // 楼高了矮了：镜头重新框住整栋
     soon();
@@ -108,8 +173,8 @@
   const SPEED = 38;           // 美术像素 / 秒
   function targetOf(b, queueIdx) {
     const d = L.desks.get(b.id);
-    if ((b.state === 'waiting' || b.state === 'error') && !b.lead) return { fl: 'lobby', x: IX0 + 160 + queueIdx * 20, mode: 'queue' };
-    return d ? { fl: d.fl, x: d.x + 6, mode: 'sit' } : { fl: 'lobby', x: IX0 + 200, mode: 'queue' };
+    if ((b.state === 'waiting' || b.state === 'error') && !b.lead) return { fl: 'lobby', x: L.lobbyX + 160 + queueIdx * 20, mode: 'queue' };
+    return d ? { fl: d.fl, x: d.x + 6, mode: 'sit' } : { fl: 'lobby', x: L.lobbyX + 200, mode: 'queue' };
   }
   function syncActors() {
     if (!L) return;
@@ -469,12 +534,15 @@
     base(g, r) { walls(g, r.x, r.y, r.w, r.h, C.meet2, C.meet, false); floorboards(g, r.x, r.y + r.h, r.w, C.floor2, C.slab); put(g, 'BOOKSHELF', r.x + 8, r.y + r.h - 20); put(g, 'PLANT', r.x + r.w - 22, r.y + r.h - 36); },
   });
 
+  // 空房：一层没填满的格子，以后的插件搬进来
+  defineRoom({ kind: 'spare', inert: true, art: 'locked' });
+
   // 工作间：一个 bot 一张桌，一层放不下就往上加一层
   defineRoom({
     kind: 'office', order: 50, multi: true, desks: true, shows: '#team',
     name: r => (r.row ? `工作间 ${r.row + 1}` : '工作间 · 团队'),
     floors: ctx => Math.ceil(ctx.bots.length / ctx.perRow),
-    split: fl => [{ kind: 'office', extra: { row: fl.i } }],
+    split: it => [{ kind: 'office', extra: { row: it.i } }],
     open: () => click('#team-link'),
     // 有底图时：一格一个隔间（desk.png，62 宽），排满 perRow 格，剩下的地方是茶水角
     base(g, r) {
@@ -584,10 +652,11 @@
       const k = y / L.groundY;
       g.fillStyle = mix(sk.top, sk.bot, k); g.fillRect(0, y, WORLD_W, 4);
     }
-    if (sk.night) for (let i = 0; i < 60; i++) { const x = (i * 97) % WORLD_W, y = (i * 53) % Math.round(L.groundY * .6); rect(g, (i + f(t, 1200)) % 7 ? '#c9c4ff' : '#ffffff', x, y, 1, 1); }
-    else for (const [x, y, w] of [[60, 40, 34], [480, 70, 46], [620, 30, 28], [250, 18, 30], [900, 50, 40], [1150, 26, 30], [1320, 64, 36]]) { rect(g, '#ffffffcc', x, y, w, 6); rect(g, '#ffffffcc', x + 6, y - 4, w - 14, 4); }
+    if (sk.night && sk.w.cloud < .8) for (let i = 0; i < 60; i++) { const x = (i * 97) % WORLD_W, y = (i * 53) % Math.round(L.groundY * .6); rect(g, (i + f(t, 1200)) % 7 ? '#c9c4ff' : '#ffffff', x, y, 1, 1); }
+    clouds(g, sk, t);
     // 远处的楼
     city(g, sk, t);
+    weatherFx(g, sk, t);
     // 地面、地下
     rect(g, C.street, 0, L.groundY, WORLD_W, 4); rect(g, '#5a5856', 0, L.groundY + 4, WORLD_W, 2);
     for (let x = 6; x < WORLD_W; x += 20) rect(g, '#d6d2c4', x, L.groundY + 1, 8, 1);
@@ -603,7 +672,12 @@
     const top = L.floors[1].y, bot = L.worldH - BOTTOM;
     rect(g, C.brick, BX, top, W, bot - top);
     for (let y = top; y < bot; y += 4) for (let x = BX + ((y / 4) % 2 ? 0 : 4); x < BX + W; x += 8) rect(g, C.brick2, x, y, 1, 1);
-    for (const fl of L.floors) if (fl.kind !== 'roof') { rect(g, C.slab, BX, fl.y, W, 4); rect(g, C.slab2, BX, fl.y + 3, W, 1); }
+    // 每层楼板：檐口底图横着接；没有底图就画两道色
+    const ledge = artOf('ledge');
+    for (const fl of L.floors) if (fl.kind !== 'roof') {
+      if (ledge) { g.save(); g.beginPath(); g.rect(BX, fl.y - 1, W, ledge.height); g.clip(); for (let x = BX; x < BX + W; x += ledge.width) hd(g, ledge, x, fl.y - 1); g.restore(); }
+      else { rect(g, C.slab, BX, fl.y, W, 4); rect(g, C.slab2, BX, fl.y + 3, W, 1); }
+    }
     rect(g, C.slab, BX, bot - 2, W, 2);
     // 房间
     for (const r of L.rooms) {
@@ -641,12 +715,62 @@
       }
     }
     // 楼的左右外墙（盖在房间上）
-    rect(g, C.brick, BX, top, WALL, bot - top); rect(g, C.brick, BX + W - WALL, top, WALL, bot - top);
-    for (let y = top; y < bot; y += 3) { rect(g, C.brick2, BX + 1, y, 2, 1); rect(g, C.brick2, BX + W - 3, y, 2, 1); }
+    // 砖柱底图竖着接，上有柱头、下有柱脚；房间之间的隔墙是窄一点的砖柱
+    const pil = artOf('pillar'), pt = artOf('pillar_top'), pb = artOf('pillar_bot');
+    const column = (x, w) => {
+      if (!pil) { rect(g, C.brick, x, top, w, bot - top); return; }
+      g.save(); g.beginPath(); g.rect(x, top, w, bot - top); g.clip();
+      for (let y = top; y < bot; y += pil.height * w / WALL) hd(g, pil, x, y, w, pil.height * w / WALL);
+      if (pt) hd(g, pt, x, top, w, pt.height * w / WALL);
+      if (pb) hd(g, pb, x, bot - pb.height * w / WALL, w, pb.height * w / WALL);
+      g.restore();
+    };
+    column(BX, WALL); column(BX + W - WALL, WALL);
+    for (let k = 1; k < COLS; k++) { const x = IX0 + k * UNIT + (k - 1) * GAP; rect(g, C.slab, x, top, GAP, bot - top); }
     // 夜里窗户亮灯（剖面看不到窗户，用每层外墙边上的暖光表示有人）
     if (sk.lit) { g.globalAlpha = sk.lit * .5; for (const fl of L.floors) if (fl.kind !== 'roof') rect(g, sk.win, BX - 2, fl.y + 10, 2, fl.h - 20); g.globalAlpha = 1; }
     // 悬停的房间：一圈亮框
     if (hover) { rect(g, '#fffaee', hover.x, hover.y, hover.w, 1); rect(g, '#fffaee', hover.x, hover.y + hover.h - 1, hover.w, 1); rect(g, '#fffaee', hover.x, hover.y, 1, hover.h); rect(g, '#fffaee', hover.x + hover.w - 1, hover.y, 1, hover.h); }
+  }
+  // 云：多少跟着云量，随风往右飘；阴雨天的云灰一些（矢量软边，按屏幕大小画）
+  function clouds(g, sk, t) {
+    const w = sk.w, n = Math.round(4 + w.cloud * 16), sp = .002 + w.wind * .0004;
+    const col = sk.night ? (w.rain ? '#3a3b48' : '#4a4b66') : w.rain || w.cloud > .85 ? '#c8ccd0' : '#ffffff';
+    g.save(); g.fillStyle = col; g.globalAlpha = sk.night ? .55 : .85;
+    for (let i = 0; i < n; i++) {
+      const size = 14 + (i * 23) % 26, y = 8 + (i * 41) % Math.max(20, Math.round(L.groundY * .45));
+      const x = ((i * 271 + t * sp * (1 + (i % 3) * .3)) % (WORLD_W + 200)) - 100;
+      g.beginPath();
+      g.ellipse(x, y, size, size * .32, 0, 0, Math.PI * 2);
+      g.ellipse(x - size * .35, y - size * .12, size * .45, size * .3, 0, 0, Math.PI * 2);
+      g.ellipse(x + size * .25, y - size * .22, size * .5, size * .36, 0, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.restore();
+  }
+  // 雨、雪、雾、闪电：画在远景前、楼后面（楼是剖面，雨下不进屋）
+  function weatherFx(g, sk, t) {
+    const w = sk.w, gy = L.groundY;
+    if (w.rain) {
+      const n = Math.round(160 * w.rain), slant = Math.min(6, w.wind / 6);
+      g.save(); g.strokeStyle = sk.night ? 'rgba(170,180,220,.45)' : 'rgba(90,110,140,.45)'; g.lineWidth = .6; g.beginPath();
+      for (let i = 0; i < n; i++) {
+        const x = (i * 137.3) % WORLD_W, y = ((i * 71) + t * .35) % (gy + 20) - 20;
+        g.moveTo(x - slant * ((y + 20) / gy) * 4, y); g.lineTo(x - slant * ((y + 20) / gy) * 4 - slant, y + 7);
+      }
+      g.stroke(); g.restore();
+    }
+    if (w.snow) {
+      const n = Math.round(140 * w.snow);
+      g.save(); g.fillStyle = 'rgba(255,255,255,.9)';
+      for (let i = 0; i < n; i++) {
+        const y = ((i * 53) + t * .03) % gy, x = ((i * 191.7) + Math.sin(t / 900 + i) * 6 + t * .006) % WORLD_W;
+        g.beginPath(); g.arc(x, y, .9 + (i % 3) * .3, 0, Math.PI * 2); g.fill();
+      }
+      g.restore();
+    }
+    if (w.fog) { const gr = g.createLinearGradient(0, gy * .45, 0, gy); gr.addColorStop(0, 'rgba(230,232,235,0)'); gr.addColorStop(1, 'rgba(230,232,235,.75)'); g.fillStyle = gr; g.fillRect(0, 0, WORLD_W, gy); }
+    if (w.storm && t && (t / 97 | 0) % 83 === 0) { g.fillStyle = 'rgba(255,255,240,.5)'; g.fillRect(0, 0, WORLD_W, gy); }   // 偶尔一道闪
   }
   function city(g, sk, t) {
     const gy = L.groundY;
@@ -796,10 +920,13 @@
     const bots = team.bots || [];
     const cost = bots.reduce((s, b) => s + (b.today?.cost || 0), 0);
     const busy = bots.filter(b => b.state === 'working').length;
-    const d = new Date(), wk = '日一二三四五六'[d.getDay()];
+    // 钟点按所在地（和天一致）；有天气就跟一句气温和天气
+    const d = WX ? new Date(Date.now() + WX.offset * 1000) : new Date(), U = !!WX;
+    const [mo, da, dw, hh, mi] = U ? [d.getUTCMonth(), d.getUTCDate(), d.getUTCDay(), d.getUTCHours(), d.getUTCMinutes()] : [d.getMonth(), d.getDate(), d.getDay(), d.getHours(), d.getMinutes()];
+    const wk = '日一二三四五六'[dw];
     const html = `
       <div class="g-brand"><i class="g-logo"></i><span>MASS 大楼</span></div>
-      <div class="g-time">${d.getMonth() + 1}月${d.getDate()}日 周${wk} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}</div>
+      <div class="g-time">${mo + 1}/${da} 周${wk} ${String(hh).padStart(2, '0')}:${String(mi).padStart(2, '0')}${WX ? ` ${wxName()}${Math.round(WX.temp)}°` : ''}</div>
       <div class="g-stats">
         <span class="g-stat coin" title="今天花的钱">$${cost.toFixed(2)}</span>
         <span class="g-stat busy" title="正在干活">${busy}/${bots.length} 在干活</span>
@@ -817,13 +944,73 @@
 
   // ================================================================ 点房间：替你点原来的按钮，镜头推进去
   const click = sel => { const el = typeof sel === 'string' ? $(sel) : sel; el?.click(); };
-  function settingsAt(title) {
-    click('#open-settings');
-    requestAnimationFrame(() => {
-      const h = [...document.querySelectorAll('#settings h2')].find(x => x.textContent.trim() === title);
-      h?.scrollIntoView({ block: 'start', behavior: still.matches ? 'auto' : 'smooth' });
-    });
+  // 设置拆到各个房间：机房只放引擎、金库只放数据、工具房放功能和外观、天台放设备；别的组藏起来
+  const SET_ROOM = { 引擎: ['引擎'], 数据: ['数据'], 功能: ['功能', '外观'], 设备: ['设备'] };
+  function groupSettings() {
+    const body = $('#settings .settings-body');
+    if (!body || body.querySelector('.set-group')) return;
+    let grp = null;
+    for (const el of [...body.children]) {
+      if (el.tagName === 'H2') { grp = document.createElement('div'); grp.className = 'set-group'; grp.dataset.group = el.textContent.trim(); el.before(grp); }
+      if (grp) grp.append(el);
+    }
   }
+  function settingsAt(title) {
+    groupSettings();
+    if ($('#settings')?.hidden) click('#open-settings');   // 已经开着再点会关上
+    const want = SET_ROOM[title] || [title];
+    $('#settings')?.classList.add('g-split');
+    for (const g of document.querySelectorAll('#settings .set-group')) g.classList.toggle('on', want.includes(g.dataset.group));
+    requestAnimationFrame(fitPages);
+  }
+
+  // ================================================================ 窗口里的长列表：不滚动，按窗口高度分页，底下一条翻页
+  const PAGES = [
+    { box: '#inbox .now-wrap', item: ':scope > .now-row, :scope > .now-foot' },
+    { box: '#project .proj-body', item: ':scope > :not(.proj-title):not(.g-pager)' },
+    { box: '#brain-list', item: ':scope > :not(.g-pager)' },
+    { box: '#settings .set-group.on', item: ':scope > :not(h2):not(.g-pager)' },
+  ];
+  const pageOf = new WeakMap();
+  function fitPages() {
+    if (!on() || !roomMode) return;
+    for (const p of PAGES) for (const box of document.querySelectorAll(p.box)) {
+      if (!box.offsetParent) continue;
+      const items = [...box.querySelectorAll(p.item)];
+      let pager = box.querySelector(':scope > .g-pager');
+      items.forEach(x => x.classList.remove('g-off'));
+      if (pager) pager.hidden = true;
+      if (!items.length) continue;
+      const bt = box.getBoundingClientRect(), padB = parseFloat(getComputedStyle(box).paddingBottom) || 0;
+      const first = items[0].getBoundingClientRect().top;
+      const limit = bt.bottom - padB - 44 - first;      // 一页能放多高（底下留翻页那条）
+      const pages = []; let top = null;
+      for (const x of items) {
+        const r = x.getBoundingClientRect();
+        if (top === null || (r.bottom - top > limit && pages[pages.length - 1].length)) { pages.push([]); top = r.top; }
+        pages[pages.length - 1].push(x);
+      }
+      if (pages.length < 2 && bt.bottom - padB >= items[items.length - 1].getBoundingClientRect().bottom) continue;
+      const n = Math.min(pageOf.get(box) || 0, pages.length - 1);
+      pageOf.set(box, n);
+      pages.forEach((pg, i) => { if (i !== n) pg.forEach(x => x.classList.add('g-off')); });
+      if (!pager) {
+        pager = document.createElement('div'); pager.className = 'g-pager';
+        pager.innerHTML = '<button type="button" data-d="-1" aria-label="上一页">‹</button><span></span><button type="button" data-d="1" aria-label="下一页">›</button>';
+        pager.addEventListener('click', e => {
+          const d = +e.target.closest('button')?.dataset.d;
+          if (!d) return;
+          pageOf.set(box, Math.max(0, (pageOf.get(box) || 0) + d)); fitPages();
+        });
+        box.append(pager);
+      }
+      pager.hidden = false;
+      pager.querySelector('span').textContent = `${n + 1} / ${pages.length}`;
+      pager.firstChild.disabled = n === 0; pager.lastChild.disabled = n === pages.length - 1;
+    }
+  }
+  let fitQueued = 0;
+  function queueFit() { if (!fitQueued) fitQueued = requestAnimationFrame(() => { fitQueued = 0; fitPages(); }); }
   function enter(r, deskId) {
     const d = RK[r.kind];
     if (!d || d.inert || r.locked) return;
@@ -834,13 +1021,14 @@
   function focusRoom(r, deskId) {
     let box = r;
     if (deskId) { const d = L.desks.get(deskId); box = { x: d.x - 70, y: d.line - 54, w: 190, h: 58 }; }
-    // 房间特写：按窗口宽度取整数倍，最高不超过可用高度的四成
+    // 房间特写：按窗口宽度取整数倍，最高不超过可用高度的四分之一（下面的窗口要放得下内容，不滚动）
     const dpr = devicePixelRatio || 1, H = innerHeight - HUD_H, pad = 1.04;
-    const k = Math.max(1, Math.min(8, Math.floor(innerWidth * dpr / (box.w * pad)), Math.floor(H * .42 * dpr / (box.h * pad))));
+    const k = Math.max(1, Math.min(8, Math.floor(innerWidth * dpr / (box.w * pad)), Math.floor(H * .26 * dpr / (box.h * pad))));
     const areaH = Math.ceil(box.h * pad * k / dpr);
     roomMode = { kind: r.kind, key: roomKey(r), deskId, areaH, box };
     document.body.classList.add('g-room');
     document.body.style.setProperty('--g-top', `${HUD_H + areaH + 8}px`);
+    queueFit();
     setTitle(deskId ? `${(team.bots || []).find(b => b.id === deskId)?.name || ''} 的工位` : nameOf(r));
     aim({ x: box.x + box.w / 2, y: box.y + box.h / 2, s: k });
     soon();
@@ -850,6 +1038,7 @@
     if (!roomMode) return;
     roomMode = null;
     document.body.classList.remove('g-room');
+    $('#settings')?.classList.remove('g-split');
     home();
     soon();
   }
@@ -857,7 +1046,7 @@
   function follow() {
     if (!on() || !roomMode || !L) return;
     let r = null, desk = null;
-    if (vis('#chat')) { desk = $('#bots .bot-item.active')?.dataset.id; const d = desk && L.desks.get(desk); r = d && L.rooms.find(x => x.fl === d.fl); }
+    if (vis('#chat')) { desk = $('#bots .bot-item.active')?.dataset.id; const d = desk && L.desks.get(desk); r = d && L.rooms.find(x => x.fl === d.fl && d.x >= x.x && d.x < x.x + x.w); }
     else {
       const d = ROOMS.find(x => x.shows && vis(x.shows));
       if (d) r = d.pick ? d.pick() : L.rooms.find(x => x.kind === d.kind);
@@ -934,6 +1123,11 @@
     cv.addEventListener('click', e => { const { r, desk } = hit(e); if (r) enter(r, desk); else if (roomMode) leave(); });
     relayout();
     home(true);
+    loadWeather(); setInterval(loadWeather, 15 * 60e3);
+    groupSettings();
+    // 页面内容变了（新信、新便签）、窗口大小变了：重新分页；翻页条自己的变化不算
+    new MutationObserver(ms => { if (ms.some(m => !m.target.closest?.('.g-pager'))) queueFit(); }).observe($('#main'), { childList: true, subtree: true });
+    addEventListener('resize', queueFit);
     loadTeam();
   }
   function unmount() {
@@ -970,13 +1164,14 @@
     faceOf(name) { const b = (team.bots || []).find(x => x.name === name || x.id === name); return b ? b.face ?? 0 : null; },
     go(kind, id) {
       if (!cv || !L) return false;
-      if (kind === 'desk') { const d = L.desks.get(id); const r = d && L.rooms.find(x => x.fl === d.fl); if (r) enter(r, id); return !!r; }
+      if (kind === 'desk') { const d = L.desks.get(id); const r = d && L.rooms.find(x => x.fl === d.fl && d.x >= x.x && d.x < x.x + x.w); if (r) enter(r, id); return !!r; }
       const r = L.rooms.find(x => x.kind === kind && (!id || x.proj?.id === id));
       if (r) enter(r);
       return !!r;
     },
     home: () => leave(),
-    addRoom: defineRoom,   // 新功能登记一间房：见上面「房间登记表」
+    addRoom: defineRoom,
+    weather: loadWeather,   // 新功能登记一间房：见上面「房间登记表」
   };
   window.addEventListener('mass-theme', e => (e.detail === 'pixel' ? mount() : unmount()));
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();

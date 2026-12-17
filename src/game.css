@@ -227,3 +227,38 @@ body.g-on .avatar.pix img, body.g-on #inbox .card-portrait img, body.g-on #team 
 /* 工牌很小：工牌上的字用像素字原大（12 设备像素），名字用正文大小 */
 body.g-on #main #team .tb-card * { font-size: var(--fs1, 12px) !important; line-height: 1.4 !important; }
 body.g-on #main #team .tb-card .tb-name { font-size: var(--fs, 12px) !important; line-height: 1.3 !important; }
+
+/* ---------------------------------------------------------------- 房间窗口：内容放满窗口，不滚动；长列表分页 */
+body.g-on.g-room #main > section { overflow: hidden !important; display: flex; flex-direction: column; }
+body.g-on.g-room #main .g-off { display: none !important; }
+body.g-on .g-pager { position: absolute; left: 0; right: 0; bottom: 6px; display: flex; justify-content: center; align-items: center; gap: 12px; z-index: 1; }
+body.g-on .g-pager[hidden] { display: none; }
+body.g-on .g-pager span { font-size: var(--fs, 14px); color: #6b4a33; min-width: 4em; text-align: center; }
+body.g-on .g-pager button {
+  width: 34px; height: 30px; border: 0; cursor: pointer; font: 700 18px/1 monospace; color: #3b2a2a; background: #fff3d6;
+  box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 -5px 0 #e0c89a; clip-path: var(--px-notch, none);
+}
+body.g-on .g-pager button:hover:not(:disabled) { background: #ffe08a; }
+body.g-on .g-pager button:disabled { opacity: .35; cursor: default; }
+/* 大堂：左边对话框（等你的事），右边「进行中」一页一页翻 */
+body.g-on.g-room #inbox { padding: 10px 18px 0; }
+body.g-on.g-room #inbox #inbox-list { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 22px; overflow: hidden; }
+body.g-on.g-room #inbox #inbox-list > .card-wrap { margin: 8px 0 0 !important; max-width: none; align-self: start; }
+body.g-on.g-room #inbox .now-wrap { position: relative; height: 100%; overflow: hidden; margin: 0 !important; padding-bottom: 4px; }
+/* 会议室、资料库：内容区占满，分页条压在底边 */
+body.g-on.g-room #project .proj-body, body.g-on.g-room #brain-list { position: relative; flex: 1; min-height: 0; overflow: hidden !important; height: 100%; }
+body.g-on.g-room #brain { display: flex; flex-direction: column; }
+/* 设置拆到各个房间：只露这个房间那一组，组名就是窗口标题，不再重复 */
+body.g-on #settings { background: #fffaee !important; }
+body.g-on #settings .settings-head { display: none !important; }
+body.g-on #settings.g-split .set-group:not(.on) { display: none; }
+body.g-on #settings.g-split .set-group.on > h2 { display: none; }
+body.g-on.g-room #settings .settings-body { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 14px 24px 0 !important; max-width: none !important; width: 100%; box-sizing: border-box; }
+body.g-on.g-room #settings .set-group.on { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+body.g-on.g-room #settings .set-group.on:has(~ .set-group.on) { flex: none; }
+/* 大堂对话框在半边宽里：名字、提问换行，不截成「码·」 */
+body.g-on.g-room #inbox .now-foot { margin-top: 14px; }
+/* 对话框头：提问占一整行（可换行），用时和花费挪到下一行的小字 */
+body.g-on.g-room #inbox .run.card .card-head { flex-wrap: wrap; }
+body.g-on.g-room #inbox .run.card .card-head .card-meta { flex: 1 0 100%; min-width: 0; }
+body.g-on.g-room #inbox .run.card .card-head .card-title { white-space: normal; overflow: visible; text-overflow: clip; display: block; -webkit-line-clamp: 3; }
