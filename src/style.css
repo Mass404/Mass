@@ -576,3 +576,5 @@ dialog .lead-row { display: flex; align-items: center; justify-content: space-be
 .bot-doing { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 12px; }
 .card-work { display: block; margin-top: 3px; padding: 0; border: 0; background: none; cursor: pointer; color: var(--muted); font-size: 12px; text-align: left; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-work:hover { color: var(--ink); }
+/* 右边的占位块没内容时不占地方：不然设置页旁边还空着半页（纸质、像素主题里看得出来） */
+#empty:empty { display: none; }

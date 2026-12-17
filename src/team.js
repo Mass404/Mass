@@ -254,8 +254,10 @@
   window.mass.onEvent(e => { if (['changed', 'synced', 'busy', 'idle'].includes(e.type)) soon(); });
   setInterval(() => { if (view === 'team' && !document.hidden) load(); }, 30000);   // 那台掉线、跨了零点这类没有事件
 
-  nav.addEventListener('click', () => { current = null; renderProjects(); setLook('badges'); showView('team'); renderBots(); load(); });
-  setLook('badges');
+  // 进来先看哪种：像素办公室主题里先看办公室，别的先看工牌
+  const firstLook = () => (document.documentElement.dataset.theme === 'pixel' ? 'office' : 'badges');
+  nav.addEventListener('click', () => { current = null; renderProjects(); setLook(firstLook()); showView('team'); renderBots(); load(); });
+  setLook(firstLook());
 
   // ------------------------------------------------ 翻面、停、撤回
   function flip(badge) {

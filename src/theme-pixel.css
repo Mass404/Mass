@@ -1,0 +1,174 @@
+/* ================================================================ 界面风格：像素办公室
+   和「团队」页办公室视图一套：左边是办公室的墙和木架子，右边是地板，每一页是一扇米色像素窗口；
+   方角、粗边、硬投影，小标题是桌前那种深色名牌，按钮按下去会沉一格。只换样子，结构不动。 */
+:root[data-theme="pixel"] {
+  --wall: light-dark(#ece2cf, #2e2b31);
+  --wall-2: light-dark(#e2d5bd, #29262c);
+  --wood: light-dark(#b79a72, #5b4a3e);
+  --wood-2: light-dark(#8c6f4e, #43372f);
+  --floor: light-dark(#dcc7a3, #3f3a3c);
+  --plate: light-dark(#fffaee, #2e2b31);
+  --plate-2: light-dark(#f6ecd6, #353138);
+  --edge: light-dark(#5c4334, #6f625e);
+  --dark: light-dark(#3b2a2a, #171419);
+  --drop: light-dark(rgb(75 50 25 / .28), rgb(0 0 0 / .6));
+  --go: light-dark(#4f9e5c, #5fbf6f);
+  --go-2: light-dark(#356f3f, #3c8648);
+  --gold: light-dark(#e39a1d, #f0ad2c);
+  --bg: var(--plate); --side: var(--wall); --card: var(--plate-2); --field: light-dark(#fffdf6, #252228);
+  --hover: light-dark(#f3e2b8, #403a45);
+  --line: light-dark(#d8c6a4, #4c4550);
+  --ink: light-dark(#3b2a2a, #ece4dc); --soft: light-dark(#5e4a3c, #c4b8ae); --muted: light-dark(#9a8670, #8d8a9c);
+  --accent: var(--go); --accent-ink: #fffdf2; --danger: light-dark(#c2392c, #e06a5c);
+  --user: light-dark(#fff3cf, #3d3624);
+  --pix: "SimSun", "宋体", "NSimSun", monospace;
+  --frame: 0 0 0 2px var(--edge), 4px 4px 0 2px var(--drop);
+  --frame-sm: 0 0 0 2px var(--edge), 2px 2px 0 2px var(--drop);
+}
+:root[data-theme="pixel"] body { background: var(--floor); }
+:root[data-theme="pixel"] :is(*, *::before, *::after) { border-radius: 0 !important; }
+:root[data-theme="pixel"] :is(.avatar, .ico svg, img) { image-rendering: pixelated; }
+
+/* ---------------------------------------------------------------- 左边：墙纸竖条 + 木头架子 */
+:root[data-theme="pixel"] #side {
+  background-color: var(--wall);
+  background-image: repeating-linear-gradient(90deg, transparent 0 10px, var(--wall-2) 10px 12px);
+  box-shadow: inset -4px 0 0 var(--wood), inset -6px 0 0 var(--wood-2);
+  padding-right: 6px;
+}
+:root[data-theme="pixel"] .nav-item,
+:root[data-theme="pixel"] .bot-item {
+  background: var(--plate); color: var(--ink); box-shadow: var(--frame-sm);
+  margin-bottom: 8px; padding-top: 5px; padding-bottom: 5px;
+}
+:root[data-theme="pixel"] :is(.nav-item, .bot-item):hover { background: var(--hover); }
+:root[data-theme="pixel"] :is(.nav-item, .bot-item).active {
+  background: var(--hover); color: var(--ink);
+  box-shadow: 0 0 0 2px var(--dark), 2px 2px 0 2px var(--drop), inset 4px 0 0 var(--go);
+}
+:root[data-theme="pixel"] :is(.nav-item, .bot-item):active { transform: translate(2px, 2px); box-shadow: 0 0 0 2px var(--edge); }
+:root[data-theme="pixel"] .nav-label, :root[data-theme="pixel"] .bot-nm { font-family: var(--pix); font-size: 14px; letter-spacing: .04em; }
+:root[data-theme="pixel"] .nav-item .ico { color: var(--edge); }
+:root[data-theme="pixel"] .side-group {
+  margin: 6px 8px 8px; padding: 3px 6px 3px 10px; background: var(--wood); color: #fffaee;
+  box-shadow: 0 2px 0 var(--wood-2), 0 4px 0 var(--drop); font-family: var(--pix); letter-spacing: .2em;
+}
+:root[data-theme="pixel"] .side-group .icon { opacity: 1; color: #fffaee; width: 22px; height: 22px; }
+:root[data-theme="pixel"] .side-group .icon:hover { background: var(--wood-2); }
+:root[data-theme="pixel"] #side footer { background: var(--wood); box-shadow: inset 0 2px 0 var(--wood-2); margin-right: -6px; }
+:root[data-theme="pixel"] #side footer :is(.icon, .version) { color: #fffaee; }
+:root[data-theme="pixel"] #side footer :is(.icon, .version):hover { background: var(--wood-2); }
+:root[data-theme="pixel"] .count { color: var(--fff, #fffaee); background: var(--go); padding: 0 5px; box-shadow: 0 0 0 1px var(--go-2); font-family: var(--pix); font-size: 12px; }
+
+/* 头像：方块小名牌 */
+:root[data-theme="pixel"] .avatar { box-shadow: 0 0 0 2px var(--edge); font-family: var(--pix); }
+:root[data-theme="pixel"] .bot-item.working .avatar::after { border-radius: 0 !important; box-shadow: 0 0 0 2px var(--dark); }
+
+/* ---------------------------------------------------------------- 右边：地板上一扇像素窗口，顶上一条窗口栏 */
+:root[data-theme="pixel"] #main {
+  padding: 16px 16px 16px 14px;
+  background-color: var(--floor);
+  background-image: url(../assets/team/b/floor_1.png), linear-gradient(light-dark(rgb(226 201 160 / .55), rgb(40 36 40 / .5)) 0 0);
+  background-size: 32px 32px; background-blend-mode: multiply; image-rendering: pixelated;
+}
+:root[data-theme="pixel"] #main > section:not(#team) {
+  position: relative; background: var(--plate); box-shadow: var(--frame);
+  border-top: 22px solid var(--dark); margin: 2px;
+}
+:root[data-theme="pixel"] #main > section:not(#team)::before {
+  content: ''; position: absolute; z-index: 3; top: -15px; right: 10px; width: 8px; height: 8px; pointer-events: none;
+  background: var(--gold); box-shadow: -14px 0 0 var(--go), -28px 0 0 light-dark(#d63f31, #e06a5c);
+}
+:root[data-theme="pixel"] #main > section:not(#team)::after {
+  content: ''; position: absolute; z-index: 3; top: -15px; left: 10px; width: 46px; height: 8px; pointer-events: none;
+  background: repeating-linear-gradient(90deg, light-dark(#8c7a6c, #5a5060) 0 4px, transparent 4px 6px);
+}
+:root[data-theme="pixel"] #main > #team { box-shadow: var(--frame); margin: 2px; }
+
+/* 小标题：深色名牌 */
+:root[data-theme="pixel"] :is(.now-wrap h3, .project h3, #brain-list h3, .settings h2, .memory h3) {
+  display: table; font-family: var(--pix); font-size: 13px; letter-spacing: .14em; color: #fffaee;
+  background: var(--dark); padding: 3px 10px 2px; box-shadow: 2px 2px 0 var(--drop);
+}
+:root[data-theme="pixel"] .project h3 :is(.fold, .h3-add) { color: #fffaee; font-family: var(--pix); }
+:root[data-theme="pixel"] :is(.proj-title h1, .work-title, .settings-head h1, dialog h2, .chat-empty-name, .card-who, .title, .card-nav, .run-who, .now-proj, .pw-wait, .run-time, .now-who) { font-family: var(--pix); letter-spacing: .04em; }
+:root[data-theme="pixel"] :is(.proj-title h1, .settings-head h1) { font-size: 24px; }
+
+/* 一行一件事：划过时左边冒出一个小箭头 */
+:root[data-theme="pixel"] :is(.now-row, .pw-row, .ev-row.has-run, .run:not(.open) .run-row) { position: relative; box-shadow: 0 2px 0 -0px var(--line); margin-bottom: 2px; }
+:root[data-theme="pixel"] :is(.now-row, .pw-row, .ev-row.has-run, .run:not(.open) .run-row):hover { background: var(--hover); box-shadow: 0 0 0 2px var(--edge); }
+:root[data-theme="pixel"] :is(.now-row, .pw-row, .ev-row.has-run, .run:not(.open) .run-row):hover::before {
+  content: ''; position: absolute; left: -12px; top: 50%; margin-top: -5px; width: 0; height: 0;
+  border: 5px solid transparent; border-left: 6px solid var(--dark); border-right: 0;
+}
+:root[data-theme="pixel"] .run.open:not(.card) { background: var(--plate-2); box-shadow: var(--frame-sm); margin: 8px 2px; }
+
+/* 卡片、对话框：名牌板，顶上一道颜色 */
+:root[data-theme="pixel"] :is(.run.card, dialog) {
+  background: var(--plate); box-shadow: var(--frame), inset 0 6px 0 var(--go);
+  padding-top: 26px;
+}
+:root[data-theme="pixel"] dialog { border: 0; outline: 2px solid var(--edge); box-shadow: 6px 6px 0 2px var(--drop), inset 0 6px 0 var(--go); }
+:root[data-theme="pixel"] dialog::backdrop { background: rgb(30 20 25 / .4); }
+:root[data-theme="pixel"] #bot-form menu { background: var(--plate); }
+:root[data-theme="pixel"] .run.card.ask { box-shadow: var(--frame), inset 0 6px 0 var(--gold); }
+:root[data-theme="pixel"] .run.card.failed { box-shadow: var(--frame), inset 0 6px 0 var(--danger); }
+
+/* 记忆面板：墙上的软木板 */
+:root[data-theme="pixel"] .memory { background: var(--plate-2); box-shadow: var(--frame-sm); margin: 4px 16px 16px 4px; }
+
+/* ---------------------------------------------------------------- 聊天：你的话是对话框气泡 */
+:root[data-theme="pixel"] .msg.user {
+  position: relative; background: var(--user); color: var(--ink); padding: 8px 14px;
+  box-shadow: 0 0 0 2px var(--edge), 3px 3px 0 2px var(--drop); margin-right: 8px;
+}
+:root[data-theme="pixel"] .msg.user::after {
+  content: ''; position: absolute; right: -10px; bottom: 6px; width: 8px; height: 8px;
+  background: var(--user); box-shadow: 2px 0 0 var(--edge), 0 2px 0 var(--edge), 2px 2px 0 var(--edge);
+}
+:root[data-theme="pixel"] :is(.code, .tool-result, .msg code, .run-text code) { background: var(--dark); color: light-dark(#e9f5dc, #d6f0c8); }
+:root[data-theme="pixel"] .tool { font-family: var(--pix); }
+:root[data-theme="pixel"] .tool.running .tool-name::before { content: '▶ '; color: var(--go); }
+:root[data-theme="pixel"] .chat-head { border-bottom: 2px solid var(--line); }
+:root[data-theme="pixel"] .chat-empty .avatar.big { width: 72px; height: 72px; font-size: 30px; box-shadow: 0 0 0 3px var(--edge), 5px 5px 0 3px var(--drop); }
+
+/* 输入：凹进去的框，发送键是绿色的方块按钮 */
+:root[data-theme="pixel"] :is(.composer-box, .reply) { background: var(--field); box-shadow: 0 0 0 2px var(--edge), inset 2px 2px 0 var(--line); }
+:root[data-theme="pixel"] :is(.composer-box, .reply):focus-within { background: var(--field); box-shadow: 0 0 0 2px var(--dark), inset 2px 2px 0 var(--line), 0 0 0 5px light-dark(rgb(79 158 92 / .25), rgb(95 191 111 / .25)); }
+:root[data-theme="pixel"] .send { box-shadow: none; }
+:root[data-theme="pixel"] :is(.composer.has-text .send:not(.stop), .send.stop, .reply:focus-within .send, .button.primary, .chip-btn.primary) {
+  background: var(--go); color: #fffdf2; box-shadow: 0 0 0 2px var(--dark), inset 0 -3px 0 var(--go-2);
+}
+:root[data-theme="pixel"] .send.stop { background: var(--danger); box-shadow: 0 0 0 2px var(--dark), inset 0 -3px 0 rgb(0 0 0 / .25); }
+:root[data-theme="pixel"] :is(.send, .button, .chip-btn):active { transform: translateY(2px); }
+
+/* 输入框 */
+:root[data-theme="pixel"] :is(.set-row input:not([type=checkbox]), .set-row select, dialog input:not([type=checkbox]), dialog textarea, dialog select, #brain-q, .pw-note input, .new-work, .work-title-input, .proj-edit input, .proj-edit select, .proj-edit textarea, .brain-edit input, .brain-edit select, .brain-edit textarea, .settings .note-add input) {
+  background: var(--field); box-shadow: 0 0 0 2px var(--edge), inset 2px 2px 0 var(--line);
+}
+:root[data-theme="pixel"] :is(.set-row input:not([type=checkbox]), .set-row select, dialog input:not([type=checkbox]), dialog textarea, dialog select, #brain-q, .pw-note input, .new-work, .proj-edit input, .brain-edit input):focus {
+  background: var(--field); box-shadow: 0 0 0 2px var(--dark), inset 2px 2px 0 var(--line), 0 0 0 5px light-dark(rgb(79 158 92 / .25), rgb(95 191 111 / .25));
+}
+:root[data-theme="pixel"] dialog label { font-family: var(--pix); color: var(--soft); }
+
+/* 按钮 */
+:root[data-theme="pixel"] .chip-btn { background: var(--plate); color: var(--ink); box-shadow: 0 0 0 2px var(--edge), inset 0 -3px 0 var(--line); font-family: var(--pix); }
+:root[data-theme="pixel"] .chip-btn:hover { background: var(--hover); color: var(--ink); }
+:root[data-theme="pixel"] .button.primary { font-family: var(--pix); letter-spacing: .1em; }
+:root[data-theme="pixel"] .switch { width: 36px; height: 20px; background: var(--line); box-shadow: 0 0 0 2px var(--edge); }
+:root[data-theme="pixel"] .switch::after { top: 3px; left: 3px; width: 14px; height: 14px; background: var(--plate); box-shadow: 0 0 0 2px var(--edge); }
+:root[data-theme="pixel"] .switch:checked { background: var(--go); }
+:root[data-theme="pixel"] .switch:checked::after { transform: translateX(16px); }
+
+/* 设置 */
+:root[data-theme="pixel"] .set-row { box-shadow: 0 2px 0 -0px var(--line); margin-bottom: 2px; }
+:root[data-theme="pixel"] .set-row.sub { box-shadow: none; }
+
+/* 大脑页的分页签 */
+:root[data-theme="pixel"] :is(#brain-tabs, #brain-kinds) .link-quiet { padding: 3px 9px; font-family: var(--pix); box-shadow: 0 0 0 2px var(--line); color: var(--soft); }
+:root[data-theme="pixel"] :is(#brain-tabs, #brain-kinds) .on { background: var(--dark); color: #fffaee; box-shadow: 0 0 0 2px var(--dark); }
+
+/* 提示、滚动条 */
+:root[data-theme="pixel"] .toast { background: var(--dark); color: #fffaee; font-family: var(--pix); box-shadow: 0 0 0 2px var(--edge), 3px 3px 0 2px var(--drop); }
+:root[data-theme="pixel"] :hover::-webkit-scrollbar-thumb { background: var(--wood); box-shadow: inset 0 0 0 2px var(--wood-2); }
+:root[data-theme="pixel"] ::-webkit-scrollbar { width: 10px; }

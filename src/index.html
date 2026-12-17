@@ -6,6 +6,9 @@
   <title>Mass</title>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="team.css">
+  <link rel="stylesheet" href="theme-paper.css">
+  <link rel="stylesheet" href="theme-pixel.css">
+  <script src="theme.js"></script>
 </head>
 <body>
   <aside id="side">
@@ -98,6 +101,8 @@
           <div class="set-row"><span class="set-name">同步仓库</span><input id="s-sync" autocomplete="off" spellcheck="false"><button type="button" id="s-sync-now" class="link-quiet">同步</button></div>
         </details>
 
+        <h2>外观</h2>
+        <div class="set-row"><span class="set-name">界面风格</span><select id="f-theme"><option value="plain">原样</option><option value="paper">纸质</option><option value="pixel">像素办公室</option></select></div>
         <h2>功能</h2>
         <label class="set-row"><span class="set-name">不息屏</span><span class="set-value"></span><input type="checkbox" class="switch" id="f-awake"></label>
         <label class="set-row"><span class="set-name">浏览器</span><span class="set-value"><button type="button" id="f-browser-login" class="link-quiet">登录网站</button></span><input type="checkbox" class="switch" id="f-browser"></label>

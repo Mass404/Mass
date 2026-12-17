@@ -1,0 +1,180 @@
+/* ================================================================ 界面风格：纸质
+   和「团队」页工牌墙一套：桌面是牛皮纸，左边是洞洞板，每一页是夹在桌上的一张纸，
+   卡片是索引卡，你的话是便签，小标题是盖的章，输入框是一条填写线。只换样子，结构不动。 */
+:root[data-theme="paper"] {
+  --desk: light-dark(#e6dcc8, #23201c);
+  --paper: light-dark(#fffdf7, #2f2b26);
+  --paper-2: light-dark(#f7f2e6, #36322c);
+  --board: light-dark(#d7c7a6, #2a2621);
+  --hole: light-dark(rgb(70 52 25 / .16), rgb(0 0 0 / .45));
+  --cast: light-dark(rgb(70 52 25 / .18), rgb(0 0 0 / .5));
+  --rule: light-dark(rgb(60 90 140 / .14), rgb(160 180 220 / .10));
+  --stamp: light-dark(#b0472f, #e0846c);
+  --sticky: light-dark(#fbeaa2, #5b5024);
+  --sticky-ink: light-dark(#3d3418, #f4ecc8);
+  --mark: light-dark(rgb(250 222 110 / .55), rgb(230 200 90 / .22));
+  --bg: var(--paper); --side: var(--board); --card: var(--paper-2); --field: transparent;
+  --hover: light-dark(rgb(120 95 50 / .09), rgb(255 255 255 / .06));
+  --line: light-dark(#d9cfbd, #4a443c);
+  --ink: light-dark(#2a251f, #ece5d8); --soft: light-dark(#5a5045, #c9bfb0); --muted: light-dark(#998d7c, #8f8577);
+  --accent: light-dark(#2f6b55, #7fbfa2); --accent-ink: light-dark(#fffdf7, #14211b);
+  --user: var(--sticky);
+  --hand: "KaiTi", "STKaiti", "楷体", serif;
+}
+:root[data-theme="paper"] body {
+  background-color: var(--desk);
+  background-image:
+    repeating-linear-gradient(97deg, rgb(120 90 40 / .035) 0 1px, transparent 1px 7px),
+    repeating-linear-gradient(-4deg, rgb(255 255 255 / .05) 0 2px, transparent 2px 11px);
+}
+
+/* ---------------------------------------------------------------- 左边：洞洞板，上面挂纸签 */
+:root[data-theme="paper"] #side {
+  background-color: var(--board);
+  background-image: radial-gradient(circle at 50% 50%, var(--hole) 2.2px, transparent 2.8px);
+  background-size: 22px 22px; background-position: 5px 5px;
+  box-shadow: inset -8px 0 14px -12px var(--cast);
+}
+:root[data-theme="paper"] .nav-item,
+:root[data-theme="paper"] .bot-item {
+  background: color-mix(in srgb, var(--paper) 55%, transparent); color: var(--soft); border-radius: 3px;
+  box-shadow: 0 1px 2px -1px var(--cast); margin-bottom: 4px; padding-top: 5px; padding-bottom: 5px;
+}
+:root[data-theme="paper"] .nav-item:hover,
+:root[data-theme="paper"] .bot-item:hover { background: var(--paper); color: var(--ink); transform: translateX(2px); }
+:root[data-theme="paper"] .nav-item.active,
+:root[data-theme="paper"] .bot-item.active {
+  background: var(--paper); color: var(--ink);
+  box-shadow: inset 4px 0 0 var(--accent), 0 1px 0 var(--line), 0 4px 8px -3px var(--cast);
+}
+:root[data-theme="paper"] .nav-item, :root[data-theme="paper"] .bot-item { transition: transform .15s var(--ease), box-shadow .15s, color .12s; }
+:root[data-theme="paper"] .side-group > span {
+  font-size: 11px; letter-spacing: .2em; color: var(--stamp); font-weight: 600;
+  border: 1.5px solid currentColor; border-radius: 3px; padding: 0 5px; transform: rotate(-2deg); opacity: .85;
+  background: color-mix(in srgb, var(--paper) 70%, transparent);
+}
+:root[data-theme="paper"] .side-group { margin-bottom: 6px; }
+:root[data-theme="paper"] .side-group .icon { opacity: 1; color: var(--soft); }
+:root[data-theme="paper"] #side footer { background: color-mix(in srgb, var(--board) 80%, var(--paper)); box-shadow: 0 -1px 0 var(--line); }
+:root[data-theme="paper"] .count { color: var(--stamp); }
+
+/* 头像：贴在纸上的小照片 */
+:root[data-theme="paper"] .avatar {
+  border-radius: 3px; box-shadow: 0 0 0 2px var(--paper), 0 1px 3px 1px var(--cast);
+}
+
+/* ---------------------------------------------------------------- 右边：每页一张纸，顶上一个长尾夹 */
+:root[data-theme="paper"] #main { padding: 14px 16px 14px 12px; gap: 0; }
+:root[data-theme="paper"] #main > section:not(#team) {
+  position: relative; background: var(--paper); border-radius: 3px;
+  box-shadow: 0 1px 0 var(--line), 0 10px 24px -14px var(--cast), 0 2px 5px -2px var(--cast);
+}
+:root[data-theme="paper"] #main > section:not(#team)::before {
+  content: ''; position: absolute; z-index: 3; top: -9px; left: 50%; width: 84px; height: 18px; margin-left: -42px; pointer-events: none;
+  border-radius: 4px 4px 6px 6px;
+  background: linear-gradient(light-dark(#4a4842, #1a1917) 0 0) center 5px / 56px 2px no-repeat,
+              linear-gradient(light-dark(#6c6a63, #3d3b37), light-dark(#3b3934, #121110));
+  box-shadow: 0 3px 5px -2px rgb(0 0 0 / .35);
+}
+:root[data-theme="paper"] #main > #team { border-radius: 3px; overflow: hidden; box-shadow: inset 0 0 0 1px var(--line); }
+
+/* 小标题：盖的章 */
+:root[data-theme="paper"] :is(.now-wrap h3, .project h3, #brain-list h3, .settings h2, .memory h3) {
+  display: table; font-size: 11.5px; font-weight: 600; letter-spacing: .18em; color: var(--stamp);
+  border: 1.5px solid currentColor; border-radius: 3px; padding: 1px 7px; transform: rotate(-1.2deg); opacity: .9;
+}
+:root[data-theme="paper"] :is(.proj-title h1, .work-title, .settings-head h1, dialog h2, .chat-empty-name, .card-who, .title) { font-family: var(--hand); font-weight: 700; letter-spacing: .02em; }
+:root[data-theme="paper"] :is(.proj-title h1, .settings-head h1) { font-size: 26px; }
+
+/* 一行一件事：划过时像荧光笔涂了一道 */
+:root[data-theme="paper"] :is(.now-row, .pw-row, .run-row, .ev-row.has-run, .pp-row) { border-radius: 2px; border-bottom: 1px dashed var(--line); }
+:root[data-theme="paper"] :is(.now-row, .pw-row, .ev-row.has-run, .run:not(.open) .run-row):hover {
+  background: linear-gradient(transparent 52%, var(--mark) 52%, var(--mark) 88%, transparent 88%);
+}
+:root[data-theme="paper"] .run.open:not(.card) { background: var(--paper-2); border-radius: 3px; box-shadow: 0 2px 6px -3px var(--cast); }
+
+/* 卡片：索引卡，顶上一道红线、一截胶带 */
+:root[data-theme="paper"] :is(.run.card, dialog) {
+  background-color: var(--paper);
+  border-radius: 3px; box-shadow: 0 1px 0 var(--line), 0 14px 30px -14px var(--cast), 0 3px 6px -3px var(--cast);
+}
+:root[data-theme="paper"] .run.card { position: relative; overflow: visible; }
+:root[data-theme="paper"] :is(.run.card .card-head, dialog h2) { padding-bottom: 12px; border-bottom: 1.5px solid color-mix(in srgb, var(--stamp) 45%, transparent); }
+:root[data-theme="paper"] .run.card .card-head { margin: 0 -26px 16px; padding-left: 26px; padding-right: 26px; }
+:root[data-theme="paper"] dialog h2 { margin-left: -26px; margin-right: -26px; padding-left: 26px; }
+:root[data-theme="paper"] :is(.run.card, dialog)::after {
+  content: ''; position: absolute; top: -10px; left: 50%; width: 92px; height: 22px; margin-left: -46px; transform: rotate(-2.5deg);
+  background: light-dark(rgb(235 225 190 / .72), rgb(160 150 110 / .35));
+  box-shadow: 0 1px 2px rgb(0 0 0 / .08); pointer-events: none;
+}
+:root[data-theme="paper"] dialog::after { display: none; }
+:root[data-theme="paper"] #bot-form menu { background: var(--paper); }
+:root[data-theme="paper"] dialog::backdrop { background: rgb(40 30 15 / .28); }
+:root[data-theme="paper"] .card-nav { font-family: var(--hand); }
+
+/* 记忆面板：一沓便签纸 */
+:root[data-theme="paper"] .memory {
+  background: var(--sticky); color: var(--sticky-ink); border-radius: 2px; transform: rotate(.4deg);
+  box-shadow: 0 1px 0 rgb(0 0 0 / .05), 0 12px 22px -14px var(--cast), 4px 4px 0 -1px light-dark(#f2dc86, #4a421d);
+}
+:root[data-theme="paper"] .memory :is(.mem-list, .mem-list.recent, .memory-head, .schedule-when) { color: color-mix(in srgb, var(--sticky-ink) 80%, transparent); }
+:root[data-theme="paper"] .mem-list li::before { background: var(--sticky-ink); opacity: .5; }
+
+/* ---------------------------------------------------------------- 聊天：你的话是便签，它的话是打字纸 */
+:root[data-theme="paper"] .msg.user {
+  background: var(--sticky); color: var(--sticky-ink); border-radius: 2px; padding: 10px 16px 12px;
+  font-family: var(--hand); font-size: 15.5px; transform: rotate(-.6deg);
+  box-shadow: 0 1px 0 rgb(0 0 0 / .05), 0 8px 14px -10px var(--cast);
+}
+:root[data-theme="paper"] .msg.user:nth-child(even) { transform: rotate(.5deg); }
+:root[data-theme="paper"] .tool { border-left: 2px dashed var(--line); padding-left: 10px; font-family: Consolas, monospace; }
+:root[data-theme="paper"] :is(.code, .tool-result, .msg code, .run-text code) { background: var(--paper-2); box-shadow: inset 0 0 0 1px var(--line); }
+:root[data-theme="paper"] .chat-head { border-bottom: 1px solid var(--line); }
+:root[data-theme="paper"] .chat-empty .avatar.big { width: 68px; height: 68px; border-radius: 4px; box-shadow: 0 0 0 4px var(--paper), 0 4px 12px 2px var(--cast); transform: rotate(-2deg); }
+
+/* 输入：一条纸条，发送是一枚章 */
+:root[data-theme="paper"] :is(.composer-box, .reply) {
+  background: var(--paper-2); border-radius: 3px; box-shadow: inset 0 0 0 1px var(--line), 0 3px 8px -5px var(--cast);
+}
+:root[data-theme="paper"] :is(.composer-box, .reply):focus-within { background: var(--paper); box-shadow: inset 0 0 0 1.5px var(--accent), 0 4px 10px -5px var(--cast); }
+:root[data-theme="paper"] .send { border-radius: 50%; }
+:root[data-theme="paper"] :is(.composer.has-text .send:not(.stop), .send.stop, .reply:focus-within .send) { box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--accent); }
+
+/* 输入框：填写线 */
+:root[data-theme="paper"] :is(.set-row input:not([type=checkbox]), .set-row select, dialog input:not([type=checkbox]), dialog select, #brain-q, .pw-note input, .new-work, .work-title-input, .proj-edit input, .proj-edit select, .brain-edit input, .brain-edit select, .settings .note-add input) {
+  background: transparent; border-radius: 0; box-shadow: inset 0 -1.5px 0 var(--line); padding-left: 2px;
+}
+:root[data-theme="paper"] :is(.set-row input:not([type=checkbox]), .set-row select, dialog input:not([type=checkbox]), dialog select, #brain-q, .pw-note input, .new-work, .proj-edit input, .brain-edit input):focus {
+  background: transparent; box-shadow: inset 0 -2px 0 var(--accent);
+}
+:root[data-theme="paper"] #brain-q { padding-left: 30px; }
+:root[data-theme="paper"] :is(dialog textarea, .proj-edit textarea, .brain-edit textarea) {
+  background-color: transparent; border-radius: 0; line-height: 28px; padding: 0 2px;
+  background-image: repeating-linear-gradient(transparent 0 27px, var(--line) 27px 28px);
+  background-attachment: local;
+}
+:root[data-theme="paper"] .set-row select, :root[data-theme="paper"] dialog select { cursor: pointer; }
+
+/* 按钮：主按钮是盖章，次要的是纸标签 */
+:root[data-theme="paper"] :is(.button.primary, .chip-btn.primary) { border-radius: 4px; box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--accent); }
+:root[data-theme="paper"] .chip-btn { background: var(--paper); border-radius: 3px; box-shadow: 0 0 0 1px var(--line), 0 2px 4px -2px var(--cast); }
+:root[data-theme="paper"] .chip-btn:hover { background: var(--paper); box-shadow: 0 0 0 1.5px var(--accent), 0 3px 6px -3px var(--cast); color: var(--ink); }
+:root[data-theme="paper"] .switch { background: var(--line); border-radius: 3px; }
+:root[data-theme="paper"] .switch::after { border-radius: 2px; background: var(--paper); box-shadow: 0 1px 2px var(--cast); }
+:root[data-theme="paper"] .switch:checked { background: var(--accent); }
+
+/* 设置：一张表格，每行有虚线引到右边 */
+:root[data-theme="paper"] .set-row { border-bottom: 1px dotted var(--line); }
+:root[data-theme="paper"] .set-row.sub { border-bottom-style: none; }
+
+/* 大脑页的分页签：文件夹标签 */
+:root[data-theme="paper"] :is(#brain-tabs, #brain-kinds) .link-quiet { border-radius: 4px 4px 0 0; padding: 3px 10px; box-shadow: inset 0 -1.5px 0 var(--line); }
+:root[data-theme="paper"] :is(#brain-tabs, #brain-kinds) .on { background: var(--paper-2); box-shadow: inset 0 -2px 0 var(--stamp), 0 -1px 0 var(--line); color: var(--ink); }
+
+/* 提示：小票 */
+:root[data-theme="paper"] .toast {
+  background: var(--paper); color: var(--ink); border-radius: 2px; font-family: Consolas, "Microsoft YaHei UI", monospace;
+  box-shadow: 0 0 0 1px var(--line), 0 10px 20px -10px var(--cast);
+  -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 10px 100%;
+  padding-bottom: 10px;
+}
