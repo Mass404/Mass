@@ -887,7 +887,8 @@
   function fitCam(rect, pad = 1.1, maxK = 8) {
     const a = viewArea(), dpr = devicePixelRatio || 1;
     const k = Math.min(a.w * dpr / (rect.w * pad), a.h * dpr / (rect.h * pad));
-    const ki = k >= 1 ? Math.min(maxK, Math.floor(k)) : k;   // 总取整数倍（按设备像素），像素才齐、不发糊；实在放不下才缩小
+    // 尽量取整数倍（按设备像素），像素才齐、不发糊；但往下取整会缩掉一大截时（比如 125% 缩放、1.88 倍取成 1 倍，楼只剩一半、牌子盖满楼），就按实际倍数直接放（12-18 Mass-PC）
+    const f = Math.min(maxK, Math.floor(k)), ki = k < 1 ? k : f / Math.min(maxK, k) >= 0.8 ? f : Math.min(maxK, k);
     return { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2, s: ki, area: a };
   }
   function aim(target, instant) {
