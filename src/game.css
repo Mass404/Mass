@@ -774,3 +774,7 @@ body.g-on.g-room #inbox .run.card.tight .card-head .run-usage { display: none; }
 body.g-on.g-room #inbox .run.card.tight > .run-body { min-height: 3.6em; }
 body.g-on.g-room #main #inbox .run.card.tight .run-text, body.g-on.g-room #main #inbox .run.card.tight .run-text * { font-size: var(--fs, 14px) !important; line-height: 1.6 !important; }
 body.g-on.g-room #inbox .run.card.tight .card-actions { position: absolute; right: 8px; bottom: 6px; margin: 0; }
+
+/* 12-18 房间窗口铺满：不拉近镜头，窗口占满顶栏下面整块（设置页也一样撑满，不再按内容高度收） */
+body.g-on.g-room #main { left: 6px !important; right: 6px !important; bottom: 6px !important; max-height: none !important; }
+body.g-on.g-room:has(#settings:not([hidden])) #main { bottom: 6px !important; }

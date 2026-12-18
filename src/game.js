@@ -1222,19 +1222,13 @@
     if (!d.stay) focusRoom(r, deskId);
   }
   function focusRoom(r, deskId) {
-    let box = r;
-    if (deskId) { const d = L.desks.get(deskId); box = { x: d.x - 70, y: d.line - 54, w: 190, h: 58 }; }
-    // 房间特写：按窗口宽度取整数倍，最高不超过可用高度的四分之一（下面的窗口要放得下内容，不滚动）
-    const dpr = devicePixelRatio || 1, H = innerHeight - HUD_H, pad = 1.04;
-    const k = Math.max(1, Math.min(8, Math.floor(innerWidth * dpr / (box.w * pad)), Math.floor(H * .26 * dpr / (box.h * pad))));
-    const areaH = Math.ceil(box.h * pad * k / dpr);
-    roomMode = { kind: r.kind, key: roomKey(r), deskId, areaH, box };
+    // 12-18 用户：点房间不再拉近镜头，直接弹出铺满窗口的管理界面（楼停在原处，关掉就回来）
+    roomMode = { kind: r.kind, key: roomKey(r), deskId, areaH: 0, box: r };
     clearTimeout(leaveTimer); document.body.classList.remove('g-leaving');
     document.body.classList.add('g-room');
-    document.body.style.setProperty('--g-top', `${HUD_H + areaH + 8}px`);
+    document.body.style.setProperty('--g-top', `${HUD_H + 6}px`);
     queueFit();
     setTitle(deskId ? `${(team.bots || []).find(b => b.id === deskId)?.name || ''} 的工位` : nameOf(r));
-    aim({ x: box.x + box.w / 2, y: box.y + box.h / 2, s: k });
     soon();
   }
   const roomKey = r => `${r.kind}:${r.proj?.id || r.fl}`;

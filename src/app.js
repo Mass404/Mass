@@ -1129,38 +1129,80 @@ function showBotPaths() {
   renderAllow();
 }
 
-// 职业和装备（12-18）：选职业带一套默认装备，点装备卸下、下拉加一件；边界、说话是开关。draft 存编号
-let gearDraft = null;
+// 职业和装备（12-18）：RPG 背包。选职业带一套默认装备；身上的格子点一下卸下，工具房的格子点一下装上；鼠标停在哪件，下面一行写它是干什么的
+let gearDraft = null, bagTab = '', bagSel = '';
+const BAG_ROWS = 3, BAG_COLS = 4;   // 身上 3×4、工具房每页 3×4，不滚动
+function gearIcon(g) {
+  return `<img class="bag-img" src="../assets/gear/${esc(g.id)}.png" alt="" draggable="false" data-ph="${esc([...g.name][0] || '?')}">`;
+}
+// 还没画图的装备：格子里放名字第一个字（页面不许内联 onerror，用捕获阶段的 error）
+document.addEventListener('error', e => {
+  const img = e.target;
+  if (img?.classList?.contains('bag-img')) img.replaceWith(Object.assign(document.createElement('span'), { className: 'bag-ph', textContent: img.dataset.ph }));
+}, true);
 function renderGearPick() {
   const cat = appState.gear || { jobs: [], items: [], limits: [], talk: [] };
   const d = gearDraft, byId = new Map(cat.items.map(g => [g.id, g]));
   const fromJobs = new Set(cat.jobs.filter(j => d.jobs.has(j.id)).flatMap(j => j.gear));
   const on = [...new Set([...fromJobs, ...d.gearAdd])].filter(id => !d.gearOff.has(id) && byId.has(id));
-  const chip = (kind, id, name, pressed, title = '') => `<button type="button" class="gp-chip" data-kind="${kind}" data-id="${esc(id)}" aria-pressed="${pressed}" title="${esc(title)}">${esc(name)}</button>`;
+  const chip = (kind, id, name, pressed, title = '') => `<button type="button" class="gp-chip ${kind === 'job' ? 'bd-badge' : 'bd-pill'}" data-kind="${kind}" data-id="${esc(id)}" aria-pressed="${pressed}" title="${esc(title)}">${esc(name)}</button>`;
+  const slot = (g, where) => g ? `<button type="button" class="bag-slot${bagSel === g.id ? ' sel' : ''}" data-kind="${where}" data-id="${esc(g.id)}" aria-label="${esc(g.name)}">${gearIcon(g)}</button>` : '<span class="bag-slot empty"></span>';
   $('#f-jobs').innerHTML = cat.jobs.map(j => chip('job', j.id, j.name, d.jobs.has(j.id), j.gear.length ? `带 ${j.gear.length} 件装备` : '还没有装备：做过几次后从实际做法里长出来')).join('');
-  $('#f-gear').innerHTML = on.length ? on.map(id => { const g = byId.get(id); return chip('gear', id, g.name, true, `${g.in} → ${g.out}。点一下卸下`); }).join('') : '<span class="gp-none">选个职业就有装备</span>';
-  const off = cat.items.filter(g => !on.includes(g.id));
-  const groups = [...new Set(off.map(g => g.group))];
-  $('#f-gear-add').innerHTML = `<option value="">加一件…</option>` + groups.map(gr => `<optgroup label="${esc(gr)}">${off.filter(g => g.group === gr).map(g => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}</optgroup>`).join('');
+  // 身上：放不下就分页（一般用不到）
+  const cap = BAG_ROWS * BAG_COLS, mine = on.map(id => byId.get(id));
+  $('#f-gear').innerHTML = Array.from({ length: Math.max(cap, Math.ceil(mine.length / BAG_COLS) * BAG_COLS) }, (_, i) => slot(mine[i], 'gear')).join('');
+  $('#bag-n').textContent = `${mine.length} 件`;
+  const face = window.MassGame?.faceOf?.(editing?.name || '') ?? (editing ? 0 : bots.length % 6);
+  $('#bd-char').src = `../assets/team/c/char_${face}.png`;
+  // 工具房：按组分页
+  const groups = [...new Set([...cat.jobs.map(j => j.name), ...cat.items.map(g => g.group)])].filter(gr => cat.items.some(g => g.group === gr));   // 按职业的顺序
+  if (!groups.includes(bagTab)) bagTab = groups[0] || '';
+  $('#bag-tabs').innerHTML = groups.map(gr => `<button type="button" class="bag-tab" data-tab="${esc(gr)}" aria-pressed="${gr === bagTab}">${esc(gr)}</button>`).join('');
+  const shelf = cat.items.filter(g => g.group === bagTab);
+  $('#bag-shelf').innerHTML = Array.from({ length: Math.max(12, Math.ceil(shelf.length / 6) * 6) }, (_, i) => {
+    const g = shelf[i];
+    return g ? slot(g, 'shelf').replace('class="bag-slot', `class="bag-slot${on.includes(g.id) ? ' worn' : ''}`) : '<span class="bag-slot empty"></span>';
+  }).join('');
+  const g = byId.get(bagSel);
+  $('#bag-info').innerHTML = g ? `<b>${esc(g.name)}</b>　${esc(g.in)} → ${esc(g.out)}<span class="bag-hint">${on.includes(g.id) ? '点身上那格卸下' : '点一下装上'}</span>` : '<span class="bag-hint">鼠标停在道具上看它管什么活；点身上的卸下，点工具房的装上</span>';
   $('#f-limits').innerHTML = cat.limits.map(l => chip('limit', l.id, l.name, d.limits.has(l.id))).join('');
   $('#f-talk').innerHTML = cat.talk.map(t => chip('talk', t.id, t.name, d.talk.has(t.id))).join('');
 }
+function botPage(name) {
+  for (const t of document.querySelectorAll('#bot-dialog .bd-tab')) t.setAttribute('aria-pressed', String(t.dataset.page === name));
+  for (const p of document.querySelectorAll('#bot-dialog .bd-page')) p.hidden = p.dataset.page !== name;
+}
 $('#bot-dialog').addEventListener('click', e => {
-  const b = e.target.closest('.gp-chip');
-  if (!b || !gearDraft) return;
+  const pg = e.target.closest('.bd-tab');
+  if (pg) { botPage(pg.dataset.page); return; }
+  if (!gearDraft) return;
+  const tab = e.target.closest('.bag-tab');
+  if (tab) { bagTab = tab.dataset.tab; renderGearPick(); return; }
+  const b = e.target.closest('.gp-chip, .bag-slot[data-id]');
+  if (!b) return;
   const { kind, id } = b.dataset, d = gearDraft;
   const flip = set => set.has(id) ? set.delete(id) : set.add(id);
   if (kind === 'job') flip(d.jobs);
   else if (kind === 'limit') flip(d.limits);
   else if (kind === 'talk') flip(d.talk);
   else if (kind === 'gear') { if (d.gearAdd.has(id)) d.gearAdd.delete(id); else d.gearOff.add(id); }
+  else if (kind === 'shelf') {
+    if (b.classList.contains('worn')) { if (d.gearAdd.has(id)) d.gearAdd.delete(id); else d.gearOff.add(id); }
+    else if (d.gearOff.has(id)) d.gearOff.delete(id); else d.gearAdd.add(id);
+  }
+  bagSel = kind === 'gear' || kind === 'shelf' ? id : bagSel;
+  bagSel = '';
+  botPage('gear');
   renderGearPick();
 });
-$('#f-gear-add').addEventListener('change', e => {
-  const id = e.target.value;
-  if (!id || !gearDraft) return;
-  if (gearDraft.gearOff.has(id)) gearDraft.gearOff.delete(id); else gearDraft.gearAdd.add(id);
-  renderGearPick();
+$('#bot-dialog').addEventListener('mouseover', e => {
+  const b = e.target.closest('.bag-slot[data-id]');
+  if (!b || !gearDraft || b.dataset.id === bagSel) return;
+  bagSel = b.dataset.id;
+  for (const x of document.querySelectorAll('#bot-dialog .bag-slot.sel')) x.classList.remove('sel');
+  for (const x of document.querySelectorAll(`#bot-dialog .bag-slot[data-id="${CSS.escape(bagSel)}"]`)) x.classList.add('sel');
+  const g = (appState.gear?.items || []).find(x => x.id === bagSel);
+  if (g) $('#bag-info').innerHTML = `<b>${esc(g.name)}</b>　${esc(g.in)} → ${esc(g.out)}<span class="bag-hint">${b.dataset.kind === 'gear' || b.classList.contains('worn') ? '点一下卸下' : '点一下装上'}</span>`;
 });
 
 async function openBotDialog(bot) {
@@ -1201,6 +1243,7 @@ async function openBotDialog(bot) {
 $('#bot-form').addEventListener('submit', async event => {
   if (event.submitter?.value !== 'save') return;
   event.preventDefault();
+  if (!$('#f-name').value.trim()) { botPage('gear'); $('#f-name').focus(); $('#bot-error').textContent = '先起个名字'; return; }
   const g = gearDraft;
   const input = { name: $('#f-name').value, note: $('#f-duty').value, jobs: [...g.jobs], gearAdd: [...g.gearAdd], gearOff: [...g.gearOff], limits: [...g.limits], talk: [...g.talk], workdir: $('#f-workdir').value, model: $('#f-model').value, allow: allowDraft, lead: $('#f-lead').checked };
   const device = $('#f-device').value;

@@ -608,13 +608,91 @@ dialog .lead-row { display: flex; align-items: center; justify-content: space-be
 .gp-row { display: flex; gap: 10px; align-items: flex-start; }
 .gp-name { flex: none; width: 2.6em; padding-top: 4px; font-size: 13px; color: var(--muted); }
 .gp-chips { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
-#f-gear { display: contents; }
+.gp-none { font-size: 12.5px; color: var(--muted); padding-top: 4px; }
 .gp-chip { height: 26px; padding: 0 9px; font: inherit; font-size: 12.5px; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
 .gp-chip[aria-pressed="true"] { background: #4f9e5c; color: #fffaee; border-color: #2e2019; }
-/* 两栏：左边是哪台、目录、模型，右边是职业和装备；一屏放下不滚动 */
-#bot-dialog:has(.bot-cols) { width: min(1040px, 94vw); }
-.bot-cols { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 28px; align-items: start; }
+/* 两栏：左边是哪台、目录、模型，右边是职业和背包；一屏放下不滚动 */
+#bot-dialog:has(.bot-cols) { width: min(1120px, 96vw); }
+.bot-cols { display: grid; grid-template-columns: minmax(260px, 1fr) auto; gap: 28px; align-items: start; }
 .bot-col { display: flex; flex-direction: column; min-width: 0; }
-#f-gear .gp-chip:hover, .gp-chips > .gp-chip[data-kind="gear"]:hover { text-decoration: line-through; }
-.gp-none { font-size: 12.5px; color: var(--muted); padding-top: 4px; }
-#f-gear-add { height: 26px; width: auto; font-size: 12.5px; padding: 0 6px; }
+/* 背包：身上 3×4 + 工具房每页 3×4，格子 64px，不滚动 */
+.bag { display: flex; gap: 18px; align-items: flex-start; }
+.bag-side { display: flex; flex-direction: column; gap: 6px; }
+.bag-cap { font-size: 13px; color: var(--muted); }
+.bag-grid { display: grid; grid-template-columns: repeat(4, 64px); gap: 6px; }
+.bag-slot { width: 64px; height: 64px; padding: 4px; box-sizing: border-box; display: grid; place-items: center; border: 0; border-radius: 0; cursor: pointer;
+  background: #f6ecd6; box-shadow: inset 0 0 0 2px #3b2a2a, inset 3px 3px 0 2px #e4d3b0; }
+.bag-slot.empty { cursor: default; background: #efe3c6; box-shadow: inset 0 0 0 2px #b9a585; }
+.bag-slot.worn { background: #fbe3a0; box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 0 0 4px #d9a83a; }
+.bag-slot.worn .bag-img { opacity: .55; }
+#f-gear .bag-slot[data-id] { background: #fbe3a0; box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 0 0 4px #d9a83a; }
+.bag-slot.sel { outline: 3px solid #4f9e5c; outline-offset: -1px; }
+.bag-slot[data-id]:hover { filter: brightness(1.05); }
+.bag-img { width: 52px; height: 52px; object-fit: contain; pointer-events: none; }
+.bag-ph { font-size: 20px; color: #8a7a68; pointer-events: none; }
+.bag-tabs { display: flex; flex-wrap: wrap; gap: 3px; width: calc(4 * 64px + 3 * 6px); }
+.bag-tab { height: 22px; padding: 0 6px; font: inherit; font-size: 12px; border: 0; cursor: pointer; background: #efe3c6; color: #8a7a68; box-shadow: inset 0 0 0 1px #b9a585; }
+.bag-tab[aria-pressed="true"] { background: #3b2a2a; color: #fffaee; box-shadow: none; }
+.bag-info { min-height: 22px; font-size: 13px; color: var(--ink); display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.bag-info b { font-weight: 600; }
+.bag-hint { color: var(--muted); font-size: 12px; margin-left: auto; }
+
+/* ================================================================ bot 装备背包（12-18，照定调图 A 浅木框）
+   零件都是 GPT 画的（assets/bag，scripts/bag-parts.py 切出来），按九宫格拉伸；字是程序叠的。
+   零件图按显示大小的 2 倍画，所以 border-image 的宽 = 切片 / 2。 */
+#bot-dialog.bag-dlg { width: min(1060px, 97vw); max-height: none; overflow: visible; padding: 0; border-radius: 0; background: none; outline: 0 !important; box-shadow: 8px 8px 0 0 rgb(0 0 0 / .35) !important; color: #3b2a2a; }
+#bot-dialog.bag-dlg #bot-form { padding: 16px 22px 14px; border: 12px solid transparent; border-image: url(../assets/bag/frame.png) 24 fill / 12px stretch; image-rendering: auto; }
+#bot-dialog.bag-dlg .bd-title { margin: 0 0 6px; color: #fff4dc; font-size: 17px; text-shadow: 2px 2px 0 #3b2a2a; }
+/* 装备 / 设置 两页 */
+.bd-tabs { position: absolute; top: 18px; right: 30px; display: flex; gap: 4px; }
+.bd-tab { height: 30px; min-width: 76px; padding: 4px 14px 0; font: inherit; font-size: 14px; color: #6b4a33; background: none; cursor: pointer; border: 7px solid transparent; border-image: url(../assets/bag/tab-off.png) 14 12 10 50 fill / 7px 6px 5px 25px stretch; }
+.bd-tab[aria-pressed="true"] { color: #3b2a2a; border-image-source: url(../assets/bag/tab.png); }
+.bd-page[hidden] { display: none !important; }
+/* 职业徽章 */
+.bd-badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+#bot-dialog .gp-chip.bd-badge, #bot-dialog .gp-chip.bd-pill { height: 32px; padding: 0 12px; min-width: 60px; font: inherit; font-size: 14px; color: #5c4334; background: none; border: 7px solid transparent; border-radius: 0; border-image: url(../assets/bag/badge.png) 14 fill / 7px stretch; cursor: pointer; line-height: 1; }
+#bot-dialog .gp-chip.bd-badge[aria-pressed="true"], #bot-dialog .gp-chip.bd-pill[aria-pressed="true"] { color: #fffaee; text-shadow: 1px 1px 0 #2e5a20; border-image-source: url(../assets/bag/badge-on.png); }
+#bot-dialog .gp-chip:hover { filter: brightness(1.06); }
+/* 三块：小人 | 身上 | 工具房 */
+.bd-main { display: grid; grid-template-columns: 220px auto auto; gap: 14px; align-items: stretch; }
+.bd-hero { position: relative; display: flex; flex-direction: column; align-items: center; padding: 14px 10px 10px; border: 12px solid transparent; border-image: url(../assets/bag/panel-cream.png) 24 fill / 12px stretch; }
+.bd-ribbon { width: 196px; height: 47px; margin: -14px -12px 0; display: grid; place-items: center; background: url(../assets/bag/ribbon.png) center / 100% 100% no-repeat; }
+#bot-dialog .bd-ribbon input { width: 128px; height: 28px; margin: -4px 0 0; padding: 0; text-align: center; font-family: var(--pix, inherit); font-size: 16px; color: #3b2a2a; background: none !important; border: 0 !important; box-shadow: none !important; outline: 0; }
+#bot-dialog .bd-ribbon input:focus { background: rgb(255 255 255 / .5) !important; }
+#bd-char { height: 150px; margin-top: auto; image-rendering: pixelated; position: relative; z-index: 1; margin-bottom: -28px; }
+.bd-floor { width: 170px; height: 66px; background: url(../assets/bag/floor.png) center bottom / contain no-repeat; }
+.bd-box { padding: 10px 12px 12px; border: 12px solid transparent; border-image: url(../assets/bag/panel-wood.png) 24 fill / 12px stretch; display: flex; flex-direction: column; gap: 8px; }
+.bd-cap { height: 26px; line-height: 26px; color: #fff4dc; font-size: 14px; text-shadow: 1px 1px 0 #3b2a2a; }
+#bot-dialog .bag-tabs { width: auto; height: 26px; flex-wrap: nowrap; gap: 2px; align-items: flex-end; }
+#bot-dialog .bag-tab { height: 26px; padding: 3px 8px 0; font-size: 13px; color: #6b4a33; background: none; box-shadow: none; border: 5px solid transparent; border-image: url(../assets/bag/tab-off.png) 14 12 10 50 fill / 5px 5px 4px 18px stretch; white-space: nowrap; }
+#bot-dialog .bag-tab[aria-pressed="true"] { color: #3b2a2a; border-image-source: url(../assets/bag/tab.png); }
+/* 格子 */
+#bot-dialog .bag-grid { gap: 6px; }
+#bot-dialog .bag-slot { background: none !important; box-shadow: none !important; outline: 0; border: 9px solid transparent; border-image: url(../assets/bag/slot.png) 18 fill / 9px stretch; padding: 0; }
+#bot-dialog .bag-slot.empty { opacity: .55; }
+#bot-dialog #f-gear .bag-slot[data-id], #bot-dialog .bag-slot.worn { border-image-source: url(../assets/bag/slot-on.png); border-image-slice: 22 fill; border-width: 11px; }
+#bot-dialog .bag-slot.worn .bag-img { opacity: .5; }
+#bot-dialog .bag-slot.sel { border-image-source: url(../assets/bag/slot-sel.png); border-image-slice: 26 fill; border-width: 12px; }
+#bot-dialog .bag-img { width: 46px; height: 46px; image-rendering: auto; margin: -9px; }
+#bot-dialog .bag-slot:is(.worn, .sel, [data-kind="gear"]) .bag-img { margin: -11px; }
+/* 说明条、开关 */
+.bd-strip { min-height: 26px; margin: 12px 0 8px; padding: 2px 10px; display: flex; gap: 10px; align-items: center; font-size: 14px; border: 10px solid transparent; border-image: url(../assets/bag/panel-cream.png) 24 fill / 10px stretch; }
+.bd-strip .bag-hint { margin-left: auto; color: #8a7a68; font-size: 13px; }
+.bd-toggles { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
+.bd-tname { width: 2.6em; flex: none; color: #fff4dc; font-size: 14px; text-shadow: 1px 1px 0 #3b2a2a; }
+.bd-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+/* 设置页：两栏表单，放在奶白板上 */
+.bd-set { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; padding: 14px 18px 4px; min-height: 360px; border: 12px solid transparent; border-image: url(../assets/bag/panel-cream.png) 24 fill / 12px stretch; }
+#bot-dialog.bag-dlg .bd-set label { color: #6b4a33; }
+#bot-dialog.bag-dlg .error { color: #ffd2c4; text-shadow: 1px 1px 0 #3b2a2a; margin: 8px 0 0; }
+#bot-dialog.bag-dlg menu { margin-top: 10px; }
+#bot-dialog.bag-dlg menu #bot-del { color: #ffd2c4; }
+#bot-dialog.bag-dlg menu .button.subtle { background: #fff4dc; }
+/* 工具房 6×2，页签两排 */
+#bot-dialog #bag-shelf { grid-template-columns: repeat(6, 64px); }
+#bot-dialog .bag-tabs { flex-wrap: wrap; height: auto; width: calc(6 * 64px + 5 * 6px); row-gap: 3px; }
+#bot-dialog.bag-dlg menu { background: none !important; box-shadow: none !important; border: 0 !important; padding: 0 !important; }
+.bd-main { grid-template-columns: 196px auto auto; gap: 12px; }
+.bd-ribbon { width: 184px; }
+#bot-dialog #f-gear .bag-slot.sel, #bot-dialog .bag-slot.worn.sel { border-image-source: url(../assets/bag/slot-sel.png); border-image-slice: 26 fill; border-width: 12px; }
+.bd-set { min-height: 462px; box-sizing: border-box; }   /* 和装备页一样高，切页不跳 */

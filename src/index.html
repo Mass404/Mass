@@ -127,27 +127,47 @@
     </section>
   </main>
 
-  <dialog id="bot-dialog">
+  <dialog id="bot-dialog" class="bag-dlg">
     <form method="dialog" id="bot-form">
-      <h2 id="bot-dialog-title"></h2>
-      <div class="bot-cols"><div class="bot-col">
-      <label>名字<input id="f-name" required maxlength="40"></label>
-      <label>在哪台电脑上跑<select id="f-device"></select></label>
-      <label>工作目录
-        <span class="row"><input id="f-workdir"><button type="button" id="f-pick" class="button subtle">选…</button></span>
-      </label>
-      <label>允许的文件夹<div id="f-allow" class="allow-list"></div><button type="button" id="f-allow-add" class="link-quiet">加…</button></label>
-      <label>模型<select id="f-model"></select></label>
-      <label class="lead-row"><span>主管</span><input type="checkbox" class="switch" id="f-lead"></label>
-      </div><div class="bot-col">
-      <div class="gear-pick">
-        <div class="gp-row"><span class="gp-name">职业</span><span id="f-jobs" class="gp-chips"></span></div>
-        <div class="gp-row"><span class="gp-name">装备</span><span class="gp-chips"><span id="f-gear"></span><select id="f-gear-add" title="再加一件这个职业以外的装备"></select></span></div>
-        <div class="gp-row"><span class="gp-name">边界</span><span id="f-limits" class="gp-chips"></span></div>
-        <div class="gp-row"><span class="gp-name">说话</span><span id="f-talk" class="gp-chips"></span></div>
+      <h2 id="bot-dialog-title" class="bd-title"></h2>
+      <div class="bd-tabs" role="tablist"><button type="button" class="bd-tab" data-page="gear" aria-pressed="true">装备</button><button type="button" class="bd-tab" data-page="set" aria-pressed="false">设置</button></div>
+      <!-- 装备页（12-18 照定调图 A 浅木框）：职业徽章、小人和名字横幅、身上、工具房、说明条、边界和说话 -->
+      <div class="bd-page" data-page="gear">
+        <div id="f-jobs" class="bd-badges"></div>
+        <div class="bd-main">
+          <div class="bd-hero">
+            <div class="bd-ribbon"><input id="f-name" maxlength="40" placeholder="名字" aria-label="名字"></div>
+            <img id="bd-char" alt="" draggable="false">
+            <div class="bd-floor"></div>
+          </div>
+          <div class="bd-box">
+            <div class="bd-cap">身上 <span id="bag-n"></span></div>
+            <div id="f-gear" class="bag-grid"></div>
+          </div>
+          <div class="bd-box bd-shelf">
+            <div id="bag-tabs" class="bag-tabs"></div>
+            <div id="bag-shelf" class="bag-grid"></div>
+          </div>
+        </div>
+        <div id="bag-info" class="bd-strip"></div>
+        <div class="bd-toggles"><span class="bd-tname">边界</span><span id="f-limits" class="bd-pills"></span></div>
+        <div class="bd-toggles"><span class="bd-tname">说话</span><span id="f-talk" class="bd-pills"></span></div>
       </div>
-      <label>补充<textarea id="f-duty" rows="2" placeholder="职业和装备说不到的，写在这里"></textarea></label>
-      </div></div>
+      <!-- 设置页：跑在哪、目录、模型这些，不用像游戏 -->
+      <div class="bd-page bd-set" data-page="set" hidden>
+        <div class="bot-col">
+          <label>在哪台电脑上跑<select id="f-device"></select></label>
+          <label>工作目录
+            <span class="row"><input id="f-workdir"><button type="button" id="f-pick" class="button subtle">选…</button></span>
+          </label>
+          <label>允许的文件夹<div id="f-allow" class="allow-list"></div><button type="button" id="f-allow-add" class="link-quiet">加…</button></label>
+        </div>
+        <div class="bot-col">
+          <label>模型<select id="f-model"></select></label>
+          <label class="lead-row"><span>主管</span><input type="checkbox" class="switch" id="f-lead"></label>
+          <label>补充<textarea id="f-duty" rows="4" placeholder="职业和装备说不到的，写在这里"></textarea></label>
+        </div>
+      </div>
       <p id="bot-error" class="error"></p>
       <menu><button type="button" id="bot-del" class="link-quiet danger" hidden title="挪进数据目录的回收站，要找回时还在">删除</button><button value="cancel" formnovalidate class="button subtle">取消</button><button id="bot-save" value="save" class="button primary">保存</button></menu>
     </form>
