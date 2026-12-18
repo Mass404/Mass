@@ -7,6 +7,8 @@ const path = require('path');
 
 const LEGACY_NAME = 'Mass-PC';
 const UNKNOWN = '另一台电脑';
+// 「每台电脑」：place.json 的 device 写 *。哪台开着 Mass 就在哪台跑（主管用，照 Grok Bot：到哪都是同一个）
+const EVERYWHERE = '*', EVERYWHERE_NAME = '每台电脑';
 
 let ctx = null;   // { id, name, sync: () => 开了同步没有 }；没设（脚本、别的测试）就不分设备
 function setup(c) { ctx = c || null; }
@@ -54,6 +56,7 @@ function of(dataDir, botId) {
   if (fs.existsSync(file)) {
     const p = readJson(file, null);
     if (!p || typeof p.device !== 'string' || !p.device) return { device: '', name: UNKNOWN, here: false, bound: true };   // 读不懂：宁可不跑
+    if (p.device === EVERYWHERE) return { device: EVERYWHERE, name: EVERYWHERE_NAME, here: true, bound: true, everywhere: true };
     return { device: p.device, name: reg.find(d => d.id === p.device)?.name || (p.device === ctx.id ? ctx.name : p.name || p.device), here: p.device === ctx.id, bound: true };
   }
   if (legacyHere(reg)) return { device: ctx.id, name: ctx.name, here: true, bound: false };
@@ -63,11 +66,12 @@ function of(dataDir, botId) {
 
 /** 能绑的目标：本机，或登记表里有的设备 */
 function checkTarget(dataDir, device) {
+  if (device === EVERYWHERE) return;
   if (device !== me() && !registry(dataDir).some(d => d.id === device)) throw new Error(`没有这台电脑：${device}`);
 }
 
 function set(dataDir, botId, device) {
-  const name = device === me() ? myName() : registry(dataDir).find(d => d.id === device)?.name || '';
+  const name = device === EVERYWHERE ? EVERYWHERE_NAME : device === me() ? myName() : registry(dataDir).find(d => d.id === device)?.name || '';
   fs.writeFileSync(placeFile(dataDir, botId), JSON.stringify({ device, name }, null, 2));
 }
 
@@ -110,7 +114,7 @@ function needDispatchable(dataDir, bot) {
 function scheduleMode(dataDir, botId, syncOn) {
   const at = of(dataDir, botId);
   if (!at.here) return 'skip';
-  return syncOn && !at.bound ? 'claim' : 'direct';
+  return syncOn && (!at.bound || at.everywhere) ? 'claim' : 'direct';   // 每台都在的：抢单，同一个点只有一台跑
 }
 
-module.exports = { setup, me, myName, registry, isLegacyDevice, of, checkTarget, set, hasPaths, paths, writePaths, inBotJson, needHere, needDispatchable, scheduleMode, UNKNOWN };
+module.exports = { EVERYWHERE, EVERYWHERE_NAME, setup, me, myName, registry, isLegacyDevice, of, checkTarget, set, hasPaths, paths, writePaths, inBotJson, needHere, needDispatchable, scheduleMode, UNKNOWN };

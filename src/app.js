@@ -158,6 +158,8 @@ function itemHtml(m) {
   if (m.kind === 'assistant') return `<div class="msg bot">${md(m.text)}</div>`;
   if (m.kind === 'tool') return toolHtml(m);
   if (m.kind === 'error') return `<div class="msg error">${esc(m.text)}</div>`;
+  // 「每台电脑」的 bot 在别台上说的：样子和本机的一样，上面标是哪台、什么时候
+  if (m.kind === 'remote') return `<div class="msg ${m.role === 'user' ? 'user' : 'bot'} remote"><div class="msg-from">在 ${esc(m.name)} 上 · ${esc(m.time)}</div>${m.role === 'user' ? `<div class="msg-text">${esc(m.text)}</div>` : md(m.text)}</div>`;
   return '';
 }
 
@@ -900,7 +902,13 @@ window.mass.onEvent(e => {
   if (e.type === 'update') { refreshVersion(); return; }
   if (e.type === 'features') { window.mass.features().then(r => r.ok && showFeatures(r.value)); return; }
   if (e.type === 'sync-step') { showSyncStep(e.step, e.state); return; }
-  if (e.type === 'synced') { loadProjects(); loadBots().then(() => { loadInbox(); if (current && view === 'chat' && panel) loadPanel(); }); refreshAccount(); return; }
+  if (e.type === 'synced') {
+    loadProjects(); loadBots().then(() => { loadInbox(); if (current && view === 'chat' && panel) loadPanel(); }); refreshAccount();
+    // 「每台电脑」的 bot：别台刚说的同步过来了，没在出字就重新拿一遍对话
+    const b = bots.find(x => x.id === current);
+    if (b && b.device === '*' && view === 'chat' && !busy.has(current)) window.mass.open(current, false).then(r => { if (r.ok && current === b.id && !busy.has(current)) renderLog(r.value.messages); });
+    return;
+  }
   if (e.type === 'github') { refreshAccount(); return; }
   if (e.type === 'showInbox') { $('#inbox-link').click(); return; }
   if (e.type === 'changed') { loadInbox(); loadProjects(); if (e.botId === current && panel) loadPanel(); return; }
@@ -1046,6 +1054,7 @@ function autosize() {
 // ---------------------------------------------------------------- bot 编辑
 // 同名的两台（比如装好的和开发版）带上编号区分
 function deviceLabel(d, all) {
+  if (d.id === '*') return d.name;
   const twin = all.some(x => x.id !== d.id && x.name === d.name);
   return d.name + (twin && d.id ? ` ${d.id}` : '') + (d.id === appState.device.id ? ' · 本机' : '');
 }
@@ -1053,7 +1062,9 @@ function deviceLabel(d, all) {
 // 路径框显示选中那台上的路径，只有本机的可改
 let myPathsDraft = null;   // 换去看别台再换回来，本机这边改了一半的还在
 function showBotPaths() {
-  const id = $('#f-device').value, mine = id === appState.device.id;
+  let id = $('#f-device').value;
+  if (id === '*') id = appState.device.id;   // 每台电脑：路径还是每台各设各的，这里改的是本机的
+  const mine = id === appState.device.id;
   const saved = editing?.at?.[id] || { workdir: '', allow: [] };
   const v = mine && myPathsDraft ? myPathsDraft : saved;
   $('#f-workdir').value = v.workdir;
@@ -1073,7 +1084,8 @@ async function openBotDialog(bot) {
   const devs = appState.devices.map(d => ({ id: d.id, name: d.name }));
   if (!devs.some(d => d.id === appState.device.id)) devs.push({ id: appState.device.id, name: appState.device.name });
   const at = bot ? bot.device : appState.device.id;
-  if (!devs.some(d => d.id === at)) devs.push({ id: at, name: bot.deviceName });   // 绑的那台已经不在登记表里：留着这一项，才改得回来
+  devs.unshift({ id: '*', name: '每台电脑' });   // 哪台开着 Mass 就在哪台跑，对话各台连着（主管照 Grok Bot 做）
+  if (!devs.some(d => d.id === at)) devs.push({ id: at, name: bot.deviceName });   // 每台电脑那项上面已经有了   // 绑的那台已经不在登记表里：留着这一项，才改得回来
   $('#f-device').innerHTML = devs.map(d => `<option value="${esc(d.id)}" ${d.id === at ? 'selected' : ''}>${esc(deviceLabel(d, devs))}</option>`).join('');
   $('#f-device').dataset.was = at;
   showBotPaths();
@@ -1118,13 +1130,13 @@ $('#bot-del').addEventListener('click', async () => {
 });
 
 function renderAllow() {
-  const mine = $('#f-device').value === appState.device.id;
+  const mine = ['*', appState.device.id].includes($('#f-device').value);
   $('#f-allow').innerHTML = allowDraft.map((p, i) => `<div class="allow-row"><span>${esc(p)}</span>${mine ? `<button type="button" class="link-quiet" data-i="${i}" aria-label="去掉">×</button>` : ''}</div>`).join('');
 }
 let shownDevice = null;
 $('#f-device').addEventListener('focus', () => { shownDevice = $('#f-device').value; });
 $('#f-device').addEventListener('change', () => {
-  if (shownDevice === appState.device.id) myPathsDraft = { workdir: $('#f-workdir').value, allow: [...allowDraft] };
+  if (shownDevice === appState.device.id || shownDevice === '*') myPathsDraft = { workdir: $('#f-workdir').value, allow: [...allowDraft] };
   shownDevice = $('#f-device').value;
   showBotPaths();
 });

@@ -581,3 +581,6 @@ dialog .lead-row { display: flex; align-items: center; justify-content: space-be
 
 /* 删 bot：靠左，和取消/保存分开 */
 #bot-del { margin-right: auto; }
+
+/* 「每台电脑」的 bot 在别台上说的话：上面一行小字标哪台 */
+.msg.remote .msg-from { font-size: 11px; opacity: .6; margin-bottom: 2px; }

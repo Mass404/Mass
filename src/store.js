@@ -77,7 +77,7 @@ function create(dataDir, input) {
   const me = place.me();
   const target = me ? String(input.device || me) : '';
   if (me) place.checkTarget(dataDir, target);
-  const here = !me || target === me;
+  const here = !me || target === me || target === place.EVERYWHERE;
   const fields = clean(input, here);
   const raw = { id: Date.now().toString(36) + '-' + crypto.randomBytes(3).toString('hex'), ...fields, createdAt: new Date().toISOString() };
   const dir = path.join(botsDir(dataDir), raw.id);
@@ -99,7 +99,7 @@ function update(dataDir, id, input) {
   const me = place.me();
   const moved = !!me && !!input.device && String(input.device) !== old.device;
   if (moved) place.checkTarget(dataDir, String(input.device));
-  const here = moved ? String(input.device) === me : old.here;
+  const here = moved ? [me, place.EVERYWHERE].includes(String(input.device)) : old.here;
   const fields = clean(input, here);
   const raw = { id, ...fields, createdAt: old.createdAt };
   const inBotJson = here && place.inBotJson(dataDir, id);

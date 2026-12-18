@@ -15,6 +15,7 @@ const projects = require('./projects');
 const redactMod = require('./redact');
 const { redact } = redactMod;
 const attach = require('./attach');
+const thread = require('./thread');
 const workops = require('./workops');
 const workOps = workops.make(() => dataDir());
 const workForBot = (name, onStart) => workops.forBot(workOps, name, onStart);
@@ -342,7 +343,8 @@ function simplify(messages, imageDir = '') {
   const tools = new Map();
   for (const m of messages) {
     if (m.role === 'user') {
-      const raw = textOf(m.content);
+      const { remote, text: raw } = thread.unwrap(textOf(m.content));   // 「每台电脑」的 bot：前面包着的别台对话拆回来显示
+      for (const r of remote) out.push({ kind: 'remote', ...r });
       const said = attach.own(imageDir, raw);
       out.push(said ? { kind: 'user', text: said.text, images: said.files.map(attach.idOf) } : { kind: 'user', text: raw });
     }
@@ -641,6 +643,37 @@ function sweepUpkeep(now) {
   }
 }
 
+// ---------------------------------------------------------------- 「每台电脑」的 bot：跨电脑同一段对话（thread.js）
+// 这台已经交给它看过别台的对话到哪个时间：只记在本机
+const threadSeenPath = () => path.join(app.getPath('userData'), 'thread-seen.json');
+const everywhere = botId => { try { return !!place.of(dataDir(), botId).everywhere; } catch { return false; } };
+function threadSeen(botId) { return readJson(threadSeenPath(), {})[botId] || 0; }
+function setThreadSeen(botId, at) {
+  const all = readJson(threadSeenPath(), {});
+  if ((all[botId] || 0) >= at) return;
+  all[botId] = at;
+  fs.writeFileSync(threadSeenPath(), JSON.stringify(all, null, 2));
+}
+/** 别台说过、这台的它还没看到的 */
+const threadPending = botId => thread.others(dataDir(), botId, device().id, threadSeen(botId));
+/** 用户在这台说的话：先补上别台的，再记进自己那份 */
+// prompt：交给它的原文（附图路径已拼好）；said / images：记进同步那份的只有用户的话和几张图
+function threadTake(botId, prompt, said, images = 0) {
+  if (!everywhere(botId)) return prompt;
+  const all = threadPending(botId);
+  const wrapped = thread.wrap(thread.feed(all), prompt);
+  if (all.length) setThreadSeen(botId, all.at(-1).at);
+  thread.append(dataDir(), botId, { dev: device().id, name: device().name, role: 'user', text: redact(String(said || '').trim() + (images ? `（附了 ${images} 张图）` : '')) });
+  return wrapped;
+}
+/** 它在这台回完一轮：这一轮新说的文字记进自己那份 */
+function threadReply(botId, chat) {
+  if (!everywhere(botId)) return;
+  const said = chat.session.messages.slice(chat.threadFrom ?? chat.session.messages.length).filter(m => m.role === 'assistant').map(m => textOf(m.content).trim()).filter(Boolean).join('\n\n');
+  chat.threadFrom = chat.session.messages.length;
+  if (said) thread.append(dataDir(), botId, { dev: device().id, name: device().name, role: 'bot', text: redact(said) });
+}
+
 async function openChat(botId, fresh) {
   const old = chats.get(botId);
   if (old && !fresh && Date.now() - old.lastAt <= IDLE_MS) return old;
@@ -667,7 +700,7 @@ async function openChat(botId, fresh) {
     if (e.type === 'message_update' && e.assistantMessageEvent.type === 'text_delta') send(botId, { type: 'delta', text: e.assistantMessageEvent.delta });
     else if (e.type === 'tool_execution_start') send(botId, { type: 'tool', id: e.toolCallId, name: e.toolName, args: briefArgs(e.args) });
     else if (e.type === 'tool_execution_end') send(botId, { type: 'toolDone', id: e.toolCallId, isError: e.isError, result: textOf(e.result?.content).slice(0, 4000) });
-    else if (e.type === 'agent_settled') { chat.lastAt = Date.now(); send(botId, { type: 'idle', messages: simplify(session.messages, imageDir) }); }
+    else if (e.type === 'agent_settled') { chat.lastAt = Date.now(); threadReply(botId, chat); send(botId, { type: 'idle', messages: simplify(session.messages, imageDir) }); }
   });
   chats.set(botId, chat);
   return chat;
@@ -988,7 +1021,7 @@ function handle(channel, fn) {
 function publicBot(b) {
   // at：各台电脑上的路径，编辑框里换「在哪台电脑上跑」时照着显示
   const raw = readJson(path.join(b.dir, 'bot.json'), { id: b.id });
-  const ids = new Set([b.device, place.me(), ...devices().map(d => d.id)]);
+  const ids = new Set([b.device, place.me(), ...devices().map(d => d.id)].filter(id => id !== place.EVERYWHERE));
   const at = Object.fromEntries([...ids].map(id => [id, place.paths(dataDir(), raw, id || place.of(dataDir(), b.id).device)]));
   if (!b.device && !b.here) at[''] = { workdir: raw.workdir || '', allow: raw.allow || [] };   // 老 bot、又还不知道 Mass-PC 是哪台
   return { id: b.id, name: b.name, duty: b.duty, model: b.model, workdir: b.workdir, ownDir: b.workdir === b.dir, allow: b.allow, lead: !!b.lead, device: b.device, deviceName: b.deviceName, here: b.here, at };
@@ -1288,11 +1321,15 @@ handle('chat:open', async (id, fresh) => {
     return { messages: [], busy: false };
   }
   const { session } = await openChat(id, !!fresh);
-  return { messages: simplify(session.messages, attach.dirFor(imagesRoot(), id)), busy: session.isStreaming };
+  const messages = simplify(session.messages, attach.dirFor(imagesRoot(), id));
+  // 别台上说过、还没交给这台的它的：排在后面显示，下一句时一起交给它
+  if (everywhere(id)) for (const e of thread.feed(threadPending(id))) messages.push({ kind: 'remote', ...thread.view(e) });
+  return { messages, busy: session.isStreaming };
 });
 handle('chat:send', async (id, text, images) => {
   const bot = store.get(dataDir(), id);
   needRun(bot);
+  const said = String(text || ''), shots = images?.length || 0;
   if (images?.length) {   // 界面只给编号，路径在这里拼
     needVision(bot);
     const files = images.map(x => attach.fileFor(imagesRoot(), id, x));
@@ -1302,6 +1339,8 @@ handle('chat:send', async (id, text, images) => {
   const chat = await openChat(id, false);
   const { session } = chat;
   chat.lastAt = Date.now();
+  if (chat.threadFrom === undefined) chat.threadFrom = session.messages.length;
+  text = threadTake(id, text, said, shots);   // 「每台电脑」的 bot：别台的对话包在前面，这句记进同步那份
   if (session.isStreaming) { await session.followUp(text); return 'queued'; }
   chat.owner.stopped = false;   // 上一轮按过「停」，新的一轮照常能派活
   send(id, { type: 'busy' });
