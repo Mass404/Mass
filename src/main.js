@@ -17,6 +17,7 @@ const { redact } = redactMod;
 const attach = require('./attach');
 const thread = require('./thread');
 const link = require('./link');
+const gear = require('./gear');
 const workops = require('./workops');
 const workOps = workops.make(() => dataDir());
 const workForBot = (name, onStart) => workops.forBot(workOps, name, onStart);
@@ -1095,7 +1096,7 @@ function publicBot(b) {
   const ids = new Set([b.device, place.me(), ...devices().map(d => d.id)].filter(id => id !== place.EVERYWHERE));
   const at = Object.fromEntries([...ids].map(id => [id, place.paths(dataDir(), raw, id || place.of(dataDir(), b.id).device)]));
   if (!b.device && !b.here) at[''] = { workdir: raw.workdir || '', allow: raw.allow || [] };   // 老 bot、又还不知道 Mass-PC 是哪台
-  return { id: b.id, name: b.name, duty: b.duty, model: b.model, workdir: b.workdir, ownDir: b.workdir === b.dir, allow: b.allow, lead: !!b.lead, device: b.device, deviceName: b.deviceName, here: b.here, at };
+  return { id: b.id, name: b.name, duty: b.duty, note: b.note, jobs: raw.jobs || [], gearAdd: raw.gearAdd || [], gearOff: raw.gearOff || [], limits: raw.limits || [], talk: raw.talk || [], model: b.model, workdir: b.workdir, ownDir: b.workdir === b.dir, allow: b.allow, lead: !!b.lead, device: b.device, deviceName: b.deviceName, here: b.here, at };
 }
 
 // 模型列表里藏哪些：记在数据目录 models.json 的 hidden（按模型名一个键，同步时逐个合并，两台一份）；只管 bot 设置里的下拉，不管能不能跑
@@ -1116,6 +1117,7 @@ handle('app:state', () => ({
   syncRemote: settings().syncRemote || '', sync: syncState, github: githubView(),
   update: { ...update }, packaged: app.isPackaged,
   vault: vaultView(),
+  gear: { jobs: gear.jobs(dataDir()), items: gear.all(dataDir()).map(g => ({ id: g.id, name: g.name, group: g.group, in: g.in, out: g.out })), limits: gear.LIMITS.map(({ id, name }) => ({ id, name })), talk: gear.TALK.map(({ id, name }) => ({ id, name })) },
 }));
 handle('device:addNote', text => addDeviceNote(text));
 handle('device:removeNote', i => { removeDeviceNote(Number(i)); return true; });
@@ -2492,6 +2494,7 @@ app.whenReady().then(async () => {
   // Windows 通知要；开发版用另一个身份，点它的通知不会被当成正式版
   app.setAppUserModelId(app.isPackaged ? 'com.mass404.mass' : 'com.mass404.mass.dev');
   place.setup({ id: device().id, name: device().name, sync: () => !!syncTarget() });
+  try { gear.ensure(dataDir()); } catch (e) { console.error('装备文件没写成', e.message); }   // 职业和装备：缺的补上，已有的不动
   dropSavedPass();
   engine = await import(pathToFileURL(path.join(__dirname, 'engine', 'index.mjs')).href);
   await engine.init({ agentDir: agentDir(), keys: { ocgo: readKey('ocgo') }, codexExe: codexExe() });

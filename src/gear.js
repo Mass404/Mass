@@ -1,0 +1,93 @@
+// 职业和装备：bot 选职业就带一套默认装备，可以再加或卸单件（设计见工作台页「Mass bot 能力包与标签（草案）」）。
+// 装备放在数据目录 gear/<id>/GEAR.md（跟着同步，两台一样），职业表在 gear/jobs.json。
+// 第一次用时从 gear-seed.js 写出来，之后以文件为准：已有的文件不覆盖，bot 和用户改过的留着。
+const fs = require('fs');
+const path = require('path');
+const seed = require('./gear-seed');
+
+const gearDir = dataDir => path.join(dataDir, 'gear');
+const fileOf = (dataDir, id) => path.join(gearDir(dataDir), id, 'GEAR.md');
+
+function gearMd(g) {
+  const head = ['---', `id: ${g.id}`, `name: ${g.name}`, `group: ${g.group}`, `in: ${g.in}`, `out: ${g.out}`, `done: ${g.done}`, `tools: ${(g.tools || []).join(', ')}`, '---'];
+  const body = [`# ${g.name}`, '', `- 拿到：${g.in}`, `- 交出：${g.out}`, `- 怎么算做完：${g.done}`, `- 要用的工具：${(g.tools || []).join('、') || '（只用命令行和文件）'}`, '', '## 步骤', '',
+    ...(g.steps?.length ? g.steps.map((s, i) => `${i + 1}. ${s}`) : ['（还没写。第一次做完这件活，在交回里写一句「装备「' + g.name + '」补步骤：……」，把实际做法一步步列出来。）'])];
+  return [...head, '', ...body, ''].join('\n');
+}
+
+/** 缺的装备文件和职业表补上；已有的不动 */
+function ensure(dataDir) {
+  const root = gearDir(dataDir);
+  for (const g of seed.GEAR) {
+    const f = fileOf(dataDir, g.id);
+    if (fs.existsSync(f)) continue;
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, gearMd(g));
+  }
+  const jf = path.join(root, 'jobs.json');
+  if (!fs.existsSync(jf)) fs.writeFileSync(jf, JSON.stringify(seed.JOBS, null, 2) + '\n');
+}
+
+function parse(text) {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+  const meta = {};
+  if (m) for (const line of m[1].split(/\r?\n/)) { const i = line.indexOf(':'); if (i > 0) meta[line.slice(0, i).trim()] = line.slice(i + 1).trim(); }
+  return meta;
+}
+
+/** 全部装备：{ id, name, group, in, out, done, tools[], path } */
+function all(dataDir) {
+  const root = gearDir(dataDir);
+  if (!fs.existsSync(root)) return [];
+  const out = [];
+  for (const d of fs.readdirSync(root, { withFileTypes: true })) {
+    if (!d.isDirectory()) continue;
+    const f = path.join(root, d.name, 'GEAR.md');
+    if (!fs.existsSync(f)) continue;
+    const meta = parse(fs.readFileSync(f, 'utf8'));
+    out.push({ id: d.name, name: meta.name || d.name, group: meta.group || '', in: meta.in || '', out: meta.out || '', done: meta.done || '', tools: (meta.tools || '').split(',').map(s => s.trim()).filter(Boolean), path: f });
+  }
+  const order = new Map(seed.GEAR.map((g, i) => [g.id, i]));
+  return out.sort((a, b) => (order.get(a.id) ?? 999) - (order.get(b.id) ?? 999) || a.name.localeCompare(b.name));
+}
+
+function jobs(dataDir) {
+  try { const j = JSON.parse(fs.readFileSync(path.join(gearDir(dataDir), 'jobs.json'), 'utf8')); if (Array.isArray(j)) return j; } catch {}
+  return seed.JOBS;
+}
+
+/** 这个 bot 身上的装备编号：职业默认的 + 加的 − 卸的 */
+function equippedIds(dataDir, raw) {
+  const byJob = new Map(jobs(dataDir).map(j => [j.id, j]));
+  const ids = new Set();
+  for (const j of raw.jobs || []) for (const g of byJob.get(j)?.gear || []) ids.add(g);
+  for (const g of raw.gearAdd || []) ids.add(g);
+  for (const g of raw.gearOff || []) ids.delete(g);
+  return [...ids];
+}
+
+/** bot 展开用：职业名、装备、边界和说话的话、一行职责 */
+function describe(dataDir, raw) {
+  const jobNames = (raw.jobs || []).map(id => jobs(dataDir).find(j => j.id === id)?.name).filter(Boolean);
+  const byId = new Map(all(dataDir).map(g => [g.id, g]));
+  const gear = equippedIds(dataDir, raw).map(id => byId.get(id)).filter(Boolean);
+  const limits = seed.LIMITS.filter(l => (raw.limits || []).includes(l.id));
+  const talk = seed.TALK.filter(t => (raw.talk || []).includes(t.id));
+  const note = String(raw.duty || '').trim();
+  const line = [jobNames.length ? jobNames.join('、') : '', note].filter(Boolean).join('；');
+  return { jobNames, gear, limits, talk, note, line };
+}
+
+/** 写进 bot 开头的几节 */
+function promptText(d) {
+  const parts = [];
+  if (d.jobNames.length) parts.push(`职业：${d.jobNames.join('、')}。`);
+  if (d.talk.length) parts.push(`说话：${d.talk.map(t => t.text).join('')}`);
+  if (d.note) parts.push(`补充：${d.note}`);
+  let text = parts.join('\n') || '（还没定职业）';
+  if (d.limits.length) text += `\n\n### 边界（一定要守）\n${d.limits.map(l => '- ' + l.text).join('\n')}`;
+  if (d.gear.length) text += `\n\n### 你的装备\n每件装备是一件闭环的活的固定做法。接到的活对得上哪件，先读那件的文件（步骤、路径、检查方法都在里面）照着做；对不上就照常自己判断。没装的活也可以做，只是没有现成做法。\n${d.gear.map(g => `- ${g.name}：${g.in} → ${g.out}（${g.path}）`).join('\n')}\n\n装备里写的和实际不一样（路径变了、命令报错、少一步），或者步骤还空着，做完后在交回里写一句「装备「名字」要改：……」。装备文件是大家共用的，不要自己直接改，由用户点头后改。`;
+  return text;
+}
+
+module.exports = { ensure, all, jobs, equippedIds, describe, promptText, LIMITS: seed.LIMITS, TALK: seed.TALK };

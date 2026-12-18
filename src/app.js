@@ -1129,13 +1129,49 @@ function showBotPaths() {
   renderAllow();
 }
 
+// 职业和装备（12-18）：选职业带一套默认装备，点装备卸下、下拉加一件；边界、说话是开关。draft 存编号
+let gearDraft = null;
+function renderGearPick() {
+  const cat = appState.gear || { jobs: [], items: [], limits: [], talk: [] };
+  const d = gearDraft, byId = new Map(cat.items.map(g => [g.id, g]));
+  const fromJobs = new Set(cat.jobs.filter(j => d.jobs.has(j.id)).flatMap(j => j.gear));
+  const on = [...new Set([...fromJobs, ...d.gearAdd])].filter(id => !d.gearOff.has(id) && byId.has(id));
+  const chip = (kind, id, name, pressed, title = '') => `<button type="button" class="gp-chip" data-kind="${kind}" data-id="${esc(id)}" aria-pressed="${pressed}" title="${esc(title)}">${esc(name)}</button>`;
+  $('#f-jobs').innerHTML = cat.jobs.map(j => chip('job', j.id, j.name, d.jobs.has(j.id), j.gear.length ? `带 ${j.gear.length} 件装备` : '还没有装备：做过几次后从实际做法里长出来')).join('');
+  $('#f-gear').innerHTML = on.length ? on.map(id => { const g = byId.get(id); return chip('gear', id, g.name, true, `${g.in} → ${g.out}。点一下卸下`); }).join('') : '<span class="gp-none">选个职业就有装备</span>';
+  const off = cat.items.filter(g => !on.includes(g.id));
+  const groups = [...new Set(off.map(g => g.group))];
+  $('#f-gear-add').innerHTML = `<option value="">加一件…</option>` + groups.map(gr => `<optgroup label="${esc(gr)}">${off.filter(g => g.group === gr).map(g => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}</optgroup>`).join('');
+  $('#f-limits').innerHTML = cat.limits.map(l => chip('limit', l.id, l.name, d.limits.has(l.id))).join('');
+  $('#f-talk').innerHTML = cat.talk.map(t => chip('talk', t.id, t.name, d.talk.has(t.id))).join('');
+}
+$('#bot-dialog').addEventListener('click', e => {
+  const b = e.target.closest('.gp-chip');
+  if (!b || !gearDraft) return;
+  const { kind, id } = b.dataset, d = gearDraft;
+  const flip = set => set.has(id) ? set.delete(id) : set.add(id);
+  if (kind === 'job') flip(d.jobs);
+  else if (kind === 'limit') flip(d.limits);
+  else if (kind === 'talk') flip(d.talk);
+  else if (kind === 'gear') { if (d.gearAdd.has(id)) d.gearAdd.delete(id); else d.gearOff.add(id); }
+  renderGearPick();
+});
+$('#f-gear-add').addEventListener('change', e => {
+  const id = e.target.value;
+  if (!id || !gearDraft) return;
+  if (gearDraft.gearOff.has(id)) gearDraft.gearOff.delete(id); else gearDraft.gearAdd.add(id);
+  renderGearPick();
+});
+
 async function openBotDialog(bot) {
   appState = await call(window.mass.state());   // 设备列表可能刚同步变过
   editing = bot;
   myPathsDraft = null;
   $('#bot-dialog-title').textContent = bot ? '编辑 bot' : '新建 bot';
   $('#f-name').value = bot?.name ?? '';
-  $('#f-duty').value = bot?.duty ?? '';
+  $('#f-duty').value = bot ? bot.note ?? '' : '';
+  gearDraft = { jobs: new Set(bot?.jobs || []), gearAdd: new Set(bot?.gearAdd || []), gearOff: new Set(bot?.gearOff || []), limits: new Set(bot ? bot.limits || [] : ['no-system', 'no-password']), talk: new Set(bot ? bot.talk || [] : ['short', 'zh', 'conclusion']) };
+  renderGearPick();
   // 同名的几条只留最近报到的那条：重装过的电脑会留下一条旧编号（12-18：两个 Mass-PC）。有 bot 绑着的旧编号照留，不然改不回来
   const bound = new Set(bots.map(b => b.device));
   const newest = new Map();
@@ -1165,7 +1201,8 @@ async function openBotDialog(bot) {
 $('#bot-form').addEventListener('submit', async event => {
   if (event.submitter?.value !== 'save') return;
   event.preventDefault();
-  const input = { name: $('#f-name').value, duty: $('#f-duty').value, workdir: $('#f-workdir').value, model: $('#f-model').value, allow: allowDraft, lead: $('#f-lead').checked };
+  const g = gearDraft;
+  const input = { name: $('#f-name').value, note: $('#f-duty').value, jobs: [...g.jobs], gearAdd: [...g.gearAdd], gearOff: [...g.gearOff], limits: [...g.limits], talk: [...g.talk], workdir: $('#f-workdir').value, model: $('#f-model').value, allow: allowDraft, lead: $('#f-lead').checked };
   const device = $('#f-device').value;
   if (!editing || device !== $('#f-device').dataset.was) input.device = device;   // 没动就不送：老 bot 保持没绑
   try {

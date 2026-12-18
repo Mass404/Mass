@@ -603,3 +603,18 @@ dialog .lead-row { display: flex; align-items: center; justify-content: space-be
 
 /* 「每台电脑」的 bot 在别台上说的话：上面一行小字标哪台 */
 .msg.remote .msg-from { font-size: 11px; opacity: .6; margin-bottom: 2px; }
+/* bot 设置：职业、装备、边界、说话（12-18） */
+.gear-pick { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 10px; }
+.gp-row { display: flex; gap: 10px; align-items: flex-start; }
+.gp-name { flex: none; width: 2.6em; padding-top: 4px; font-size: 13px; color: var(--muted); }
+.gp-chips { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+#f-gear { display: contents; }
+.gp-chip { height: 26px; padding: 0 9px; font: inherit; font-size: 12.5px; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
+.gp-chip[aria-pressed="true"] { background: #4f9e5c; color: #fffaee; border-color: #2e2019; }
+/* 两栏：左边是哪台、目录、模型，右边是职业和装备；一屏放下不滚动 */
+#bot-dialog:has(.bot-cols) { width: min(1040px, 94vw); }
+.bot-cols { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 28px; align-items: start; }
+.bot-col { display: flex; flex-direction: column; min-width: 0; }
+#f-gear .gp-chip:hover, .gp-chips > .gp-chip[data-kind="gear"]:hover { text-decoration: line-through; }
+.gp-none { font-size: 12.5px; color: var(--muted); padding-top: 4px; }
+#f-gear-add { height: 26px; width: auto; font-size: 12.5px; padding: 0 6px; }

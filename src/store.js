@@ -5,6 +5,7 @@ const path = require('path');
 const crypto = require('crypto');
 const place = require('./place');
 const { redact } = require('./redact');
+const gear = require('./gear');
 
 const DEFAULT_MODEL = 'ocgo/deepseek-v4.1-flash';
 
@@ -16,13 +17,18 @@ function expand(dataDir, raw) {
   const at = place.of(dataDir, raw.id);
   const local = place.paths(dataDir, raw, place.me());
   const workdir = local.workdir || dir;
+  const profile = gear.describe(dataDir, raw);   // 职业、装备、边界、说话；duty 换成一行（职业；补充），手写的那段在 note
   return {
     ...raw,
+    note: profile.note,
+    duty: profile.line,
+    profile,
+    dutyText: gear.promptText(profile),
     model: raw.model || DEFAULT_MODEL,
     dir,
     workdir,
     allow: local.allow,
-    roots: [...new Set([dir, workdir, ...local.allow])],
+    roots: [...new Set([dir, workdir, ...local.allow, path.join(dataDir, 'gear')])],   // 装备文件每个 bot 都要能读
     device: at.device,
     deviceName: at.name,
     here: at.here,
@@ -56,7 +62,9 @@ function clean(input, here = true) {
   const model = String(input.model || '').trim();
   if (!model) throw new Error('bot 要选一个模型');
   const allow = [...new Set((Array.isArray(input.allow) ? input.allow : []).map(p => String(p).trim()).filter(Boolean))];
-  const out = { name, duty: String(input.duty || '').trim(), workdir, model, allow };
+  const ids = v => [...new Set((Array.isArray(v) ? v : []).map(x => String(x).trim()).filter(x => /^[a-z0-9-]+$/.test(x)))];
+  // duty 存的是手写的「补充」；职业、加卸的装备、边界、说话都是编号
+  const out = { name, duty: String(input.note ?? input.duty ?? '').trim(), jobs: ids(input.jobs), gearAdd: ids(input.gearAdd), gearOff: ids(input.gearOff), limits: ids(input.limits), talk: ids(input.talk), workdir, model, allow };
   if (input.lead) out.lead = true;
   return out;
 }

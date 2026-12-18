@@ -169,7 +169,7 @@ function massTools(hooks, mode) {
 export function systemAppend(bot, mode, task, recent, colleagues, machine, pinned) {
   const memory = fs.existsSync(bot.memoryPath) ? fs.readFileSync(bot.memoryPath, 'utf8').trim() : '';
   const parts = [
-    `## 你是谁\n你是「${bot.name}」，Mass 里的一个 bot。\n职责：${bot.duty || '（还没写）'}`,
+    `## 你是谁\n你是「${bot.name}」，Mass 里的一个 bot。\n${bot.dutyText || `职责：${bot.duty || '（还没写）'}`}`,
     `## 跟用户汇报\n给用户看的话（聊天回复、做完的结果、汇报）要短：先一句结论，再列用户要做或要定的事，一共不超过五六行。过程、细节、逐条清单不写进来，用户要看会点「完整记录」。用户要的东西本身是一篇文字（稿子、方案）时照常给全文；同事派活要你交回全文时也照要求交，这条只管写给用户的话。`,
     `## 你的记忆\n${memory || '（还没有）'}\n\n记忆文件：${bot.memoryPath}\n学到以后还用得上的东西（用户的偏好、定下的做法、踩过的坑），用编辑工具写进这个文件，一条一行、简短。
 记忆只放过几个月还成立的经验。不要写：这件活做到哪了、还差什么、在等用户回什么（活本身会记着）；你现在能用哪些文件夹、有什么权限（每次都会直接告诉你，以那个为准）；只对这一次成立的事。
