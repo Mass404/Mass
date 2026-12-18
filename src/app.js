@@ -461,10 +461,21 @@ function renderCard(queue) {
   </div>${nowHtml(true)}`;
   cardDir = '';
   lastCard = r.id;
+  fitCard();
   loadTraces();
   const t = document.querySelector('.card .reply textarea');
   if (r.status === 'ask' && t) t.focus();
 }
+
+// 大堂的信在房间窗口里高度有限（125% 缩放、小窗口时尤其矮）：放不下就收紧——先藏回复框（点「完整记录」还能看全、能回），
+// 框始终完整、不出滚动条（12-18 Mass-PC 截图：卡片底下被切掉）
+function fitCard() {
+  const c = document.querySelector('#inbox .run.card');
+  if (!c) return;
+  c.classList.remove('tight');
+  requestAnimationFrame(() => { if (c.isConnected && c.scrollHeight > c.clientHeight + 1) c.classList.add('tight'); });
+}
+window.addEventListener('resize', () => { clearTimeout(fitCard.t); fitCard.t = setTimeout(fitCard, 120); });
 
 // 「现在」页下半：进行中 / 今天做完的 / 页底用量（有等你的卡片时接在卡片下面）
 function nowHtml(withCard) {

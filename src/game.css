@@ -149,7 +149,7 @@ body.g-on #brain .brain-item[data-kind="经验"] { --spine: #a3271d; }
 @font-face { font-family: "Fusion Pixel 12"; src: url(../assets/fonts/fusion-pixel-12px.woff2) format("woff2"); font-display: block; }
 body.g-on, body.g-on :is(button, input, textarea, select, #g-hud, #g-labels *, #main *):not(.ico):not(svg *) { font-family: "Fusion Pixel 12", "SimSun", monospace !important; letter-spacing: 0 !important; -webkit-font-smoothing: none; font-weight: 400 !important; }
 body.g-on #main *, body.g-on #g-hud *, body.g-on #g-labels * { font-size: var(--fs, 12px) !important; line-height: 1.75 !important; }
-body.g-on #main :is(h1, .proj-title h1, .work-title, .settings-head h1, #g-bar, #g-bar *, .card-portrait span), body.g-on #g-hud .g-brand { font-size: var(--fs2, 24px) !important; line-height: 1.25 !important; }
+body.g-on #main :is(h1, .proj-title h1, .work-title, .settings-head h1, #g-bar, #g-bar *), body.g-on #g-hud .g-brand { font-size: var(--fs2, 24px) !important; line-height: 1.25 !important; }
 body.g-on #main .run.card .run-text, body.g-on #main .run.card .run-text * { font-size: var(--fs2, 24px) !important; line-height: 1.5 !important; }
 body.g-on #main .run.card .options .chip-btn { font-size: var(--fs2, 24px) !important; line-height: 1.4 !important; }
 
@@ -261,7 +261,7 @@ body.g-on.g-room #inbox .now-foot { margin-top: 14px; }
 /* 对话框头：提问占一整行（可换行），用时和花费挪到下一行的小字 */
 body.g-on.g-room #inbox .run.card .card-head { flex-wrap: wrap; }
 body.g-on.g-room #inbox .run.card .card-head .card-meta { flex: 1 0 100%; min-width: 0; }
-body.g-on.g-room #inbox .run.card .card-head .card-title { white-space: normal; overflow: visible; text-overflow: clip; display: block; -webkit-line-clamp: 3; }
+body.g-on.g-room #inbox .run.card .card-head .card-title { white-space: normal; overflow: hidden; text-overflow: clip; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; word-break: break-all; }
 /* 左上角的牌子用应用图标（楼顶招牌） */
 .g-logo { width: 24px; height: 24px; background: url(../assets/icon/icon_64.png) center / contain no-repeat; box-shadow: none; }
 
@@ -749,3 +749,28 @@ body.g-on #main .tb-pager button:disabled, body.g-on #main .g-pager button:disab
   background: #f3e6c4; color: #8a7a68; border: 0; box-shadow: inset 0 0 0 2px #2e2019; text-decoration: line-through; }
 .model-chip[aria-pressed="true"] { background: #4f9e5c; color: #fffaee; box-shadow: inset 0 0 0 2px #2e2019, inset 0 -4px 0 #357343; text-decoration: none; }
 .model-chip:hover { filter: brightness(1.06); }
+
+/* 大堂的信：名牌用正文那档像素字（原来跟标题一样大，125% 缩放时 38px，「小助手」挤成两行）；
+   卡片按右边窗口剩下的高度收：框一直完整，放不下的正文藏在框里，看全文点「完整记录」（12-18 Mass-PC 截图） */
+body.g-on #inbox .card-portrait span { font-size: var(--fs, 14px) !important; line-height: 1.2 !important; white-space: nowrap; }
+body.g-on.g-room #inbox #inbox-list > .card-wrap { max-height: 100%; min-height: 0; display: flex; flex-direction: column; }
+body.g-on.g-room #inbox .run.card { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+body.g-on.g-room #inbox .run.card > .run-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+body.g-on.g-room #inbox .run.card .run-text { flex: 0 1 auto; min-height: 0; overflow: hidden; }
+body.g-on.g-room #inbox .run.card :is(.reply, .options, .card-actions) { flex: none; }
+body.g-on.g-room #inbox .run.card .card-head { margin-bottom: 4px; row-gap: 0; }
+body.g-on.g-room #inbox .run.card .card-head :is(.card-meta, .card-title, .run-time, .run-usage) { line-height: 1.35; }
+body.g-on.g-room #inbox .run.card .tl-box { margin: 0; }
+body.g-on.g-room #inbox .run.card .reply { margin-top: 4px; }
+body.g-on.g-room #inbox .run.card .run-log { margin-top: 0; flex: none; }
+body.g-on.g-room #inbox .run.card .run-log { padding: 0; line-height: 1.3 !important; }
+body.g-on.g-room #inbox .run.card .run-log > summary { padding: 0; line-height: 1.3 !important; }
+body.g-on.g-room #inbox .run.card.tight .run-text { min-height: 3.2em; -webkit-mask-image: linear-gradient(#000 calc(100% - 1.4em), transparent); }
+body.g-on.g-room #main #inbox .run.card.tight .reply { display: none !important; }
+body.g-on.g-room #inbox .run.card.tight .card-head { position: relative; }
+body.g-on.g-room #inbox .run.card.tight .card-head .card-title { -webkit-line-clamp: 1; }
+body.g-on.g-room #inbox .run.card.tight .card-head :is(.run-time, .run-usage) { position: absolute; top: 0; right: 0; }
+body.g-on.g-room #inbox .run.card.tight .card-head .run-usage { display: none; }
+body.g-on.g-room #inbox .run.card.tight > .run-body { min-height: 3.6em; }
+body.g-on.g-room #main #inbox .run.card.tight .run-text, body.g-on.g-room #main #inbox .run.card.tight .run-text * { font-size: var(--fs, 14px) !important; line-height: 1.6 !important; }
+body.g-on.g-room #inbox .run.card.tight .card-actions { position: absolute; right: 8px; bottom: 6px; margin: 0; }
