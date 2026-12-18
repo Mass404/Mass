@@ -122,10 +122,13 @@
   position: relative; background: var(--user); color: var(--ink); padding: 8px 14px;
   box-shadow: 0 0 0 2px var(--edge), 3px 3px 0 2px var(--drop); margin-right: 8px;
 }
-:root[data-theme="pixel"] .msg.user::after {
-  content: ''; position: absolute; right: -10px; bottom: 6px; width: 8px; height: 8px;
-  background: var(--user); box-shadow: 2px 0 0 var(--edge), 0 2px 0 var(--edge), 2px 2px 0 var(--edge);
+/* 气泡不画尾巴：像素尾巴总跟边框接不齐（12-18 用户截图），靠左边头像、右对齐分谁说的 */
+/* bot 的气泡：纸色方框 */
+:root[data-theme="pixel"] .msg-row .msg.bot {
+  position: relative; border-radius: 0; background: var(--plate);
+  box-shadow: 0 0 0 2px var(--edge), 3px 3px 0 2px var(--drop);
 }
+:root[data-theme="pixel"] .msg-row > .avatar { box-shadow: 0 0 0 2px var(--edge); }
 :root[data-theme="pixel"] :is(.code, .tool-result, .msg code, .run-text code) { background: var(--dark); color: light-dark(#e9f5dc, #d6f0c8); }
 :root[data-theme="pixel"] .tool { font-family: var(--pix); }
 :root[data-theme="pixel"] .tool.running .tool-name::before { content: '▶ '; color: var(--go); }

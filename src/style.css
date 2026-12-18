@@ -69,6 +69,25 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
 .msg { max-width: 720px; white-space: pre-wrap; word-wrap: break-word; }
 .msg.user { align-self: flex-end; background: var(--user); padding: 7px 14px; border-radius: 14px; max-width: 80%; }
 .msg.bot { align-self: flex-start; }
+/* bot 的话：左边小头像 + 气泡；同一轮里接着说的不再重复头像（12-18） */
+.msg-row { display: flex; align-items: flex-start; gap: 8px; align-self: flex-start; max-width: 720px; min-width: 0; }
+.msg-row > .avatar { flex: none; width: 28px; height: 28px; margin-top: 2px; visibility: hidden; }
+.msg-row:first-child > .avatar, :is(.msg.user, .msg.error, .chat-empty) + .msg-row > .avatar { visibility: visible; }
+.msg-row .msg.bot { min-width: 0; background: var(--field); padding: 8px 14px; border-radius: 4px 16px 16px 16px; }
+.msg-row .msg.bot > :first-child { margin-top: 0; }
+.msg-row .msg.bot > :last-child { margin-bottom: 0; }
+/* 工具步骤：一行「做了 N 步 · 最后一步」，点开看每一步 */
+.tools { align-self: flex-start; max-width: 720px; width: calc(100% - 36px); margin-left: 36px; font-size: 12px; color: var(--muted); }
+.tools-sum { cursor: pointer; list-style: none; display: flex; gap: 8px; align-items: baseline; white-space: nowrap; min-width: 0; }
+.tools-sum::-webkit-details-marker { display: none; }
+.tools-n::before { content: '▸ '; }
+.tools[open] .tools-n::before { content: '▾ '; }
+.tools.running .tools-n { color: var(--accent); }
+.tools-bad { color: var(--danger); }
+:is(.tools-bad, .tools-last)::before { content: '· '; color: var(--muted); }
+.tools-last { overflow: hidden; text-overflow: ellipsis; min-width: 0; opacity: .7; }
+.tools[open] .tools-last { display: none; }
+.tools > .tool { margin: 4px 0 0 14px; width: calc(100% - 14px); }
 .msg.error { color: var(--danger); font-size: 13px; }
 .msg code, .run-text code { background: var(--code); padding: 1px 4px; border-radius: 4px; font-family: Consolas, monospace; font-size: 13px; }
 .code { background: var(--code); padding: 10px 12px; border-radius: 6px; overflow: auto; font: 13px/1.45 Consolas, monospace; white-space: pre; margin: 6px 0; }

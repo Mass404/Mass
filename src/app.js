@@ -151,22 +151,49 @@ function toolHtml(t) {
   </details>`;
 }
 
+// 工具步骤收成一行「做了 N 步」，点开才看每一步；正在做的那步名字显示在这行上（12-18 用户：read/recall 一行行太乱）
+function toolsHtml(list) {
+  return `<details class="tools"><summary class="tools-sum"></summary>${list.map(toolHtml).join('')}</details>`;
+}
+function syncTools(g) {
+  const all = [...g.querySelectorAll(':scope > .tool')], run = all.filter(t => t.classList.contains('running')), bad = all.filter(t => t.classList.contains('failed'));
+  const last = run.at(-1) || all.at(-1);
+  g.classList.toggle('running', run.length > 0);
+  g.querySelector('.tools-sum').innerHTML = `<span class="tools-n">${run.length ? '正在做' : '做了'} ${all.length} 步</span>${bad.length ? `<span class="tools-bad">${bad.length} 步出错</span>` : ''}${last ? `<span class="tools-last">${esc(last.querySelector('.tool-name').textContent)} ${esc(last.querySelector('.tool-args').textContent)}</span>` : ''}`;
+}
+// bot 的话放气泡里，左边一个小头像；接着同一个 bot 说的不再重复头像（CSS 藏）
+function botRow(inner, cls = '') {
+  const bot = bots.find(b => b.id === current);
+  return `<div class="msg-row bot">${avatar(bot?.name || '?', 'sm')}<div class="msg bot ${cls}">${inner}</div></div>`;
+}
+
 function itemHtml(m) {
   if (m.kind === 'user') return m.images?.length
     ? `<div class="msg user"><div class="msg-images">${m.images.map(id => `<img alt="" data-shot="${esc(id)}">`).join('')}</div>${m.text ? `<div class="msg-text">${esc(m.text)}</div>` : ''}</div>`
     : `<div class="msg user">${esc(m.text)}</div>`;
-  if (m.kind === 'assistant') return `<div class="msg bot">${md(m.text)}</div>`;
+  if (m.kind === 'assistant') return botRow(md(m.text));
   if (m.kind === 'tool') return toolHtml(m);
   if (m.kind === 'error') return `<div class="msg error">${esc(m.text)}</div>`;
   // 「每台电脑」的 bot 在别台上说的：样子和本机的一样，上面标是哪台、什么时候
-  if (m.kind === 'remote') return `<div class="msg ${m.role === 'user' ? 'user' : 'bot'} remote"><div class="msg-from">在 ${esc(m.name)} 上 · ${esc(m.time)}</div>${m.role === 'user' ? `<div class="msg-text">${esc(m.text)}</div>` : md(m.text)}</div>`;
+  if (m.kind === 'remote') return m.role === 'user'
+    ? `<div class="msg user remote"><div class="msg-from">在 ${esc(m.name)} 上 · ${esc(m.time)}</div><div class="msg-text">${esc(m.text)}</div></div>`
+    : botRow(`<div class="msg-from">在 ${esc(m.name)} 上 · ${esc(m.time)}</div>${md(m.text)}`, 'remote');
   return '';
 }
 
 function renderLog(messages) {
   const bot = bots.find(b => b.id === current);
-  $('#log').innerHTML = messages.length ? messages.map(itemHtml).join('')
+  const parts = [];
+  for (let i = 0; i < messages.length; i++) {
+    if (messages[i].kind !== 'tool') { parts.push(itemHtml(messages[i])); continue; }
+    const run = [];
+    while (i < messages.length && messages[i].kind === 'tool') run.push(messages[i++]);
+    i--;
+    parts.push(toolsHtml(run));
+  }
+  $('#log').innerHTML = messages.length ? parts.join('')
     : bot ? `<div class="chat-empty">${avatar(bot.name, 'big')}<div class="chat-empty-name">${esc(bot.name)}</div><div class="chat-empty-duty">${esc(bot.duty || '')}</div></div>` : '';
+  for (const g of document.querySelectorAll('#log .tools')) syncTools(g);
   loadShotThumbs();
   scrollDown();
 }
@@ -928,8 +955,8 @@ window.mass.onEvent(e => {
   if (e.type === 'remote-typing') {
     if (e.botId !== current || view !== 'chat') return;
     let el = $('#log .msg.remote.typing');
-    if (!e.text) { el?.remove(); return; }
-    if (!el) { el = document.createElement('div'); el.className = 'msg bot remote typing'; $('#log').append(el); }
+    if (!e.text) { el?.closest('.msg-row')?.remove(); return; }
+    if (!el) { $('#log').insertAdjacentHTML('beforeend', botRow('', 'remote typing')); el = $('#log').lastElementChild.querySelector('.msg'); }
     el.innerHTML = `<div class="msg-from">在 ${esc(e.name)} 上 · 正在回复…</div>${md(e.text)}`;
     scrollDown();
     return;
@@ -952,23 +979,26 @@ window.mass.onEvent(e => {
   const state = liveText(e.botId);
   if (e.type === 'delta') {
     if (!state.text) {
-      state.text = document.createElement('div');
-      state.text.className = 'msg bot enter';
+      $('#log').insertAdjacentHTML('beforeend', botRow('', 'enter'));
+      state.text = $('#log').lastElementChild.querySelector('.msg');
       state.buffer = '';
-      $('#log').append(state.text);
     }
     state.buffer += e.text;
     state.text.innerHTML = md(state.buffer);
   } else if (e.type === 'tool') {
     state.text = null;
-    $('#log').insertAdjacentHTML('beforeend', toolHtml({ id: e.id, name: e.name, args: e.args, result: null }));
-    $('#log').lastElementChild?.classList.add('enter');
+    let g = $('#log').lastElementChild;
+    if (!g?.matches('.tools')) { $('#log').insertAdjacentHTML('beforeend', toolsHtml([])); g = $('#log').lastElementChild; g.classList.add('enter'); }
+    g.insertAdjacentHTML('beforeend', toolHtml({ id: e.id, name: e.name, args: e.args, result: null }));
+    syncTools(g);
   } else if (e.type === 'toolDone') {
     const el = [...document.querySelectorAll('[data-tool]')].find(x => x.dataset.tool === e.id);
     if (el) {
       el.classList.remove('running');
       el.classList.add(e.isError ? 'failed' : 'done');
       el.querySelector('.tool-result').textContent = e.result;
+      const g = el.closest('.tools');
+      if (g) syncTools(g);
     }
   }
   scrollDown();
