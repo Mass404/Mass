@@ -1081,6 +1081,10 @@ async function openBotDialog(bot) {
   $('#f-lead').checked = !!bot?.lead;
   $('#f-model').innerHTML = appState.models.map(m => `<option value="${esc(m)}" ${m === chosen ? 'selected' : ''}>${esc(modelLabel(m))}</option>`).join('');
   $('#bot-error').textContent = '';
+  const del = $('#bot-del');   // 删除：只有编辑已有的、不是主管的才有；点两次才删
+  del.hidden = !bot || !!bot.lead;
+  del.textContent = '删除';
+  delete del.dataset.armed;
   $('#bot-dialog').showModal();
   $('#f-name').focus();
 }
@@ -1097,6 +1101,20 @@ $('#bot-form').addEventListener('submit', async event => {
     await loadBots();
     selectBot(bot.id);
   } catch (error) { $('#bot-error').textContent = error.message; }
+});
+
+$('#bot-del').addEventListener('click', async () => {
+  const del = $('#bot-del');
+  if (!editing) return;
+  if (!del.dataset.armed) { del.dataset.armed = '1'; del.textContent = `再点一次删除「${editing.name}」`; return; }
+  try {
+    await call(window.mass.removeBot(editing.id));
+    $('#bot-dialog').close();
+    if (current === editing.id) current = null;
+    await loadBots();
+    if (bots[0]) selectBot(bots[0].id);
+    toast(`删了「${editing.name}」，在数据目录的回收站里还找得回来`);
+  } catch (error) { $('#bot-error').textContent = error.message; del.textContent = '删除'; delete del.dataset.armed; }
 });
 
 function renderAllow() {

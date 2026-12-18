@@ -1267,6 +1267,16 @@ handle('bots:update', (id, input) => {
   if (chats.get(id) && !chats.get(id).session.isStreaming) closeChat(id);
   return publicBot(bot);
 });
+// 删 bot（挪进回收站，见 store.remove）。正在干活的不删：本机在跑、聊天还在出字、或者手上有没做完的单（可能在别台跑）
+handle('bots:remove', id => {
+  const bot = store.get(dataDir(), id);
+  if (active.has(id) || chats.get(id)?.session.isStreaming) throw new Error(`${bot.name} 正在干活，停下或等它做完再删`);
+  if (jobs.list(dataDir()).some(j => j.to?.bot === id && !jobs.isFinal(dataDir(), j.id))) throw new Error(`${bot.name} 手上还有没做完的活，等做完或撤回再删`);
+  closeChat(id);
+  const r = store.remove(dataDir(), id);
+  updateTray();
+  return { id: r.id, name: r.name };
+});
 handle('bots:memory', id => store.memory(dataDir(), id));
 handle('bots:recent', id => store.recentText(store.get(dataDir(), id), 30));
 handle('bots:upkeep', id => runUpkeep(store.get(dataDir(), id)));

@@ -50,6 +50,7 @@ contextBridge.exposeInMainWorld('mass', {
   bots: () => ipcRenderer.invoke('bots:list'),
   createBot: input => ipcRenderer.invoke('bots:create', input),
   updateBot: (id, input) => ipcRenderer.invoke('bots:update', id, input),
+  removeBot: id => ipcRenderer.invoke('bots:remove', id),
   memory: id => ipcRenderer.invoke('bots:memory', id),
   recent: id => ipcRenderer.invoke('bots:recent', id),
   upkeep: id => ipcRenderer.invoke('bots:upkeep', id),

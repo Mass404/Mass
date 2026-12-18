@@ -578,3 +578,6 @@ dialog .lead-row { display: flex; align-items: center; justify-content: space-be
 .card-work:hover { color: var(--ink); }
 /* 右边的占位块没内容时不占地方：不然设置页旁边还空着半页（纸质、像素主题里看得出来） */
 #empty:empty { display: none; }
+
+/* 删 bot：靠左，和取消/保存分开 */
+#bot-del { margin-right: auto; }

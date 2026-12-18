@@ -128,7 +128,23 @@ function memory(dataDir, id) {
   return fs.existsSync(bot.memoryPath) ? fs.readFileSync(bot.memoryPath, 'utf8') : '';
 }
 
-module.exports = { list, get, create, update, allowFolder, memory, DEFAULT_MODEL };
+// 删 bot：不真删，整个文件夹（记忆、对话、定时、绑在哪台）挪到 数据目录/回收站/bots/<编号>-<时间>/，
+// 随同步从每台电脑上消失，要找回把文件夹挪回 bots/ 就行。主管不能删（「现在」页的需求没人接）。
+function remove(dataDir, id) {
+  const bot = get(dataDir, id);
+  if (bot.lead) throw new Error('主管不能删：先把别的 bot 设成主管');
+  const bin = path.join(dataDir, '回收站', 'bots');
+  fs.mkdirSync(bin, { recursive: true });
+  const to = path.join(bin, `${id}-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+  try { fs.renameSync(bot.dir, to); }
+  catch {   // 有文件被占着挪不动：拷一份再删原来的
+    fs.cpSync(bot.dir, to, { recursive: true });
+    fs.rmSync(bot.dir, { recursive: true, force: true });
+  }
+  return { id, name: bot.name, to };
+}
+
+module.exports = { list, get, create, update, remove, allowFolder, memory, DEFAULT_MODEL };
 
 // ---------------------------------------------------------------- 定时
 // bots/<编号>/schedules.json：[{ id, what, every: hour|day|weekday|week, at: "HH:MM", day: 0-6（每周几，0=周日）, createdAt, lastRun }]
