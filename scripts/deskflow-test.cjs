@@ -164,7 +164,7 @@ function pureTests() {
     '[core]', 'coreMode=2', 'computerName=mass-aaaa1111-pc', 'port=24800', 'processMode=1', '',
     '[log]', 'level=DEBUG', 'toFile=false', '',
     '[security]', 'tlsEnabled=true', 'checkPeerFingerprints=true', 'certificate="C:/Users/张 三/AppData/Roaming/Mass/deskflow/run/tls/deskflow.pem"', '',
-    '[server]', 'externalConfig=true', 'externalConfigFile="C:/Users/张 三/AppData/Roaming/Mass/deskflow/run/server.conf"', '',
+    '[server]', 'externalConfig=true', 'externalConfigFile="C:/Users/张 三/AppData/Roaming/Mass/deskflow/run/server.conf"', 'enableClipboard=true', 'clipboardSize=64', '',
     '[computer_mass-aaaa1111-pc]', 'name=mass-aaaa1111-pc', '',
     '[computer_mass-bbbb2222-pc]', 'name=mass-bbbb2222-pc', '',
   ].join('\n'));

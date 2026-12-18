@@ -376,7 +376,8 @@ function configFiles({ runDir, me, fingerprint, local, role, peer }) {
   ];
   const out = {};
   if (role === 'server') {
-    lines.push('[server]', 'externalConfig=true', `externalConfigFile=${iniPath(path.join(runDir, 'server.conf'))}`, '');
+    // 剪贴板上限默认 3 MB：截图在剪贴板里是原始位图（1920×1080 约 8 MB，2K 约 15 MB），超了 Deskflow 不传也不报。放到 64 MB（12-18 用户：文字过得来、截图过不来）
+    lines.push('[server]', 'externalConfig=true', `externalConfigFile=${iniPath(path.join(runDir, 'server.conf'))}`, 'enableClipboard=true', 'clipboardSize=64', '');
     // 1.27 里「有哪些电脑」从设置里的 computer_* 组读，server.conf 只管相邻关系
     for (const n of [mine, theirs]) lines.push(`[computer_${n}]`, `name=${n}`, '');
     const side = local.side;
