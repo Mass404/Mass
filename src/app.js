@@ -1106,7 +1106,11 @@ async function openBotDialog(bot) {
   $('#bot-dialog-title').textContent = bot ? '编辑 bot' : '新建 bot';
   $('#f-name').value = bot?.name ?? '';
   $('#f-duty').value = bot?.duty ?? '';
-  const devs = appState.devices.map(d => ({ id: d.id, name: d.name }));
+  // 同名的几条只留最近报到的那条：重装过的电脑会留下一条旧编号（12-18：两个 Mass-PC）。有 bot 绑着的旧编号照留，不然改不回来
+  const bound = new Set(bots.map(b => b.device));
+  const newest = new Map();
+  for (const d of appState.devices) { const n = newest.get(d.name); if (!n || (d.lastSeen || '') > (n.lastSeen || '')) newest.set(d.name, d); }
+  const devs = appState.devices.filter(d => newest.get(d.name) === d || bound.has(d.id) || d.id === appState.device.id).map(d => ({ id: d.id, name: d.name }));
   if (!devs.some(d => d.id === appState.device.id)) devs.push({ id: appState.device.id, name: appState.device.name });
   const at = bot ? bot.device : appState.device.id;
   devs.unshift({ id: '*', name: '每台电脑' });   // 哪台开着 Mass 就在哪台跑，对话各台连着（主管照 Grok Bot 做）
