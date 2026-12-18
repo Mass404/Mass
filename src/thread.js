@@ -23,7 +23,9 @@ function append(dataDir, botId, { dev, name, role, text, at = Date.now() }) {
   if (text.length > MAX_TEXT) text = text.slice(0, MAX_TEXT) + '…';
   const file = fileOf(dataDir, botId, dev);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.appendFileSync(file, JSON.stringify({ at, dev, name, role: role === 'user' ? 'user' : 'bot', text }) + '\n');
+  const e = { at, dev, name, role: role === 'user' ? 'user' : 'bot', text };
+  fs.appendFileSync(file, JSON.stringify(e) + '\n');
+  return e;
 }
 
 function readFile(file) {
@@ -40,16 +42,33 @@ function readFile(file) {
   return out;
 }
 
-/** 别台上 since 之后说的，按时间排 */
-function others(dataDir, botId, me, since = 0) {
-  let files = [];
-  try { files = fs.readdirSync(dirOf(dataDir, botId)).filter(f => f.endsWith('.jsonl')); } catch { return []; }
-  const out = [];
-  for (const f of files) {
-    if (f === `${String(me).replace(/[^\w-]/g, '')}.jsonl`) continue;
-    for (const e of readFile(path.join(dirOf(dataDir, botId), f))) if (e.at > since && e.dev !== me) out.push(e);
-  }
+/** 别台上 since 之后说的，按时间排。liveDir：局域网直连刚收到、同步还没带来的（本机目录，不同步），同一句只算一次 */
+function others(dataDir, botId, me, since = 0, liveDir = '') {
+  const out = [], seen = new Set();
+  const take = dir => {
+    let files = [];
+    try { files = fs.readdirSync(dir).filter(f => f.endsWith('.jsonl')); } catch { return; }
+    for (const f of files) {
+      if (f === `${String(me).replace(/[^\w-]/g, '')}.jsonl`) continue;
+      for (const e of readFile(path.join(dir, f))) {
+        const k = `${e.dev}|${e.at}|${e.role}`;
+        if (e.at > since && e.dev !== me && !seen.has(k)) { seen.add(k); out.push(e); }
+      }
+    }
+  };
+  take(dirOf(dataDir, botId));
+  if (liveDir) take(path.join(liveDir, String(botId).replace(/[^\w-]/g, '')));
   return out.sort((a, b) => a.at - b.at);
+}
+
+/** 局域网直连收到别台的一句：记进本机的 liveDir（不同步；同步带来正式那份后两边按 dev|at|role 去重） */
+function appendLive(liveDir, botId, e) {
+  if (!e || !Number.isFinite(e.at) || typeof e.text !== 'string' || !e.dev) return false;
+  const file = path.join(liveDir, String(botId).replace(/[^\w-]/g, ''), `${String(e.dev).replace(/[^\w-]/g, '')}.jsonl`);
+  if (readFile(file).some(x => x.at === e.at && x.role === e.role)) return false;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, JSON.stringify({ at: e.at, dev: e.dev, name: e.name, role: e.role === 'user' ? 'user' : 'bot', text: String(e.text).slice(0, MAX_TEXT + 1) }) + '\n');
+  return true;
 }
 
 /** 要补给它的：太久以前的不要，太多就留最后那些 */
@@ -90,4 +109,4 @@ function unwrap(text) {
 
 const view = e => ({ name: e.name || e.dev, time: stamp(e.at), role: e.role, text: e.text });
 
-module.exports = { append, others, feed, wrap, unwrap, view, fileOf, dirOf, stamp };
+module.exports = { append, appendLive, others, feed, wrap, unwrap, view, fileOf, dirOf, stamp };

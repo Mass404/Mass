@@ -1,0 +1,55 @@
+// 两台直连（src/link.js）和直连收到的对话（thread.appendLive / others 去重）。node scripts/link-test.cjs
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const link = require('../src/link');
+const thread = require('../src/thread');
+
+let failed = 0;
+const ok = (name, cond, extra = '') => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${name}${cond ? '' : ' ' + extra}`); if (!cond) failed++; };
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+(async () => {
+  // ---- 连接
+  const got = [];
+  const srv = link.serve({ key: () => 'k1', onEvent: (e, from) => got.push({ e, from }), port: 0, host: '127.0.0.1' });
+  await wait(100);
+  const peer = { lan: { ips: ['127.0.0.1'], port: srv.port, key: 'k1' } };
+  ok('开了端口', srv.port > 0);
+  ok('推得过去', await link.push(peer, { type: 'thread', n: 1 }) === '127.0.0.1');
+  await wait(50);
+  ok('对面收到原样的内容', got.length === 1 && got[0].e.n === 1, JSON.stringify(got));
+  ok('钥匙不对推不过去', await link.push({ lan: { ...peer.lan, key: 'bad' } }, { n: 2 }) === '');
+  ok('没登记地址就不推', await link.push({}, { n: 3 }) === '' && await link.push({ lan: { key: 'k1' } }, { n: 3 }) === '');
+  ok('不是局域网地址不去连', await link.push({ lan: { ips: ['8.8.8.8'], port: srv.port, key: 'k1' } }, { n: 4 }, { timeout: 300 }) === '');
+  ok('连不上的地址跳过、试下一个', await link.push({ lan: { ips: ['127.0.0.2', '127.0.0.1'], port: srv.port, key: 'k1' } }, { n: 5 }, { timeout: 300 }) === '127.0.0.1');
+  await wait(50);
+  ok('只收到对的那几条', got.map(x => x.e.n).join() === '1,5', got.map(x => x.e.n).join());
+  const busy = link.serve({ key: () => 'k', onEvent: () => {}, port: srv.port, host: '127.0.0.1' });
+  await wait(100);
+  ok('端口被占不报错，port 为 0', busy.port === 0);
+  busy.close(); srv.close();
+  ok('局域网地址判断', link.privateV4('192.168.1.13') && link.privateV4('::ffff:10.0.0.2') && !link.privateV4('8.8.8.8') && !link.privateV4('172.40.0.1'));
+  ok('本机地址列得出来（都是局域网的）', link.lanAddresses().every(link.privateV4));
+
+  // ---- 直连收到的对话
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mass-link-'));
+  const data = path.join(tmp, 'data'), live = path.join(tmp, 'live');
+  const e1 = thread.append(data, 'b1', { dev: 'A', name: 'A 机', role: 'user', text: '同步来的', at: 1000 });
+  ok('append 返回记下的那句', e1 && e1.at === 1000 && e1.dev === 'A');
+  ok('直连收到一句', thread.appendLive(live, 'b1', { at: 2000, dev: 'A', name: 'A 机', role: 'bot', text: '直连来的' }));
+  ok('同一句收两次只记一次', !thread.appendLive(live, 'b1', { at: 2000, dev: 'A', name: 'A 机', role: 'bot', text: '直连来的' }));
+  ok('缺字段的不收', !thread.appendLive(live, 'b1', { dev: 'A', text: 'x' }) && !thread.appendLive(live, 'b1', null));
+  let all = thread.others(data, 'b1', 'B', 0, live);
+  ok('别台的话：同步的和直连的都在、按时间排', all.map(e => e.text).join() === '同步来的,直连来的', JSON.stringify(all));
+  thread.append(data, 'b1', { dev: 'A', name: 'A 机', role: 'bot', text: '直连来的', at: 2000 });   // 同步把正式那份带来了
+  all = thread.others(data, 'b1', 'B', 0, live);
+  ok('同步带来正式那份后不重复', all.length === 2, JSON.stringify(all));
+  ok('自己这台说的不算', thread.others(data, 'b1', 'A', 0, live).length === 0);
+  ok('since 之后的才算', thread.others(data, 'b1', 'B', 1500, live).map(e => e.text).join() === '直连来的');
+  ok('不给 liveDir 时照旧只看同步的', thread.others(data, 'b1', 'B', 0).length === 2);
+  fs.rmSync(tmp, { recursive: true, force: true });
+
+  console.log(failed ? `${failed} failed` : 'all passed');
+  process.exit(failed ? 1 : 0);
+})();

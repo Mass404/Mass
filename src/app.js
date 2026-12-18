@@ -920,6 +920,20 @@ window.mass.onEvent(e => {
     if (b && b.device === '*' && view === 'chat' && !busy.has(current)) window.mass.open(current, false).then(r => { if (r.ok && current === b.id && !busy.has(current)) renderLog(r.value.messages); });
     return;
   }
+  // 两台直连：别台刚说完一句（马上，不等同步）→ 跟同步过来一样重拿对话；别台正在出字 → 末尾一条「在 X 上正在回复」
+  if (e.type === 'thread') {
+    if (e.botId === current && view === 'chat' && !busy.has(current)) window.mass.open(current, false).then(r => { if (r.ok && current === e.botId && !busy.has(current)) renderLog(r.value.messages); });
+    return;
+  }
+  if (e.type === 'remote-typing') {
+    if (e.botId !== current || view !== 'chat') return;
+    let el = $('#log .msg.remote.typing');
+    if (!e.text) { el?.remove(); return; }
+    if (!el) { el = document.createElement('div'); el.className = 'msg bot remote typing'; $('#log').append(el); }
+    el.innerHTML = `<div class="msg-from">在 ${esc(e.name)} 上 · 正在回复…</div>${md(e.text)}`;
+    scrollDown();
+    return;
+  }
   if (e.type === 'github') { refreshAccount(); return; }
   if (e.type === 'showInbox') { $('#inbox-link').click(); return; }
   if (e.type === 'changed') { loadInbox(); loadProjects(); if (e.botId === current && panel) loadPanel(); return; }

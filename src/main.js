@@ -16,6 +16,7 @@ const redactMod = require('./redact');
 const { redact } = redactMod;
 const attach = require('./attach');
 const thread = require('./thread');
+const link = require('./link');
 const workops = require('./workops');
 const workOps = workops.make(() => dataDir());
 const workForBot = (name, onStart) => workops.forBot(workOps, name, onStart);
@@ -192,7 +193,7 @@ function registerDevice() {
   const dir = path.join(dataDir(), 'devices');
   fs.mkdirSync(dir, { recursive: true });
   gitVer = gitVer || sync.gitVersion();
-  fs.writeFileSync(path.join(dir, `${d.id}.json`), JSON.stringify({ id: d.id, name: d.name, app: app.getVersion(), jobs: jobs.CAP, git: gitVer, models: engine.runnableModels(), tools: d.tools || {}, notes: d.notes || [], lastSeen: new Date().toISOString() }, null, 2));
+  fs.writeFileSync(path.join(dir, `${d.id}.json`), JSON.stringify({ id: d.id, name: d.name, app: app.getVersion(), jobs: jobs.CAP, git: gitVer, models: engine.runnableModels(), tools: d.tools || {}, notes: d.notes || [], lastSeen: new Date().toISOString(), ...(linkServer?.port ? { lan: { ips: process.env.MASS_LINK_IPS ? process.env.MASS_LINK_IPS.split(',') : link.lanAddresses(), port: linkServer.port, key: linkKey() } } : {}) }, null, 2));
 }
 
 // 这台电脑上装了什么：在 bot 跑命令的那个 shell 里真跑一下 --version，跑得通才算有（Windows 的 python3 占位程序跑不通）
@@ -677,15 +678,60 @@ function setThreadSeen(botId, at) {
   fs.writeFileSync(threadSeenPath(), JSON.stringify(all, null, 2));
 }
 /** 别台说过、这台的它还没看到的 */
-const threadPending = botId => thread.others(dataDir(), botId, device().id, threadSeen(botId));
+const threadPending = botId => thread.others(dataDir(), botId, device().id, threadSeen(botId), liveDir());
 /** 用户在这台说的话：先补上别台的，再记进自己那份 */
 // prompt：交给它的原文（附图路径已拼好）；said / images：记进同步那份的只有用户的话和几张图
+// ---------------------------------------------------------------- 两台直连（局域网）：「每台电脑」的 bot 说的话、正在出的字，马上推给别台
+// 连不上就算了，一分钟一次的同步会带过去（见 link.js）
+let linkServer = null;
+const liveDir = () => path.join(app.getPath('userData'), 'thread-live');
+function linkKey() {
+  const s = settings();
+  if (!s.linkKey) { s.linkKey = link.newKey(); saveSettings(s); }
+  return s.linkKey;
+}
+function linkPeers() {
+  const me = device().id;
+  return devices().filter(d => d.id !== me && d.lan && Date.now() - Date.parse(d.lastSeen || 0) < 30 * 60e3);
+}
+function linkPush(body) {
+  const from = device();
+  for (const p of linkPeers()) link.push(p, { ...body, from: from.id }).catch(() => {});
+}
+function startLink() {
+  if (!app.isPackaged && !process.env.MASS_LINK_PORT) return;   // 开发版、测试不开局域网端口（不弹防火墙）；scripts/dev-two.cjs 会给端口
+  // 开发时一台电脑起两份（scripts/dev-two.cjs）：各用各的端口、只听 127.0.0.1，不弹防火墙
+  linkServer = link.serve({
+    port: +process.env.MASS_LINK_PORT || link.PORT, host: process.env.MASS_LINK_HOST || '0.0.0.0',
+    key: () => linkKey(),
+    onEvent: e => {
+      const bot = e && e.botId && store.list(dataDir()).find(b => b.id === e.botId);
+      if (!bot || !everywhere(bot.id)) return;
+      if (e.type === 'thread' && e.entry && e.entry.dev === e.from) {
+        if (thread.appendLive(liveDir(), bot.id, e.entry)) send(bot.id, { type: 'thread' });
+      } else if (e.type === 'typing') {
+        send(bot.id, { type: 'remote-typing', name: String(e.name || '').slice(0, 40), text: String(e.text || '').slice(-3000) });
+      }
+    },
+  });
+  setTimeout(registerDevice, 1500);   // 端口开好后把地址和钥匙登记上
+}
+function linkTyping(botId, chat, delta) {
+  chat.typed = (chat.typed || '') + delta;
+  if (chat.typingTimer) return;
+  chat.typingTimer = setTimeout(() => {
+    chat.typingTimer = null;
+    linkPush({ type: 'typing', botId, name: device().name, text: redact(chat.typed || '').slice(-3000) });
+  }, 400);
+}
+
 function threadTake(botId, prompt, said, images = 0) {
   if (!everywhere(botId)) return prompt;
   const all = threadPending(botId);
   const wrapped = thread.wrap(thread.feed(all), prompt);
   if (all.length) setThreadSeen(botId, all.at(-1).at);
-  thread.append(dataDir(), botId, { dev: device().id, name: device().name, role: 'user', text: redact(String(said || '').trim() + (images ? `（附了 ${images} 张图）` : '')) });
+  const e = thread.append(dataDir(), botId, { dev: device().id, name: device().name, role: 'user', text: redact(String(said || '').trim() + (images ? `（附了 ${images} 张图）` : '')) });
+  if (e) linkPush({ type: 'thread', botId, entry: e });
   return wrapped;
 }
 /** 它在这台回完一轮：这一轮新说的文字记进自己那份 */
@@ -693,7 +739,10 @@ function threadReply(botId, chat) {
   if (!everywhere(botId)) return;
   const said = chat.session.messages.slice(chat.threadFrom ?? chat.session.messages.length).filter(m => m.role === 'assistant').map(m => textOf(m.content).trim()).filter(Boolean).join('\n\n');
   chat.threadFrom = chat.session.messages.length;
-  if (said) thread.append(dataDir(), botId, { dev: device().id, name: device().name, role: 'bot', text: redact(said) });
+  const e = said && thread.append(dataDir(), botId, { dev: device().id, name: device().name, role: 'bot', text: redact(said) });
+  clearTimeout(chat.typingTimer); chat.typingTimer = null; chat.typed = '';
+  if (e) linkPush({ type: 'thread', botId, entry: e });
+  linkPush({ type: 'typing', botId, name: device().name, text: '' });
 }
 
 async function openChat(botId, fresh) {
@@ -719,7 +768,7 @@ async function openChat(botId, fresh) {
   const session = await engine.open({ ...bot, readRoots: [imageDir], imageDir }, { agentDir: agentDir(), fresh: !sessionFile, sessionFile, recent: store.recentText(bot), colleagues: colleaguesText(botId), machine: machineText(), pinned: pinnedText(), hooks: hooksFor(botId, owner, undefined, 0, null, imageDir) });
   const chat = { session, owner, unsubscribe: null, lastAt: Date.now() };
   chat.unsubscribe = session.subscribe(e => {
-    if (e.type === 'message_update' && e.assistantMessageEvent.type === 'text_delta') send(botId, { type: 'delta', text: e.assistantMessageEvent.delta });
+    if (e.type === 'message_update' && e.assistantMessageEvent.type === 'text_delta') { send(botId, { type: 'delta', text: e.assistantMessageEvent.delta }); if (everywhere(botId)) linkTyping(botId, chat, e.assistantMessageEvent.delta); }
     else if (e.type === 'tool_execution_start') send(botId, { type: 'tool', id: e.toolCallId, name: e.toolName, args: briefArgs(e.args) });
     else if (e.type === 'tool_execution_end') send(botId, { type: 'toolDone', id: e.toolCallId, isError: e.isError, result: textOf(e.result?.content).slice(0, 4000) });
     else if (e.type === 'agent_settled') { chat.lastAt = Date.now(); threadReply(botId, chat); send(botId, { type: 'idle', messages: simplify(session.messages, imageDir) }); }
@@ -2447,6 +2496,7 @@ app.whenReady().then(async () => {
   engine = await import(pathToFileURL(path.join(__dirname, 'engine', 'index.mjs')).href);
   await engine.init({ agentDir: agentDir(), keys: { ocgo: readKey('ocgo') }, codexExe: codexExe() });
   registerDevice();
+  startLink();
   recoverRuns();
   probeTools().catch(e => console.error('探测工具失败', e.message));
   if (app.isPackaged && settings().autoStart === undefined) setAutoStart(true);

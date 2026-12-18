@@ -28,7 +28,7 @@ for (const [i, key] of ['a', 'b'].entries()) {
   json(path.join(userData, 'settings.json'), { dataDir, syncRemote: remote, screenshot: false, keepAwake: false, browser: false, mcp: true });
   json(path.join(userData, 'mcp.json'), mcp);
   json(path.join(userData, 'device.json'), { id: 'dev2000' + key, name: 'dev-' + key.toUpperCase(), createdAt: new Date().toISOString() });
-  const env = { ...process.env, MASS_DEV_SYNC: '1' };
+  const env = { ...process.env, MASS_DEV_SYNC: '1', MASS_LINK_PORT: String(24811 + i), MASS_LINK_HOST: '127.0.0.1', MASS_LINK_IPS: '127.0.0.1' };
   delete env.ELECTRON_RUN_AS_NODE;
   const log = fs.openSync(path.join(root, key, 'electron.log'), 'a');
   const kid = spawn(exe, [repo, `--user-data-dir=${userData}`, `--remote-debugging-port=${debugPort}`], { cwd: repo, env, stdio: ['ignore', log, log] });
