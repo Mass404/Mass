@@ -706,3 +706,9 @@ dialog .lead-row { display: flex; align-items: center; justify-content: space-be
 #bot-dialog.bag-dlg menu #bot-del { margin-right: auto; color: #ffe2d6; text-shadow: 1px 1px 0 #3b2a2a; }
 #bot-dialog .bag-tabs { flex-wrap: nowrap; gap: 1px; }
 #bot-dialog .bag-tab { height: 28px; padding: 0 2px; font-size: 12.5px; display: inline-flex; align-items: center; justify-content: center; flex: 1 1 0; min-width: 0; border-width: 6px 4px 3px 10px; border-image-width: 6px 4px 3px 10px; }
+/* 翻页：身上的在「身上 N 件」后面，工具房的在页签下面右边 */
+.bag-pager { display: inline-flex; align-items: center; gap: 4px; margin-left: 10px; font-size: 13px; }
+.bag-pg { width: 26px; height: 24px; padding: 0; font: inherit; font-size: 15px; line-height: 1; color: #5c4334; background: none; cursor: pointer; border: 5px solid transparent; border-image: url(../assets/bag/badge.png) 14 fill / 5px stretch; }
+.bag-pg:disabled { opacity: .4; cursor: default; }
+.bag-spg:empty { display: none; }
+.bag-spg { align-self: flex-end; color: #fff4dc; text-shadow: 1px 1px 0 #3b2a2a; margin: -4px 0 -4px; }

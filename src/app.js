@@ -1130,7 +1130,9 @@ function showBotPaths() {
 }
 
 // 职业和装备（12-18）：RPG 背包。选职业带一套默认装备；身上的格子点一下卸下，工具房的格子点一下装上；鼠标停在哪件，下面一行写它是干什么的
-let gearDraft = null, bagTab = '', bagSel = '';
+let gearDraft = null, bagTab = '', bagSel = '', wornPage = 0, shelfPage = 0;
+const PAGE = 12;   // 身上 4×3、工具房 6×2，放不下就翻页（不滚动）
+const pager = (kind, page, pages) => pages > 1 ? `<span class="bag-pager"><button type="button" class="bag-pg" data-pg="${kind}" data-d="-1" ${page ? '' : 'disabled'} aria-label="上一页">‹</button>${page + 1}/${pages}<button type="button" class="bag-pg" data-pg="${kind}" data-d="1" ${page < pages - 1 ? '' : 'disabled'} aria-label="下一页">›</button></span>` : '';
 const BAG_ROWS = 3, BAG_COLS = 4;   // 身上 3×4、工具房每页 3×4，不滚动
 function gearIcon(g) {
   return `<img class="bag-img" src="../assets/gear/${esc(g.id)}.png" alt="" draggable="false" data-ph="${esc([...g.name][0] || '?')}">`;
@@ -1150,16 +1152,20 @@ function renderGearPick() {
   $('#f-jobs').innerHTML = cat.jobs.map(j => chip('job', j.id, j.name, d.jobs.has(j.id), j.gear.length ? `带 ${j.gear.length} 件装备` : '还没有装备：做过几次后从实际做法里长出来')).join('');
   // 身上：放不下就分页（一般用不到）
   const cap = BAG_ROWS * BAG_COLS, mine = on.map(id => byId.get(id));
-  $('#f-gear').innerHTML = Array.from({ length: Math.max(cap, Math.ceil(mine.length / BAG_COLS) * BAG_COLS) }, (_, i) => slot(mine[i], 'gear')).join('');
-  $('#bag-n').textContent = `${mine.length} 件`;
+  const wPages = Math.max(1, Math.ceil(mine.length / PAGE)); wornPage = Math.min(wornPage, wPages - 1);
+  $('#f-gear').innerHTML = Array.from({ length: cap }, (_, i) => slot(mine[wornPage * PAGE + i], 'gear')).join('');
+  $('#bag-n').innerHTML = `${mine.length} 件${pager('worn', wornPage, wPages)}`;
   const face = window.MassGame?.faceOf?.(editing?.name || '') ?? (editing ? 0 : bots.length % 6);
   $('#bd-char').src = `../assets/team/c/char_${face}.png`;
   // 工具房：按组分页
   const groups = [...new Set([...cat.jobs.map(j => j.name), ...cat.items.map(g => g.group)])].filter(gr => cat.items.some(g => g.group === gr));   // 按职业的顺序
   if (!groups.includes(bagTab)) bagTab = groups[0] || '';
   $('#bag-tabs').innerHTML = groups.map(gr => `<button type="button" class="bag-tab" data-tab="${esc(gr)}" aria-pressed="${gr === bagTab}">${esc(gr)}</button>`).join('');
-  const shelf = cat.items.filter(g => g.group === bagTab);
-  $('#bag-shelf').innerHTML = Array.from({ length: Math.max(12, Math.ceil(shelf.length / 6) * 6) }, (_, i) => {
+  const shelfAll = cat.items.filter(g => g.group === bagTab);
+  const sPages = Math.max(1, Math.ceil(shelfAll.length / PAGE)); shelfPage = Math.min(shelfPage, sPages - 1);
+  const shelf = shelfAll.slice(shelfPage * PAGE, shelfPage * PAGE + PAGE);
+  $('#bag-spg').innerHTML = pager('shelf', shelfPage, sPages);
+  $('#bag-shelf').innerHTML = Array.from({ length: PAGE }, (_, i) => {
     const g = shelf[i];
     return g ? slot(g, 'shelf').replace('class="bag-slot', `class="bag-slot${on.includes(g.id) ? ' worn' : ''}`) : '<span class="bag-slot empty"></span>';
   }).join('');
@@ -1177,7 +1183,9 @@ $('#bot-dialog').addEventListener('click', e => {
   if (pg) { botPage(pg.dataset.page); return; }
   if (!gearDraft) return;
   const tab = e.target.closest('.bag-tab');
-  if (tab) { bagTab = tab.dataset.tab; renderGearPick(); return; }
+  if (tab) { bagTab = tab.dataset.tab; shelfPage = 0; renderGearPick(); return; }
+  const pgBtn = e.target.closest('.bag-pg');
+  if (pgBtn) { if (pgBtn.dataset.pg === 'worn') wornPage += +pgBtn.dataset.d; else shelfPage += +pgBtn.dataset.d; renderGearPick(); return; }
   const b = e.target.closest('.gp-chip, .bag-slot[data-id]');
   if (!b) return;
   const { kind, id } = b.dataset, d = gearDraft;
@@ -1191,7 +1199,7 @@ $('#bot-dialog').addEventListener('click', e => {
     else if (d.gearOff.has(id)) d.gearOff.delete(id); else d.gearAdd.add(id);
   }
   bagSel = kind === 'gear' || kind === 'shelf' ? id : bagSel;
-  bagSel = '';
+  bagSel = ''; wornPage = 0; shelfPage = 0;
   botPage('gear');
   renderGearPick();
 });

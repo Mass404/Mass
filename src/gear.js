@@ -32,14 +32,15 @@ function ensure(dataDir) {
 function upgrade(dataDir) {
   const root = gearDir(dataDir);
   if (!fs.existsSync(root)) return;
-  for (const [from, to] of Object.entries(seed.RENAMED || {})) {
+  for (const [from, toAny] of Object.entries(seed.RENAMED || {})) {
+    const to = [].concat(toAny);
     if (fs.existsSync(path.join(root, from))) fs.rmSync(path.join(root, from), { recursive: true, force: true });
     // 职业表、bot 身上加 / 卸的单件跟着换编号
     const jf = path.join(root, 'jobs.json');
     try {
       const jobs = JSON.parse(fs.readFileSync(jf, 'utf8'));
       let hit = false;
-      for (const j of jobs) j.gear = (j.gear || []).map(id => (id === from ? ((hit = true), to) : id));
+      for (const j of jobs) j.gear = [...new Set((j.gear || []).flatMap(id => (id === from ? ((hit = true), to) : [id])))];
       if (hit) fs.writeFileSync(jf, JSON.stringify(jobs, null, 2) + '\n');
     } catch {}
     const bots = path.join(dataDir, 'bots');
@@ -48,7 +49,7 @@ function upgrade(dataDir) {
       try {
         const b = JSON.parse(fs.readFileSync(bf, 'utf8'));
         let hit = false;
-        for (const k of ['gearAdd', 'gearOff']) if (Array.isArray(b[k]) && b[k].includes(from)) { b[k] = [...new Set(b[k].map(x => (x === from ? to : x)))]; hit = true; }
+        for (const k of ['gearAdd', 'gearOff']) if (Array.isArray(b[k]) && b[k].includes(from)) { b[k] = [...new Set(b[k].flatMap(x => (x === from ? to : [x])))]; hit = true; }
         if (hit) fs.writeFileSync(bf, JSON.stringify(b, null, 2));
       } catch {}
     }

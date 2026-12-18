@@ -58,10 +58,28 @@ const GEAR = [
   { id: 'translate', name: '翻译一篇', group: '写稿', in: '原文 + 目标语言', out: '译文', done: '术语表一致', steps: [] },
   // 宣发
   { id: 'week-schedule', name: '排一周发布', group: '宣发', in: '一周的稿', out: '各平台排期表', done: '公众号不跨午夜、最后一轮 23:59 前', steps: [] },
-  { id: 'publish-post', name: '发一条到某平台', group: '宣发', in: '定稿 + 平台', out: '发出去的链接', done: '发前用户点头', tools: ['用户的 Chrome'], steps: [] },
   { id: 'week-stats', name: '看一周数据', group: '宣发', in: '平台账号', out: '一页数字 + 一句结论', done: '数据记进工作台', tools: ['工作台', '用户的 Chrome'], steps: [] },
   { id: 'reply-comments', name: '回一批评论', group: '宣发', in: '评论列表', out: '回复草稿', done: '用户确认后再发', steps: [] },
   { id: 'promo-video', name: '剪一条宣传片', group: '宣发', in: '素材 + 时长', out: '一个视频文件', done: '开头 3 秒有钩子，字幕对', steps: [] },
+  // 发帖：12-18 用户定每个平台单独一件（小黑盒和小红书做法差得多）。规矩取自工作台厂牌指南，那边改了这里跟着改
+  { id: 'publish-xiaoheihe', name: '发小黑盒', group: '宣发', in: '个人号的长文', out: '小黑盒上的帖子链接', done: '用户点过头、链接和数据记进工作台', tools: ['用户的 Chrome', '工作台'],
+    steps: ['个人号（开发者本人讲自己做游戏），长文。', '玩家社区：讲清楚这件事、说清为什么；可以放 Steam 链接。', '发前把定稿和要发到哪给用户看，用户点头再发；只在用户的 Chrome 里发。', '发完 24 小时内把链接和看得到的数据（浏览、互动、粉丝变化）记进工作台；看不到数据写「无数据」。'] },
+  { id: 'publish-xiaohongshu', name: '发小红书', group: '宣发', in: '个人号长文里的一个点', out: '小红书上的笔记链接', done: '用户点过头、链接和数据记进工作台', tools: ['用户的 Chrome', '工作台'],
+    steps: ['个人号。从长文里挑一个点做成贴图，一张图讲一件事；合适的才做视频。', '标题不超过 20 字，有情绪、有反差。', '不放外链和联系方式，转化写「Steam 搜游戏名」。', '发前把定稿和要发到哪给用户看，用户点头再发；只在用户的 Chrome 里发。', '发完 24 小时内把链接和看得到的数据（浏览、互动、粉丝变化）记进工作台；看不到数据写「无数据」。'] },
+  { id: 'publish-x', name: '发X', group: '宣发', in: '个人号的长文或一个点', out: 'X 上的帖子链接', done: '用户点过头、链接和数据记进工作台', tools: ['用户的 Chrome', '工作台'],
+    steps: ['个人号，用中文写，长文为主；短帖第一行就是钩子，用来带长文。', '旧长文有新进展、新数据时，发新短帖引用原长文（新帖单独看也要有用）。', '周六可以带 #screenshotsaturday。', '发前把定稿和要发到哪给用户看，用户点头再发；只在用户的 Chrome 里发。', '发完 24 小时内把链接和看得到的数据（浏览、互动、粉丝变化）记进工作台；看不到数据写「无数据」。'] },
+  { id: 'publish-wechat', name: '发公众号', group: '宣发', in: '个人号的长文', out: '公众号文章链接', done: '用户点过头、链接和数据记进工作台', tools: ['用户的 Chrome', '工作台'],
+    steps: ['个人号，长文首发和存档。', '开头两三句讲清为什么值得读。', '定时发布不跨午夜，最后一轮在 23:59 前。', '发前把定稿和要发到哪给用户看，用户点头再发；只在用户的 Chrome 里发。', '发完 24 小时内把链接和看得到的数据（浏览、互动、粉丝变化）记进工作台；看不到数据写「无数据」。'] },
+  { id: 'publish-douyin', name: '发抖音', group: '宣发', in: '一条游戏推荐视频', out: '抖音上的视频链接', done: '用户点过头、链接和数据记进工作台', tools: ['用户的 Chrome', '工作台'],
+    steps: ['推荐号：推荐独立游戏，自己的和别人的都推；推自己的要明说「这是我们做的」。', '第一句就是钩子，画面用实机。', '发前把定稿和要发到哪给用户看，用户点头再发；只在用户的 Chrome 里发。', '发完 24 小时内把链接和看得到的数据（浏览、互动、粉丝变化）记进工作台；看不到数据写「无数据」。'] },
+  { id: 'publish-bilibili', name: '发B站', group: '宣发', in: '一条游戏推荐视频', out: 'B站上的视频链接', done: '用户点过头、链接和数据记进工作台', tools: ['用户的 Chrome', '工作台'],
+    steps: ['推荐号：推荐独立游戏，推自己的要明说「这是我们做的」。', '第一句就是钩子，画面用实机。', '发前把定稿和要发到哪给用户看，用户点头再发；只在用户的 Chrome 里发。', '发完 24 小时内把链接和看得到的数据（浏览、互动、粉丝变化）记进工作台；看不到数据写「无数据」。'] },
+  { id: 'publish-youtube', name: '发YouTube', group: '宣发', in: '一条游戏推荐视频', out: 'YouTube 上的视频链接', done: '用户点过头、链接和数据记进工作台', tools: ['用户的 Chrome', '工作台'],
+    steps: ['推荐号：推荐独立游戏，推自己的要明说「这是我们做的」。', '第一句就是钩子，画面用实机。', '发前把定稿和要发到哪给用户看，用户点头再发；只在用户的 Chrome 里发。', '发完 24 小时内把链接和看得到的数据（浏览、互动、粉丝变化）记进工作台；看不到数据写「无数据」。'] },
+  { id: 'publish-tiktok', name: '发TikTok', group: '宣发', in: '一条游戏推荐视频', out: 'TikTok 上的视频链接', done: '用户点过头、链接和数据记进工作台', tools: ['用户的 Chrome', '工作台'],
+    steps: ['推荐号：推荐独立游戏，推自己的要明说「这是我们做的」。', '第一句就是钩子，画面用实机。', '发前把定稿和要发到哪给用户看，用户点头再发；只在用户的 Chrome 里发。', '发完 24 小时内把链接和看得到的数据（浏览、互动、粉丝变化）记进工作台；看不到数据写「无数据」。'] },
+  { id: 'reddit-comment', name: '在Reddit评论', group: '宣发', in: '一个帖子', out: '一条评论', done: '用户点过头，互动记了一行', tools: ['用户的 Chrome', '工作台'],
+    steps: ['还在养号：只评论、提反馈，不发帖；什么时候开始发帖由用户定。', '只说对这个帖子具体的感受或问题；不带链接，不推自己的游戏，被问到才说自己是开发者。', '发前给用户看，点头再发；发完记一行：帖子、说了什么。'] },
   // 发行
   { id: 'edit-store-page', name: '改一次Steam商店页', group: '发行', in: '要改的字段', out: 'Steamworks 上的新内容', done: '用户 Chrome 里改，保存前预览', tools: ['用户的 Chrome'],
     steps: ['只在用户的 Chrome 里操作 Steamworks。', '本地化 JSON 通道失效时，改描述页隐藏字段、一次保存。', '保存前预览给用户看。'] },
@@ -86,7 +104,7 @@ const JOBS = [
   { id: '3d', name: '3D', gear: ['make-model', 'rig-model', 'apply-motion', 'render-shot', 'model-to-sprites', 'model-into-game'] },
   { id: 'artist', name: '美术', gear: ['draw-image', 'edit-image', 'make-icon', 'line-color', 'store-shot'] },
   { id: 'writer', name: '写稿', gear: ['devlog', 'store-copy', 'short-post', 'video-script', 'review-draft', 'translate'] },
-  { id: 'promo', name: '宣发', gear: ['short-post', 'week-schedule', 'publish-post', 'week-stats', 'reply-comments', 'promo-video'] },
+  { id: 'promo', name: '宣发', gear: ['short-post', 'week-schedule', 'publish-xiaoheihe', 'publish-xiaohongshu', 'publish-x', 'publish-wechat', 'publish-douyin', 'publish-bilibili', 'publish-youtube', 'publish-tiktok', 'reddit-comment', 'week-stats', 'reply-comments', 'promo-video'] },
   { id: 'publisher', name: '发行', gear: ['edit-store-page', 'upload-build', 'patch-notes', 'send-keys'] },
   { id: 'librarian', name: '资料员', gear: ['weekly-checkup', 'research', 'compare-options', 'find-library'] },
   { id: 'designer', name: '策划', gear: ['set-value-export', 'compare-options'] },
@@ -114,5 +132,5 @@ module.exports = { GEAR, JOBS, LIMITS, TALK };
 
 // 改过名的装备：数据目录里已有的照这个升级一次（gear.ensure）
 // id 改了：旧文件夹换成新的（旧的做法已经挪进项目规范）；名字改了：旧名字还没被人改过才换
-module.exports.RENAMED = { 'release-mass': 'release' };
+module.exports.RENAMED = { 'release-mass': 'release', 'publish-post': ['publish-xiaoheihe', 'publish-xiaohongshu', 'publish-x', 'publish-wechat', 'publish-douyin', 'publish-bilibili', 'publish-youtube', 'publish-tiktok', 'reddit-comment'] };   // 一个拆成几个的给数组
 module.exports.RETITLED = { 'edit-store-page': ['改一次商店页', '改一次Steam商店页'], 'upload-build': ['上传一个版本', '传一版到Steam'] };
