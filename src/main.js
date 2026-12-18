@@ -251,7 +251,21 @@ function machineText() {
     missing.length ? `没有（别试）：${missing.join('、')}` : '',
     ...(d.notes || []).map(n => `- ${n}`),
     browserText(),
+    devicesText(),
   ].filter(Boolean).join('\n');
+}
+
+// 各台电脑在不在：每台开着 Mass 时每 10 分钟在 devices/ 里记一次 lastSeen，15 分钟内记过就算在线（12-18 用户问主管「两台都在线吗」它答不上）
+function devicesText() {
+  const me = device().id, now = Date.now();
+  const ago = ms => ms < 60e3 ? '刚刚' : ms < 3600e3 ? `${Math.round(ms / 60e3)} 分钟前` : ms < 86400e3 ? `${Math.round(ms / 3600e3)} 小时前` : `${Math.round(ms / 86400e3)} 天前`;
+  const rows = devices().filter(x => x.id && x.lastSeen).map(x => {
+    const ms = now - Date.parse(x.lastSeen);
+    if (x.id !== me && ms > 30 * 86400e3) return null;   // 一个月没开过的旧记录不列
+    const state = x.id === me ? '就是这台，在线' : ms < 15 * 60e3 ? `在线（${ago(ms)}记过）` : `不在线（最后一次 ${ago(ms)}）`;
+    return `- ${x.name}：${state}，Mass ${x.app || '?'}，能跑的模型：${(x.models || []).map(modelName).join('、') || '没有'}`;
+  }).filter(Boolean);
+  return rows.length > 1 ? `各台电脑（每台开着 Mass 就每 10 分钟报一次到）：\n${rows.join('\n')}` : '';
 }
 
 // ---------------------------------------------------------------- 浏览器（参考 Orca：agent-browser 命令行 + 本机的 Chrome/Edge）
@@ -454,7 +468,7 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
       if (imageDir && toolName === 'read') extra.push(imageDir);
       const hit = boundary.check(toolName, input, { cwd: b.workdir, roots: [...b.roots, ...extra] });
       if (!hit) return null;
-      if (onAsk && onAsk(`想用 ${hit.path}，这不在它能用的文件夹里。`, ['允许这个文件夹', '不允许'], hit.folder) !== false) {   // 定时 / 同事的活：没人在看，问题进收件箱，这一轮停下
+      if (onAsk && onAsk(folderAsk(b.name, hit), ['允许这个文件夹', '不允许'], hit.folder) !== false) {   // 定时 / 同事的活：没人在看，问题进收件箱，这一轮停下
         return { reason: '这个路径不在你能用的文件夹里，已请用户批准。这一轮先停下。', terminate: true };
       }
       return { reason: `${hit.path} 不在你能用的文件夹里（${b.roots.join('、')}）。不要想办法绕过。如果确实需要，跟用户说清楚要用哪个文件夹、为什么；用户可以在你的设置里加上。同事交来的活就用手头的东西做完，在回复里写明哪些没法核实。` };
@@ -464,6 +478,14 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
     scheduleRemove: id => { store.removeSchedule(bot(), id); notifyChanged(botId); },
     ask: onAsk || (() => { throw new Error('聊天里直接问用户就行'); }),
   };
+}
+
+// 越界请求是程序出的固定问题：谁、要哪个文件夹、允许了意味着什么，一两行说清（12-18 用户：原来那句看不懂、点错了）。
+// 按钮文字「允许这个文件夹 / 不允许」是两台之间认的暗号，不改
+function folderAsk(name, hit) {
+  const what = hit.path && hit.path !== hit.folder ? `（它碰到的是 ${hit.path}）` : '';
+  const wide = /^[A-Za-z]:\\?$/.test(String(hit.folder || '')) ? '这是整个盘。' : '';
+  return `${name} 要用文件夹 ${hit.folder}${what}。${wide}允许后它以后能读写这个文件夹里的所有东西；不允许它就不碰。`;
 }
 
 function notifyChanged(botId) { send(botId, { type: 'changed' }); updateTray(); }
