@@ -696,3 +696,13 @@ dialog .lead-row { display: flex; align-items: center; justify-content: space-be
 .bd-ribbon { width: 184px; }
 #bot-dialog #f-gear .bag-slot.sel, #bot-dialog .bag-slot.worn.sel { border-image-source: url(../assets/bag/slot-sel.png); border-image-slice: 26 fill; border-width: 12px; }
 .bd-set { min-height: 462px; box-sizing: border-box; }   /* 和装备页一样高，切页不跳 */
+/* 12-18 用户圈的两处：右上页签字被切；右下取消/保存出了框、还是网页按钮 */
+.bd-tabs { top: 14px; }
+.bd-tab { height: 38px; min-width: 84px; padding: 0 16px; display: inline-flex; align-items: center; justify-content: center; line-height: 1; border-width: 9px 7px 6px 25px; border-image-width: 9px 7px 6px 25px; padding-left: 4px; }
+#bot-dialog.bag-dlg menu { align-items: center; margin-top: 12px; }
+#bot-dialog.bag-dlg menu :is(.button.subtle, .button.primary) { height: 38px; min-width: 88px; padding: 0 16px; font: inherit; font-size: 15px; border-radius: 0; box-shadow: none !important; background: none !important; border: 7px solid transparent; border-image: url(../assets/bag/badge.png) 14 fill / 7px stretch; color: #5c4334; line-height: 1; }
+#bot-dialog.bag-dlg menu .button.primary { border-image-source: url(../assets/bag/badge-on.png); color: #fffaee; text-shadow: 1px 1px 0 #2e5a20; }
+#bot-dialog.bag-dlg menu :is(.button.subtle, .button.primary):hover { filter: brightness(1.06); }
+#bot-dialog.bag-dlg menu #bot-del { margin-right: auto; color: #ffe2d6; text-shadow: 1px 1px 0 #3b2a2a; }
+#bot-dialog .bag-tabs { flex-wrap: nowrap; gap: 1px; }
+#bot-dialog .bag-tab { height: 28px; padding: 0 2px; font-size: 12.5px; display: inline-flex; align-items: center; justify-content: center; flex: 1 1 0; min-width: 0; border-width: 6px 4px 3px 10px; border-image-width: 6px 4px 3px 10px; }

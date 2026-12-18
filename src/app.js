@@ -1236,7 +1236,12 @@ async function openBotDialog(bot) {
   del.hidden = !bot || !!bot.lead;
   del.textContent = '删除';
   delete del.dataset.armed;
-  $('#bot-dialog').showModal();
+  const dlg = $('#bot-dialog');
+  dlg.style.zoom = '';
+  dlg.showModal();
+  // 窗口不够高（比如 125% 缩放的小窗口）：整块按比例缩小，保存按钮不出框、不滚动
+  const k = Math.min(1, (innerHeight - 16) / dlg.getBoundingClientRect().height, (innerWidth - 16) / dlg.getBoundingClientRect().width);
+  if (k < 1) dlg.style.zoom = String(Math.floor(k * 100) / 100);
   $('#f-name').focus();
 }
 
