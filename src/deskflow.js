@@ -587,7 +587,11 @@ function make(deps) {
         if (/client ".*" has connected|connected to server/.test(line) && !/disconnected/.test(line)) c.connected = true;
         else if (/client ".*" has disconnected|disconnected from server/.test(line)) c.connected = false;
       }
-      if (c.connected !== before) changed();
+      if (c.connected !== before) {
+        // 剪贴板回传：Deskflow 每次新连上都当「剪贴板不是我的」，用户下一次复制它不报。重起补丁，补丁一起来就先打一次标记
+        if (c.connected && c.role === 'client') { try { hooks.clipboard?.stop?.(); } catch { /* 没在跑 */ } syncClipboard(); }
+        changed();
+      }
     };
     proc.stdout?.on('data', onData);
     proc.stderr?.on('data', onData);

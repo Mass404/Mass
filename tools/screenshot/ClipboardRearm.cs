@@ -23,6 +23,10 @@ static class ClipboardRearm
         var format = RegisterClipboardFormat("Deskflow Ownership");
         if (format == 0) return 1;
         var window = CreateWindowEx(0, "STATIC", "ClipboardRearm", 0, 0, 0, 0, 0, new IntPtr(-3), IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);   // HWND_MESSAGE
+        // 一起来先打一次标记（Mass 在 Deskflow 连上时起它）：Deskflow 刚起时当「剪贴板不是我的」，
+        // 不打的话用户第一次复制它不报，要第二次才传得过去（12-18 用户碰到「客机复制不过来」）
+        if (parent.WaitForExit(1000)) return 0;
+        Mark(window, format);
         uint seen = GetClipboardSequenceNumber();
         uint changedAt = 0;
         var changedTime = DateTime.MinValue;

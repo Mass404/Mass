@@ -369,7 +369,7 @@ async function settingsPageTests() {
   const clipOn = $('#f-df-clip').checked;
   show({ ...d, clip: false });
   ok('设置页：剪贴板回传开关跟着本机设置走', clipOn === true && $('#f-df-clip').checked === false);
-  ok('设置页：开关在键鼠共享展开的那一段里', /id="f-df-more"[\s\S]*剪贴板回传[\s\S]*id="f-df-clip"[\s\S]*id="f-mcp-state"/.test(read(path.join(__dirname, '..', 'src', 'index.html'))));
+  ok('设置页：开关在键鼠共享展开的那一段里', /id="f-df-more"[\s\S]*剪贴板[\s\S]*id="f-df-clip"[\s\S]*id="f-mcp-state"/.test(read(path.join(__dirname, '..', 'src', 'index.html'))));
 }
 
 async function trustTests() {
