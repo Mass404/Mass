@@ -20,6 +20,8 @@
       "assets/team/**/*",
       "assets/building/hd/**/*",
       "assets/ui/**/*",
+      "assets/gear/**/*",
+      "assets/bag/**/*",
       "assets/fonts/**/*",
       "assets/icon/icon_64.png",
       "assets/CREDITS.md",
