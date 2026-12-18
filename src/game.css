@@ -735,3 +735,8 @@ body.g-on #main .tb-pager button:disabled, body.g-on #main .g-pager button:disab
 /* 键鼠共享展开的那排：藏起来的就真藏起来（上面的 flex 规则会盖掉 hidden） */
 .tool-mid .tool-more #f-df-more [hidden] { display: none !important; }
 #f-df-more .df-none { align-self: center; color: #8b7d6c; font-size: 14px; white-space: nowrap; }
+
+/* 键鼠共享（12-18）：整行宽，状态后面一排排开：键鼠在 [这台|另一台]、xx 在 [右边]、剪贴板 [开]，不换行 */
+.tool-more #f-df-more:not([hidden]) { display: flex !important; flex-wrap: nowrap; align-items: center; gap: 24px; }
+.tool-more #f-df-more .tool-row { width: auto; flex: none; gap: 8px; }
+.tool-more #f-df-more select, .tool-more #f-df-more .px-select { width: auto; }

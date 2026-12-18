@@ -26,6 +26,18 @@ if (!process.argv.includes('--upload-only')) {
   run('npm', ['run', 'fetch:tools']);
   run('npm', ['run', 'build:shot']);
   run('npx', ['electron-builder', '--win', 'nsis', '--publish', 'never']);
+  // 0.1.69 教训：package.json 的 build.files 只放了 assets/team，楼的图、字体、图标都没打进安装包，装好的版本退回成平涂。
+  // 打完包查一遍：代码里写到的每个 ../assets/ 目录，安装包里都得有
+  const { listPackage } = await import('@electron/asar');
+  const packed = new Set(listPackage(path.join(root, 'dist', 'win-unpacked', 'resources', 'app.asar')).map(f => f.replace(/\\/g, '/')));
+  const used = new Set();
+  for (const f of fs.readdirSync(path.join(root, 'src'))) {
+    if (!/\.(js|css|html)$/.test(f)) continue;
+    for (const m of fs.readFileSync(path.join(root, 'src', f), 'utf8').matchAll(/\.\.\/(assets\/[\w/.-]*?)(?:\$\{|[`'")\s])/g)) used.add(m[1].replace(/\/[^/]*$/, ''));
+  }
+  const missing = [...used].filter(d => ![...packed].some(f => f.startsWith('/' + d + '/')));
+  if (missing.length) { console.error('安装包里缺这些素材目录（改 package.json 的 build.files）：', missing.join('、')); process.exit(1); }
+  console.log('素材目录都在安装包里：', [...used].join('、'));
 }
 
 const dist = path.join(root, 'dist');

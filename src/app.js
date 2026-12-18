@@ -1612,7 +1612,8 @@ function showDeskflow(d) {
   if (!d) return;
   $('#f-df').checked = d.on;
   $('#f-df-clip').checked = d.clip;
-  $('#f-df-state').textContent = d.state;
+  const one = d.peers.length === 1 && d.peers[0].id === d.peer ? d.peers[0] : null;   // 只有一台别的电脑：不摆「另一台」下拉，名字并进状态
+  $('#f-df-state').textContent = one ? `${d.state} · ${one.name}` : d.state;
   const act = $('#f-df-act');
   act.hidden = d.busy || !(d.held || d.changed);
   act.textContent = d.held ? '切换到 Mass' : '重新放行';
@@ -1624,7 +1625,7 @@ function showDeskflow(d) {
     sel.value = value;
   };
   options($('#f-df-peer'), [...(peer ? [] : [['', '']]), ...d.peers.map(p => [p.id, p.name])], peer ? d.peer : '');
-  $('#f-df-peer-row').hidden = !d.peers.length;   // 没有别的电脑：一句话说清楚，不摆空下拉框
+  $('#f-df-peer-row').hidden = !d.peers.length || !!one;   // 没有别的电脑：一句话说清楚，不摆空下拉框；只有一台也不用选
   $('#f-df-none').hidden = !!d.peers.length;
   for (const row of document.querySelectorAll('[data-df-paired]')) row.hidden = !peer;
   $('#f-df-port-row').hidden = !peer || !/端口|占用/.test(d.state || '');   // 端口平时不用管，出了端口的问题才露出来
@@ -1632,6 +1633,7 @@ function showDeskflow(d) {
   const server = $('#f-df-server');
   options(server, [[d.me, '这台'], [peer.id, peer.name]], d.here ? d.me : peer.id);
   $('#f-df-side').value = d.side;
+  $('#f-df-side-name').textContent = `${peer.name} 在`;
   if (document.activeElement !== $('#f-df-port')) $('#f-df-port').value = d.port;
 }
 
