@@ -572,6 +572,18 @@ function make(deps) {
     return Promise.race([c.exited, new Promise(r => { timer = setTimeout(r, 3000); })]).finally(() => clearTimeout(timer));
   }
 
+  // 排查用：Deskflow 输出里跟连接、剪贴板有关的行记在本机 run/deskflow.log（不同步，超过 256KB 砍掉前一半）。
+  // 按键内容在 DEBUG 级不打，这些行里没有输入的东西（12-18 查「客机剪贴板过不来」加的）
+  function logLines(text) {
+    try {
+      const keep = text.split(/\r?\n/).filter(x => /clipboard|grab|connect|leav|enter|error|warn/i.test(x));
+      if (!keep.length) return;
+      const file = path.join(runDir, 'deskflow.log');
+      fs.appendFileSync(file, keep.map(x => `${new Date().toISOString()} ${x}`).join('\n') + '\n');
+      if (fs.statSync(file).size > 256 * 1024) { const all = fs.readFileSync(file, 'utf8'); fs.writeFileSync(file, all.slice(all.length / 2)); }
+    } catch { /* 记不下来不影响键鼠共享 */ }
+  }
+
   function startChild(p, l, fingerprint) {
     const files = configFiles({ runDir, me: deps.me(), fingerprint, local: l, role: p.role, peer: p.peer });
     writeConfig(runDir, files);
@@ -583,6 +595,7 @@ function make(deps) {
     child = c;
     const onData = buf => {
       const before = c.connected;
+      logLines(String(buf));
       for (const line of String(buf).split(/\r?\n/)) {
         if (/client ".*" has connected|connected to server/.test(line) && !/disconnected/.test(line)) c.connected = true;
         else if (/client ".*" has disconnected|disconnected from server/.test(line)) c.connected = false;
