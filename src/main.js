@@ -5,6 +5,8 @@ const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
+// 程序、数据、本机文件放进同一个根目录（见 home.js）；要在单实例锁之前定好 userData
+const HOME = require('./home').setup(app);
 const store = require('./store');
 const place = require('./place');
 const boundary = require('./boundary');
@@ -44,6 +46,7 @@ function readJson(file, fallback) {
 }
 
 function defaultDataDir() {
+  if (HOME) return HOME.data;
   return fs.existsSync('D:\\') ? 'D:\\MassData' : path.join(app.getPath('documents'), 'MassData');
 }
 
