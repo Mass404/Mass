@@ -18,8 +18,9 @@ const GEAR = [
   { id: 'small-feature', name: '加一个小功能', group: '程序', in: '一句需求', out: '一个提交 + 截图', done: '开发版里看过，测试过', steps: [] },
   { id: 'run-tests', name: '跑一遍测试', group: '程序', in: '仓库', out: '通过 / 失败清单', done: '失败的贴原样报错',
     steps: ['找仓库自带的测试脚本（package.json、scripts/）。', '一个个跑，失败的重跑一次分清是不是偶发。', '交回：通过几个、失败的原样报错。'] },
-  { id: 'release-mass', name: '发一版 Mass', group: '程序', in: '已提交的改动', out: 'GitHub 上的新版本', done: 'latest 是新版，安装包和 latest.yml 都在',
-    steps: ['只在用户说发版时做。', '改 package.json 的版本号，提交，推到 origin main。', 'npm run release（要几分钟，放后台）。', '用 GitHub API 看 releases/latest：tag 对、MassSetup-版本.exe、blockmap、latest.yml 都在。'] },
+  // 12-18 用户：装备按平台分（Steam 和 itch、小黑盒和小红书差得多），不按项目分——各项目提 git 发版只差在项目自己的做法，那些写进项目的规范
+  { id: 'release', name: '发一个版本', group: '程序', in: '所在项目里已提交的改动', out: '发布出去的新版本', done: '照项目的发版规范核对过', tools: ['git'],
+    steps: ['只在用户说发版时做。', '先查所在项目的发版规范（recall 搜「项目名 发版」）：版本号在哪改、用什么命令打包上传、发完怎么核对，全照它做。', '这个项目还没有发版规范：先问用户怎么发，照做；做完用 brain_propose 交一条规范（范围写这个项目），下次就照它。', '改版本号，提交，推送；按规范打包上传（几分钟的放后台）。', '照规范核对，交回版本号、发布页链接和核对结果。'] },
   { id: 'set-value-export', name: '改一个数值并导出', group: '程序', in: '条目 + 新值', out: '工作台改动 + 导出', done: '游戏里读到新值', tools: ['工作台'],
     steps: ['用工作台 object_get 看现值，object_set 改，export_game 导出。', '不要直接改游戏仓库里导出来的配置。'] },
   // 助理
@@ -62,9 +63,9 @@ const GEAR = [
   { id: 'reply-comments', name: '回一批评论', group: '宣发', in: '评论列表', out: '回复草稿', done: '用户确认后再发', steps: [] },
   { id: 'promo-video', name: '剪一条宣传片', group: '宣发', in: '素材 + 时长', out: '一个视频文件', done: '开头 3 秒有钩子，字幕对', steps: [] },
   // 发行
-  { id: 'edit-store-page', name: '改一次商店页', group: '发行', in: '要改的字段', out: 'Steamworks 上的新内容', done: '用户 Chrome 里改，保存前预览', tools: ['用户的 Chrome'],
+  { id: 'edit-store-page', name: '改一次Steam商店页', group: '发行', in: '要改的字段', out: 'Steamworks 上的新内容', done: '用户 Chrome 里改，保存前预览', tools: ['用户的 Chrome'],
     steps: ['只在用户的 Chrome 里操作 Steamworks。', '本地化 JSON 通道失效时，改描述页隐藏字段、一次保存。', '保存前预览给用户看。'] },
-  { id: 'upload-build', name: '上传一个版本', group: '发行', in: '构建好的游戏 + 分支', out: 'Steam 上的新 build', done: '核对 build 号', tools: ['steampipe'],
+  { id: 'upload-build', name: '传一版到Steam', group: '发行', in: '构建好的游戏 + 分支', out: 'Steam 上的新 build', done: '核对 build 号', tools: ['steampipe'],
     steps: ['steampipe 在终端标签里跑（要用户的 Steam 登录）。', '上传完在 Steamworks 核对 build 号和分支。'] },
   { id: 'patch-notes', name: '发一条更新公告', group: '发行', in: '更新内容', out: '公告草稿 + 配图', done: '配图不叠字，用户点头再发', steps: [] },
   { id: 'send-keys', name: '发一批激活码', group: '发行', in: '给谁 + 多少', out: '发出的码 + 记录', done: '工作台 keys 里标了去向', tools: ['工作台'], steps: [] },
@@ -80,7 +81,7 @@ const GEAR = [
 // 职业 → 默认装备。没用过的职业先空着，等真做过几次再从实际做法里长出来
 const JOBS = [
   { id: 'lead', name: '主管', gear: ['split-and-assign', 'review-return', 'assign-other-pc', 'take-task'] },
-  { id: 'coder', name: '程序', gear: ['fix-bug', 'small-feature', 'run-tests', 'release-mass', 'set-value-export', 'take-task'] },
+  { id: 'coder', name: '程序', gear: ['fix-bug', 'small-feature', 'run-tests', 'release', 'set-value-export', 'take-task'] },
   { id: 'assistant', name: '助理', gear: ['install-software', 'share-folder', 'autostart', 'free-disk', 'send-email'] },
   { id: '3d', name: '3D', gear: ['make-model', 'rig-model', 'apply-motion', 'render-shot', 'model-to-sprites', 'model-into-game'] },
   { id: 'artist', name: '美术', gear: ['draw-image', 'edit-image', 'make-icon', 'line-color', 'store-shot'] },
@@ -110,3 +111,8 @@ const TALK = [
 ];
 
 module.exports = { GEAR, JOBS, LIMITS, TALK };
+
+// 改过名的装备：数据目录里已有的照这个升级一次（gear.ensure）
+// id 改了：旧文件夹换成新的（旧的做法已经挪进项目规范）；名字改了：旧名字还没被人改过才换
+module.exports.RENAMED = { 'release-mass': 'release' };
+module.exports.RETITLED = { 'edit-store-page': ['改一次商店页', '改一次Steam商店页'], 'upload-build': ['上传一个版本', '传一版到Steam'] };

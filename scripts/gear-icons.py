@@ -27,6 +27,7 @@ def main():
         if not (name.startswith('gear2_') and name.endswith('.png')):
             continue
         gid = name[len('gear2_'):-4].replace('_', '-')
+        gid = {'release-mass': 'release'}.get(gid, gid)   # 12-18 发一版 Mass → 发一个版本
         im = key_green(Image.open(os.path.join(SRC, name)))
         box = im.getbbox()
         if not box:

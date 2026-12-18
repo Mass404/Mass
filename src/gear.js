@@ -15,9 +15,10 @@ function gearMd(g) {
   return [...head, '', ...body, ''].join('\n');
 }
 
-/** 缺的装备文件和职业表补上；已有的不动 */
+/** 缺的装备文件和职业表补上；已有的不动（改过名的先升级一次，见 gear-seed 的 RENAMED / RETITLED） */
 function ensure(dataDir) {
   const root = gearDir(dataDir);
+  upgrade(dataDir);
   for (const g of seed.GEAR) {
     const f = fileOf(dataDir, g.id);
     if (fs.existsSync(f)) continue;
@@ -26,6 +27,40 @@ function ensure(dataDir) {
   }
   const jf = path.join(root, 'jobs.json');
   if (!fs.existsSync(jf)) fs.writeFileSync(jf, JSON.stringify(seed.JOBS, null, 2) + '\n');
+}
+
+function upgrade(dataDir) {
+  const root = gearDir(dataDir);
+  if (!fs.existsSync(root)) return;
+  for (const [from, to] of Object.entries(seed.RENAMED || {})) {
+    if (fs.existsSync(path.join(root, from))) fs.rmSync(path.join(root, from), { recursive: true, force: true });
+    // 职业表、bot 身上加 / 卸的单件跟着换编号
+    const jf = path.join(root, 'jobs.json');
+    try {
+      const jobs = JSON.parse(fs.readFileSync(jf, 'utf8'));
+      let hit = false;
+      for (const j of jobs) j.gear = (j.gear || []).map(id => (id === from ? ((hit = true), to) : id));
+      if (hit) fs.writeFileSync(jf, JSON.stringify(jobs, null, 2) + '\n');
+    } catch {}
+    const bots = path.join(dataDir, 'bots');
+    for (const id of fs.existsSync(bots) ? fs.readdirSync(bots) : []) {
+      const bf = path.join(bots, id, 'bot.json');
+      try {
+        const b = JSON.parse(fs.readFileSync(bf, 'utf8'));
+        let hit = false;
+        for (const k of ['gearAdd', 'gearOff']) if (Array.isArray(b[k]) && b[k].includes(from)) { b[k] = [...new Set(b[k].map(x => (x === from ? to : x)))]; hit = true; }
+        if (hit) fs.writeFileSync(bf, JSON.stringify(b, null, 2));
+      } catch {}
+    }
+  }
+  for (const [id, [was, now]] of Object.entries(seed.RETITLED || {})) {
+    const f = fileOf(dataDir, id);
+    try {
+      const t = fs.readFileSync(f, 'utf8');
+      if (parse(t).name !== was) continue;
+      fs.writeFileSync(f, t.replace(`name: ${was}`, `name: ${now}`).replace(`# ${was}`, `# ${now}`));
+    } catch {}
+  }
 }
 
 function parse(text) {
