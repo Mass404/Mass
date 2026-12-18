@@ -1027,9 +1027,21 @@ function publicBot(b) {
   return { id: b.id, name: b.name, duty: b.duty, model: b.model, workdir: b.workdir, ownDir: b.workdir === b.dir, allow: b.allow, lead: !!b.lead, device: b.device, deviceName: b.deviceName, here: b.here, at };
 }
 
+// 模型列表里藏哪些：记在数据目录 models.json 的 hidden（按模型名一个键，同步时逐个合并，两台一份）；只管 bot 设置里的下拉，不管能不能跑
+const modelPrefsPath = () => path.join(dataDir(), 'models.json');
+const hiddenModels = () => Object.keys(readJson(modelPrefsPath(), {}).hidden || {});
+handle('models:setHidden', (model, hide) => {
+  const p = readJson(modelPrefsPath(), {});
+  p.hidden = p.hidden && typeof p.hidden === 'object' ? p.hidden : {};
+  if (hide) p.hidden[String(model)] = true; else delete p.hidden[String(model)];
+  fs.writeFileSync(modelPrefsPath(), JSON.stringify(p, null, 2));
+  runSync().catch(() => {});
+  return hiddenModels();
+});
+
 handle('app:state', () => ({
   version: app.getVersion(), dataDir: dataDir(), hasKey: !!readKey('ocgo'),
-  device: device(), models: [...new Set([...engine.knownModels(), ...devices().flatMap(d => d.models || [])])], runnable: engine.runnableModels(), devices: devices(),
+  device: device(), models: [...new Set([...engine.knownModels(), ...devices().flatMap(d => d.models || [])])], runnable: engine.runnableModels(), hiddenModels: hiddenModels(), devices: devices(),
   syncRemote: settings().syncRemote || '', sync: syncState, github: githubView(),
   update: { ...update }, packaged: app.isPackaged,
   vault: vaultView(),

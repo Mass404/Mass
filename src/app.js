@@ -1091,7 +1091,9 @@ async function openBotDialog(bot) {
   showBotPaths();
   const chosen = bot?.model || appState.runnable[0] || appState.models[0];
   $('#f-lead').checked = !!bot?.lead;
-  $('#f-model').innerHTML = appState.models.map(m => `<option value="${esc(m)}" ${m === chosen ? 'selected' : ''}>${esc(modelLabel(m))}</option>`).join('');
+  // 机房「模型列表」里藏起来的不列；这个 bot 正在用的总留着，不然一打开设置就被换掉
+  const shown = appState.models.filter(m => m === chosen || !(appState.hiddenModels || []).includes(m));
+  $('#f-model').innerHTML = shown.map(m => `<option value="${esc(m)}" ${m === chosen ? 'selected' : ''}>${esc(modelLabel(m))}</option>`).join('');
   $('#bot-error').textContent = '';
   const del = $('#bot-del');   // 删除：只有编辑已有的、不是主管的才有；点两次才删
   del.hidden = !bot || !!bot.lead;
@@ -1583,8 +1585,29 @@ $('#brain-list').addEventListener('click', async ev => {
 });
 $('#brain-list').addEventListener('submit', e => e.preventDefault());
 
+// ---------------------------------------------------------------- 机房：模型列表。一个模型一块，亮着 = bot 设置里能选；按引擎分开排
+const modelEngine = m => String(m).startsWith('codex/') ? 'Codex' : String(m).startsWith('claude/') ? 'Claude' : 'OpenCode Go';
+async function renderModels() {
+  const box = $('#s-models');
+  if (!box) return;
+  const st = await call(window.mass.state());
+  appState = st;
+  const hidden = new Set(st.hiddenModels || []), groups = new Map();
+  for (const m of st.models) { const e = modelEngine(m); if (!groups.has(e)) groups.set(e, []); groups.get(e).push(m); }
+  box.innerHTML = [...groups].map(([e, ms]) => `<span class="model-group"><b>${esc(e)}</b>${ms.map(m => `<button type="button" class="model-chip" data-model="${esc(m)}" aria-pressed="${!hidden.has(m)}">${esc(String(m).split('/').slice(1).join('/') || m)}</button>`).join('')}</span>`).join('');
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest?.('.model-chip');
+  if (!b) return;
+  const on = b.getAttribute('aria-pressed') === 'true';
+  b.setAttribute('aria-pressed', String(!on));
+  try { appState.hiddenModels = await call(window.mass.setModelHidden(b.dataset.model, on)); }
+  catch (err) { b.setAttribute('aria-pressed', String(on)); toast(String(err.message || err)); }
+});
+
 // ---------------------------------------------------------------- 设置：不息屏 / 截图（改了马上生效）
 function showFeatures(f) {
+  renderModels().catch(() => {});
   $('#f-awake').checked = f.keepAwake;
   $('#f-weather').checked = f.weather !== false;
   $('#f-shot').checked = f.screenshot;
