@@ -12,6 +12,7 @@ const place = require('./place');
 const boundary = require('./boundary');
 const sync = require('./sync');
 const brain = require('./brain');
+const checkup = require('./checkup');
 const vault = require('./vault');
 const projects = require('./projects');
 const redactMod = require('./redact');
@@ -431,6 +432,7 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
       const mine = by.run && running.get(by.run.id);
       if (mine && !mine.run.work) { mine.run.work = ref; store.saveRun(mine.bot, mine.run); }
     }),
+    ...(bot().profile.gear.some(g => g.id === 'weekly-checkup') ? { checkup: a => runCheckup(bot(), a) } : {}),
     recall: query => {
       const found = brain.search(dataDir(), query, { n: 8 });
       brain.logUse(dataDir(), device().id, bot().name, 'recall', found.map(r => r.e.id));
@@ -1146,6 +1148,34 @@ handle('brain:retire', id => { brain.setStatus(dataDir(), id, '已废弃', '用�
 handle('brain:restore', id => { brain.setStatus(dataDir(), id, '现行', ''); autoLink(id); return true; });
 handle('brain:supersede', (newId, oldId) => { brain.supersede(dataDir(), newId, oldId); updateTray(); autoLink(newId); return true; });
 handle('brain:accept', id => { brain.setStatus(dataDir(), id, '现行'); updateTray(); autoLink(id); return true; });
+
+// ---------------------------------------------------------------- 体检资料库（checkup.js）
+let checking = false;
+/** 用这个 bot 的模型问一句；一批最多等 5 分钟 */
+const askWith = bot => (system, prompt) => {
+  let timer;
+  return Promise.race([
+    engine.ask(bot, { agentDir: agentDir(), system, prompt }),
+    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('模型 5 分钟没回')), 5 * 60 * 1000); }),
+  ]).finally(() => clearTimeout(timer));
+};
+async function runCheckup(bot, { scope } = {}) {
+  if (checking) throw new Error('已经在体检了，等它做完');
+  checking = true;
+  try {
+    const r = await checkup.run(dataDir(), askWith(bot), { bot: bot.name, scope: String(scope || '').trim() });
+    return `看了 ${r.checked} 条，新出 ${r.added} 张卡片${r.kinds.length ? `（${r.kinds.map(([k, n]) => `${k} ${n}`).join('、')}）` : ''}，一共 ${r.waiting} 张等用户定。`
+      + (r.undrafted ? `\n${r.undrafted} 张的新写法没写成，用户点开时可以再写。` : '') + (r.failed.length ? `\n有 ${r.failed.length} 批没看成：\n${r.failed.join('\n')}` : '');
+  } finally { checking = false; }
+}
+handle('cards:list', () => checkup.open(dataDir()));
+handle('cards:decide', (id, how, keep) => { const r = checkup.decide(dataDir(), id, how, keep); updateTray(); return r; });
+handle('cards:draft', async id => {
+  const bot = store.list(dataDir()).find(b => b.here && canRun(b) && b.profile.gear.some(g => g.id === 'weekly-checkup'));
+  if (!bot) throw new Error('这台电脑上没有能跑的资料库管理员');
+  await checkup.draft(dataDir(), askWith(bot), id);
+  return true;
+});
 
 // ---------------------------------------------------------------- 大脑自动连线
 // 一条记忆变成「现行」时，在后台找最相近的几条，交给模型判关系（补充/例外/前提/同类/无），连上真有关系的。

@@ -82,6 +82,13 @@ export function workTools(w) {
   ];
 }
 
+// 体检资料库：只有身上带着这件装备的 bot 才有（hooks.checkup）
+export function checkupTools(run) {
+  if (!run) return [];
+  return [{ def: { name: 'brain_checkup', description: '体检大脑：用你的模型分批看完现行记忆，把冲突、重复、过时、没用、写得有问题的各出一张卡片，等用户在「大脑 · 待你定」里点。只出卡片，不动记忆。要几分钟，调一次就够。', inputSchema: obj({ scope: str('只看这个范围（如 hvz、sol、宣发）；不填就是全部') }) },
+    call: async a => json(await run(a || {})) }];
+}
+
 export function massTools(hooks, mode, onAsk) {
   const tools = [
     { def: { name: 'schedule_add', description: '给自己加一个定时任务：到点时你会在没人看着的情况下执行 what。用户说「每天/每周…帮我…」时用。',
@@ -102,6 +109,7 @@ export function massTools(hooks, mode, onAsk) {
       // 模型偶尔把正文写在 message / prompt 里（MCP 不按 schema 拦），没有 task 时认这两个；都没有由 delegate 报「task 不能空」
       call: a => hooks.askBot(a.bot, a.task === undefined ? a.message ?? a.prompt : a.task, a.work) },
     ...workTools(hooks.work),
+    ...checkupTools(hooks.checkup),
   ];
   if (mode === 'run') tools.push({
     def: { name: 'ask_user', description: '需要用户拍板或补充信息时用：问题放进用户的收件箱，这一轮随即结束；用户回复后你会带着回复接着做。不要为小事问。', inputSchema: obj({ question: str('要用户决定的事，带上做决定需要的信息'), options: { type: 'array', items: { type: 'string' }, description: '建议的回答，2-4 个' } }, ['question']) },

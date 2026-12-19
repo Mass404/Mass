@@ -11,7 +11,7 @@ import {
   getShellConfig,
 } from '@earendil-works/pi-coding-agent';
 import { execFile } from 'node:child_process';
-import { workTools } from './tools.mjs';
+import { workTools, checkupTools } from './tools.mjs';
 import secretenv from '../secretenv.js';
 
 // Mass 认识的模型接口。key 不写进文件，也不放进环境变量（bot 的 shell 会继承）：用 setRuntimeApiKey 只放在 pi 的内存里。
@@ -146,7 +146,7 @@ function massTools(hooks, mode) {
     },
   }));
   // 管事的工具和 MCP 那边共用一份定义
-  for (const t of workTools(hooks.work)) tools.push(defineTool({
+  for (const t of [...workTools(hooks.work), ...checkupTools(hooks.checkup)]) tools.push(defineTool({
     name: t.def.name, label: t.def.name, description: t.def.description, parameters: Type.Unsafe(t.def.inputSchema),
     async execute(_id, params) { return text(await t.call(params)); },
   }));

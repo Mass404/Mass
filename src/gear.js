@@ -54,6 +54,21 @@ function upgrade(dataDir) {
       } catch {}
     }
   }
+  // 体检资料库从资料员手里分出来，专设一个职业（12-19）：职业表里没有就补上；装备文件步骤还空着的换成写好的
+  const jf = path.join(root, 'jobs.json');
+  try {
+    const jobs = JSON.parse(fs.readFileSync(jf, 'utf8'));
+    if (!jobs.some(j => j.id === 'archivist')) {
+      for (const j of jobs) if (j.id === 'librarian') j.gear = (j.gear || []).filter(g => g !== 'weekly-checkup');
+      const at = jobs.findIndex(j => j.id === 'librarian');
+      jobs.splice(at < 0 ? jobs.length : at + 1, 0, seed.JOBS.find(j => j.id === 'archivist'));
+      fs.writeFileSync(jf, JSON.stringify(jobs, null, 2) + '\n');
+    }
+  } catch {}
+  try {
+    const f = fileOf(dataDir, 'weekly-checkup');
+    if (fs.readFileSync(f, 'utf8').includes('（还没写。')) fs.writeFileSync(f, gearMd(seed.GEAR.find(g => g.id === 'weekly-checkup')));
+  } catch {}
   for (const [id, [was, now]] of Object.entries(seed.RETITLED || {})) {
     const f = fileOf(dataDir, id);
     try {

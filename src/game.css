@@ -144,6 +144,9 @@ body.g-on #brain .brain-item.open { background: #fffaee; }
 body.g-on #brain .brain-item[data-kind="约定"] { --spine: #2f6aa8; }
 body.g-on #brain .brain-item[data-kind="规范"] { --spine: #356f3f; }
 body.g-on #brain .brain-item[data-kind="经验"] { --spine: #a3271d; }
+body.g-on #brain .brain-item:is([data-kind="冲突"], [data-kind="有问题"]) { --spine: #a3271d; }
+body.g-on #brain .brain-item:is([data-kind="重复"], [data-kind="过时"]) { --spine: #2f6aa8; }
+body.g-on #brain .brain-item[data-kind="没用"] { --spine: #6b5a4a; }
 
 /* ---------------------------------------------------------------- 字：Fusion Pixel 12px（OFL，assets/fonts）。像素字只在 12 的整数倍才清楚，所以正文 12、标题 24 */
 @font-face { font-family: "Fusion Pixel 12"; src: url(../assets/fonts/fusion-pixel-12px.woff2) format("woff2"); font-display: block; }

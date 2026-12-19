@@ -216,6 +216,10 @@ dialog select { display: block; width: 100%; margin-top: 4px; padding: 8px 10px;
 .brain-edit input, .brain-edit textarea, .brain-edit select { padding: 7px 10px; font: inherit; border: 0; border-radius: 8px; background: var(--bg); }
 .brain-edit textarea { resize: vertical; }
 #brain-list h3 { margin: 14px 10px 4px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.card-entry { display: flex; align-items: baseline; gap: 12px; margin-top: 6px; }
+.card-entry details { flex: 1; min-width: 0; }
+.card-entry summary { cursor: pointer; }
+.card-entry .run-text { margin-top: 2px; color: var(--soft); }
 .brain-near { display: flex; align-items: baseline; gap: 12px; margin-top: 8px; color: var(--soft); }
 .brain-near details { flex: 1; min-width: 0; }
 .brain-near summary { cursor: pointer; list-style: none; }

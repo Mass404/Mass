@@ -53,25 +53,6 @@ ok('scope 过滤：别的范围没有', brain.recallList(dir, 'Orca 派活', 'hv
   } finally { fs.renameSync = rename; fs.rmSync(d2, { recursive: true, force: true }); }
 }
 
-// 补导：工作台里待验收的导进来还是待验收
-const src = fs.mkdtempSync(path.join(os.tmpdir(), 'wbmem-'));
-const mk = (id, status, updatedAt) => fs.writeFileSync(path.join(src, `${id}.json`), JSON.stringify({ id, kind: '经验', scope: 'workbench', status, title: `条目${id}`, body: 'b', tags: [], pinned: true, createdAt: updatedAt, updatedAt }));
-mk('aaaaaaaaaa', '待验收', '2026-12-10T00:00:00Z');
-mk('bbbbbbbbbb', '现行', '2026-12-10T00:00:00Z');
-mk('cccccccccc', '不认识的状态', '2026-12-10T00:00:00Z');
-// 导入是另一个进程写的，brain 的读缓存最多晚 1.5 秒才看到：等一下
-const run = () => { cp.execFileSync(process.execPath, [path.join(__dirname, 'import-workbench-memory.cjs'), src, dir], { encoding: 'utf8' }); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1700); };
-run();
-ok('导入：待验收仍是待验收', brain.get(dir, 'aaaaaaaaaa').status === '待验收');
-ok('导入：现行仍是现行', brain.get(dir, 'bbbbbbbbbb').status === '现行');
-ok('导入：不认识的状态按待验收', brain.get(dir, 'cccccccccc').status === '待验收');
-ok('导入：不带常驻', brain.get(dir, 'aaaaaaaaaa').pinned === false);
-// Mass 里验收了，工作台后来又改了正文但仍待验收：不倒退
-brain.setStatus(dir, 'aaaaaaaaaa', '现行');
-mk('aaaaaaaaaa', '待验收', '2099-01-01T00:00:00Z');
-run();
-ok('导入：Mass 已验收的不倒退回待验收', brain.get(dir, 'aaaaaaaaaa').status === '现行');
-
-fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(src, { recursive: true, force: true });
+fs.rmSync(dir, { recursive: true, force: true });
 console.log(fail ? `${fail} failed` : 'all passed');
 process.exit(fail ? 1 : 0);

@@ -231,6 +231,11 @@ function verify(dataDir, id) {
   return save(dataDir, { ...e, verifiedAt: new Date().toISOString() });
 }
 
+/** 废弃一条；by：被哪条取代（没有就空） */
+function retire(dataDir, id, { by = '', reason = '' } = {}) {
+  return save(dataDir, { ...get(dataDir, id), status: '已废弃', supersededBy: by, reason, updatedAt: new Date().toISOString() });
+}
+
 /** 新的取代旧的：新的变现行，旧的废弃并写明被谁取代 */
 function supersede(dataDir, newId, oldId) {
   const now = new Date().toISOString();
@@ -239,13 +244,16 @@ function supersede(dataDir, newId, oldId) {
   save(dataDir, { ...o, status: '已废弃', supersededBy: newId, reason: `被「${n.title}」取代`, updatedAt: now });
 }
 
+// 工作台的收录审查拦下来的（已拦下）和废弃的放一起看，误拦的可以恢复
+const GONE = new Set(['已废弃', '已拦下']);
+
 /** 页面列表：现行里有搜索词就按相关度排，其余按时间；别的状态按字面过滤 */
 function browse(dataDir, { status = '现行', q = '' } = {}) {
   const query = String(q || '').trim();
   // 自己搜：每个词都得字面出现；对上的按相关度排（标题对上的靠前），一条都没有再退到模糊搜
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const textOf = e => `${e.title} ${e.body} ${(e.tags || []).join(' ')} ${e.scope}`.toLowerCase();
-  const pool = list(dataDir).filter(e => e.status === status);
+  const pool = list(dataDir).filter(e => (GONE.has(e.status) ? '已废弃' : e.status) === status);
   if (!words.length) return pool.sort((a, b) => (b.pinned - a.pinned) || (b.updatedAt || '').localeCompare(a.updatedAt || ''));
   const literal = pool.filter(e => words.every(w => textOf(e).includes(w)));
   if (status === '现行') {
@@ -275,11 +283,11 @@ function health(dataDir, { staleDays = 90, idleDays = 14 } = {}) {
 
 function counts(dataDir) {
   const c = { 现行: 0, 待验收: 0, 已废弃: 0 };
-  for (const e of list(dataDir)) if (e.status in c) c[e.status]++;
+  for (const e of list(dataDir)) { const s = GONE.has(e.status) ? '已废弃' : e.status; if (s in c) c[s]++; }
   return c;
 }
 
-module.exports = Object.assign(module.exports, { update, verify, supersede, browse, health, counts });
+module.exports = Object.assign(module.exports, { update, verify, retire, supersede, browse, health, counts });
 
 /** 和这条意思相近的现行条目：两边词（按稀有度加权）的重合比例，标题算两份。只看自己以外的。
  *  每条现行条目的向量随索引缓存（条目没变就不重算），结果也按「索引版本 + 这条的内容」缓存：收件箱每次刷新都要算，原来要一秒 */

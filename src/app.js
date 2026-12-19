@@ -1575,7 +1575,7 @@ $('#run-stops').addEventListener('click', e => { const b = e.target.closest('[da
 
 // ---------------------------------------------------------------- 大脑
 let brainKind = '';            // 约定 | 规范 | 经验 | ''（全部）
-let brainTab = '现行';          // 现行 | 待验收 | 已废弃 | 体检
+let brainTab = '现行';          // 现行 | 待验收 | 待你定 | 已废弃 | 体检
 let brainItems = [];
 let brainOpen = null;           // 点开的条目
 let brainEditing = null;        // 正在编辑的条目
@@ -1585,6 +1585,50 @@ let brainFocus = null;          // 跳过来的那条，放在列表最上面
 
 const useText = u => !u ? '' : [u.used ? `用上 ${u.used}` : '', u.auto ? `带过 ${u.auto}` : '', u.recall ? `搜到 ${u.recall}` : ''].filter(Boolean).join(' · ');
 const day = iso => iso ? new Date(iso).toLocaleDateString('sv') : '';
+
+const gone = e => e.status === '已废弃' || e.status === '已拦下';
+
+// 待你定：资料库管理员出的卡片。收起一行说问题，点开看涉及的原文、写好的新写法和按钮
+let cardItems = [];
+const cardBusy = new Set();   // 正在写新写法的卡片
+function cardRow(c) {
+  const open = brainOpen === c.id;
+  return `<article class="run brain-item ${open ? 'open' : ''}" data-id="${esc(c.id)}" data-kind="${esc(c.kind)}">
+    <div class="run-row" data-act="b-toggle"><span class="run-title">${esc(c.kind)}</span><span class="run-preview">${esc(c.why)}</span><span class="run-time">${esc(c.action === '核实' ? '' : c.action)}</span></div>
+    ${open ? cardDetail(c) : ''}
+  </article>`;
+}
+
+function cardDetail(c) {
+  const writes = c.action === '合并' || c.action === '改写', many = c.entries.length > 1, pick = many && !writes && c.action !== '废弃';
+  const entry = e => `<div class="card-entry"><details ${writes && c.title ? '' : 'open'}><summary>${esc(e.title)}<span class="muted small"> ${esc(e.scope)}</span></summary>${e.body ? `<div class="run-text">${md(e.body)}</div>` : ''}</details>${pick ? `<button class="link-quiet" data-act="k-keep" data-keep="${esc(e.id)}">留这条</button>` : ''}</div>`;
+  const main = { 废弃: '废弃', 合并: '合并', 改写: '照这样改', 核实: '还对' }[c.action];
+  const acts = cardBusy.has(c.id) ? '<span class="muted small">正在写…</span>'
+    : writes && !c.title ? '<button class="link-quiet" data-act="k-draft">写新写法</button>'
+      : pick ? '' : `<button class="link-quiet" data-act="k-accept">${main}</button>${c.action === '核实' ? '<button class="link-quiet" data-act="k-retire">废弃</button>' : ''}`;
+  return `<div class="run-body">
+    <p>${esc(c.why)}</p>
+    <div class="brain-acts">${acts}<button class="link-quiet" data-act="k-decline">${pick ? '都留着' : '不处理'}</button></div>
+    ${writes && c.title ? `<p class="muted small">${c.action === '合并' ? '合并后' : '改成'}</p><div class="run-text"><p><b>${esc(c.title)}</b></p>${md(c.body || '')}</div><p class="muted small">原来</p>` : ''}
+    ${c.entries.map(entry).join('')}
+  </div>`;
+}
+
+async function cardAct(btn, c) {
+  const act = btn.dataset.act;
+  try {
+    if (act === 'k-draft') {
+      cardBusy.add(c.id); loadBrain();
+      try { await call(window.mass.cardDraft(c.id)); } finally { cardBusy.delete(c.id); }
+    } else {
+      toast(await call(window.mass.cardDecide(c.id, act.slice(2), btn.dataset.keep || '')));
+      // 处理完接着开下一张，不用一张张点开
+      const i = cardItems.findIndex(x => x.id === c.id);
+      brainOpen = (cardItems[i + 1] || cardItems[i - 1])?.id || null;
+    }
+  } catch (error) { toast(error.message); }
+  loadBrain();
+}
 
 function brainRow(e) {
   const open = brainOpen === e.id;
@@ -1603,11 +1647,11 @@ function brainDetail(e) {
   const facts = [useText(e.use), e.verifiedAt ? `核实 ${day(e.verifiedAt)}` : '', `建于 ${day(e.createdAt)}`, e.source || ''].filter(Boolean).join(' · ');
   const acts = e.status === '现行'
     ? [['b-edit', '编辑'], ['b-pin', e.pinned ? '取消常驻' : '常驻'], ['b-verify', '还对'], ['b-retire', '废弃']]
-    : e.status === '已废弃' ? [['b-restore', '恢复']]
+    : gone(e) ? [['b-restore', '恢复']]
     : [['b-accept', '通过'], ['b-edit', '编辑'], ['b-reject', '不要']];
   return `<div class="run-body">
     ${e.body ? `<div class="run-text">${linkify(md(e.body))}</div>` : ''}
-    ${e.status === '已废弃' && (e.reason || e.supersededBy) ? `<p class="muted small">${esc(e.reason || '')}</p>` : ''}
+    ${gone(e) && (e.reason || e.supersededBy) ? `<p class="muted small">${esc(e.reason || '')}</p>` : ''}
     ${relBlock()}
     ${(e.broken || []).map(b => `<p class="muted small">${esc(b.id)} ${esc(b.why)}</p>`).join('')}
     <p class="muted small">${esc(meta)}</p>
@@ -1652,7 +1696,9 @@ function relBlock() {
 
 async function loadBrain() {
   const q = $('#brain-q').value.trim();
-  brainRel = brainOpen ? await call(window.mass.brainRelated(brainOpen)) : null;
+  cardItems = await call(window.mass.cards());
+  const cardCount = cardItems.length;
+  brainRel = brainOpen && brainTab !== '待你定' ? await call(window.mass.brainRelated(brainOpen)) : null;
   let counts, kinds = null;
   if (brainTab === '体检') {
     const h = await call(window.mass.brainHealth());
@@ -1660,6 +1706,10 @@ async function loadBrain() {
     brainItems = [...h.broken, ...h.top, ...h.stale, ...h.idle];
     const group = (title, list) => list.length ? `<h3>${title} ${list.length}</h3>` + list.slice(0, 100).map(brainRow).join('') : '';
     $('#brain-list').innerHTML = group('链接断了', h.broken) + group('用得最多', h.top) + group('很久没核实', h.stale) + group('没用上过', h.idle);
+  } else if (brainTab === '待你定') {
+    counts = (await call(window.mass.brainBrowse({ status: '待验收' }))).counts;
+    if (q) cardItems = cardItems.filter(c => [c.kind, c.why, ...c.entries.map(e => e.title + e.scope)].join(' ').toLowerCase().includes(q.toLowerCase()));
+    $('#brain-list').innerHTML = cardItems.map(cardRow).join('') || '<p class="muted small">没有要你定的</p>';
   } else {
     const r = await call(window.mass.brainBrowse({ status: brainTab, q, kind: brainKind }));
     counts = r.counts;
@@ -1671,7 +1721,8 @@ async function loadBrain() {
     }
     $('#brain-list').innerHTML = brainItems.map(brainRow).join('');
   }
-  $('#brain-tabs').innerHTML = ['现行', '待验收', '已废弃', '体检'].map(t => `<button class="link-quiet ${t === brainTab ? 'on' : ''}" data-tab="${t}">${t}${counts && t in counts ? ` ${counts[t]}` : ''}</button>`).join('');
+  counts = { ...counts, 待你定: cardCount };
+  $('#brain-tabs').innerHTML = ['现行', '待验收', '待你定', '已废弃', '体检'].map(t => `<button class="link-quiet ${t === brainTab ? 'on' : ''}" data-tab="${t}">${t}${counts && t in counts ? ` ${counts[t]}` : ''}</button>`).join('');
   $('#brain-kinds').hidden = !kinds;
   if (kinds) $('#brain-kinds').innerHTML = [['', '全部'], ['约定', '约定'], ['规范', '规范'], ['经验', '经验']]
     .map(([k, name]) => `<button class="link-quiet ${k === brainKind ? 'on' : ''}" data-kind="${k}">${name}${k && kinds[k] ? ` ${kinds[k]}` : ''}</button>`).join('');
@@ -1700,9 +1751,10 @@ $('#brain-list').addEventListener('click', async ev => {
   const id = btn.closest('.brain-item').dataset.id;
   const e = brainItems.find(x => x.id === id);
   const act = btn.dataset.act;
+  if (act.startsWith('k-')) return cardAct(btn, cardItems.find(x => x.id === id));
   if (act === 'b-goto') {
     const to = await call(window.mass.brainGet(btn.dataset.goto));
-    brainTab = to.status; brainOpen = to.id; brainFocus = to.id; brainEditing = null;
+    brainTab = gone(to) ? '已废弃' : to.status; brainOpen = to.id; brainFocus = to.id; brainEditing = null;
     $('#brain-q').value = '';
     await loadBrain();
     $('#brain-list').scrollTop = 0;
