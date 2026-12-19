@@ -36,7 +36,9 @@ ok('老 bot 在 Mass-PC 能跑', bot.here && errOf(() => place.needHere(d, bot))
 ok('老 bot 在 Mass-PC 路径不变', bot.workdir === wA && bot.allow.join() === xA);
 ok('老 bot 读一遍不落 place.json / at', !fs.existsSync(path.join(d, 'bots', 'old', 'place.json')) && !fs.existsSync(path.join(d, 'bots', 'old', 'at')));
 store.update(d, 'old', input(bot, { workdir: wA, allow: [xA], duty: '' }));
-ok('Mass-PC 上原样保存老 bot：bot.json 一字不变', fs.readFileSync(botFile, 'utf8') === original);
+// 职业、装备这些字段存一次会补上空的；原来有的都不能变
+const kept = JSON.parse(fs.readFileSync(botFile, 'utf8'));
+ok('Mass-PC 上原样保存老 bot：原来的字段都不变', Object.entries(JSON.parse(original)).every(([k, v]) => JSON.stringify(kept[k]) === JSON.stringify(v)));
 ok('老 bot 在 Mass-PC 开了同步仍走抢单', place.scheduleMode(d, 'old', true) === 'claim');
 ok('老 bot 在 Mass-PC 没开同步直接跑', place.scheduleMode(d, 'old', false) === 'direct');
 

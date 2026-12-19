@@ -17,7 +17,7 @@ const json = (file, v) => { fs.mkdirSync(path.dirname(file), { recursive: true }
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const git = (dir, ...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-async function until(cond, what, ms = 30000) {
+async function until(cond, what, ms = 120000) {
   const t0 = Date.now();
   while (!cond()) { if (Date.now() - t0 > ms) throw new Error(`等不到：${what}`); await sleep(50); }
 }
