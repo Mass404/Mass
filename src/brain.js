@@ -131,7 +131,8 @@ function search(dataDir, query, { n = 5, minHits = 1, exclude = new Set(), maxDf
 }
 
 const pinned = dataDir => list(dataDir).filter(e => e.status === '现行' && e.pinned);
-const pending = dataDir => list(dataDir).filter(e => e.status === '待验收').sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+// 工作台的 agent 交的（via 工作台）先过工作台那边的自动收录审查，审完还拿不准的（intake 有字）才来问用户
+const pending = dataDir => list(dataDir).filter(e => e.status === '待验收' && !(e.via === '工作台' && !e.intake)).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
 
 /** 给 bot 看的一条 */
 const line = e => `- [${e.kind}·${e.scope}] ${e.title}${e.body ? `：${clip(e.body, 300)}` : ''}（${e.id}）`;
@@ -149,6 +150,9 @@ const SCOPE_WORDS = {
   workbench: [/工作台/, /workbench/i, /GameDesignNotebook/i, /待办/],
   sol: [/\bsol\b/i],
   mass: [/\bmass\b/i],
+  y2k: [/y2k/i, /2000年不会来了/],
+  fallslash: [/fallslash/i, /跌倒与砍杀/, /paperdoll/i],
+  bloom: [/胡闹花店/, /projects\/bloom/i],
 };
 /** 去掉项目名（荒诞日常、桌宠…）：项目已经靠它定了，再拿它比内容会把这个项目的所有条目都算成相关 */
 function withoutScopeWords(text) {
