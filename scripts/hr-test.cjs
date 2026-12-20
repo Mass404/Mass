@@ -125,11 +125,24 @@ async function main() {
   await ipc('bots:remove', c.id);
   ok('离职：进回收站', !fs.existsSync(file(c.id, 'bot.json')) && fs.readdirSync(path.join(data, '回收站', 'bots')).length === 1);
 
+  // ---- 岗位
+  require('../src/posts').ensure(data);   // 真的是启动时摆的
+  const list = await ipc('posts:list'), mass = list.find(p => p.label === 'Mass 程序');
+  ok('启动就摆好固定房间的岗位', !!mass && list.some(p => p.room === 'editorial') && list.some(p => p.room === 'publishing'));
+  await ipc('posts:assign', mass.id, 'ke');
+  ok('安排上岗：花名册和楼里都认', (await ipc('bots:list')).find(b => b.id === 'ke').post.label === 'Mass 程序' && (await seat('ke')).post === mass.id);
+  ok('主管不上项目的岗', /主管/.test(await errOf(() => ipc('posts:assign', mass.id, 'lead'))));
+  const sol = await ipc('projects:save', { name: 'SOL', dirs: [] });
+  ok('别的项目的活派不给他', /Mass 程序.*缺人/.test(await errOf(async () => A.mcpApi.send({ bot: '老克', task: '改点东西', project: 'SOL', from: '测试' }))));
+  ok('主管看得到缺人的岗位', /缺人的岗位.*编辑部 主笔/.test(A.colleaguesText('lead')) && !/缺人的岗位/.test(A.colleaguesText('ke')));
+  await ipc('posts:assign', mass.id, '');
+  ok('下岗', !(await ipc('bots:list')).find(b => b.id === 'ke').post);
+
   // ---- 页面
   const html = fs.readFileSync(path.join(SRC, 'index.html'), 'utf8'), js = fs.readFileSync(path.join(SRC, 'hr.js'), 'utf8');
   ok('页面载入了人事部', html.includes('<script src="hr.js">') && html.includes('<section id="hr" hidden>') && html.includes('id="hr-link"'));
   ok('hr.js 不写内联 style 属性', !/style\s*=|setAttribute\(\s*['"]style/.test(js));
-  ok('房间底图在', fs.existsSync(path.join(SRC, '..', 'assets', 'building', 'hd', 'hr.png')));
+  ok('房间底图在', fs.existsSync(path.join(SRC, '..', 'assets', 'building', 'hd', 'hr_half.png')));
 }
 main().catch(e => { console.error(e); fail++; }).then(async () => {
   await Promise.resolve(A.chain()).catch(() => {});

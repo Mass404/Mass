@@ -88,7 +88,7 @@
     relayout();
   }
   const projects = () => [...document.querySelectorAll('#projects .proj-item')].map(el => ({
-    id: el.dataset.id, name: el.querySelector('.bot-name')?.textContent || '', open: Number(el.querySelector('.count')?.textContent) || 0,
+    id: el.dataset.id, room: el.dataset.room || 'dev', name: el.querySelector('.bot-name')?.textContent || '', open: Number(el.querySelector('.count')?.textContent) || 0,
   }));
   const waiting = () => Number($('#inbox-count')?.textContent) || 0;
   const leadBot = () => (team.bots || []).find(b => b.lead);
@@ -101,18 +101,15 @@
   const W = COLS * UNIT + (COLS - 1) * GAP + 2 * WALL + ELEV + 1;
   const BX = Math.round((WORLD_W - W) / 2);
   const IX0 = BX + WALL, IX1 = BX + W - WALL - ELEV - 1, EX = IX1 + 1;   // 室内左右、电梯井左边
-  const DESK_STEP = 62, MEET_N = 4, HIRE = '__hire';
-  const cubicleArt = () => { const c = artOf('cubicle'); return c?.width ? c : artOf('desk'); };
-  // 工作间里的第 k 张桌子：perRow 个隔间平均铺满整间（不在右边剩一条空），隔间之间是木隔板
-  const deskX = (r, k, perRow) => Math.round(r.x + k * (r.w / perRow) + (r.w / perRow - DESK_STEP) / 2);   // HIRE：空工位，点了招人
+  // 工位：人少就按 SEAT_W 一张居中排开，人多就挤一点，最挤 SEAT_MIN；整间两头留给底图上的绿植，半间不留
+  const SEAT_W = 54, SEAT_MIN = 39, padOf = r => (r.w > 250 ? 32 : 7);
   let L = null;   // { floors, rooms, worldH, groundY }
 
   // 楼从房间登记表（ROOMS，在下面）排出来：按 order 从上往下，一间占 span 格（默认 1），一层填满了换下一层；
   // 天台单独一层占满；大堂（ground）那层就是街面，它后面的（金库）在地下；一层没填满的格子是空房（以后的插件）。
   function relayout() {
     const bots = (team.bots || []).filter(b => !b.lead), projs = projects();
-    const perRow = Math.floor((UNIT - 8) / DESK_STEP);
-    const ctx = { bots, projs, perRow };
+    const ctx = { bots, projs };
     const list = [];
     let cur = null, rowN = 0;
     const newRow = (key, kind, h) => { cur = { key, kind, h, items: [], used: 0 }; list.push(cur); return cur; };
@@ -127,7 +124,7 @@
         else if (!cur || cur.full || cur.used + span > COLS) newRow(`row${rowN++}`, 'row', FH);
         it.span = span; cur.items.push(it); cur.used += span;
         if (d.ground) {   // 大堂那层不再往里填别的大房间；紧跟着地下一层：机房、工具房、资料库、金库四个小间并排
-          for (const x of ROOMS) if (x.beside && cur.used < COLS) { cur.items.push({ d: x, kind: x.kind, i: 0, span: 1 }); cur.used++; }   // 大堂旁边那间（人事部）
+          for (const x of ROOMS) if (x.beside && cur.used < COLS) { cur.items.push({ d: x, kind: x.kind, i: 0, span: 1 }); cur.used++; }   // 大堂旁边那间（发行部）
           cur.full = true, cur.ground = true;
           const b1 = ROOMS.filter(x => x.b1).sort((a, b) => a.order - b.order);
           if (b1.length) { newRow('b1', 'row', FH).items.push({ d: { split: () => b1.map(x => ({ kind: x.kind })) }, kind: 'b1', span: COLS }); cur.used = COLS; cur.full = true; }
@@ -156,22 +153,31 @@
       for (const it of fl.items) place(it, it.span);
       while (used < COLS) place({ kind: 'spare' }, 1);
     }
-    // 桌子：每个 bot 一张，排在第 k / perRow 间工作间里；主管的桌子就是前台
+    // 桌子：岗位一张，上岗的 bot 坐在自己岗位的桌子后面，缺人的岗位是空桌；主管的桌子就是前台
     const desks = new Map();
-    const offices = rooms.filter(r => r.kind === 'office');
-    bots.forEach((b, k) => {
-      const r = offices.find(o => o.row === Math.floor(k / perRow));
-      if (r) desks.set(b.id, { fl: r.fl, x: deskX(r, k % perRow, perRow), line: r.y + r.h - 4 + 0 });
-    });
-    // 招人的地方：下一张空桌。桌子都坐满了就在旁边一格再开一间工作间（楼是一格一格的，只多占一格）
-    { const k = bots.length, r = offices.find(o => o.row === Math.floor(k / perRow));
-      if (r) desks.set(HIRE, { fl: r.fl, x: deskX(r, k % perRow, perRow), line: r.y + r.h - 4, hire: true }); }
+    for (const r of rooms) {
+      const mine = RK[r.kind].office && (team.posts || []).filter(p => (r.proj ? p.project === r.proj.id : p.room === r.kind));
+      if (!mine) continue;
+      const SEATS = Math.floor((r.w - 2 * padOf(r)) / SEAT_MIN);
+      const busy = p => bots.find(b => b.id === p.bot)?.state === 'working';
+      let taken = mine.filter(p => bots.some(b => b.id === p.bot));
+      if (taken.length > SEATS) taken = [...taken.filter(busy), ...taken.filter(p => !busy(p))].slice(0, SEATS);   // 坐不下：先看得见在干活的
+      const free = mine.filter(p => !taken.includes(p) && !bots.some(b => b.id === p.bot)).slice(0, SEATS - taken.length);
+      const all = [...taken, ...free], w = Math.min(SEAT_W, (r.w - 2 * padOf(r)) / Math.max(1, all.length)), x0 = r.x + (r.w - w * all.length) / 2;
+      all.forEach((p, k) => desks.set(taken.includes(p) ? p.bot : `post:${p.id}`, { fl: r.fl, room: r, x: x0 + k * w, w, line: r.y + r.h - 4, post: p, free: !taken.includes(p) }));
+    }
+    // 没上岗的人在人事部站着等安排
+    const hrRoom = rooms.find(r => r.kind === 'hr'), idle = bots.filter(b => !b.post && b.state !== 'paused');
+    if (hrRoom) {
+      const w = Math.min(46, (hrRoom.w - 2 * 14) / Math.max(1, idle.length)), x0 = hrRoom.x + (hrRoom.w - w * idle.length) / 2;
+      idle.forEach((b, k) => desks.set(b.id, { fl: hrRoom.fl, room: hrRoom, x: x0 + k * w, w, line: hrRoom.y + hrRoom.h - 4, stand: true }));
+    }
     const lobby = list.find(x => x.kind === 'lobby');
     const lobbyRoom = rooms.find(r => r.kind === 'lobby');
     const lead = leadBot();
-    if (lead && lobbyRoom) desks.set(lead.id, { fl: 'lobby', x: lobbyRoom.x + 104, line: lobby.y + FH - 4, front: true });
+    if (lead && lobbyRoom) desks.set(lead.id, { fl: 'lobby', room: lobbyRoom, x: lobbyRoom.x + 104, w: 50, line: lobby.y + FH - 4, front: true });
     const grew = !L || L.worldH !== y + BOTTOM;
-    L = { floors: list, rooms, desks, worldH: y + BOTTOM, groundY, lobby, lobbyX: lobbyRoom?.x ?? IX0, perRow };
+    L = { floors: list, rooms, desks, worldH: y + BOTTOM, groundY, lobby, lobbyX: lobbyRoom?.x ?? IX0 };
     syncActors();
     if (grew && cv && !roomMode) home(true);   // 楼高了矮了：镜头重新框住整栋
     soon();
@@ -186,7 +192,7 @@
   function targetOf(b, queueIdx) {
     const d = L.desks.get(b.id);
     if ((b.state === 'waiting' || b.state === 'error') && !b.lead) return { fl: 'lobby', x: L.lobbyX + 160 + queueIdx * 20, mode: 'queue' };
-    return d ? { fl: d.fl, x: d.x + 6, mode: 'sit' } : { fl: 'lobby', x: L.lobbyX + 200, mode: 'queue' };
+    return d ? { fl: d.fl, x: d.x + d.w / 2, mode: d.stand ? 'stand' : 'sit' } : { fl: 'lobby', x: L.lobbyX + 200, mode: 'queue' };
   }
   function syncActors() {
     if (!L) return;
@@ -347,7 +353,7 @@
   // 一个功能一个房间（用户 12-17 定）：新功能在这里登记一条，楼就多一间，不用改楼的代码。
   //   kind      房间种类（唯一）
   //   name      牌子上的字（字符串或 r => 字符串）
-  //   order     占整层时的上下顺序（小的在上）；不写就不单独占层（比如会议室那层里的工地）
+  //   order     占整层时的上下顺序（小的在上）；不写就不单独占层
   //   floors    ctx => 要几层（默认 1）；multi 为真时每层的 key 带序号
   //   split     (fl, ctx) => 这一层分成几间：[{ kind, extra }]
   //   ground    这一层的地板就是街面；open_air 没有楼板（天台）；full 占楼的整个宽度（含外墙）
@@ -398,7 +404,7 @@
     if (!d) return;
     if (r.locked) return lockedRoom(g, r);
     if (r.kind === 'roof') { const rw = roofWide(r); if (rw) { hd(g, rw.a, r.x, rw.y, r.w, rw.h, 0, 0, rw.a.width, rw.a.height); d.live?.(g, r, t, hov); return; } }
-    const a = d.art && artOf(d.art);
+    const a = d.art && artOf(typeof d.art === 'function' ? d.art(r) : d.art);
     if (a) drawArt(g, a, r); else d.base?.(g, r, t, hov);
     d.live?.(g, r, t, hov);
   }
@@ -517,121 +523,64 @@
     },
   });
 
-  // 会议室：一个项目一间，一层 MEET_N 间；最后一间是「盖新会议室」的工地，再往后空着
-  defineRoom({
-    kind: 'meet', art: 'meet', order: 40, multi: true, shows: '#project',
-    name: r => r.proj.name,
-    floors: ctx => Math.ceil((ctx.projs.length + 1) / MEET_N),
-    split: (fl, ctx) => Array.from({ length: MEET_N }, (_, j) => {
-      const n = fl.i * MEET_N + j;
-      if (n < ctx.projs.length) return { kind: 'meet', extra: { proj: ctx.projs[n] } };
-      return { kind: n === ctx.projs.length ? 'build' : 'empty' };
-    }),
-    pick: () => { const id = $('#projects .proj-item.active')?.dataset.id; return L.rooms.find(x => x.kind === 'meet' && x.proj.id === id); },
-    badge: r => ({ n: r.proj.open }),
-    open: r => click($(`#projects .proj-item[data-id="${CSS.escape(r.proj.id)}"]`)),
-    base(g, r) {
-      const act = r.proj && $(`#projects .proj-item.active[data-id="${CSS.escape(r.proj.id)}"]`);
-      walls(g, r.x, r.y, r.w, r.h, act ? C.meet : C.meet2, act ? C.meet2 : C.meet);
-      floorboards(g, r.x, r.y + r.h, r.w, C.floor2, C.slab);
-      const cx = Math.round(r.x + r.w / 2);
-      put(g, 'WHITEBOARD', cx - 16, r.y + 2);
-      put(g, 'DESK_FRONT', cx - 24, r.y + r.h - 34);
-      put(g, 'CUSHIONED_CHAIR_BACK', cx - 30, r.y + r.h - 18); put(g, 'CUSHIONED_CHAIR_BACK', cx + 14, r.y + r.h - 18);
-      rect(g, C.slab, r.x + r.w - 1, r.y, 1, r.h);
+  // 固定的四间办公室（用户 12-20 定，像《游戏开发大亨》）：岗位归项目，一个岗位一张桌。
+  // Mass 开发室、编辑部、发行部各是一个固定项目；别的项目一个一间，叫项目自己的名字。
+  const projOf = r => r.proj || projects().find(p => p.room === r.kind);
+  function seat(g, d, t, b, seated) {
+    const st = b?.state || 'offline', desk = artOf('post_desk'), chair = artOf('post_chair'), cx = Math.round(d.x + d.w / 2);
+    if (!desk || !chair) deskAt(g, b, cx - 24, d.line, t, seated);
+    else {
+      const ty = d.line - 37, px = cx - 2;   // 显示器在左边，人坐偏右，脸露出来
+      hd(g, chair, px + 8 - Math.round(chair.width / 2), d.line - 3 - chair.height);
+      if (seated && b) sprite(g, b.face, st === 'working' ? 3 + f(t, 300) % 2 : st === 'idle' ? 5 + f(t, 1400) % 2 : 3, 0, px, ty + (st === 'offline' ? 4 : 0), false, 28);
+      hd(g, desk, cx - Math.round(desk.width / 2), d.line + 1 - desk.height);
+      if (seated && st === 'working') {   // 进度条一来一回：不知道做到几成
+        rect(g, C.edge, cx - 10, d.line - 9, 20, 4); rect(g, '#5b4436', cx - 9, d.line - 8, 18, 2);
+        const k = f(t, 140) % 24, p = k <= 12 ? k : 24 - k;
+        rect(g, '#5fbf6f', cx - 9 + p, d.line - 8, 6, 2);
+      }
+      if (seated && st === 'offline') {
+        const k = still.matches ? -1 : f(t, 900) % 3;
+        glyph(g, 'z', px + 14, ty + 2 - (k === 0), '#8b7d6c'); glyph(g, 'z', px + 19, ty - 3 - (k === 1), '#8b7d6c');
+      }
+    }
+    if (st === 'waiting' && seated) bubble(g, cx + 2, d.line - 46 + f(t, 900) % 2, '?', '#e39a1d');
+    if (st === 'error' && seated) bubble(g, cx + 2, d.line - 46, '!', '#d63f31');
+  }
+  const office = {
+    office: true, desks: true,
+    open: r => { const p = projOf(r); if (p) click(`#projects .proj-item[data-id="${CSS.escape(p.id)}"]`); },
+    live(g, r, t) {
+      for (const [id, d] of L.desks) {
+        if (d.room !== r) continue;
+        const ac = actors.get(id);
+        seat(g, d, t, ac?.b, ac && ac.mode === 'sit' && ac.fl === r.fl);
+      }
     },
-    live(g, r) { if (artOf('meet')) stickies(g, r.x + 26, r.y + 12, r.proj?.open || 0, 7); else stickies(g, Math.round(r.x + r.w / 2) - 10, r.y + 9, r.proj?.open || 0); },   // 白板上一件没做完的事一张便签
-  });
+  };
+  const DEV_ART = ['dev', 'dev2', 'dev3', 'dev4'];   // 几种底图轮着用，相邻的不重样
   defineRoom({
-    kind: 'build', name: '＋ 盖新会议室', art: 'site',
-    open: () => click('#new-project'), stay: true,
-    base(g, r, t, hover) {      // 工地：点了盖一间新的会议室
-      walls(g, r.x, r.y, r.w, r.h, '#bfb4a3', '#b2a693', false);
-      for (let x = r.x - 40; x < r.x + r.w; x += 12) for (let k = 0; k < 4; k++) rect(g, '#a99c88', x + k * 3 + (r.y % 3), r.y + 4 + k * 10, 6, 1);
-      floorboards(g, r.x, r.y + r.h, r.w, '#8d8174', '#776b5f');
-      for (let i = 0; i < 9; i++) { rect(g, i % 2 ? '#2f2a26' : '#f0ad2c', r.x + 6 + i * 6, r.y + r.h - 9, 6, 3); }
-      rect(g, C.slab, r.x + r.w - 1, r.y, 1, r.h);
-    },
-    live(g, r, t, hover) {
-      const cx = Math.round(r.x + r.w / 2), cy = Math.round(r.y + r.h / 2) - 2;
-      rect(g, hover ? '#4f9e5c' : '#7d7064', cx - 6, cy - 1, 13, 3); rect(g, hover ? '#4f9e5c' : '#7d7064', cx - 1, cy - 6, 3, 13);
-    },
+    ...office, kind: 'dev', order: 40, art: r => DEV_ART[r.i % DEV_ART.length], name: r => r.proj.name, badge: r => ({ n: r.proj.open }),
+    floors: ctx => { const n = ctx.projs.filter(p => p.room === 'dev').length; return n + n % 2; },   // 一层两间；剩一格就是待建的新项目
+    split: (it, ctx) => { const p = ctx.projs.filter(x => x.room === 'dev')[it.i]; return [p ? { kind: 'dev', extra: { proj: p, i: it.i } } : { kind: 'site' }]; },
+    base(g, r) { walls(g, r.x, r.y, r.w, r.h, '#d4e1ea', '#c3d3df'); floorboards(g, r.x, r.y + r.h, r.w); },
   });
-  defineRoom({
-    kind: 'empty', inert: true, art: 'meet',
-    live(g, r) { if (artOf('meet')) { g.globalAlpha = .35; rect(g, '#2b2228', r.x, r.y, r.w, r.h); g.globalAlpha = 1; } },
-    base(g, r) { walls(g, r.x, r.y, r.w, r.h, C.meet2, C.meet, false); floorboards(g, r.x, r.y + r.h, r.w, C.floor2, C.slab); put(g, 'BOOKSHELF', r.x + 8, r.y + r.h - 20); put(g, 'PLANT', r.x + r.w - 22, r.y + r.h - 36); },
-  });
+  defineRoom({ kind: 'site', art: 'site_wide', name: '＋ 新项目', stay: true, open: () => click('#new-project'), base(g, r) { walls(g, r.x, r.y, r.w, r.h, '#bfb4a3', '#b2a693', false); floorboards(g, r.x, r.y + r.h, r.w, '#8d8174', '#776b5f'); } });
+  // 2 层：左边一格分两个半间（Mass 开发室、人事部），右边编辑部；发行部在大堂旁边
+  defineRoom({ kind: 'second', order: 50, split: () => [{ kind: 'mass' }, { kind: 'hr' }] });
+  const fixed = (kind, name, c, more) => defineRoom({ ...office, kind, name, art: kind, badge: r => ({ n: projOf(r)?.open || 0 }), base(g, r) { walls(g, r.x, r.y, r.w, r.h, ...c); floorboards(g, r.x, r.y + r.h, r.w); }, ...more });
+  fixed('mass', 'Mass 开发室', ['#ddd8d0', '#cfc9bf'], { art: 'mass_half' });
+  fixed('editorial', '编辑部', ['#ecd3bd', '#e0c3a9'], { order: 51 });
+  fixed('publishing', '发行部', ['#ecdca8', '#dfcd93'], { order: 61, beside: true });
 
   // 空房：一层没填满的格子，以后的插件搬进来
   defineRoom({ kind: 'spare', inert: true, art: 'locked' });
 
   // 人事部：花名册（src/hr.js）
   defineRoom({
-    kind: 'hr', art: 'hr', order: 61, beside: true, name: '人事部', shows: '#hr',
+    kind: 'hr', art: 'hr_half', name: '人事部', shows: '#hr', desks: true,
     open: () => click('#hr-link'),
     base(g, r) { walls(g, r.x, r.y, r.w, r.h, C.lobby, C.lobby2); floorboards(g, r.x, r.y + r.h); },
-  });
-
-  // 工作间：一个 bot 一张桌，一层放不下就往上加一层
-  defineRoom({
-    kind: 'office', order: 50, multi: true, desks: true, shows: '#team',
-    name: r => (r.row ? `工作间 ${r.row + 1}` : '工作间 · 团队'),
-    floors: ctx => Math.ceil((ctx.bots.length + 1) / ctx.perRow),   // 总留一张空桌：点它招人
-    split: it => [{ kind: 'office', extra: { row: it.i } }],
-    open: () => click('#team-link'),
-    // 有底图时：perRow 个隔间（desk.png，62 宽）平均铺满整间，隔间之间一根木隔板
-    base(g, r) {
-      const a = cubicleArt();
-      walls(g, r.x, r.y, r.w, r.h, C.office, C.office2);
-      floorboards(g, r.x, r.y + r.h);
-      if (a) {
-        const step = r.w / L.perRow;
-        // 一格隔间一张图（cubicle，GPT 按格子 70×52 画的），差一两像素就拉一下；没有新图时用旧的 desk
-        const y = r.y + r.h - a.height;
-        for (let k = 0; k < L.perRow; k++) {
-          const x0 = Math.round(r.x + k * step), x1 = Math.round(r.x + (k + 1) * step);
-          hd(g, a, x0, y, x1 - x0, a.height, 0, 0, a.width, a.height);
-        }
-        for (let k = 1; k < L.perRow; k++) {   // 隔板：深色木条 + 一道亮边
-          const gx = Math.round(r.x + k * step) - 2;
-          sharedPost(g, gx + 2, r.y, r.h);   // 和房间之间一样的墙柱
-        }
-      } else put(g, 'SMALL_PAINTING', r.x + r.w - 30, r.y - 8);
-    },
-    live(g, r, t) {
-      const a = cubicleArt(), step = r.w / L.perRow;
-      for (const [id, d] of L.desks) {
-        if (d.fl !== r.fl) continue;
-        if (d.hire) { bubble(g, d.x + 24, d.line - 50 + f(t, 700) % 2, '+', '#4f9e5c'); continue; }
-        const ac = actors.get(id), b = ac?.b, seated = ac && ac.mode === 'sit' && ac.fl === r.fl;
-        if (!a) {
-          deskAt(g, b, d.x + 8, d.line, t, seated);
-          if (b?.state === 'waiting' && seated) bubble(g, d.x + 26, d.line - 62, '?', '#e39a1d');
-          if (b?.state === 'error' && seated) bubble(g, d.x + 26, d.line - 62, '!', '#d63f31');
-          continue;
-        }
-        // 人坐在桌子后面：先画人，再把底图上的显示器和桌子（第 27 行往下）盖回去，只露出头和肩
-        const ty = d.line + 4 - a.height, st = b?.state || 'offline';
-        if (seated && b) {
-          const col = st === 'working' ? 3 + f(t, 300) % 2 : st === 'idle' ? 5 + f(t, 1400) % 2 : st === 'offline' ? 3 : 3;
-          sprite(g, b.face, col, 0, d.x + 23, ty + (st === 'offline' ? 15 : 11), false, 28);
-          const k = Math.floor((d.x + DESK_STEP / 2 - r.x) / step), x0 = Math.round(r.x + k * step), x1 = Math.round(r.x + (k + 1) * step);
-          hd(g, a, x0, ty + 27, x1 - x0, a.height - 27, 0, 27, a.width, a.height - 27);
-        }
-        if (seated && st === 'working') {   // 进度条一来一回：不知道做到几成
-          rect(g, C.edge, d.x + 21, ty + 38, 20, 4); rect(g, '#5b4436', d.x + 22, ty + 39, 18, 2);
-          const k = f(t, 140) % 20, p = k <= 12 ? k : 24 - k;
-          rect(g, '#5fbf6f', d.x + 22 + p, ty + 39, 6, 2);
-        }
-        if (seated && st === 'offline') {
-          const k = still.matches ? -1 : f(t, 900) % 3;
-          glyph(g, 'z', d.x + 38, ty + 12 - (k === 0), '#8b7d6c'); glyph(g, 'z', d.x + 43, ty + 7 - (k === 1), '#8b7d6c');
-        }
-        if (st === 'waiting' && seated) bubble(g, d.x + 38, ty + 4 + f(t, 900) % 2, '?', '#e39a1d');
-        if (st === 'error' && seated) bubble(g, d.x + 38, ty + 4, '!', '#d63f31');
-      }
-    },
   });
 
   // 大堂：信件架（等你的事一封信一格）、前台（主管）、任务看板（没人接的事）
@@ -763,6 +712,11 @@
     for (const a of actors.values()) {
       if (a.mode === 'sit') continue;
       const line = lineOf(a.fl);
+      if (a.mode === 'stand') {   // 在人事部等安排：面朝外站着；手上有活的头上冒个点点
+        sprite(g, a.b.face, 0, 0, a.x - 8, line - 31);
+        if (a.b.state === 'working') bubble(g, a.x - 2, line - 45 + f(t, 500) % 2, '…', '#4f9e5c');
+        continue;
+      }
       if (a.mode === 'ride') { sprite(g, a.b.face, 1, 0, EX + 5, ey + 8, false, 32); continue; }
       if (a.mode === 'walk') sprite(g, a.b.face, f(t, 150) % 4, 2, a.x - 8, line - 31, a.dir < 0);
       else {
@@ -980,7 +934,7 @@
   }
   let labelKey = '';
   function placeLabels() {
-    const key = `${cam.x}|${cam.y}|${cam.s}|${innerWidth}|${innerHeight}|${roomMode?.kind}|${L.rooms.length}|${waiting()}|${[...L.desks.keys()].join()}|${(team.bots || []).map(b => b.name + b.state).join()}`;
+    const key = `${cam.x}|${cam.y}|${cam.s}|${innerWidth}|${innerHeight}|${roomMode?.kind}|${L.rooms.map(r => r.proj ? r.proj.name + r.proj.open : '').join()}|${waiting()}|${[...L.desks.keys()].join()}|${(team.bots || []).map(b => b.name + b.state + (team.quota?.[b.id]?.tight?.left ?? '')).join()}`;
     if (key === labelKey) return;
     labelKey = key;
     const dpr = devicePixelRatio || 1, u = cam.s / dpr;
@@ -989,15 +943,15 @@
       if (RK[r.kind]?.inert || !nameOf(r)) continue;
       const p = toScreen(r.x + 3, r.y + 3), bd = !r.locked && RK[r.kind].badge?.(r), va = viewArea();
       if (p.y < va.y - 4 || p.y > va.y + va.h - 12) continue;   // 镜头外（比如被房间窗口盖住）的牌子不放
-      out.push(`<span class="g-plate${r.kind === 'build' ? ' build' : ''}${r.locked ? ' locked' : ''}" data-x="${Math.round(p.x)}" data-y="${Math.round(p.y)}">${esc(nameOf(r))}${bd?.n ? `<b${bd.warn ? ' class="warn"' : ''}>${bd.n}</b>` : ''}</span>`);
+      out.push(`<span class="g-plate${r.locked ? ' locked' : ''}" data-x="${Math.round(p.x)}" data-y="${Math.round(p.y)}">${esc(nameOf(r))}${bd?.n ? `<b${bd.warn ? ' class="warn"' : ''}>${bd.n}</b>` : ''}</span>`);
     }
     if (u >= 1.4) for (const [id, d] of L.desks) {
       const b = (team.bots || []).find(x => x.id === id);
-      if (!b && !d.hire) continue;
-      const p = toScreen(d.x + (d.front ? 24 : 31), d.line + 1), va = viewArea();
-      if (d.hire) { if (p.y >= va.y && p.y <= va.y + va.h - 10) out.push(`<span class="g-name hire" data-x="${Math.round(p.x)}" data-y="${Math.round(p.y)}" data-c="1">＋ 招人</span>`); continue; }
+      if (!b && !d.free) continue;
+      const p = toScreen(d.x + d.w / 2, d.line + 1), va = viewArea();
+      if (d.free) { if (p.y >= va.y && p.y <= va.y + va.h - 10) out.push(`<span class="g-name free" data-x="${Math.round(p.x)}" data-y="${Math.round(p.y)}" data-c="1">缺${esc(d.post.name)}</span>`); continue; }
       if (p.y < va.y || p.y > va.y + va.h - 10) continue;
-      out.push(`<span class="g-name ${b.state}" data-x="${Math.round(p.x)}" data-y="${Math.round(p.y)}" data-c="1">${esc(b.name)}</span>`);
+      out.push(`<span class="g-name ${b.state}" data-x="${Math.round(p.x)}" data-y="${Math.round(p.y)}" data-c="1">${esc(b.name)}${b.state === 'paused' || d.stand ? '' : window.MassQuota?.tag(team.quota?.[id]) || ''}</span>`);
     }
     labels.innerHTML = out.join('');
     for (const el of labels.children) {
@@ -1020,7 +974,7 @@
     const bots = team.bots || [];
     const cost = bots.reduce((s, b) => s + (b.today?.cost || 0), 0);
     // 顶栏只放楼里看不出来的：时间天气、有新版时的更新按钮。
-    // 在干活看工位、等你的信看大堂信件架、没人接的事看看板、盖会议室点工地、招人点空工位、返回点窗口的 ×
+    // 在干活看工位、等你的信看大堂信件架、没人接的事看看板、招人去人事部、返回点窗口的 ×
     const vEl = $('#version'), upd = vEl && !/^v?\d+(\.\d+)*$/.test(vEl.textContent.trim()) ? vEl.textContent.trim() : '';
     // 钟点按所在地（和天一致）；有天气就跟一句气温和天气
     const d = WX ? new Date(Date.now() + WX.offset * 1000) : new Date(), U = !!WX;
@@ -1065,10 +1019,10 @@
   ];
   // 机房：三台引擎，一台一行；右边是它的动作按钮（安装 / 登录 / 退出），登录要的授权码出现在中间
   const ENGINES = [
-    { name: 'OpenCode Go', icon: 'i_key', more: ['#s-key-ocgo'] },
-    { name: 'Command Code', icon: 'i_key', more: ['#s-key-cmdcode'] },
-    { name: 'Codex', icon: 'i_server', state: '#f-codex-state', sw: ['#f-codex-act'], more: ['#f-codex-code-row'] },
-    { name: 'Claude Code', icon: 'i_server', state: '#f-claude-state', sw: ['#f-claude-act'], more: ['#f-claude-code-row'] },
+    { name: 'OpenCode Go', icon: 'i_key', more: ['#s-key-ocgo', '#q-ocgo'] },
+    { name: 'Command Code', icon: 'i_key', more: ['#s-key-cmdcode', '#q-cmdcode'] },
+    { name: 'Codex', icon: 'i_server', state: '#f-codex-state', sw: ['#f-codex-act'], more: ['#f-codex-code-row', '#q-codex'] },
+    { name: 'Claude Code', icon: 'i_server', state: '#f-claude-state', sw: ['#f-claude-act'], more: ['#f-claude-code-row', '#q-claude'] },
     { name: '模型列表', icon: 'i_book', more: ['#s-models'], wide: true },   // 亮着的才出现在 bot 设置的模型下拉里
   ];
   // 金库：数据放哪、跟 GitHub 同步、钥匙口令。「高级」折叠去掉，同步仓库直接摆出来
@@ -1226,7 +1180,7 @@
   function enter(r, deskId) {
     const d = RK[r.kind];
     if (!d || d.inert || r.locked) return;
-    if (deskId === HIRE) return click('#new-bot');
+    if (L.desks.get(deskId)?.free) { deskId = null; }   // 空桌：进这间房，岗位表里安排人
     if (deskId) click($(`#bots .bot-item[data-id="${CSS.escape(deskId)}"]`));
     else d.open?.(r);
     if (!d.stay) focusRoom(r, deskId);
@@ -1241,7 +1195,7 @@
     setTitle(deskId ? `${(team.bots || []).find(b => b.id === deskId)?.name || ''} 的工位` : nameOf(r));
     soon();
   }
-  const roomKey = r => `${r.kind}:${r.proj?.id || r.fl}`;
+  const roomKey = r => `${r.kind}:${r.proj?.id || ''}`;
   // 关窗口：先让窗口往下收、淡出（和镜头拉远同时），收完再真的藏起来
   let leaveTimer = 0;
   function leave() {
@@ -1262,10 +1216,11 @@
   function follow() {
     if (!on() || !roomMode || !L) return;
     let r = null, desk = null;
-    if (vis('#chat')) { desk = $('#bots .bot-item.active')?.dataset.id; const d = desk && L.desks.get(desk); r = d && L.rooms.find(x => x.fl === d.fl && d.x >= x.x && d.x < x.x + x.w); }
+    if (vis('#chat')) { desk = $('#bots .bot-item.active')?.dataset.id; const d = desk && L.desks.get(desk); r = d?.room; }
+    else if (vis('#project')) { const p = projects().find(x => x.id === $('#projects .proj-item.active')?.dataset.id); r = p && L.rooms.find(x => (p.room === 'dev' ? x.proj?.id === p.id : x.kind === p.room)); }
     else {
       const d = ROOMS.find(x => x.shows && vis(x.shows));
-      if (d) r = d.pick ? d.pick() : L.rooms.find(x => x.kind === d.kind);
+      if (d) r = L.rooms.find(x => x.kind === d.kind);
     }
     if (!r) return;
     const key = roomKey(r) + (desk || '');
@@ -1280,12 +1235,7 @@
     if (e.clientX < a.x || e.clientX > a.x + a.w || e.clientY < a.y || e.clientY > a.y + a.h) return {};
     const r = L.rooms.find(x => p.x >= x.x && p.x < x.x + x.w && p.y >= x.y && p.y < x.y + x.h) || null;
     let desk = null;
-    if (RK[r?.kind]?.desks) for (const [id, d] of L.desks) {
-      if (d.fl !== r.fl) continue;
-      if (d.front) { if (p.x >= d.x && p.x < d.x + 50 && p.y >= d.line - 52) desk = id; continue; }
-      const step = r.w / L.perRow, k = Math.floor((d.x + DESK_STEP / 2 - r.x) / step);   // 整格隔间都算这张桌
-      if (p.x >= r.x + k * step && p.x < r.x + (k + 1) * step) desk = id;
-    }
+    if (RK[r?.kind]?.desks) for (const [id, d] of L.desks) if (d.room === r && p.x >= d.x && p.x < d.x + d.w && p.y >= d.line - 46) desk = id;
     return { r, desk };
   }
 
@@ -1342,15 +1292,13 @@
       const b = e.target.closest('[data-act], [data-go]');
       if (!b) return;
       if (b.dataset.go === 'lobby') return enter(L.rooms.find(x => x.kind === 'lobby'));
-      ({ home: leave, hire: () => click('#new-bot'), build: () => click('#new-project'), version: () => click('#version') })[b.dataset.act]?.();
+      ({ home: leave, hire: () => click('#new-bot'), version: () => click('#version') })[b.dataset.act]?.();
     });
     cv.addEventListener('mousemove', e => {
       const { r, desk } = hit(e);
       let h = r && !RK[r.kind]?.inert && !r.locked ? r : null;
-      if (h?.kind === 'office') {   // 工作间：亮的是鼠标下那一格隔间（点了进那个人的工位），不是整排
-        const step = h.w / L.perRow, d = desk && L.desks.get(desk), k = d ? Math.floor((d.x + DESK_STEP / 2 - h.x) / step) : -1;
-        h = k >= 0 ? { kind: 'office', fl: h.fl, desk, x: Math.round(h.x + k * step), y: h.y, w: Math.round(h.x + (k + 1) * step) - Math.round(h.x + k * step), h: h.h } : null;
-      }
+      const d = desk && L.desks.get(desk);   // 鼠标在某张桌上：亮那一格（点了进那个人的工位），不是整间
+      if (d && !d.front) h = { kind: h.kind, fl: h.fl, desk, x: Math.round(d.x), y: d.line - 46, w: Math.round(d.w), h: 46 };
       const key = h ? `${h.fl}|${h.x}|${h.desk || ''}` : '';
       if (key !== hoverKey) { hoverKey = key; hover = h; soon(); }
       cv.style.setProperty('cursor', h || desk ? 'pointer' : 'default');
@@ -1403,13 +1351,13 @@
     document.addEventListener('visibilitychange', soon);
     if (on()) mount();
   }
-  // 别处（通知、测试）要直接进某个房间：go('lobby') / go('meet', 项目编号) / go('desk', bot 编号)
+  // 别处（通知、测试）要直接进某个房间：go('lobby') / go('dev', 项目编号) / go('desk', bot 编号)
   window.MassGame = {
     /** 名字 → 人物编号（像素头像用），不认识的给 null */
     faceOf(name) { const b = (team.bots || []).find(x => x.name === name || x.id === name); return b ? b.face ?? 0 : null; },
     go(kind, id) {
       if (!cv || !L) return false;
-      if (kind === 'desk') { const d = L.desks.get(id); const r = d && L.rooms.find(x => x.fl === d.fl && d.x >= x.x && d.x < x.x + x.w); if (r) enter(r, id); return !!r; }
+      if (kind === 'desk') { const r = L.desks.get(id)?.room; if (r) enter(r, id); return !!r; }
       const r = L.rooms.find(x => x.kind === kind && (!id || x.proj?.id === id));
       if (r) enter(r);
       return !!r;

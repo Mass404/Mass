@@ -23,12 +23,13 @@ function expand(dataDir, raw) {
     note: profile.note,
     duty: profile.line,
     profile,
+    post: profile.post,   // 在哪个岗（posts.js），没上岗是 null
     dutyText: gear.promptText(profile),
     model: raw.model || DEFAULT_MODEL,
     dir,
     workdir,
     allow: local.allow,
-    roots: [...new Set([dir, workdir, ...local.allow, path.join(dataDir, 'gear')])],   // 装备文件每个 bot 都要能读
+    roots: [...new Set([dir, workdir, ...local.allow, ...profile.dirs, path.join(dataDir, 'gear')])],   // 装备文件每个 bot 都要能读；上岗的能进岗位那个项目的目录，下岗就没了
     device: at.device,
     deviceName: at.name,
     here: at.here,
@@ -188,6 +189,7 @@ function memory(dataDir, id) {
 function remove(dataDir, id) {
   const bot = get(dataDir, id);
   if (bot.lead) throw new Error('主管不能删：先把别的 bot 设成主管');
+  require('./posts').leave(dataDir, id);   // 岗位空出来
   const bin = path.join(dataDir, '回收站', 'bots');
   fs.mkdirSync(bin, { recursive: true });
   const to = path.join(bin, `${id}-${new Date().toISOString().replace(/[:.]/g, '-')}`);

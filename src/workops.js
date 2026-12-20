@@ -9,7 +9,7 @@ const BRAND_FILES = ['brand.json', 'rules.json', 'games.json', 'guide.md'];
 
 // 老数据里没有「厂牌」项目就补上
 function ensureBrand(dir) {
-  if (!projects.projects(dir).some(p => p.name === '厂牌')) projects.saveProject(dir, { name: '厂牌', dirs: [], scope: '宣发' });
+  if (!projects.projects(dir).some(p => require('./posts').roomOf(p).room === 'editorial')) projects.saveProject(dir, { name: '厂牌', dirs: [], scope: '宣发' });
 }
 
 function make(dataDir) {

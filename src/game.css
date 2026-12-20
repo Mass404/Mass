@@ -122,7 +122,7 @@ body.g-on .switch::after { display: none; }
 body.g-on .switch:checked { background-image: url(../assets/ui/lever_on.png); background-size: 42px 46px; }
 body.g-on .switch:active { transform: translateY(1px); }
 
-/* ---------------------------------------------------------------- 会议室：进行中的事是白板上的便利贴 */
+/* ---------------------------------------------------------------- 办公室：进行中的事是白板上的便利贴 */
 body.g-on #project .pw-row {
   display: inline-flex; flex-direction: column; align-items: flex-start; gap: 6px; vertical-align: top; width: 200px; min-height: 92px; margin: 0 10px 12px 0; padding: 12px 12px 10px;
   background: #fbe07a; color: #3b2a2a; border: 0; border-radius: 0; box-shadow: inset 0 -4px 0 #d9b43a, 3px 3px 0 rgb(0 0 0 / .18); font-family: var(--pix); cursor: pointer; position: relative;
@@ -190,7 +190,7 @@ body.g-on :where(#g-hud .g-btn, #g-hud .g-stat, #main .chip-btn, #main .send, #m
 body.g-on #main :is(#brain-tabs, #brain-kinds) .link-quiet.on {
   background: var(--px-cream-lo) !important; box-shadow: inset 0 0 0 2px var(--px-ink), inset 0 4px 0 #c9ad7c !important; transform: translateY(1px);
 }
-/* 主要按钮（招人、盖会议室、发送、知道了）：绿色 */
+/* 主要按钮（招人、安排岗位、发送、知道了）：绿色 */
 body.g-on :is(#g-hud .g-btn:not(.back):not(.ver), #main .send, #main .chip-btn.primary) {
   background: var(--px-green) !important; color: #fffdf2 !important; text-shadow: 0 2px 0 var(--px-green-lo) !important;
   box-shadow: inset 0 0 0 2px var(--px-ink), inset 0 -6px 0 var(--px-green-lo), inset 0 4px 0 var(--px-green-hi) !important;
@@ -248,7 +248,7 @@ body.g-on.g-room #inbox { padding: 10px 18px 0; }
 body.g-on.g-room #inbox #inbox-list { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 22px; overflow: hidden; }
 body.g-on.g-room #inbox #inbox-list > .card-wrap { margin: 8px 0 0 !important; max-width: none; align-self: start; }
 body.g-on.g-room #inbox .now-wrap { position: relative; height: 100%; overflow: hidden; margin: 0 !important; padding-bottom: 4px; }
-/* 会议室、资料库：内容区占满，分页条压在底边 */
+/* 办公室、资料库：内容区占满，分页条压在底边 */
 body.g-on.g-room #project .proj-body, body.g-on.g-room #brain-list { position: relative; flex: 1; min-height: 0; overflow: hidden !important; height: 100%; }
 body.g-on.g-room #brain { display: flex; flex-direction: column; }
 /* 设置拆到各个房间：只露这个房间那一组，组名就是窗口标题，不再重复 */
@@ -800,7 +800,7 @@ body.g-on.g-room:has(#settings:not([hidden])) #main { bottom: 6px !important; }
 
 /* ---------------------------------------------------------------- 人事部：花名册 */
 #hr:not([hidden]) { display: flex; flex-direction: column; gap: 8px; height: 100%; padding: 14px 22px; box-sizing: border-box; }
-.hr-row { display: grid; grid-template-columns: 26px 40px 1.1fr 1.1fr 2.1fr 1fr 1fr; gap: 12px; align-items: center; min-height: 52px; padding: 0 12px; border-bottom: 2px dashed #d9c4a0; color: #3b2a2a; cursor: pointer; }
+.hr-row { display: grid; grid-template-columns: 26px 40px .8fr 1fr minmax(212px, 2fr) minmax(280px, 1.6fr) .7fr .5fr; gap: 12px; align-items: center; min-height: 52px; padding: 0 12px; border-bottom: 2px dashed #d9c4a0; color: #3b2a2a; cursor: pointer; }
 .hr-row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hr-head { min-height: 34px; cursor: default; color: #8a6a50; border-bottom: 2px solid #3b2a2a; flex: none; }
 .hr-list { position: relative; flex: 1; min-height: 0; overflow: hidden; }
@@ -824,3 +824,44 @@ body.g-on #main .hr-foot .button.danger:not(.primary) { color: #a3271d; }
 #team .s-paused .tb-front { filter: saturate(.25); } #team .s-paused .tb-led { background: rgb(0 0 0 / .35); }
 .g-name.paused { background: #6f6660; }
 .hr-effort-tag { margin-left: 8px; padding: 0 6px; font-style: normal; color: #7a4a12; background: #ffe7b0; box-shadow: inset 0 0 0 1px #b98a5a; }
+
+/* ---------------------------------------------------------------- 岗位（12-20）：一张桌一张卡，缺人的是虚线空位 */
+.g-name.free { background: #e9dcc0; color: #7a5a40; }
+.hr-was { margin-left: 8px; font-style: normal; color: #8a6a50; }
+.posts { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 14px; }
+.post-card { display: grid; grid-template-columns: 44px 1fr; grid-template-rows: auto auto auto; column-gap: 10px; align-items: center; width: 200px; min-height: 76px; padding: 8px 10px; border: 0; background: #fff3d6; color: #3b2a2a; box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 -5px 0 #e0c89a; font: inherit; text-align: left; cursor: pointer; }
+.post-card:hover { background: #ffe7b0; }
+.post-card > img, .post-seat { grid-row: 1 / span 3; width: 44px; height: 44px; background: #e0c89a; box-shadow: inset 0 0 0 2px #3b2a2a; }
+.post-seat { display: grid; place-items: center; font-style: normal; background: #fffdf5; color: #8a6a50; }
+.post-card > :is(b, span, em) { grid-column: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; font-weight: 400; line-height: 1.45; }
+.post-card > b { color: #8a4a2a; }
+.post-card.free { background: transparent; box-shadow: none; outline: 2px dashed #b98a5a; outline-offset: -2px; }
+.post-card.free > span { color: #a3271d; } .post-card.free > em { color: #8a6a50; }
+.post-card.add { width: 130px; background: transparent; box-shadow: none; } .post-card.add > b { grid-row: 1 / span 3; }
+.post-card:is(.free, .add):hover { background: #fff3d6; }
+.bd-post { margin: 0 0 8px; padding: 6px 12px; background: #ffe7b0; color: #3b2a2a; box-shadow: inset 0 0 0 2px #b98a5a; }
+#post-dialog { width: 520px; max-width: calc(100vw - 32px); }
+#post-dialog form { display: flex; flex-direction: column; gap: 12px; }
+#post-dialog label { display: grid; grid-template-columns: 72px 1fr; align-items: center; gap: 10px; }
+#post-dialog .post-limits { display: grid; grid-template-columns: 72px 1fr; gap: 10px; align-items: center; }
+#post-dialog .error:empty { display: none; }
+body.g-on.g-room #main #project .proj-body { max-width: none; padding: 14px 22px 0; }
+body.g-on #post-dialog :is(h2, label, .post-limits, .button, .link-quiet) { font-family: var(--pix); font-size: var(--fs, 14px); color: #3b2a2a; }
+body.g-on #post-dialog h2 { font-size: var(--fs2, 24px); }
+body.g-on #post-dialog .button.primary { color: #fffdf2; }
+body.g-on #post-dialog .danger { color: #a3271d; }
+
+/* ---------------------------------------------------------------- 额度（12-20）：每档各画各的；绿多于一半、黄多于两成、红快没了 */
+.q-tag { margin-left: 5px; font-style: normal; color: #bfe8a8; } .q-tag.mid { color: #ffd75e; } .q-tag.low { color: #ff9c86; }
+.hr-state .q-tag { margin-left: 10px; color: #356f3f; } .hr-state .q-tag.mid { color: #9a5b00; } .hr-state .q-tag.low { color: #a3271d; }
+.q-bar { display: inline-block; height: 10px; min-width: 24px; background: #d9c4a0; box-shadow: inset 0 0 0 2px #3b2a2a; padding: 2px; box-sizing: border-box; }
+.q-bar u { display: block; height: 100%; background: #5fae5c; } .q-bar.mid u { background: #e0a21f; } .q-bar.low u { background: #c2392c; }
+.hr-row > .q-row { display: flex; gap: 10px; }
+.q-cell { display: flex; align-items: center; gap: 4px; flex: 0 0 82px; } .q-cell:first-child { flex-basis: 94px; } .q-cell em { font-style: normal; color: #8a6a50; } .q-cell .q-bar { flex: 1; } .q-cell b { font-weight: 400; }
+.q-none { color: #a08a74; }
+[data-quota]:empty { display: none; } [data-quota] { flex: 1 1 100%; min-width: 0; }
+.q-line { display: grid; grid-template-columns: max-content minmax(24px, 200px) max-content 1fr; gap: 6px; align-items: center; min-height: 26px; color: #3b2a2a; }
+.q-line em { font-style: normal; color: #8a6a50; } .q-line b { font-weight: 400; } .q-line > span { color: #7d7064; white-space: nowrap; } .q-line > em + span { grid-column: 2 / -1; }
+.q-err { color: #9a5b00; padding: 4px 0; }
+body.g-on #project .proj-title .proj-act { opacity: 1; visibility: visible; }
+.tool-mid:has(> .tool-more > [data-quota]:not(:empty)) { flex-wrap: wrap; } .tool-mid .tool-more:has(> [data-quota]:not(:empty)) { flex: 1 1 100%; }

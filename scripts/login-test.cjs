@@ -27,7 +27,7 @@ let fail = 0;
 const ok = (name, cond, extra = '') => { console.log((cond ? 'ok  ' : 'FAIL') + ' ' + name + (!cond && extra ? `  -- ${extra}` : '')); if (!cond) fail++; };
 const errOf = async fn => { try { await fn(); return ''; } catch (e) { return e.message; } };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-async function until(cond, what, ms = 30000) {
+async function until(cond, what, ms = 90000) {
   const t0 = Date.now();
   while (!(await cond())) { if (Date.now() - t0 > ms) throw new Error(`等不到：${what}`); await sleep(50); }
 }

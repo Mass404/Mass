@@ -4,6 +4,8 @@
 const fs = require('fs');
 const path = require('path');
 const seed = require('./gear-seed');
+const posts = require('./posts');
+const projects = require('./projects');
 
 const gearDir = dataDir => path.join(dataDir, 'gear');
 const fileOf = (dataDir, id) => path.join(gearDir(dataDir), id, 'GEAR.md');
@@ -118,21 +120,30 @@ function equippedIds(dataDir, raw) {
 }
 
 /** bot 展开用：职业名、装备、边界和说话的话、一行职责 */
-function describe(dataDir, raw) {
+// 上了岗的：职业和装备照岗位的来，边界两边都算（取严的），自己身上选的职业装备先放着，下岗了再用
+function describe(dataDir, raw0) {
+  const post = raw0.id ? posts.of(dataDir, raw0.id) : null;
+  const raw = post ? { ...raw0, jobs: post.job ? [post.job] : [], gearAdd: post.gearAdd, gearOff: post.gearOff, limits: [...(raw0.limits || []), ...(post.limits || [])] } : raw0;
   const jobNames = (raw.jobs || []).map(id => jobs(dataDir).find(j => j.id === id)?.name).filter(Boolean);
   const byId = new Map(all(dataDir).map(g => [g.id, g]));
   const gear = equippedIds(dataDir, raw).map(id => byId.get(id)).filter(Boolean);
   const limits = seed.LIMITS.filter(l => (raw.limits || []).includes(l.id));
   const talk = seed.TALK.filter(t => (raw.talk || []).includes(t.id));
   const note = String(raw.duty || '').trim();
-  const line = [jobNames.length ? jobNames.join('、') : '', note].filter(Boolean).join('；');
-  return { jobNames, gear, limits, talk, note, line };
+  const line = [post ? posts.label(post) : jobNames.join('、'), post?.note, note].filter(Boolean).join('；');
+  const dirs = post && post.room !== 'editorial' && post.room !== 'publishing' ? projects.localDirs(dataDir, projects.getProject(dataDir, post.project)) : [];
+  return { post, dirs, jobNames, gear, limits, talk, note, line };
 }
 
 /** 写进 bot 开头的几节 */
 function promptText(d) {
   const parts = [];
-  if (d.jobNames.length) parts.push(`职业：${d.jobNames.join('、')}。`);
+  if (d.post) {
+    const all = d.post.room === 'editorial' || d.post.room === 'publishing';
+    parts.push(`岗位：${posts.label(d.post)}。${all ? '各个游戏的活都接。' : `只做 ${d.post.projectName} 的活，别的项目的不接，说清楚该找那个项目的人。`}`);
+    if (d.post.note) parts.push(`岗位要做的：${d.post.note}`);
+    if (d.dirs.length) parts.push(`${d.post.projectName} 在这台电脑上的目录：${d.dirs.join('、')}`);
+  } else if (d.jobNames.length) parts.push(`职业：${d.jobNames.join('、')}。`);
   if (d.talk.length) parts.push(`说话：${d.talk.map(t => t.text).join('')}`);
   if (d.note) parts.push(`补充：${d.note}`);
   let text = parts.join('\n') || '（还没定职业）';

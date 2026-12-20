@@ -119,7 +119,7 @@ function make({ dataDir, store, place, canRun, active, chatting, jobQueue, syncO
     const reg = place.registry(d), all = jobList();
     const cards = bots.map(b => ({
       id: b.id, name: b.name, duty: b.duty || '', model: b.model, lead: !!b.lead,
-      device: b.deviceName || '', here: b.here, face: faces[b.id],
+      device: b.deviceName || '', here: b.here, face: faces[b.id], post: b.post?.id || '',
       ...(b.here ? local(b, isToday) : remote(b, all, reg)),
       ...(b.paused ? { state: 'paused', deny: `「${b.name}」停用了，在人事部复工了才接活` } : {}),
     }));

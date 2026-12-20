@@ -5,7 +5,7 @@ const { redact } = require('./redact');
 
 const MAX_DEPTH = 2;   // 层数有限，免得互相转来转去
 
-function make({ store, dataDir, active, needWorking = () => {}, needRun, execRun, workRef, logWork, firstLineOf, usageLine, dispatchRemote }) {
+function make({ store, dataDir, active, needWorking = () => {}, needPost = () => {}, needRun, execRun, workRef, logWork, firstLineOf, usageLine, dispatchRemote }) {
   const place = require('./place');
   const running = new Map();  // 运行编号 → { bot, run, kids, stopped }，run 是 execRun 手里那份记录
   const live = new Map();     // 运行编号 → 正在跑的会话
@@ -48,6 +48,7 @@ function make({ store, dataDir, active, needWorking = () => {}, needRun, execRun
     if (!target) throw new Error(`没有叫「${name}」的同事`);
     if (target.id === from.id) throw new Error('不能找自己');
     needWorking(target);
+    needPost(target, (workId ? workRef(workId) : by.run?.work)?.project);
     // 绑在别台的：不在这里跑，写进队列就返回，不等
     if (dispatchRemote && !place.of(dataDir(), target.id).here) return dispatchRemote({ target, task, from, depth, by, work: () => (workId ? workRef(workId) : by.run?.work) });
     place.needDispatchable(dataDir(), target);   // 在建运行、往事里记派活之前

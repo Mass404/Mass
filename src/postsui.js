@@ -1,0 +1,102 @@
+// 房间里的岗位表和岗位设置框。岗位归项目：谁来坐、做什么、有什么边界都写在岗位上；装备在上岗的人的员工卡片里换。
+(() => {
+  const dlg = document.createElement('dialog');
+  dlg.id = 'post-dialog';
+  dlg.innerHTML = `<form method="dialog"><h2></h2>
+    <label>名字<input name="name" maxlength="20" autocomplete="off"></label>
+    <label>职业<select name="job"></select></label>
+    <label>谁来坐<select name="bot"></select></label>
+    <label>要做的<textarea name="note" rows="3" placeholder="这个岗位负责什么，换谁来都一样"></textarea></label>
+    <div class="post-limits"><span>边界</span><span class="bd-pills"></span></div>
+    <p class="error"></p>
+    <menu><button type="button" class="link-quiet danger" data-del>删除岗位</button><button value="cancel" formnovalidate class="button subtle">取消</button><button value="save" class="button primary">保存</button></menu></form>`;
+  document.body.append(dlg);
+  const form = dlg.querySelector('form'), err = dlg.querySelector('.error'), del = dlg.querySelector('[data-del]');
+  let list = [], post = null, limits = new Set();
+
+  const STATE = { idle: '空闲', working: '干活中', waiting: '等你', offline: '那台不在线', paused: '停用', error: '出错' };
+  let seats = new Map(), quota = {};
+  async function load() {
+    const [ps, t] = await Promise.all([call(window.mass.posts()), call(window.mass.team())]);
+    list = ps; seats = new Map(t.bots.map(b => [b.id, b])); quota = t.quota || {};
+    return list;
+  }
+  /** 一个项目的岗位表：一张桌一张卡，缺人的是虚线空位 */
+  function html(projectId) {
+    const cards = list.filter(p => p.project === projectId).map(p => {
+      const b = seats.get(p.bot);
+      return `<button type="button" class="post-card${b ? '' : ' free'}" data-post="${esc(p.id)}" title="${esc(p.note || '')}">
+        ${b ? `<img src="../assets/team/c/face_${b.face ?? 0}.png" alt="" draggable="false">` : '<i class="post-seat">?</i>'}
+        <b>${esc(p.name)}</b><span>${b ? esc(b.name) : '缺人'}</span>${b ? `<em class="hr-state s-${b.state}" title="${esc(MassQuota.tip(quota[b.id]))}">${STATE[b.state] || ''}${b.state === 'paused' ? '' : MassQuota.tag(quota[b.id])}</em>` : '<em>点一下安排</em>'}</button>`;
+    }).join('');
+    return `<div class="posts">${cards}<button type="button" class="post-card add" data-post=""><i class="post-seat">＋</i><b>加岗位</b></button></div>`;
+  }
+
+  function drawLimits() {
+    dlg.querySelector('.bd-pills').innerHTML = (appState.gear?.limits || []).map(l => `<button type="button" class="gp-chip bd-pill" data-limit="${esc(l.id)}" aria-pressed="${limits.has(l.id)}">${esc(l.name)}</button>`).join('');
+  }
+  async function open(projectId, id) {
+    appState = await call(window.mass.state());
+    await Promise.all([load(), loadBots()]);
+    const p = projects.find(x => x.id === projectId);
+    post = id ? list.find(x => x.id === id) : { id: '', project: projectId, name: '', job: '', limits: ['no-password'], note: '', gearAdd: [], gearOff: [], bot: '' };
+    if (!post) return;
+    limits = new Set(post.limits);
+    dlg.querySelector('h2').textContent = `${p?.room === 'dev' || p?.room === 'mass' ? p.name : p?.roomTitle || ''} · ${id ? post.name : '加岗位'}`;
+    form.note.value = post.note || '';
+    form.elements.name.value = post.name;
+    form.job.innerHTML = '<option value="">不设，装备自己配</option>' + (appState.gear?.jobs || []).filter(j => j.id !== 'lead').map(j => `<option value="${esc(j.id)}">${esc(j.name)}</option>`).join('');
+    form.job.value = post.job || '';
+    // 没上岗的排前面；已经在别的岗上的写明是从哪调来（一个人只上一个岗）
+    const can = bots.filter(b => !b.lead && !b.paused).sort((a, b) => !!a.post - !!b.post);
+    form.bot.innerHTML = '<option value="">先空着</option>' + can.map(b => `<option value="${esc(b.id)}">${esc(b.name)}${b.post && b.post.id !== post.id ? `（从 ${esc(b.post.label)} 调来）` : ''}</option>`).join('');
+    if (post.bot && !can.some(b => b.id === post.bot)) form.bot.insertAdjacentHTML('beforeend', `<option value="${esc(post.bot)}">${esc(seats.get(post.bot)?.name || '')}（停用）</option>`);
+    form.bot.value = post.bot || '';
+    drawLimits();
+    err.textContent = ''; del.hidden = !id; del.textContent = '删除岗位'; delete del.dataset.armed;
+    dlg.showModal();
+    form.elements.name.focus();
+  }
+  async function refresh() { await loadBots(); if (view === 'project') await renderProject(); if (view === 'hr') await MassHr.load(); }
+  form.addEventListener('submit', async e => {
+    if (e.submitter?.value !== 'save') return;
+    e.preventDefault();
+    try {
+      const saved = await call(window.mass.savePost({ id: post.id, project: post.project, name: form.elements.name.value, job: form.job.value, limits: [...limits], note: form.note.value, gearAdd: post.gearAdd, gearOff: post.gearOff }));
+      post.id = saved.id;   // 存下了但人没安排上时，再点保存不会又多一个岗位
+      if (form.bot.value !== (post.bot || '')) await call(window.mass.assignPost(saved.id, form.bot.value));
+      dlg.close();
+      await refresh();
+    } catch (error) { err.textContent = error.message; }
+  });
+  // 选了职业还没起名：岗位就叫职业的名字
+  form.job.addEventListener('change', () => { const n = form.elements.name, j = (appState.gear?.jobs || []).find(x => x.id === form.job.value); if (j && !n.value.trim()) n.value = j.name; });
+  form.addEventListener('click', e => {
+    const b = e.target.closest('[data-limit]');
+    if (!b) return;
+    if (limits.has(b.dataset.limit)) limits.delete(b.dataset.limit); else limits.add(b.dataset.limit);
+    drawLimits();
+  });
+  del.addEventListener('click', async () => {
+    if (!del.dataset.armed) { del.dataset.armed = '1'; del.textContent = '再点一次删除'; return; }
+    try { await call(window.mass.removePost(post.id)); dlg.close(); await refresh(); } catch (error) { err.textContent = error.message; }
+  });
+  $('#project').addEventListener('click', e => {
+    const b = e.target.closest('[data-post]');
+    if (b) open(proj.id, b.dataset.post).catch(error => toast(error.message));
+  });
+  // 一件事派给谁：这个项目在岗的人，加上不归项目的（主管、没上岗的）；编辑部、发行部替所有游戏干活，也列上
+  $('#project').addEventListener('change', async e => {
+    if (!e.target.matches('.work-give')) return;
+    const id = e.target.value;
+    if (!id) return;
+    e.target.value = '';
+    try { await call(window.mass.teamAssign(id, proj.work)); toast(`派给「${seats.get(id)?.name || ''}」了`); await loadProjects(); } catch (error) { toast(error.message); }
+  });
+  function giveHtml(projectId) {
+    const shared = new Set(['editorial', 'publishing']);
+    const can = [...seats.values()].filter(b => b.state !== 'paused').map(b => ({ b, p: list.find(p => p.id === b.post) })).filter(({ p }) => !p || p.project === projectId || shared.has(p.room)).sort((x, y) => (y.p?.project === projectId) - (x.p?.project === projectId));
+    return can.length ? `<select class="work-give" aria-label="派给"><option value="">派给…</option>${can.map(({ b, p }) => `<option value="${esc(b.id)}">${esc(b.name)}${p ? ` · ${esc(p.name)}` : b.lead ? ' · 主管' : ''}</option>`).join('')}</select>` : '';
+  }
+  window.MassPosts = { load, html, giveHtml, open };
+})();

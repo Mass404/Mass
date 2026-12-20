@@ -701,7 +701,7 @@ async function loadProjects() {
 }
 
 function renderProjects() {
-  $('#projects').innerHTML = projects.map(p => `<button class="bot-item proj-item ${view === 'project' && p.id === proj.id ? 'active' : ''}" data-id="${esc(p.id)}"><span class="bot-name">${esc(p.name)}</span>${p.open ? `<span class="count">${p.open}</span>` : ''}</button>`).join('');
+  $('#projects').innerHTML = projects.map(p => `<button class="bot-item proj-item ${view === 'project' && p.id === proj.id ? 'active' : ''}" data-id="${esc(p.id)}" data-room="${esc(p.room)}"><span class="bot-name">${esc(p.name)}</span>${p.open ? `<span class="count">${p.open}</span>` : ''}</button>`).join('');
 }
 
 async function openProject(id, workId = null, editing = false) {
@@ -742,7 +742,7 @@ async function renderProject() {
   if (!p) { box.innerHTML = ''; return; }
   const draft = box.querySelector('.pw-note input')?.value || '';
   const id = p.id;
-  projData = await fetchProjData(p);
+  [projData] = await Promise.all([fetchProjData(p), window.MassPosts?.load()]);
   if (view !== 'project' || proj.id !== id) return;
   const work = proj.work && projData.find(w => w.id === proj.work);
   box.innerHTML = `<div class="proj-body">${work ? workHtml(p, work) : projectHtml(p)}</div>`;
@@ -776,7 +776,8 @@ function projectHtml(p) {
     const u = usageText({ input: x.input, output: x.output, cost: x.cost });
     return `<div class="pp-row">${avatar(x.who, 'sm')}<span class="pp-name">${esc(nameOf(x.who))}</span><span class="pp-n">${x.works.size} 件事</span>${u ? `<span class="run-usage">${u}</span>` : ''}</div>`;
   }).join('');
-  return `${p.id && proj.editing ? projectEditHtml(p) : `<div class="proj-title"><h1>${esc(p.name)}</h1><button class="link-quiet proj-act" data-act="p-edit">改</button></div>`}
+  return `${proj.editing ? projectEditHtml(p) : `<div class="proj-title"><h1>${esc(p.room === 'dev' ? p.name : p.roomTitle)}</h1><button class="link-quiet proj-act" data-act="p-edit">改</button>${p.room === 'dev' ? '<button class="link-quiet proj-act" data-act="p-new">＋ 新项目</button>' : ''}</div>`}
+    <h3>岗位</h3>${window.MassPosts?.html(p.id) || ''}
     ${ppl ? `<h3>参与的人</h3>${ppl}` : ''}
     <h3>进行中<button class="link-quiet h3-add" data-act="p-add" aria-label="新开一件事">＋</button></h3>${proj.adding ? '<input class="new-work" autocomplete="off" aria-label="新事">' : ''}${openGroups(open, row)}
     ${done.length ? `<h3><button class="link-quiet fold ${proj.doneOpen ? 'open' : ''}" data-act="p-done">已完成 ${done.length}</button></h3>${proj.doneOpen ? done.map(row).join('') : ''}` : ''}
@@ -824,7 +825,7 @@ function workHtml(p, w) {
     ${proj.titleEditing ? `<input class="work-title work-title-input" value="${esc(w.title)}" autocomplete="off" aria-label="标题">` : `<h1 class="work-title" data-act="p-title">${esc(w.title)}</h1>`}
     <div class="work-meta">${avatar(w.by, 'xs')}<span>${esc(nameOf(w.by))} 提出</span>${total ? `<span>${esc(total)}</span>` : ''}<span>${w.status === 'done' ? '已完成' : w.waiting ? `进行中 · 等 ${esc(nameOf(w.waiting))}` : '进行中'}</span><span>你 ${w.interventions || 0} 次</span></div>
     <div class="ev-list">${ev}</div>
-    <form class="pw-note" data-work="${esc(w.id)}"><input autocomplete="off" aria-label="备注"><button class="link-quiet" type="button" data-act="${w.status === 'done' ? 'p-reopen' : 'p-finish'}">${w.status === 'done' ? '重开' : '完成'}</button></form>`;
+    <form class="pw-note" data-work="${esc(w.id)}"><input autocomplete="off" aria-label="备注"><button class="link-quiet" type="button" data-act="${w.status === 'done' ? 'p-reopen' : 'p-finish'}">${w.status === 'done' ? '重开' : '完成'}</button>${w.status === 'done' ? '' : window.MassPosts?.giveHtml(p.id) || ''}</form>`;
 }
 
 async function loadEvTraces() {
@@ -865,6 +866,7 @@ $('#project').addEventListener('click', async e => {
   if (act === 'job-act') return doJobAct(b);
   const p = projects.find(x => x.id === proj.id);
   try {
+    if (act === 'p-new') return $('#new-project').click();
     if (act === 'p-edit') { projScopes = await call(window.mass.projectScopes()); proj.editing = true; return renderProject(); }
     if (act === 'p-cancel') { proj.editing = false; proj.confirmDel = false; return renderProject(); }
     if (act === 'p-del') {
@@ -1224,7 +1226,7 @@ function showBotPaths() {
 }
 
 // 职业和装备（12-18）：RPG 背包。选职业带一套默认装备；身上的格子点一下卸下，工具房的格子点一下装上；鼠标停在哪件，下面一行写它是干什么的
-let gearDraft = null, bagTab = '', bagSel = '', wornPage = 0, shelfPage = 0;
+let botPost = null, gearDraft = null, bagTab = '', bagSel = '', wornPage = 0, shelfPage = 0;
 const PAGE = 12;   // 身上 4×3、工具房 6×2，放不下就翻页（不滚动）
 const pager = (kind, page, pages) => pages > 1 ? `<span class="bag-pager"><button type="button" class="bag-pg" data-pg="${kind}" data-d="-1" ${page ? '' : 'disabled'} aria-label="上一页">‹</button>${page + 1}/${pages}<button type="button" class="bag-pg" data-pg="${kind}" data-d="1" ${page < pages - 1 ? '' : 'disabled'} aria-label="下一页">›</button></span>` : '';
 const BAG_ROWS = 3, BAG_COLS = 4;   // 身上 3×4、工具房每页 3×4，不滚动
@@ -1284,7 +1286,7 @@ $('#bot-dialog').addEventListener('click', e => {
   if (!b) return;
   const { kind, id } = b.dataset, d = gearDraft;
   const flip = set => set.has(id) ? set.delete(id) : set.add(id);
-  if (kind === 'job') flip(d.jobs);
+  if (kind === 'job') { if (botPost && !d.jobs.has(id)) d.jobs.clear(); flip(d.jobs); }   // 一个岗位一个职业
   else if (kind === 'limit') flip(d.limits);
   else if (kind === 'talk') flip(d.talk);
   else if (kind === 'gear') { if (d.gearAdd.has(id)) d.gearAdd.delete(id); else d.gearOff.add(id); }
@@ -1336,7 +1338,12 @@ async function openBotDialog(bot) {
   $('#bot-dialog-title').textContent = bot ? '编辑 bot' : '新建 bot';
   $('#f-name').value = bot?.name ?? '';
   $('#f-duty').value = bot ? bot.note ?? '' : '';
-  gearDraft = { jobs: new Set(bot?.jobs || []), gearAdd: new Set(bot?.gearAdd || []), gearOff: new Set(bot?.gearOff || []), limits: new Set(bot ? bot.limits || [] : ['no-system', 'no-password']), talk: new Set(bot ? bot.talk || [] : ['short', 'zh', 'conclusion']) };
+  // 在岗：背包里就是岗位的那一套，改了记在岗位上，换人来也用它
+  botPost = bot?.post ? (await call(window.mass.posts())).find(p => p.id === bot.post.id) : null;
+  const wear = botPost ? { ...botPost, jobs: botPost.job ? [botPost.job] : [] } : bot;
+  $('#f-post').hidden = !botPost;
+  if (botPost) $('#f-post').textContent = `在岗：${botPost.label}。职业和装备是岗位的，换人来也用这一套`;
+  gearDraft = { jobs: new Set(wear?.jobs || []), gearAdd: new Set(wear?.gearAdd || []), gearOff: new Set(wear?.gearOff || []), limits: new Set(bot ? bot.limits || [] : ['no-system', 'no-password']), talk: new Set(bot ? bot.talk || [] : ['short', 'zh', 'conclusion']) };
   renderGearPick();
   // 同名的几条只留最近报到的那条：重装过的电脑会留下一条旧编号（12-18：两个 Mass-PC）。有 bot 绑着的旧编号照留，不然改不回来
   const bound = new Set(bots.map(b => b.device));
@@ -1380,11 +1387,12 @@ $('#bot-form').addEventListener('submit', async event => {
   event.preventDefault();
   if (!$('#f-name').value.trim()) { botPage('gear'); $('#f-name').focus(); $('#bot-error').textContent = '先起个名字'; return; }
   const g = gearDraft;
-  const input = { name: $('#f-name').value, note: $('#f-duty').value, jobs: [...g.jobs], gearAdd: [...g.gearAdd], gearOff: [...g.gearOff], limits: [...g.limits], talk: [...g.talk], workdir: $('#f-workdir').value, model: $('#f-model').value, effort: $('#f-effort').value, allow: allowDraft, lead: $('#f-lead').checked };
+  const input = { name: $('#f-name').value, note: $('#f-duty').value, ...(botPost ? { jobs: editing.jobs, gearAdd: editing.gearAdd, gearOff: editing.gearOff } : { jobs: [...g.jobs], gearAdd: [...g.gearAdd], gearOff: [...g.gearOff] }), limits: [...g.limits], talk: [...g.talk], workdir: $('#f-workdir').value, model: $('#f-model').value, effort: $('#f-effort').value, allow: allowDraft, lead: $('#f-lead').checked };
   const device = $('#f-device').value;
   if (!editing || device !== $('#f-device').dataset.was) input.device = device;   // 没动就不送：老 bot 保持没绑
   try {
     const bot = editing ? await call(window.mass.updateBot(editing.id, input)) : await call(window.mass.createBot(input));
+    if (botPost) await call(window.mass.savePost({ ...botPost, job: [...g.jobs][0] || '', gearAdd: [...g.gearAdd], gearOff: [...g.gearOff] }));
     $('#bot-dialog').close();
     await loadBots();
     if (view === 'hr') MassHr.load(); else selectBot(bot.id);   // 从花名册点开的，存完留在花名册

@@ -3,6 +3,7 @@
 import * as pi from './pi.mjs';
 import * as codex from './codex.mjs';
 import * as claude from './claude.mjs';
+import * as quota from './quota.mjs';
 
 const engineOf = model => (String(model || '').startsWith('codex/') ? 'codex' : String(model || '').startsWith('claude/') ? 'claude' : 'pi');
 const fileEngine = file => { const m = /_(codex|claude)_[0-9a-f]+\.jsonl$/.exec(String(file || '')); return m ? m[1] : 'pi'; };
@@ -26,6 +27,13 @@ export const setCodexExe = codex.setExe;
 export const codexState = () => ({ exe: codex.exe(), loggedIn: codex.loggedIn(), ready: codex.ready(), models: codex.models() });
 export const claudeState = () => ({ exe: claude.exe(), loggedIn: claude.loggedIn(), ready: claude.ready(), models: claude.models() });
 export async function refreshClaude() { claude.setExe(claude.find()); await claude.checkAuth(); return claudeState(); }
+
+/** 这台电脑能查的几家额度各怎么查；没装、没登录、没 key 的不列 */
+export const quotaAsks = ({ ocgoKey, fetch }) => ({
+  ...(codex.ready() ? { codex: () => quota.askCodex(codex.exe()) } : {}),
+  ...(claude.ready() ? { claude: () => quota.askClaude(claude.exe()) } : {}),
+  ...(ocgoKey ? { ocgo: () => quota.askOpenCode(ocgoKey, fetch) } : {}),
+});
 
 export const knownModels = () => [...pi.knownModels(), ...codex.models(), ...(claude.exe() ? claude.models() : [])];
 // 各模型真实支持的思考强度档位；Claude Code 的档位本机没法核实，先不给假选项

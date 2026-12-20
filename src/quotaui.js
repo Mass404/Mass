@@ -1,0 +1,36 @@
+// 额度的画法，楼里、花名册、岗位卡、机房共用：5 小时、每周、每月各是各的，从不合成一个数。
+// 数是「还剩」多少：多于一半绿，多于两成黄，再少红。
+window.MassQuota = (() => {
+  const SHORT = { '5h': '5时', week: '周', month: '月' };
+  const short = t => SHORT[t.key] || t.label;
+  const tone = left => (left > 50 ? 'ok' : left > 20 ? 'mid' : 'low');
+  function back(iso) {   // 几时恢复：今天只写钟点，别的写几号
+    if (!iso) return '';
+    const d = new Date(iso), hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    return d.toDateString() === new Date().toDateString() ? `今天 ${hm} 恢复` : `${d.getMonth() + 1}/${d.getDate()} ${hm} 恢复`;
+  }
+  const tip = q => (q?.tiers?.length ? `${q.service || ''} 还剩\n${q.tiers.map(t => `${t.label} ${t.left}%${t.resetsAt ? `，${back(t.resetsAt)}` : ''}`).join('\n')}` : '');
+  /** 最紧的那一档，写明是哪档 */
+  const tag = q => (q?.tight ? `<i class="q-tag ${tone(q.tight.left)}">${esc(short(q.tight))}${q.tight.left}%</i>` : '');
+  const bar = left => `<i class="q-bar ${tone(left)}" data-left="${left}"><u></u></i>`;
+  /** 每档一小条，一行排开 */
+  const row = q => (q?.tiers?.length ? `<span class="q-row" title="${esc(tip(q))}">${q.tiers.map(t => `<span class="q-cell"><em>${esc(short(t))}</em>${bar(t.left)}<b>${t.left}%</b></span>`).join('')}</span>` : '<span class="q-none">查不到</span>');
+  /** 机房里一家一块：每档一行，带几时恢复 */
+  const full = q => `${(q?.tiers || []).map(t => `<div class="q-line"><em>${esc(t.label)}</em>${bar(t.left)}<b>剩 ${t.left}%</b><span>${back(t.resetsAt)}</span></div>`).join('')}${q?.credits ? `<div class="q-line"><em>点数</em><span>用完后还有 ${q.credits}</span></div>` : ''}${q?.error ? `<div class="q-err">没查到：${esc(q.error)}</div>` : ''}`;
+  /** 条的长短（页面不许内联 style，画完再设） */
+  const paint = box => { for (const b of box.querySelectorAll('.q-bar')) b.firstElementChild.style.setProperty('width', `${b.dataset.left}%`); };
+
+  async function engines(force) {
+    const all = await call(window.mass.quota(force));
+    for (const el of document.querySelectorAll('[data-quota]')) {
+      const id = el.dataset.quota;
+      el.innerHTML = id === 'cmdcode' ? (appState.keys?.cmdcode ? '<div class="q-err">它没有查额度的接口，到 commandcode.ai 的 Usage 页看</div>' : '') : full(all[id]);
+      paint(el);
+    }
+  }
+  // 机房一打开就查，开着的时候每分钟再看一次
+  const show = () => { if (document.querySelector('[data-quota]')?.parentElement.offsetParent) engines().catch(() => {}); };
+  new MutationObserver(show).observe($('#settings'), { attributes: true, attributeFilter: ['hidden', 'class'] });
+  setInterval(show, 60e3);
+  return { tag, row, full, tip, paint, engines };
+})();

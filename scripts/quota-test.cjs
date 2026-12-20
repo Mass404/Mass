@@ -1,0 +1,39 @@
+// node scripts/quota-test.cjs
+// 额度：三家的回答怎么认、过了恢复时间当满的、最紧的一档；问的过程用假程序和假网络走一遍。
+const path = require('path'), fs = require('fs'), os = require('os'), { pathToFileURL } = require('url');
+const V = require('../src/quotaview');
+let fail = 0;
+const ok = (name, cond, extra = '') => { console.log((cond ? 'ok  ' : 'FAIL') + ' ' + name + (!cond && extra ? `  -- ${extra}` : '')); if (!cond) fail++; };
+const errOf = async fn => { try { await fn(); return ''; } catch (e) { return e.message; } };
+(async () => {
+  const Q = await import(pathToFileURL(path.join(__dirname, '..', 'src', 'engine', 'quota.mjs')).href);
+  const soon = new Date(Date.now() + 3600e3).toISOString(), past = new Date(Date.now() - 1000).toISOString();
+  const keys = q => q.tiers.map(t => `${t.key}:${t.used}`).join(' ');
+  let q = Q.fromCodex({ rateLimits: { primary: { usedPercent: 44, windowDurationMins: 10080, resetsAt: 1798325527 }, secondary: null, credits: { hasCredits: true, unlimited: false, balance: '7936.65' } } });
+  ok('Codex 只有每周一档，点数另记', keys(q) === 'week:44' && q.credits === 7936 && q.tiers[0].resetsAt === new Date(1798325527e3).toISOString(), JSON.stringify(q));
+  q = Q.fromCodex({ rateLimits: { primary: { usedPercent: 80, windowDurationMins: 10080 }, secondary: { usedPercent: 10, windowDurationMins: 300 } } });
+  ok('Codex 两档：短的排前', keys(q) === '5h:10 week:80');
+  q = Q.fromOpenCode({ usage: { rolling: { status: 'ok', percent: 30, resetsAt: soon }, weekly: { status: 'rate-limited', percent: 100, resetsAt: soon }, monthly: { status: 'ok', percent: 50, resetsAt: soon } } });
+  ok('OpenCode Go 三档分开', keys(q) === '5h:30 week:100 month:50');
+  ok('最紧的是用完的每周', V.tightest(V.view(q)).key === 'week' && V.tightest(V.view(q)).left === 0);
+  q = Q.fromClaude({ rate_limits_available: true, rate_limits: { five_hour: { utilization: 12.4, resets_at: past }, seven_day: { utilization: 70, resets_at: soon }, seven_day_opus: { utilization: 90, resets_at: soon }, seven_day_sonnet: null } });
+  ok('Claude 的档', keys(q) === '5h:12 week:70 week-opus:90');
+  ok('过了恢复时间：那一档算满', V.view(q).tiers[0].left === 100 && V.view(q).tiers[0].resetsAt === '');
+  ok('Opus 的限额只算给 Opus', V.tightest(V.forModel(V.view(q), 'claude/opus')).key === 'week-opus' && V.tightest(V.forModel(V.view(q), 'claude/sonnet')).key === 'week');
+  ok('没登录就说查不到，不报 0', /没说额度/.test(await errOf(() => Q.fromClaude({ rate_limits_available: false, rate_limits: null }))) && V.view(null) === null && V.tightest(null) === null);
+  ok('认得是哪家', V.serviceOf('ocgo/x') === 'ocgo' && V.serviceOf('别的/x') === '');
+
+  let sent;
+  const net = (status, body) => async (url, o) => { sent = { url, o }; return { status, ok: status === 200, json: async () => body }; };
+  await Q.askOpenCode('k1', net(200, { usage: { rolling: { status: 'ok', percent: 1, resetsAt: soon } } }));
+  ok('key 只送到 opencode.ai，不跟着跳转', sent.url.startsWith('https://opencode.ai/') && sent.o.headers.Authorization === 'Bearer k1' && sent.o.redirect === 'error');
+  ok('key 不对、没套餐说得清楚', /key 不对/.test(await errOf(() => Q.askOpenCode('x', net(401)))) && /没有 Go 套餐/.test(await errOf(() => Q.askOpenCode('x', net(403)))));
+
+  // 假的 codex：照 app-server 的规矩一问一答
+  ok('程序不在：报错，不挂住', !!await errOf(() => Q.askCodex(path.join(os.tmpdir(), '没有这个.exe'))));
+  ok('程序马上退了：报错，不挂住', !!await errOf(() => Q.askCodex(process.execPath)));
+  const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.html'), 'utf8'), js = fs.readFileSync(path.join(__dirname, '..', 'src', 'quotaui.js'), 'utf8');
+  ok('页面载入了额度，机房四家都有位置', html.includes('quotaui.js') && ['ocgo', 'cmdcode', 'codex', 'claude'].every(k => html.includes(`data-quota="${k}"`)) && !/style\s*=/.test(js));
+  console.log(fail ? `${fail} 项没过` : '全部通过');
+  process.exit(fail ? 1 : 0);
+})();

@@ -2,17 +2,19 @@
 // 点名字开员工卡片（app.js 的 bot 编辑框）。状态、头像和「团队」页同一份数据（team:get）。
 (() => {
   const page = $('#hr');
-  page.innerHTML = `<div class="hr-row hr-head"><button type="button" class="hr-check" data-all aria-label="全选"></button><span></span><span>名字</span><span>职业</span><span>模型</span><span>电脑</span><span>状态</span></div>
+  page.innerHTML = `<div class="hr-row hr-head"><button type="button" class="hr-check" data-all aria-label="全选"></button><span></span><span>名字</span><span>在岗</span><span>模型</span><span>额度还剩</span><span>电脑</span><span>状态</span></div>
     <div class="hr-list"></div><div class="hr-foot"></div>`;
   const list = page.querySelector('.hr-list'), foot = page.querySelector('.hr-foot'), all = page.querySelector('[data-all]');
   const LABEL = { idle: '空闲', working: '干活中', waiting: '等你', offline: '那台不在线', paused: '停用', error: '出错' };
   const picked = new Set();
-  let seats = new Map(), mode = '', busyNow = false;   // mode：底栏开着哪个小表单（model / device / leave）
+  let seats = new Map(), posts = [], quota = {}, mode = '', busyNow = false;   // mode：底栏开着哪个小表单（model / device / post / leave）
 
   const rows = () => [...bots].sort((a, b) => b.lead - a.lead || a.paused - b.paused);
   const jobsOf = b => {
+    if (b.post) return esc(b.post.label);
     const names = b.jobs.map(id => appState.gear?.jobs.find(j => j.id === id)?.name).filter(Boolean);
-    return names.length ? esc(names.join('、')) : b.lead ? '主管' : '<span class="hr-miss">没选</span>';
+    if (b.jobs.some(id => ['archivist', 'assistant'].includes(id))) return esc(names.join('、'));   // 公司岗位，不归哪个项目
+    return b.lead ? '主管' : `<span class="hr-miss">没上岗</span>${names.length ? `<em class="hr-was">${esc(names.join('、'))}</em>` : ''}`;
   };
   function stateOf(b) {
     const s = b.paused ? 'paused' : seats.get(b.id)?.state || 'idle';
@@ -26,8 +28,8 @@
       <button type="button" class="hr-check" aria-pressed="${picked.has(b.id)}" aria-label="选 ${esc(b.name)}"></button>
       <img class="hr-face" src="../assets/team/c/face_${seats.get(b.id)?.face ?? 0}.png" alt="" draggable="false">
       <span><button type="button" class="hr-name" title="打开员工卡片">${esc(b.name)}</button></span>
-      <span>${jobsOf(b)}</span><span title="${esc(b.model)}${b.effort ? `，思考强度 ${esc(b.effort)}` : ''}">${esc(modelLabel(b.model))}${b.effort ? `<em class="hr-effort-tag">${esc(EFFORT_TEXT[b.effort] || b.effort)}</em>` : ''}</span><span>${esc(b.deviceName || '')}</span>${stateOf(b)}</div>`).join('');
-    if (list.dataset.html !== html) { list.dataset.html = html; list.innerHTML = html; }
+      <span>${jobsOf(b)}</span><span title="${esc(b.model)}${b.effort ? `，思考强度 ${esc(b.effort)}` : ''}">${esc(modelLabel(b.model))}${b.effort ? `<em class="hr-effort-tag">${esc(EFFORT_TEXT[b.effort] || b.effort)}</em>` : ''}</span>${MassQuota.row(quota[b.id])}<span>${esc(b.deviceName || '')}</span>${stateOf(b)}</div>`).join('');
+    if (list.dataset.html !== html) { list.dataset.html = html; list.innerHTML = html; MassQuota.paint(list); }
     drawFoot();
   }
   function drawFoot() {
@@ -37,8 +39,9 @@
     let html;
     if (mode === 'model') html = `<span>${sel.length} 个人换成</span><select class="hr-engine" aria-label="模型服务"></select><select class="hr-model" aria-label="模型"></select><select class="hr-effort" aria-label="思考强度"></select>${btn('save-model', '换', 'primary')}${btn('back', '取消', 'subtle')}`;
     else if (mode === 'device') html = `<span>${sel.length} 个人搬到</span><select class="hr-device" aria-label="电脑"></select>${btn('save-device', '搬', 'primary')}${btn('back', '取消', 'subtle')}`;
+    else if (mode === 'post') html = `<span>${esc(sel[0].name)} 去</span><select class="hr-post" aria-label="岗位"></select>${btn('save-post', '安排', 'primary')}${sel[0].post ? btn('off-post', '下岗') : ''}${btn('back', '取消', 'subtle')}`;
     else if (mode === 'leave') html = `<span>${esc(sel.map(b => b.name).join('、'))} 离职？记忆和对话一起进回收站</span>${btn('save-leave', '确定离职', 'danger')}${btn('back', '取消', 'subtle')}`;
-    else if (sel.length) html = `<span>选了 ${sel.length} 个</span>${btn('model', '模型 / 强度')}${btn('device', '换电脑')}${sel.length === 1 ? btn('copy', '复制') : ''}${sel.every(b => b.paused) ? btn('resume', '复工') : btn('pause', '停用')}${btn('leave', '离职', 'danger')}`;
+    else if (sel.length) html = `<span>选了 ${sel.length} 个</span>${sel.length === 1 && !sel[0].lead && !sel[0].paused ? btn('post', '安排岗位') : ''}${btn('model', '模型 / 强度')}${btn('device', '换电脑')}${sel.length === 1 ? btn('copy', '复制') : ''}${sel.every(b => b.paused) ? btn('resume', '复工') : btn('pause', '停用')}${btn('leave', '离职', 'danger')}`;
     else html = `<span class="muted">点名字开员工卡片，勾几个可以一起改</span><i class="hr-gap"></i>${btn('hire', '＋ 招人', 'primary')}`;
     if (foot.dataset.html === html) return;   // 没变就不重画：正选着模型，别的 bot 状态变了不能把下拉冲掉
     foot.dataset.html = html; foot.innerHTML = html;
@@ -59,6 +62,10 @@
       mod.addEventListener('change', levels);
       eng.addEventListener('change', fill); fill();
     }
+    if (mode === 'post') {   // 缺人的排前面；有人的写明会把谁换下来
+      const free = p => !p.bot, name = p => bots.find(b => b.id === p.bot)?.name || '';
+      foot.querySelector('.hr-post').innerHTML = posts.filter(p => p.bot !== sel[0].id).sort((a, b) => free(b) - free(a)).map(p => `<option value="${esc(p.id)}">${esc(p.label)}${free(p) ? '' : `（换下 ${esc(name(p))}）`}</option>`).join('');
+    }
     if (mode === 'device') {
       const devs = [{ id: '*', name: '每台电脑' }, ...appState.devices];
       const box = foot.querySelector('.hr-device');
@@ -67,7 +74,8 @@
     }
   }
   async function load() {
-    const [, t, now] = await Promise.all([loadBots(), call(window.mass.team()), call(window.mass.now())]);
+    const [, t, now, ps] = await Promise.all([loadBots(), call(window.mass.team()), call(window.mass.now()), call(window.mass.posts())]);
+    posts = ps; quota = t.quota || {};
     seats = new Map(t.bots.map(b => [b.id, b]));
     nowInfo = now;
     if (view === 'hr') draw();
@@ -79,7 +87,11 @@
     await load();
     toast([r.done ? `${said} ${r.done} 个` : '', ...r.failed].filter(Boolean).join('；'));
   }
+  async function seat(postId, botId, said) { await call(window.mass.assignPost(postId, botId)); mode = ''; picked.clear(); await load(); toast(said); }
   const ACTS = {
+    post: () => { mode = 'post'; drawFoot(); },
+    'save-post': () => { const b = bots.find(x => picked.has(x.id)), p = posts.find(x => x.id === foot.querySelector('.hr-post').value); return p && seat(p.id, b.id, `「${b.name}」去${p.label}了`); },
+    'off-post': () => { const b = bots.find(x => picked.has(x.id)); return seat(b.post.id, '', `「${b.name}」下岗了`); },
     hire: () => openBotDialog(null),
     model: () => { mode = 'model'; drawFoot(); },
     device: () => { mode = 'device'; drawFoot(); },
@@ -127,7 +139,7 @@
   $('#hr-link').addEventListener('click', async () => {
     current = null; renderProjects(); picked.clear(); mode = '';
     showView('hr'); renderBots();
-    try { appState = await call(window.mass.state()); await load(); } catch (error) { toast(error.message); }
+    try { appState = await call(window.mass.state()); await load(); window.mass.quota().catch(() => {}); } catch (error) { toast(error.message); }
   });
   let timer = 0;
   window.mass.onEvent(e => {

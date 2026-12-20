@@ -45,6 +45,12 @@ const SEED = [
 // 种子项目的编号按名字算：两台各自种出来的是同一条
 const seedId = name => 'p' + crypto.createHash('sha1').update(name).digest('hex').slice(0, 12);
 
+/** 补一个固定项目：编号按名字算，两台各补一次也是同一条 */
+function addSeed(dataDir, p) {
+  const raw = rawProjects(dataDir);
+  if (!raw.some(x => x.id === seedId(p.name))) writeList(projectsFile(dataDir), [...raw, { id: seedId(p.name), ...p, createdAt: new Date().toISOString() }]);
+}
+
 /** projects.json 里原样的条目，可能有同名的两条（两台各建过）。写回时用它，读用 projects()。 */
 function rawProjects(dataDir) {
   const file = projectsFile(dataDir);
@@ -162,6 +168,8 @@ function removeProject(dataDir, id) {
   const raw = rawProjects(dataDir);
   const gone = dedupe(raw).find(p => isProject(p, id));
   if (!gone) throw new Error(`没有这个项目：${id}`);
+  const fixed = require('./posts').roomOf(gone);
+  if (fixed.room !== 'dev') throw new Error(`「${gone.name}」是${fixed.title}，固定的，不能删`);
   writeList(projectsFile(dataDir), raw.filter(p => p.name !== gone.name));
 }
 
@@ -447,7 +455,8 @@ function summary(w) {
 }
 
 function projectList(dataDir) {
-  return projects(dataDir).map(p => ({ ...p, places: placesOf(dataDir, p), open: works(dataDir, p.id).filter(w => w.status !== 'done').length }));
+  const { roomOf } = require('./posts');
+  return projects(dataDir).map(p => ({ ...p, room: roomOf(p).room, roomTitle: roomOf(p).title, places: placesOf(dataDir, p), open: works(dataDir, p.id).filter(w => w.status !== 'done').length }));
 }
 
 /** 给主管的提示尾巴：这个需求已经替它开成事了，别再 work_start（lead:ask 和 MCP task_send 共用） */
@@ -455,4 +464,4 @@ function leadOpenedNote(workId, projectName) {
   return `（这个需求已经开成事 ${workId}，项目「${projectName}」。直接用这件事，不要再 work_start；标题不合适就 work_rename。）`;
 }
 
-module.exports = { localDirs, leadOpenedNote, workUsage, approvalRef, pieceStatus, pendingSubmitText, importWorkbench, KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, rename, autoTitle, interventions, interventionStats, summary, projectList };
+module.exports = { seedId, addSeed, localDirs, leadOpenedNote, workUsage, approvalRef, pieceStatus, pendingSubmitText, importWorkbench, KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, rename, autoTitle, interventions, interventionStats, summary, projectList };
