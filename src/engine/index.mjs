@@ -15,6 +15,11 @@ export async function init(opts) {
 }
 
 export const setKey = pi.setKey;
+export const refreshModels = pi.refreshModels;
+export const canSee = model => engineOf(model) !== 'pi' || pi.canSee(model);
+// 模型服务的列表很长，默认只列推荐的几个；Codex、Claude 的都列
+export const firstModels = () => [...pi.firstModels(), ...codex.models(), ...(claude.exe() ? claude.models() : [])];
+export const outsideModels = pi.outsideModels;
 export const probeTools = pi.probeTools;
 export const readMessages = pi.readMessages;   // 别的引擎的会话记录也照 pi 的格式写
 export const setCodexExe = codex.setExe;

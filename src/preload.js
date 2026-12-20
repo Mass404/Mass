@@ -2,7 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('mass', {
   state: () => ipcRenderer.invoke('app:state'),
-  setKey: key => ipcRenderer.invoke('settings:setKey', key),
+  setKey: (provider, key) => ipcRenderer.invoke('settings:setKey', provider, key),
   setModelHidden: (model, hide) => ipcRenderer.invoke('models:setHidden', model, hide),
   chooseDataDir: () => ipcRenderer.invoke('settings:chooseDataDir'),
   chooseFolder: () => ipcRenderer.invoke('dialog:folder'),

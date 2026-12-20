@@ -631,7 +631,7 @@ async function passphrase() {
   M.saveSettings({ ...M.settings(), vaultStale: false });
   // 本机改了 key：密文旧了，输一次口令写上去
   M.setEngine({ setKey() {}, runnableModels: () => [], knownModels: () => [] });
-  await M.ipc('settings:setKey', 'sk-second').catch(() => {});
+  await M.ipc('settings:setKey', 'ocgo', 'sk-second').catch(() => {});
   ok('本机改 key：标成旧的、密文没动', (await M.state()).vault.stale === true && read(secrets) === sealed);
   ok('本机改 key：输错不写、还是旧的', (await errOf(() => M.ipc('settings:setVault', 'wrong passphrase'))) === '口令不对' && read(secrets) === sealed && (await M.state()).vault.stale);
   await M.ipc('settings:setVault', PASS);

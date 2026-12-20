@@ -744,10 +744,17 @@ body.g-on #main .tb-pager button:disabled, body.g-on #main .g-pager button:disab
 .tool-more #f-df-more .tool-row { width: auto; flex: none; gap: 8px; }
 .tool-more #f-df-more select, .tool-more #f-df-more .px-select { width: auto; }
 
-/* 机房 · 模型列表：一个模型一块，亮（绿）= bot 设置里能选，暗 = 藏起来；按引擎分组，自动换行，不滚动 */
-.model-chips { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; }
-.model-group { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-.model-group b { font-weight: 400; opacity: .7; margin-right: 4px; font-size: var(--fs1, 12px); }
+/* 机房 · 模型列表：一家一个页签，一个模型一块，亮（绿）= bot 设置里能选，暗 = 藏着；多的分页、能搜，不滚动 */
+.model-box { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.model-tabs, .model-chips, .model-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.model-chips.many { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 26px; min-height: 186px; }   /* 六行定高，翻页时下面不跳 */
+.model-chips.many .model-chip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
+.model-tab { height: 28px; padding: 0 10px; font: inherit; font-size: var(--fs1, 12px); cursor: pointer; border: 0; background: #f3e6c4; color: #5b4a3a; box-shadow: inset 0 0 0 2px #2e2019; }
+.model-tab[aria-pressed="true"] { background: #2e2019; color: #fffaee; }
+.model-tools { flex-wrap: nowrap; }
+body.g-on #main .tool-more .model-tools input#s-model-q { width: 240px !important; min-width: 0; flex: none; }
+.model-tools > span { margin: 0 4px; white-space: nowrap; }
+.model-chip.outside { border-bottom: 0; opacity: .6; }
 .model-chip { height: 26px; padding: 0 8px; font: inherit; font-size: var(--fs1, 12px); cursor: pointer;
   background: #f3e6c4; color: #8a7a68; border: 0; box-shadow: inset 0 0 0 2px #2e2019; text-decoration: line-through; }
 .model-chip[aria-pressed="true"] { background: #4f9e5c; color: #fffaee; box-shadow: inset 0 0 0 2px #2e2019, inset 0 -4px 0 #357343; text-decoration: none; }

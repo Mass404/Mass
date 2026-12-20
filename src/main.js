@@ -64,7 +64,8 @@ function settings() {
 }
 
 function readKey(provider) {
-  if (provider === 'ocgo' && envKeys.MASS_OCGO_KEY) return envKeys.MASS_OCGO_KEY;
+  const fromEnv = envKeys[`MASS_${provider.toUpperCase()}_KEY`];
+  if (fromEnv) return fromEnv;
   const saved = readJson(keysPath(), {})[provider];
   if (!saved || !safeStorage.isEncryptionAvailable()) return '';
   try { return safeStorage.decryptString(Buffer.from(saved, 'base64')); } catch { return ''; }
@@ -92,7 +93,7 @@ redactMod.setSource(() => {
 // key 用用户的口令加密后放进数据目录（secrets.json，跟着同步）。口令哪里都不存：设、更新、导入都是当次输入，用完即弃。
 // 新装的电脑：同步拉下来后输入同一个口令，就把 key 解出来存到本机。
 // settings.vaultStale：key 是在这台改的、仓库里的密文还是旧的。下次输口令时是「写上去」，没有这个标记时是「拿下来」。
-const PROVIDERS = ['ocgo'];
+const PROVIDERS = ['ocgo', 'cmdcode'];   // 和 engine/providers.mjs 里的对得上
 
 function savedKey(provider) {   // 只看本机存的，不看环境变量（开发时的环境变量 key 不往仓库写）
   const saved = readJson(keysPath(), {})[provider];
@@ -110,10 +111,11 @@ function dropSavedPass() {
 
 const localKeys = () => Object.fromEntries(PROVIDERS.map(p => [p, savedKey(p)]));
 
-function setStale(on) {
+// 记的是哪几家的 key 在这台改过：只有这几家写上去，别家可能是另一台更新的。老版本记的 true 当全部
+const staleKeys = () => { const v = settings().vaultStale; return v === true ? PROVIDERS : Array.isArray(v) ? v : []; };
+function setStale(provider) {
   const s = settings();
-  if (!!s.vaultStale === on) return;
-  if (on) s.vaultStale = true; else delete s.vaultStale;
+  if (provider) s.vaultStale = [...new Set([...staleKeys(), provider])]; else delete s.vaultStale;
   saveSettings(s);
 }
 
@@ -125,7 +127,7 @@ function openVault(pass) {
 function importKeys(keys) {
   let n = 0;
   for (const p of PROVIDERS) if (keys[p] && keys[p] !== savedKey(p)) { saveKey(p, keys[p]); n++; }
-  if (n) { engine?.setKey('ocgo', readKey('ocgo')); registerDevice(); }
+  if (n) { for (const p of PROVIDERS) engine?.setKey(p, readKey(p)); registerDevice(); }
   return n;
 }
 
@@ -142,14 +144,14 @@ function setVaultPass(pass) {
     if (pass.length < 8) throw new Error('口令至少 8 个字');
     if (!Object.values(local).some(Boolean)) throw new Error('这台电脑上还没有 key');
     vault.write(dataDir(), pass, local);
-    setStale(false);
+    setStale(null);
     return { imported: 0, written: true };
   }
   const repo = openVault(pass);
-  const up = settings().vaultStale ? local : Object.fromEntries(PROVIDERS.filter(p => !repo[p]).map(p => [p, local[p]]));
+  const up = Object.fromEntries(PROVIDERS.filter(p => !repo[p] || staleKeys().includes(p)).map(p => [p, local[p]]));
   const written = vault.write(dataDir(), pass, up);
   const imported = importKeys({ ...repo, ...Object.fromEntries(Object.entries(up).filter(([, k]) => k)) });
-  setStale(false);
+  setStale(null);
   return { imported, written };
 }
 
@@ -160,18 +162,18 @@ function changeVaultPass(old, next) {
   if (!safeStorage.isEncryptionAvailable()) throw new Error('这台电脑上系统加密用不了');
   if (!vault.providers(dataDir()).length) throw new Error('仓库里还没有加密的 key');
   const keys = openVault(String(old || ''));
-  if (settings().vaultStale) for (const [p, k] of Object.entries(localKeys())) if (k) keys[p] = k;
+  for (const p of PROVIDERS) if (savedKey(p) && (!keys[p] || staleKeys().includes(p))) keys[p] = savedKey(p);
   vault.write(dataDir(), next, keys);
   importKeys(keys);
-  setStale(false);
+  setStale(null);
   return true;
 }
 
 /** 这台改了 key：仓库里有密文的话记下它旧了 */
-function setOwnKey(key) {
-  const before = savedKey('ocgo');
-  saveKey('ocgo', key);
-  if (key && key !== before && vault.providers(dataDir()).length) setStale(true);
+function setOwnKey(provider, key) {
+  const before = savedKey(provider);
+  saveKey(provider, key);
+  if (key && key !== before && vault.providers(dataDir()).length) setStale(provider);
 }
 
 // ---------------------------------------------------------------- 设备
@@ -270,7 +272,7 @@ function devicesText() {
     const ms = now - Date.parse(x.lastSeen);
     if (x.id !== me && ms > 30 * 86400e3) return null;   // 一个月没开过的旧记录不列
     const state = x.id === me ? '就是这台，在线' : ms < 15 * 60e3 ? `在线（${ago(ms)}记过）` : `不在线（最后一次 ${ago(ms)}）`;
-    return `- ${x.name}：${state}，Mass ${x.app || '?'}，能跑的模型：${(x.models || []).map(modelName).join('、') || '没有'}`;
+    return `- ${x.name}：${state}，Mass ${x.app || '?'}，能跑的模型：${shownModels(x.models || []).map(modelName).join('、') || '没有'}`;
   }).filter(Boolean);
   return rows.length > 1 ? `各台电脑（每台开着 Mass 就每 10 分钟报一次到）：\n${rows.join('\n')}` : '';
 }
@@ -1129,19 +1131,27 @@ function publicBot(b) {
 
 // 模型列表里藏哪些：记在数据目录 models.json 的 hidden（按模型名一个键，同步时逐个合并，两台一份）；只管 bot 设置里的下拉，不管能不能跑
 const modelPrefsPath = () => path.join(dataDir(), 'models.json');
-const hiddenModels = () => Object.keys(readJson(modelPrefsPath(), {}).hidden || {});
+// 模型服务一家几十上百个：没点过的只列推荐的几个，点开过的记在 shown
+function hiddenModels(all = engine.knownModels()) {
+  const { hidden = {}, shown = {} } = readJson(modelPrefsPath(), {});
+  const first = engine.firstModels && new Set(engine.firstModels());
+  return all.filter(m => hidden[m] || (first && !shown[m] && !first.has(m) && PROVIDERS.includes(m.split('/')[0])));
+}
+const shownModels = list => { const off = new Set(hiddenModels(list)); return list.filter(m => !off.has(m)); };   // 给 bot 看的：藏着的不说，不然一台就是上百个
+const allModels = () => [...new Set([...engine.knownModels(), ...devices().flatMap(d => d.models || [])])];
 handle('models:setHidden', (model, hide) => {
   const p = readJson(modelPrefsPath(), {});
   p.hidden = p.hidden && typeof p.hidden === 'object' ? p.hidden : {};
-  if (hide) p.hidden[String(model)] = true; else delete p.hidden[String(model)];
+  p.shown = p.shown && typeof p.shown === 'object' ? p.shown : {};
+  if (hide) { p.hidden[String(model)] = true; delete p.shown[String(model)]; } else { delete p.hidden[String(model)]; p.shown[String(model)] = true; }
   fs.writeFileSync(modelPrefsPath(), JSON.stringify(p, null, 2));
   runSync().catch(() => {});
-  return hiddenModels();
+  return hiddenModels(allModels());
 });
 
 handle('app:state', () => ({
-  version: app.getVersion(), dataDir: dataDir(), hasKey: !!readKey('ocgo'),
-  device: device(), models: [...new Set([...engine.knownModels(), ...devices().flatMap(d => d.models || [])])], runnable: engine.runnableModels(), hiddenModels: hiddenModels(), efforts: engine.modelEfforts?.() || {}, devices: devices(),
+  version: app.getVersion(), dataDir: dataDir(), hasKey: PROVIDERS.some(p => readKey(p)), keys: Object.fromEntries(PROVIDERS.map(p => [p, !!readKey(p)])),
+  device: device(), models: allModels(), runnable: engine.runnableModels(), hiddenModels: hiddenModels(allModels()), outside: engine.outsideModels?.() || [], efforts: engine.modelEfforts?.() || {}, devices: devices(),
   syncRemote: settings().syncRemote || '', sync: syncState, github: githubView(),
   update: { ...update }, packaged: app.isPackaged,
   vault: vaultView(),
@@ -1271,7 +1281,13 @@ handle('settings:setSync', async remote => {
   return syncState;
 });
 handle('sync:now', async () => { await runSync(); return syncState; });
-handle('settings:setKey', key => { setOwnKey(String(key || '').trim()); engine.setKey('ocgo', readKey('ocgo')); registerDevice(); tick(); return true; });
+handle('settings:setKey', (provider, key) => {
+  if (!PROVIDERS.includes(provider)) throw new Error('没有这个模型服务');
+  setOwnKey(provider, String(key || '').trim());
+  engine.setKey(provider, readKey(provider));
+  registerDevice(); tick();
+  return true;
+});
 handle('settings:setVault', pass => { const r = setVaultPass(pass); runSync().catch(() => {}); return r; });
 handle('settings:changeVault', (old, next) => { const r = changeVaultPass(old, next); runSync().catch(() => {}); return r; });
 // 新电脑拉完有密文、本机没 key：自动弹一次输口令。弹出来就记下，之后只在设置里输
@@ -1281,7 +1297,7 @@ function vaultView() {
   const inRepo = vault.providers(dataDir()).length > 0;
   const hasLocal = Object.values(localKeys()).some(Boolean);
   const s = settings();
-  return { inRepo, hasLocal, stale: inRepo && !!s.vaultStale, prompt: inRepo && !hasLocal && !!syncTarget()?.github && !s.vaultPrompted };
+  return { inRepo, hasLocal, stale: inRepo && staleKeys().length > 0, prompt: inRepo && !hasLocal && !!syncTarget()?.github && !s.vaultPrompted };
 }
 
 // ---------------------------------------------------------------- 用 GitHub 登录
@@ -2360,7 +2376,7 @@ handle('deskflow:takeover', async () => { await needDeskflow().takeover(); retur
 const imagesRoot = () => path.join(app.getPath('userData'), 'chat-images');
 
 function needVision(bot) {
-  if (!/^(claude|codex)\//.test(bot.model)) throw new Error(`${modelName(bot.model)} 看不了图，换成 Claude 或 Codex 的模型`);
+  if (!/^(claude|codex)\//.test(bot.model) && !engine.canSee?.(bot.model)) throw new Error(`${modelName(bot.model)} 看不了图，换个能看图的模型`);
 }
 
 const thumbOf = img => {
@@ -2593,9 +2609,12 @@ app.whenReady().then(async () => {
   try { gear.ensure(dataDir()); } catch (e) { console.error('装备文件没写成', e.message); }   // 职业和装备：缺的补上，已有的不动
   dropSavedPass();
   engine = await import(pathToFileURL(path.join(__dirname, 'engine', 'index.mjs')).href);
-  await engine.init({ agentDir: agentDir(), keys: { ocgo: readKey('ocgo') }, codexExe: codexExe() });
+  await engine.init({ agentDir: agentDir(), keys: Object.fromEntries(PROVIDERS.map(p => [p, readKey(p)])), codexExe: codexExe() });
   registerDevice();
   startLink();
+  const freshModels = () => engine.refreshModels({ fetch: (url, o) => require('electron').net.fetch(url, o) }).then(changed => { if (changed) { registerDevice(); updateFeatures(); tick(); } }).catch(e => console.error('换模型列表失败', e.message));
+  freshModels();
+  setInterval(freshModels, 3600e3);   // 里面自己看过没过一天
   recoverRuns();
   probeTools().catch(e => console.error('探测工具失败', e.message));
   if (app.isPackaged && settings().autoStart === undefined) setAutoStart(true);

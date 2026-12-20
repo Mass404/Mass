@@ -86,12 +86,13 @@
         <header class="settings-head"><h1>设置</h1><button type="button" id="settings-close" class="icon" title="关闭" aria-label="关闭"><i class="ico" data-ico="close"></i></button></header>
 
         <h2>引擎</h2>
-        <div class="set-row"><span class="set-name">OpenCode Go</span><input id="s-key" type="password" autocomplete="off"></div>
+        <div class="set-row"><span class="set-name">OpenCode Go</span><input id="s-key-ocgo" class="s-key" data-provider="ocgo" type="password" autocomplete="off" placeholder="key"></div>
+        <div class="set-row"><span class="set-name">Command Code</span><input id="s-key-cmdcode" class="s-key" data-provider="cmdcode" type="password" autocomplete="off" placeholder="key"></div>
         <div class="set-row"><span class="set-name">Codex</span><span id="f-codex-state" class="set-value"></span><button type="button" id="f-codex-act" class="link-quiet"></button></div>
         <div class="set-row sub" id="f-codex-code-row" hidden><span class="set-name">授权码</span><input id="f-codex-code" autocomplete="off" spellcheck="false"><button type="button" class="link-quiet" data-code="codex">提交</button></div>
         <div class="set-row"><span class="set-name">Claude Code</span><span id="f-claude-state" class="set-value"></span><button type="button" id="f-claude-act" class="link-quiet"></button></div>
         <div class="set-row sub" id="f-claude-code-row" hidden><span class="set-name">授权码</span><input id="f-claude-code" autocomplete="off" spellcheck="false"><button type="button" class="link-quiet" data-code="claude">提交</button></div>
-        <div class="set-row"><span class="set-name">模型列表</span><span id="s-models" class="model-chips" title="点一下藏起来或放回来：只管 bot 设置里能选哪些"></span></div>
+        <div class="set-row model-row"><span class="set-name">模型列表</span><div id="s-models" class="model-box"></div></div>
 
         <h2>数据</h2>
         <div class="set-row"><span class="set-name">数据目录</span><input id="s-data" readonly><button type="button" id="s-data-pick" class="link-quiet">换…</button></div>
@@ -165,6 +166,7 @@
           <label>允许的文件夹<div id="f-allow" class="allow-list"></div><button type="button" id="f-allow-add" class="link-quiet">加…</button></label>
         </div>
         <div class="bot-col">
+          <label>模型服务<select id="f-engine"></select></label>
           <label>模型<select id="f-model"></select></label>
           <label id="f-effort-row" hidden>思考强度<select id="f-effort"></select></label>
           <span id="f-effort-none" class="muted small" hidden>这个模型暂不支持选思考强度</span>

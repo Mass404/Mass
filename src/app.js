@@ -371,7 +371,10 @@ function ago(iso) {
   return m < 1 ? '刚刚' : m < 60 ? `${Math.floor(m)} 分钟` : m < 1440 ? `${Math.floor(m / 60)} 小时` : `${Math.floor(m / 1440)} 天`;
 }
 
-const modelLabel = m => (String(m || '').startsWith('codex/') ? 'Codex · ' : '') + (String(m || '').split('/').slice(1).join('/') || m);
+const ENGINES = { ocgo: 'OpenCode Go', cmdcode: 'Command Code', codex: 'Codex', claude: 'Claude Code' };
+const engineId = m => String(m || '').split('/')[0];
+const modelShort = m => String(m || '').split('/').slice(1).pop() || m;   // 服务自己的编号里还有厂名（deepseek/…），只留最后一段
+const modelLabel = m => (['codex', 'cmdcode'].includes(engineId(m)) ? `${ENGINES[engineId(m)]} · ` : '') + modelShort(m);
 const firstLine = s => String(s || '').split('\n').find(l => l.trim()) || '';
 
 // 一次运行的用量：「1.2 万 token · $0.03」，没花费就不带花费
@@ -1315,6 +1318,15 @@ function renderEfforts(model, keep) {
   sel.value = cur;
 }
 
+// 先选哪家，再选它的模型
+let pickable = [];
+function renderModelPick(chosen) {
+  const e = $('#f-engine').value, list = pickable.filter(m => engineId(m) === e);
+  $('#f-model').innerHTML = list.map(m => `<option value="${esc(m)}">${esc(modelShort(m))}${appState.outside?.includes(m) ? '（GOAT 外）' : ''}</option>`).join('');
+  $('#f-model').value = list.includes(chosen) ? chosen : list[0] || '';
+}
+$('#f-engine').addEventListener('change', () => { renderModelPick(editing?.model); renderEfforts($('#f-model').value, $('#f-effort').value); });
+
 async function openBotDialog(bot) {
   appState = await call(window.mass.state());   // 设备列表可能刚同步变过
   editing = bot;
@@ -1339,8 +1351,11 @@ async function openBotDialog(bot) {
   const chosen = bot?.model || appState.runnable[0] || appState.models[0];
   $('#f-lead').checked = !!bot?.lead;
   // 机房「模型列表」里藏起来的不列；这个 bot 正在用的总留着，不然一打开设置就被换掉
-  const shown = appState.models.filter(m => m === chosen || !(appState.hiddenModels || []).includes(m));
-  $('#f-model').innerHTML = shown.map(m => `<option value="${esc(m)}" ${m === chosen ? 'selected' : ''}>${esc(modelLabel(m))}</option>`).join('');
+  pickable = appState.models.filter(m => m === chosen || !(appState.hiddenModels || []).includes(m));
+  const engines = Object.keys(ENGINES).filter(e => pickable.some(m => engineId(m) === e));
+  $('#f-engine').innerHTML = engines.map(e => `<option value="${e}">${ENGINES[e]}${appState.keys?.[e] === false ? '（没填 key）' : ''}</option>`).join('');
+  $('#f-engine').value = engineId(chosen);
+  renderModelPick(chosen);
   renderEfforts(chosen, bot?.effort || '');
   $('#bot-error').textContent = '';
   const del = $('#bot-del');   // 删除：只有编辑已有的、不是主管的才有；点两次才删
@@ -1419,7 +1434,7 @@ function renderDevices(state) {
   const chips = list => list.map(x => `<span class="chip">${esc(x)}</span>`).join('');
   $('#s-devices').innerHTML = state.devices.map(d => {
     const me = d.id === state.device.id;
-    const models = d.models.map(modelLabel);
+    const models = d.models.filter(m => !(state.hiddenModels || []).includes(m)).map(modelLabel);
     const line = (k, v) => `<div class="dev-line"><span class="dev-k">${k}</span><span class="dev-v">${v}</span></div>`;
     let body = line('模型', models.length ? chips(models) : '<span class="muted">没有可用模型</span>');
     if (me) {
@@ -1454,8 +1469,7 @@ $('#s-devices').addEventListener('keydown', e => {
 async function openSettings() {
   const state = appState = await call(window.mass.state());
   renderDevices(state);
-  $('#s-key').value = '';
-  $('#s-key').placeholder = state.hasKey ? '已保存（留空不改）' : '';
+  for (const el of document.querySelectorAll('.s-key')) { el.value = ''; el.placeholder = state.keys?.[el.dataset.provider] ? '已保存（留空不改）' : '贴上 key，回车'; }
   $('#s-data').value = state.dataDir;
   $('#s-sync').value = shownRemote = state.syncRemote;
   $('#s-vault').value = '';
@@ -1591,7 +1605,7 @@ $('#s-sync-now').addEventListener('click', async () => {
   showSyncState(r.ok ? r.value : { error: r.error }, !!(state.syncRemote || state.github.repo));
 });
 
-for (const id of ['s-key', 's-sync', 's-vault']) {
+for (const id of ['s-key-ocgo', 's-key-cmdcode', 's-sync', 's-vault']) {
   $('#' + id).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
   $('#' + id).addEventListener('change', () => saveSettings(id));
 }
@@ -1606,13 +1620,15 @@ async function saveSettings(which) {
     loadInbox();
   }
   if (which === 's-sync') return refreshAccount();
-  const key = $('#s-key').value.trim();
   const pass = which === 's-vault' && !vaultChange ? $('#s-vault').value : '';
-  if (which === 's-key' && key) {
-    await call(window.mass.setKey(key));
+  const box = which.startsWith('s-key-') ? $('#' + which) : null, key = box?.value.trim();
+  if (key) {
+    await call(window.mass.setKey(box.dataset.provider, key));
     if (current) selectBot(current);
-    $('#s-key').value = '';
-    $('#s-key').placeholder = '已保存（留空不改）';
+    box.value = '';
+    box.placeholder = '已保存（留空不改）';
+    appState = await call(window.mass.state());
+    renderDevices(appState);
     toast('key 已保存');
     refreshAccount();
   }
@@ -1894,24 +1910,53 @@ $('#brain-list').addEventListener('click', async ev => {
 });
 $('#brain-list').addEventListener('submit', e => e.preventDefault());
 
-// ---------------------------------------------------------------- 机房：模型列表。一个模型一块，亮着 = bot 设置里能选；按引擎分开排
-const modelEngine = m => String(m).startsWith('codex/') ? 'Codex' : String(m).startsWith('claude/') ? 'Claude' : 'OpenCode Go';
+// ---------------------------------------------------------------- 机房：模型列表。亮着 = bot 设置里能选。一家一页签，多了分页，能搜
+const MODELS_PER_PAGE = 24;
+const modelView = { engine: '', page: 0, q: '' };
 async function renderModels() {
-  const box = $('#s-models');
-  if (!box) return;
-  const st = await call(window.mass.state());
-  appState = st;
-  const hidden = new Set(st.hiddenModels || []), groups = new Map();
-  for (const m of st.models) { const e = modelEngine(m); if (!groups.has(e)) groups.set(e, []); groups.get(e).push(m); }
-  box.innerHTML = [...groups].map(([e, ms]) => `<span class="model-group"><b>${esc(e)}</b>${ms.map(m => `<button type="button" class="model-chip" data-model="${esc(m)}" aria-pressed="${!hidden.has(m)}">${esc(String(m).split('/').slice(1).join('/') || m)}</button>`).join('')}</span>`).join('');
+  if (!$('#s-models')) return;
+  appState = await call(window.mass.state());
+  drawModels();
 }
+function drawModels() {
+  const box = $('#s-models'), st = appState, hidden = new Set(st.hiddenModels || []), v = modelView;
+  const of = e => st.models.filter(m => engineId(m) === e);
+  const engines = Object.keys(ENGINES).filter(e => of(e).length);
+  if (!engines.includes(v.engine)) v.engine = engines.find(e => of(e).some(m => st.runnable.includes(m))) || engines[0] || '';
+  // 亮着的排前面，套餐外的排最后；翻页、点亮时不重排，免得点一下就跑了
+  const key = `${v.engine} ${of(v.engine).length}`;
+  if (v.sorted !== key) { v.sorted = key; const out = new Set(st.outside || []);
+    v.order = of(v.engine).sort((a, b) => hidden.has(a) - hidden.has(b) || out.has(a) - out.has(b)); }
+  const list = v.order.filter(m => m.toLowerCase().includes(v.q.trim().toLowerCase()));
+  const pages = Math.max(1, Math.ceil(list.length / MODELS_PER_PAGE));
+  v.page = Math.min(Math.max(0, v.page), pages - 1);
+  const tabs = engines.map(e => { const all = of(e); return `<button type="button" class="model-tab" data-engine="${e}" aria-pressed="${e === v.engine}">${ENGINES[e]} ${all.filter(m => !hidden.has(m)).length}/${all.length}</button>`; }).join('');
+  const chips = list.slice(v.page * MODELS_PER_PAGE, (v.page + 1) * MODELS_PER_PAGE).map(m => {
+    const out = st.outside?.includes(m);
+    return `<button type="button" class="model-chip${out ? ' outside' : ''}" data-model="${esc(m)}" aria-pressed="${!hidden.has(m)}"${out ? ' title="不在 GOAT 套餐里"' : ''}>${esc(modelShort(m))}</button>`;
+  }).join('');
+  const many = v.order.length > MODELS_PER_PAGE;
+  const tools = many ? `<div class="model-tools"><input id="s-model-q" autocomplete="off" spellcheck="false" placeholder="搜模型" value="${esc(v.q)}"><button type="button" class="link-quiet" data-page="-1" aria-label="上一页" ${v.page ? '' : 'disabled'}>‹</button><span>${v.page + 1} / ${pages}</span><button type="button" class="link-quiet" data-page="1" aria-label="下一页" ${v.page < pages - 1 ? '' : 'disabled'}>›</button></div>` : '';
+  box.innerHTML = `<div class="model-tabs">${tabs}</div><div class="model-chips${many ? ' many' : ''}">${chips || '<span class="muted">没有这个模型</span>'}</div>${tools}`;
+}
+document.addEventListener('input', e => {
+  if (e.target.id !== 's-model-q' || e.isComposing) return;
+  modelView.q = e.target.value; modelView.page = 0;
+  const at = e.target.selectionStart;
+  drawModels();
+  const q = $('#s-model-q'); q.focus(); q.setSelectionRange(at, at);
+});
 document.addEventListener('click', async e => {
+  const tab = e.target.closest?.('.model-tab'), turn = e.target.closest?.('.model-tools [data-page]');
+  if (tab) { Object.assign(modelView, { engine: tab.dataset.engine, page: 0, q: '' }); return drawModels(); }
+  if (turn) { modelView.page += Number(turn.dataset.page); return drawModels(); }
   const b = e.target.closest?.('.model-chip');
   if (!b) return;
   const on = b.getAttribute('aria-pressed') === 'true';
   b.setAttribute('aria-pressed', String(!on));
   try { appState.hiddenModels = await call(window.mass.setModelHidden(b.dataset.model, on)); }
-  catch (err) { b.setAttribute('aria-pressed', String(on)); toast(String(err.message || err)); }
+  catch (err) { toast(String(err.message || err)); }
+  drawModels();
 });
 
 // ---------------------------------------------------------------- 设置：不息屏 / 截图（改了马上生效）

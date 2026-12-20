@@ -1055,9 +1055,9 @@
     { name: '截图', icon: 'i_note', sw: '#f-shot', state: '#f-shot-state', more: ['#f-shot-more', '#f-shot-chat'], wide: true },
   ];
   // 机房：三台引擎，一台一行；右边是它的动作按钮（安装 / 登录 / 退出），登录要的授权码出现在中间
-  const keyHint = () => { const k = $('#s-key'); if (k && !k.placeholder) k.placeholder = '贴上 API key，回车存好'; return ''; };
   const ENGINES = [
-    { name: 'OpenCode Go', icon: 'i_key', more: ['#s-key'], live: keyHint, wide: true },
+    { name: 'OpenCode Go', icon: 'i_key', more: ['#s-key-ocgo'] },
+    { name: 'Command Code', icon: 'i_key', more: ['#s-key-cmdcode'] },
     { name: 'Codex', icon: 'i_server', state: '#f-codex-state', sw: ['#f-codex-act'], more: ['#f-codex-code-row'] },
     { name: 'Claude Code', icon: 'i_server', state: '#f-claude-state', sw: ['#f-claude-act'], more: ['#f-claude-code-row'] },
     { name: '模型列表', icon: 'i_book', more: ['#s-models'], wide: true },   // 亮着的才出现在 bot 设置的模型下拉里

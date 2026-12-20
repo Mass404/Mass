@@ -13,24 +13,11 @@ import {
 import { execFile } from 'node:child_process';
 import { workTools, checkupTools } from './tools.mjs';
 import secretenv from '../secretenv.js';
+import * as providers from './providers.mjs';
 
-// Mass 认识的模型接口。key 不写进文件，也不放进环境变量（bot 的 shell 会继承）：用 setRuntimeApiKey 只放在 pi 的内存里。
-const PROVIDERS = {
-  ocgo: {
-    name: 'OpenCode Go',
-    baseUrl: 'https://opencode.ai/zen/go/v1',
-    api: 'openai-completions',
-    // OpenCode Go 要认出客户端和会话，不然会拒
-    headers: { 'User-Agent': 'Mass/0.1', 'x-opencode-session': '$MASS_RUN_ID' },
-    models: [{
-      id: 'deepseek-v4.1-flash', contextWindow: 128000, maxTokens: 16384, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      // OpenCode Go 上这个模型真实支持的思考强度：off/minimal/medium/xhigh 没有，只有 low/high/max
-      reasoning: true,
-      thinkingLevelMap: { off: null, minimal: null, low: 'low', medium: null, high: 'high', xhigh: null, max: 'max' },
-      compat: { thinkingFormat: 'deepseek', requiresReasoningContentOnAssistantMessages: true, supportsReasoningEffort: true },
-    }],
-  },
-};
+// Mass 认识的模型接口见 providers.mjs。key 不写进文件，也不放进环境变量（bot 的 shell 会继承）：用 setRuntimeApiKey 只放在 pi 的内存里。
+let cat = providers.catalog('', []);   // { 接口: { models, first, outside } }
+let known = [];                        // pi 自带的模型资料
 
 const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
@@ -50,7 +37,7 @@ function effortLevels(model) {
 /** 每个模型可选的真实档位（设置页用） */
 export function modelEfforts() {
   const out = {};
-  for (const [p, cfg] of Object.entries(PROVIDERS)) {
+  for (const [p, cfg] of Object.entries(cat)) {
     for (const m of cfg.models) {
       const levels = effortLevels(m);
       if (levels.length) out[`${p}/${m.id}`] = levels;
@@ -66,26 +53,64 @@ export function thinkingConfig(model, effort) {
 }
 
 let runtime = null;
-const keyed = { ocgo: false };       // 哪个接口现在有 key（值本身只在 runtime 里）
-let keyReady = Promise.resolve();    // pi 收 key 是异步的，开会话前等它
+let home = '';
+const keyed = {};                    // 哪个接口现在有 key（值本身只在 runtime 里）
+let keyReady = Promise.resolve();    // pi 收 key、换列表是异步的，开会话前等它
+
+function writeModels() {
+  const file = Object.fromEntries(Object.entries(providers.PROVIDERS).map(([p, x]) => [p, { name: x.name, ...x.config, models: cat[p].models }]));
+  fs.writeFileSync(path.join(home, 'models.json'), JSON.stringify({ providers: file }, null, 2));
+}
 
 /** 准备 pi：agentDir 放 Mass 自己的（不碰本机 ~/.pi），写好 models.json。 */
 export async function init({ agentDir, keys }) {
   fs.mkdirSync(agentDir, { recursive: true });
-  fs.writeFileSync(path.join(agentDir, 'models.json'), JSON.stringify({ providers: PROVIDERS }, null, 2));
+  home = agentDir;
+  cat = providers.catalog(home, []);
+  writeModels();
   runtime = await ModelRuntime.create({ authPath: path.join(agentDir, 'auth.json'), modelsPath: path.join(agentDir, 'models.json') });
-  await setKey('ocgo', keys.ocgo);
+  known = runtime.getModels().filter(m => !providers.PROVIDERS[m.provider]);
+  await reload();
+  for (const p of Object.keys(providers.PROVIDERS)) await setKey(p, keys[p]);
   return { agentDir };
 }
 
+function reload() {
+  cat = providers.catalog(home, known);
+  writeModels();
+  keyReady = keyReady.then(() => runtime.refresh({ allowNetwork: false }))
+    .then(() => { const e = runtime.getError(); if (e) console.error('pi 读模型列表', e); })
+    .catch(error => console.error('pi 换模型列表失败', error.message));
+  return keyReady;
+}
+
+/** 列表过了一天就去拉新的；有变化返回 true */
+export async function refreshModels(opts) {
+  if (!runtime || !await providers.refresh(home, opts)) return false;
+  await reload();
+  return true;
+}
+
 export function setKey(provider, key) {
-  if (provider !== 'ocgo') return keyReady;
-  keyed.ocgo = !!key;
+  if (!providers.PROVIDERS[provider]) return keyReady;
+  keyed[provider] = !!key;
   keyReady = keyReady
     .then(() => (key ? runtime.setRuntimeApiKey(provider, key) : runtime.removeRuntimeApiKey(provider)))
     .catch(error => console.error('pi 收 key 失败', provider, error.message));
   return keyReady;
 }
+
+const entry = m => { const [p, ...rest] = String(m || '').split('/'); return { p, id: rest.join('/') }; };
+
+/** 这个模型看不看得了图 */
+export function canSee(m) {
+  const { p, id } = entry(m);
+  return !!cat[p]?.models.find(x => x.id === id)?.input?.includes('image');
+}
+
+/** 设置页要的：默认列出来的几个、套餐外的 */
+export const firstModels = () => Object.entries(cat).flatMap(([p, c]) => c.models.filter(m => c.first.has(m.id)).map(m => `${p}/${m.id}`));
+export const outsideModels = () => Object.entries(cat).flatMap(([p, c]) => [...c.outside].map(id => `${p}/${id}`));
 
 // bot 的 shell 工具换成我们建的同名工具，只多一步：子进程环境里再滤一遍 MASS_*_KEY
 function shellTools(cwd, settingsManager) {
@@ -306,7 +331,7 @@ export function readMessages(sessionFile) {
 
 /** Mass 认识的全部模型，"接口/模型" */
 export function knownModels() {
-  return Object.entries(PROVIDERS).flatMap(([p, cfg]) => cfg.models.map(m => `${p}/${m.id}`));
+  return Object.entries(cat).flatMap(([p, cfg]) => cfg.models.map(m => `${p}/${m.id}`));
 }
 
 /** 这台电脑现在能跑的模型：有这个接口的 key 才算 */

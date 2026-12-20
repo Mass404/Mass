@@ -50,6 +50,8 @@ process.env.GIT_CONFIG_GLOBAL = path.join(root, 'gitconfig');
 process.env.GIT_CONFIG_NOSYSTEM = '1';
 const git = (dir, ...args) => cp.execFileSync('git', ['-c', 'core.quotepath=false', ...args], { cwd: dir, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
 let n = 0;
+// 几段互不相干：MASS_TEST_PART=1/2/3 只跑那一份（scripts/test.mjs 同时跑三份），不设就全跑
+const part = i => !process.env.MASS_TEST_PART || Number(process.env.MASS_TEST_PART) === i;
 /** 一组全新的：bare 远端 + 两个还不是仓库的空数据目录 */
 function fresh() {
   const at = path.join(root, `case${++n}`);
@@ -69,6 +71,7 @@ const attempt = fn => { try { fn(); return 'ok'; } catch (e) { return 'error: ' 
 
 async function main() {
   // ---- 旧语义
+  if (part(1)) {
   { // --allow-unrelated-histories
     const { a, b, run } = fresh();
     putJson(a, 'list.json', [{ id: 'from-a' }]); put(a, 'only-a.md', 'a\n');
@@ -163,8 +166,10 @@ async function main() {
     await run(b);
     t('unborn: 刚冒出来的本机文件没被盖掉', [fired, first, (getJson(b, 'same.json') || []).map(x => x.id).sort()], [true, 'ok', ['from-a', 'from-b']]);
   }
+  }
 
   // ---- 合并期间本机写数据
+  if (part(2)) {
   { // 冲突合并途中 projects.log 和 projects.start
     const { a, b, run } = fresh();
     projects.projects(a);
@@ -235,8 +240,10 @@ async function main() {
     t('retries: 没留 MERGE_HEAD', fs.existsSync(path.join(b, '.git', 'MERGE_HEAD')), false);
     t('retries: 下一轮就合上', await run(b), 'ok');
   }
+  }
 
   // ---- 遗留 MERGE_HEAD
+  if (part(3)) {
   const stuck = async () => {
     const env = fresh(), { a, b, run } = env;
     putJson(a, 'x.json', [{ id: '1' }]); put(a, 'clean.md', 'base\n');
@@ -291,8 +298,10 @@ async function main() {
     const res = await run(b);
     t('unmerged index: 报错且远端没动', [/没合完/.test(res), git(remote, 'rev-parse', 'main') === before], [true, true]);
   }
+  }
 
   // ---- git 版本
+  if (part(3)) {
   {
     const { remote, a, b, run } = fresh();
     put(a, 'x.md', '1\n'); await run(a);
@@ -306,8 +315,10 @@ async function main() {
     t('old git: 数据目录原样', fs.readdirSync(b), ['y.md']);
     t('gitVersion: 读得到本机版本号', typeof sync.gitVersion === 'function' && /^\d+\.\d+\.\d+$/.test(sync.gitVersion()), true);
   }
+  }
 
   // ---- 项目重复
+  if (part(3)) {
   { // Mass-PC：随机编号的老 projects.json；新装那台先种了固定编号、还开了事
     const { a, b, run } = fresh();
     const old = ['Mass', '荒诞日常', '桌宠', '厂牌'].map((name, i) => ({ id: `rand${i}`, name, dirs: [], scope: null, createdAt: '2026-11-01T00:00:00.000Z' }));
@@ -337,8 +348,10 @@ async function main() {
     await run(a); await run(b);
     t('双种子: 两台全新安装，文件里就只有 4 条', (getJson(b, 'projects.json') || []).length, 4);
   }
+  }
 
   // ---- done + waiting
+  if (part(3)) {
   { // A 标完成，B 随后推来带 waiting 的交回
     const { a, b, run } = fresh();
     projects.projects(a);
@@ -355,6 +368,7 @@ async function main() {
     t('done+waiting: summary waiting 为空', projects.summary(raw).waiting, '');
     projects.reopen(b, pid, w.id);
     t('done+waiting: 重开后不带着旧的 waiting', projects.find(b, w.id).work.waiting, '');
+  }
   }
 }
 

@@ -20,7 +20,9 @@ Mass 工作站的程序。现在能建 bot、和 bot 对话；bot 能给自己�
 - 定时：在对话里跟 bot 说「每天/工作日/每周…帮我…」，它自己建（`schedules.json`）。到点它在没人看着的情况下跑一轮（`runs/`），Mass 关着时错过的，下次打开补跑一次。
 - 托盘：关窗口只是藏到托盘，定时照跑；托盘菜单「退出」才退出。托盘圆圈实心 = 收件箱有事。装好的版本第一次运行会打开开机自启（带 `--hidden`，开机不弹窗），托盘菜单里可以关。
 - 收件箱：每次定时运行一条（`runs.json`）。它要你拍板时会提问并停下，带建议回答；你回复后它接着那一轮做。跑完的结果也在这里，看完点「知道了」。
-- 引擎：内嵌的 pi（`@earendil-works/pi-coding-agent`，在主进程里跑，见 `src/engine/pi.mjs`），模型 OpenCode Go 的 `deepseek-v4.1-flash`。
+- 引擎：内嵌的 pi（`@earendil-works/pi-coding-agent`，在主进程里跑，见 `src/engine/pi.mjs`）。模型服务有 OpenCode Go 和 Command Code，一家一个 key（机房里填），默认模型 `ocgo/deepseek-v4.1-flash`。
+- 模型列表（`src/engine/providers.mjs`）：每天从两家公开的接口拉一次，存在本机，拉不到用上次的。机房里亮着的才出现在 bot 设置里，默认只亮推荐的几个；哪些亮着跟着同步走。Command Code 的列表不写看不看图、思考档位，用 pi 自带的模型资料补；「GOAT 外」照 2026-12-20 的套餐页标，只提示不拦。每段对话带自己的会话编号（12-23 起 Command Code 必须有）。
+- 测试：`npm test` 全跑（几个同时跑，没过的自动单独重跑一次）；`npm test -- jobs team` 只跑这几个；`npm test -- --changed` 只跑没提交的改动碰得到的（平时用这个，提交前全跑）。
 - 思考强度：bot 设置里按 bot 选，只列这个模型真实支持的档位（Codex 读它自己的模型表）；不选就照模型默认。Claude 的档位核实不了，先不给选。
 - 聊天附件：图片和文件可以粘贴、拖进来或点按钮选，每个最多 30MB。只存在本机 `chat-images/`，和聊天原文一样留 7 天，不进数据目录。
 - GitHub 登录：GitHub 发的 token 8 小时到期，Mass 用一起发的 refresh token 自己续（`src/github.js` 的 `renew`），两个都用系统加密存在本机。半年没开过、或在 GitHub 上撤销了，才要重新登录。
