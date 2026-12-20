@@ -18,7 +18,7 @@ def content(path):
 
 srcs = {p: content(p) for p in glob.glob('art_drafts/rooms/*.png') + glob.glob('art_drafts/parts/*.png')}
 os.makedirs('assets/building/hd', exist_ok=True)
-FORCE = {'site': 'art_drafts/rooms/site.png'}   # 自动配对配错的，手动指定
+FORCE = {'site': 'art_drafts/rooms/site.png', 'hr': 'art_drafts/rooms/hr_wide.png'}   # 自动配对配错的，手动指定
 for cur in sorted(glob.glob('assets/building/*.png')):
     name = os.path.basename(cur)[:-4]
     lo = Image.open(cur).convert('RGBA'); W, H = lo.size

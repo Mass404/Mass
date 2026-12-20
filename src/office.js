@@ -61,7 +61,7 @@ window.MassOffice = ({ page, label, hue, money, icon, arrange, onPick }) => {
     const f = n => Math.floor(t / n);
     const who = img[`char_${b.face}`];
 
-    if (b.state === 'offline') put(g, 'CUSHIONED_CHAIR_FRONT', px, 13);
+    if (b.state === 'offline' || b.state === 'paused') put(g, 'CUSHIONED_CHAIR_FRONT', px, 13);
     else {
       put(g, 'CUSHIONED_CHAIR_FRONT', px, 14);
       const col = b.state === 'working' ? 3 + f(300) % 2 : b.state === 'idle' ? 5 + f(1400) % 2 : 3;

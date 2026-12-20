@@ -25,7 +25,7 @@
     error: '<span class="tb-emote"><b>!</b></span>',
     offline: '<span class="tb-zzz"><i>z</i><i>z</i><i>Z</i></span>',
   };
-  const LABEL = { idle: '空闲', working: '干活中', waiting: '等你', offline: '那台不在线', error: '出错' };
+  const LABEL = { idle: '空闲', working: '干活中', waiting: '等你', offline: '那台不在线', paused: '停用', error: '出错' };
   const NOTE = { run: '在做', ask: '等你', wait: '排队', bad: '没做成', off: '没做', ok: '' };
   const HUES = [158, 24, 268, 205, 330, 46];
   const money = n => `$${n.toFixed(n < 0.01 ? 4 : 2)}`;

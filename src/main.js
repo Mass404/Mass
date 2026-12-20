@@ -338,7 +338,11 @@ function devices() {
 const canRun = bot => engine.runnableModels().includes(bot.model);
 const modelName = m => m.split('/').slice(1).join('/') || m;
 
+function needWorking(bot) {
+  if (bot.paused) throw new Error(`${bot.name} 停用了，在人事部复工了才接活`);
+}
 function needRun(bot) {
+  needWorking(bot);
   place.needHere(dataDir(), bot);
   if (!canRun(bot)) throw new Error(`这台电脑跑不了 ${modelName(bot.model)}`);
 }
@@ -426,7 +430,7 @@ function fmtTime(d) {
 }
 
 function colleaguesText(botId) {
-  return store.list(dataDir()).filter(b => b.id !== botId).map(b => `- ${b.name}：${b.duty || '（没写职责）'}`).join('\n');
+  return store.list(dataDir()).filter(b => b.id !== botId && !b.paused).map(b => `- ${b.name}：${b.duty || '（没写职责）'}`).join('\n');
 }
 
 // ask_bot 结果末尾的用量行，让主管汇报时有数
@@ -557,7 +561,7 @@ function transcript(messages, imageDir = '') {
 // 一段对话或一次活结束：补进以后还用得上的经验，删掉这段证明是错的、过时的、本不该进记忆的条目。
 // 删的时候记成一次整理（前后全文都留着），记忆面板里能撤销。
 async function wrapUp(bot, file, { run = null } = {}) {
-  if (wrapping.has(file) || (!run && isWrapped(bot, file)) || !canRun(bot) || !place.of(dataDir(), bot.id).here) return;
+  if ((!run && bot.paused) || wrapping.has(file) || (!run && isWrapped(bot, file)) || !canRun(bot) || !place.of(dataDir(), bot.id).here) return;
   const input = run ? null : fileStamp(file);
   if (input && !retries.ready(file, input, Date.now())) return;
   wrapping.add(file);
@@ -680,7 +684,7 @@ function sweepUpkeep(now) {
   if (d.getHours() < 3) return;
   const today = d.toDateString();
   for (const bot of store.list(dataDir())) {
-    if (upkeeping.has(bot.id) || !bot.here || !canRun(bot)) continue;
+    if (bot.paused || upkeeping.has(bot.id) || !bot.here || !canRun(bot)) continue;
     const last = store.upkeeps(bot).at(-1);
     if (last && new Date(last.at).toDateString() === today) continue;
     const memory = store.readMemory(bot);
@@ -845,7 +849,7 @@ function notifyUser(title, body) {
   note.show();
 }
 const pumpJobs = () => { try { jobQueue.pump(); } catch (e) { console.error('叫醒等另一台的运行出错', e.message); } };
-const delegation = require('./delegation').make({ store, dataDir, active, needRun, execRun, workRef: id => workOps.ref(id), logWork, firstLineOf, usageLine, dispatchRemote: a => jobQueue.dispatchFromBot(a) });
+const delegation = require('./delegation').make({ store, dataDir, active, needWorking, needRun, execRun, workRef: id => workOps.ref(id), logWork, firstLineOf, usageLine, dispatchRemote: a => jobQueue.dispatchFromBot(a) });
 const { running, live } = delegation;
 const pollJobs = () => jobQueue.poll().catch(e => console.error('处理跨设备的单出错', e.message));
 const notes = new Set();
@@ -1037,7 +1041,7 @@ async function claimAndRun(botId, scheduleId, waiting) {
     let { b, s } = find();
     if (!s || !b.here) return;                               // 拉下来发现改绑到别台了
     const slot = store.nextRun(s, new Date(s.lastRun || s.createdAt));
-    if (slot > now) return;                                  // 别的设备已经跑过这一档
+    if (b.paused || slot > now) return;                                  // 别的设备已经跑过这一档
     const me = device().id;
     store.claimSchedule(b, s.id, { slot: slot.toISOString(), device: me, at: now.toISOString() });
     if (online) {
@@ -1058,7 +1062,7 @@ function tick() {
   if (Date.now() - lastSync > 60 * 1000) runSync().then(pollJobs, () => {});   // 刚拉下来的可能就有派给这台的
   pollJobs();   // 一张单都没有时什么也不做
   for (const bot of store.list(dataDir())) {
-    if (active.has(bot.id)) continue;
+    if (bot.paused || active.has(bot.id)) continue;
     const mode = place.scheduleMode(dataDir(), bot.id, !!syncTarget());
     if (mode === 'skip') continue;   // 绑在别台的：不 claim、不挂 waiting
     const due = store.schedules(bot).find(s => store.nextRun(s, new Date(s.lastRun || s.createdAt)) <= now);
@@ -1126,7 +1130,7 @@ function publicBot(b) {
   const ids = new Set([b.device, place.me(), ...devices().map(d => d.id)].filter(id => id !== place.EVERYWHERE));
   const at = Object.fromEntries([...ids].map(id => [id, place.paths(dataDir(), raw, id || place.of(dataDir(), b.id).device)]));
   if (!b.device && !b.here) at[''] = { workdir: raw.workdir || '', allow: raw.allow || [] };   // 老 bot、又还不知道 Mass-PC 是哪台
-  return { id: b.id, name: b.name, duty: b.duty, note: b.note, jobs: raw.jobs || [], gearAdd: raw.gearAdd || [], gearOff: raw.gearOff || [], limits: raw.limits || [], talk: raw.talk || [], model: b.model, effort: raw.effort || '', workdir: b.workdir, ownDir: b.workdir === b.dir, allow: b.allow, lead: !!b.lead, device: b.device, deviceName: b.deviceName, here: b.here, at };
+  return { id: b.id, name: b.name, duty: b.duty, note: b.note, jobs: raw.jobs || [], gearAdd: raw.gearAdd || [], gearOff: raw.gearOff || [], limits: raw.limits || [], talk: raw.talk || [], model: b.model, effort: raw.effort || '', workdir: b.workdir, ownDir: b.workdir === b.dir, allow: b.allow, lead: !!b.lead, paused: !!b.paused, device: b.device, deviceName: b.deviceName, here: b.here, at };
 }
 
 // 模型列表里藏哪些：记在数据目录 models.json 的 hidden（按模型名一个键，同步时逐个合并，两台一份）；只管 bot 设置里的下拉，不管能不能跑
@@ -1204,7 +1208,7 @@ async function runCheckup(bot, { scope } = {}) {
 handle('cards:list', () => checkup.open(dataDir()));
 handle('cards:decide', (id, how, keep) => { const r = checkup.decide(dataDir(), id, how, keep); updateTray(); return r; });
 handle('cards:draft', async id => {
-  const bot = store.list(dataDir()).find(b => b.here && canRun(b) && b.profile.gear.some(g => g.id === 'weekly-checkup'));
+  const bot = store.list(dataDir()).find(b => b.here && !b.paused && canRun(b) && b.profile.gear.some(g => g.id === 'weekly-checkup'));
   if (!bot) throw new Error('这台电脑上没有能跑的资料库管理员');
   await checkup.draft(dataDir(), askWith(bot), id);
   return true;
@@ -1488,10 +1492,41 @@ handle('bots:update', (id, input) => {
   return publicBot(bot);
 });
 // 删 bot（挪进回收站，见 store.remove）。正在干活的不删：本机在跑、聊天还在出字、或者手上有没做完的单（可能在别台跑）
+function needIdle(bot, then) {
+  if (active.has(bot.id) || chats.get(bot.id)?.session.isStreaming) throw new Error(`${bot.name} 正在干活，停下或等它做完再${then}`);
+  if (jobs.list(dataDir()).some(j => j.to?.bot === bot.id && !jobs.isFinal(dataDir(), j.id))) throw new Error(`${bot.name} 手上还有没做完的活，等做完或撤回再${then}`);
+}
+// 人事部：勾了几个人一起改（换模型 / 换电脑 / 停用 / 复工）。一个一个来，有人改不了不耽误别人；返回 { done, failed: [原因] }
+handle('bots:patch', (ids, change) => {
+  const { model, effort, device, paused } = change || {};
+  const levels = m => engine.modelEfforts?.()[m] || [];
+  if (model !== undefined && !engine.knownModels().includes(model)) throw new Error(`没有这个模型：${model}`);
+  let done = 0;
+  const failed = [];
+  for (const id of [...new Set(Array.isArray(ids) ? ids.map(String) : [])]) {
+    try {
+      const bot = store.get(dataDir(), id);
+      if (paused) {
+        needIdle(bot, '停用');
+        if (store.runs(bot).some(r => r.status === 'ask' || r.status === 'remote')) throw new Error(`${bot.name} 还有事没收尾（等你回话，或等另一台交回），处理完再停用`);
+      }
+      if (device && device !== bot.device) needIdle(bot, '换电脑');
+      const at = levels(model ?? bot.model);
+      if (effort && !at.includes(effort)) throw new Error(`${bot.name} 的模型没有「${effort}」这档思考强度`);
+      // 只换了模型、没说强度：新模型没有原来那一档就回到默认
+      const level = effort ?? (model !== undefined && bot.effort && !at.includes(bot.effort) ? '' : undefined);
+      store.patch(dataDir(), id, { model, effort: level, device, paused });
+      if (chats.get(id) && !chats.get(id).session.isStreaming) closeChat(id);
+      done++;
+    } catch (error) { failed.push(error.message); }
+  }
+  notifyChanged('');
+  return { done, failed };
+});
+handle('bots:copy', id => { const b = publicBot(store.copy(dataDir(), id)); notifyChanged(''); return b; });
 handle('bots:remove', id => {
   const bot = store.get(dataDir(), id);
-  if (active.has(id) || chats.get(id)?.session.isStreaming) throw new Error(`${bot.name} 正在干活，停下或等它做完再删`);
-  if (jobs.list(dataDir()).some(j => j.to?.bot === id && !jobs.isFinal(dataDir(), j.id))) throw new Error(`${bot.name} 手上还有没做完的活，等做完或撤回再删`);
+  needIdle(bot, '删');
   closeChat(id);
   const r = store.remove(dataDir(), id);
   updateTray();
@@ -1923,6 +1958,7 @@ handle('task:stop', id => stopTask(String(id)));
  * workFor() 给出挂在哪件事上，在检查都过了之后才调：被拒的不留「派活」记录、不新开事。
  */
 function dispatchTask(bot, { task, who, via, first, title, workFor }) {
+  needWorking(bot);   // 绑在别台的也拦，免得单子排过去才说不干
   // 派给主管且事已开好：和 lead:ask 一样告诉它，免得它再 work_start 开第二件
   const promptFor = at => (bot.lead && at ? `${task}\n\n${projects.leadOpenedNote(at.id, projects.getProject(dataDir(), at.project)?.name || at.project)}` : task);
   if (!bot.here) {   // 绑在别台：写进队列，那台领了去跑
@@ -1943,7 +1979,7 @@ function dispatchTask(bot, { task, who, via, first, title, workFor }) {
 }
 
 const mcpApi = {
-  bots: () => store.list(dataDir()).map(b => ({ name: b.name, duty: b.duty || '', busy: active.has(b.id), folders: b.roots || [b.dir] })),
+  bots: () => store.list(dataDir()).filter(b => !b.paused).map(b => ({ name: b.name, duty: b.duty || '', busy: active.has(b.id), folders: b.roots || [b.dir] })),
   send: ({ bot: name, task, from, project, work }) => {
     const bot = store.list(dataDir()).find(b => b.name === String(name || '').trim());
     if (!bot) throw new Error(`没有叫「${name}」的 bot`);

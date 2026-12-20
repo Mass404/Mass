@@ -117,7 +117,7 @@
     let cur = null, rowN = 0;
     const newRow = (key, kind, h) => { cur = { key, kind, h, items: [], used: 0 }; list.push(cur); return cur; };
     for (const d of ROOMS) {
-      if (d.order == null || d.b1) continue;
+      if (d.order == null || d.b1 || d.beside) continue;
       const n = Math.max(1, d.floors ? d.floors(ctx) : 1);
       for (let i = 0; i < n; i++) {   // 第一间在左上，往右、往下排
         const it = { d, kind: d.kind, i };
@@ -127,6 +127,7 @@
         else if (!cur || cur.full || cur.used + span > COLS) newRow(`row${rowN++}`, 'row', FH);
         it.span = span; cur.items.push(it); cur.used += span;
         if (d.ground) {   // 大堂那层不再往里填别的大房间；紧跟着地下一层：机房、工具房、资料库、金库四个小间并排
+          for (const x of ROOMS) if (x.beside && cur.used < COLS) { cur.items.push({ d: x, kind: x.kind, i: 0, span: 1 }); cur.used++; }   // 大堂旁边那间（人事部）
           cur.full = true, cur.ground = true;
           const b1 = ROOMS.filter(x => x.b1).sort((a, b) => a.order - b.order);
           if (b1.length) { newRow('b1', 'row', FH).items.push({ d: { split: () => b1.map(x => ({ kind: x.kind })) }, kind: 'b1', span: COLS }); cur.used = COLS; cur.full = true; }
@@ -192,6 +193,7 @@
     const seen = new Set();
     let q = 0;
     for (const b of team.bots || []) {
+      if (b.state === 'paused') continue;   // 停用的人不在楼里，桌子空着
       seen.add(b.id);
       const want = targetOf(b, (b.state === 'waiting' || b.state === 'error') && !b.lead ? q++ : 0);
       let a = actors.get(b.id);
@@ -563,6 +565,13 @@
 
   // 空房：一层没填满的格子，以后的插件搬进来
   defineRoom({ kind: 'spare', inert: true, art: 'locked' });
+
+  // 人事部：花名册（src/hr.js）
+  defineRoom({
+    kind: 'hr', art: 'hr', order: 61, beside: true, name: '人事部', shows: '#hr',
+    open: () => click('#hr-link'),
+    base(g, r) { walls(g, r.x, r.y, r.w, r.h, C.lobby, C.lobby2); floorboards(g, r.x, r.y + r.h); },
+  });
 
   // 工作间：一个 bot 一张桌，一层放不下就往上加一层
   defineRoom({
@@ -1127,6 +1136,7 @@
   const PAGES = [
     { box: '#inbox .now-wrap', item: ':scope > .now-row, :scope > .now-foot' },
     { box: '#project .proj-body', item: ':scope > :not(.proj-title):not(.g-pager)' },
+    { box: '#hr .hr-list', item: ':scope > .hr-row', fixed: true },   // 花名册高度固定，底下还有一条操作栏
     { box: '#brain-list', item: ':scope > :not(.g-pager)' },
     { box: '#settings .set-group.on', item: ':scope > :not(h2):not(.g-pager)' },
   ];
@@ -1144,7 +1154,7 @@
       const bt = box.getBoundingClientRect(), padB = parseFloat(getComputedStyle(box).paddingBottom) || 0;
       const first = items[0].getBoundingClientRect().top;
       // 窗口按内容收高：一页能放多高按屏幕底来算，不按窗口现在多高（不然窗口越收越矮、翻页越来越多）
-      const limit = Math.max(bt.bottom - padB, innerHeight - 40) - 44 - first;
+      const limit = (p.fixed ? bt.bottom : Math.max(bt.bottom - padB, innerHeight - 40)) - 44 - first;
       const pages = []; let top = null;
       for (const x of items) {
         const r = x.getBoundingClientRect();
@@ -1377,7 +1387,7 @@
     // 左栏变了（项目、bot、等你的数）→ 重新排楼；页面换了 → 镜头跟着
     const watch = new MutationObserver(() => { if (on() && cv) { relayout(); follow(); } });
     watch.observe($('#side'), { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'hidden'] });
-    for (const id of ['#inbox', '#team', '#brain', '#project', '#settings', '#chat']) watch.observe($(id), { attributes: true, attributeFilter: ['hidden'] });
+    for (const id of ['#inbox', '#team', '#hr', '#brain', '#project', '#settings', '#chat']) watch.observe($(id), { attributes: true, attributeFilter: ['hidden'] });
     crisp(); matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener?.('change', crisp);
     addEventListener('resize', () => {
       crisp();

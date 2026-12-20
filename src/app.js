@@ -110,7 +110,7 @@ function renderBots() {
       ${avatar(b.name)}<span class="bot-name"><span class="bot-nm">${esc(b.name)}</span>${nowInfo.busy[b.id] ? `<span class="bot-doing">${esc(runTask({ title: nowInfo.busy[b.id] }, 16))}</span>` : ''}</span>
     </button>`).join('');
   $('#empty').innerHTML = bots.length ? '' : '<button id="empty-new" class="button primary">新建 bot</button>';
-  $('#empty').hidden = !!current || view === 'inbox' || view === 'team' || view === 'brain' || view === 'project';
+  $('#empty').hidden = !!current || view === 'inbox' || view === 'team' || view === 'brain' || view === 'project' || view === 'hr';
   renderProjects();
 }
 
@@ -257,8 +257,8 @@ async function selectBot(id) {
   $('#bot-name').textContent = bot.name;
   $('#bot-avatar').outerHTML = avatar(bot.name).replace('class="avatar ', 'id="bot-avatar" class="avatar ');
   $('#bot-model').textContent = modelLabel(bot.model);
-  $('#bot-note').textContent = !bot.here ? `在 ${bot.deviceName} 上` : appState.runnable.includes(bot.model) ? '' : `本机跑不了 ${modelLabel(bot.model)}`;
-  $('#composer').hidden = !bot.here;
+  $('#bot-note').textContent = bot.paused ? '停用了，在人事部复工了才接活' : !bot.here ? `在 ${bot.deviceName} 上` : appState.runnable.includes(bot.model) ? '' : `本机跑不了 ${modelLabel(bot.model)}`;
+  $('#composer').hidden = !bot.here || bot.paused;
   renderAttach();
   renderRunStops();
   renderBots();
@@ -278,6 +278,8 @@ function showView(v) {
   $('#inbox').hidden = v !== 'inbox';
   $('#team').hidden = v !== 'team';
   $('#team-link').classList.toggle('active', v === 'team');
+  $('#hr').hidden = v !== 'hr';
+  $('#hr-link').classList.toggle('active', v === 'hr');
   $('#brain').hidden = v !== 'brain';
   $('#project').hidden = v !== 'project';
   $('#settings').hidden = v !== 'settings';
@@ -1385,7 +1387,7 @@ $('#bot-form').addEventListener('submit', async event => {
     const bot = editing ? await call(window.mass.updateBot(editing.id, input)) : await call(window.mass.createBot(input));
     $('#bot-dialog').close();
     await loadBots();
-    selectBot(bot.id);
+    if (view === 'hr') MassHr.load(); else selectBot(bot.id);   // 从花名册点开的，存完留在花名册
   } catch (error) { $('#bot-error').textContent = error.message; }
 });
 
@@ -1398,7 +1400,7 @@ $('#bot-del').addEventListener('click', async () => {
     $('#bot-dialog').close();
     if (current === editing.id) current = null;
     await loadBots();
-    if (bots[0]) selectBot(bots[0].id);
+    if (view === 'hr') MassHr.load(); else if (bots[0]) selectBot(bots[0].id);
     toast(`删了「${editing.name}」，在数据目录的回收站里还找得回来`);
   } catch (error) { $('#bot-error').textContent = error.message; del.textContent = '删除'; delete del.dataset.armed; }
 });
@@ -1489,6 +1491,7 @@ function closeSettings() {
   if (v === 'chat' && id && bots.some(b => b.id === id)) selectBot(id);
   else if (v === 'brain') $('#brain-link').click();
   else if (v === 'team') $('#team-link').click();
+  else if (v === 'hr') $('#hr-link').click();
   else if (v === 'project' && proj.id) openProject(proj.id, proj.work);
   else $('#inbox-link').click();
 }
@@ -1911,7 +1914,7 @@ $('#brain-list').addEventListener('click', async ev => {
 $('#brain-list').addEventListener('submit', e => e.preventDefault());
 
 // ---------------------------------------------------------------- 机房：模型列表。亮着 = bot 设置里能选。一家一页签，多了分页，能搜
-const MODELS_PER_PAGE = 24;
+const MODEL_COLS = 4, MODEL_ROW = 34, MODEL_GAP = 6;
 const modelView = { engine: '', page: 0, q: '' };
 async function renderModels() {
   if (!$('#s-models')) return;
@@ -1928,17 +1931,30 @@ function drawModels() {
   if (v.sorted !== key) { v.sorted = key; const out = new Set(st.outside || []);
     v.order = of(v.engine).sort((a, b) => hidden.has(a) - hidden.has(b) || out.has(a) - out.has(b)); }
   const list = v.order.filter(m => m.toLowerCase().includes(v.q.trim().toLowerCase()));
-  const pages = Math.max(1, Math.ceil(list.length / MODELS_PER_PAGE));
+  // 一页几排跟着窗口高度走：放得下就多放，放不满就把格子拉高一点
+  const search = v.order.length > 12;
+  const room = box.clientHeight - 36 - (search ? 42 : 0);   // 去掉页签和搜索那两行
+  const rows = box.clientHeight ? Math.max(2, Math.floor((room + MODEL_GAP) / (MODEL_ROW + MODEL_GAP))) : 6, per = rows * MODEL_COLS;
+  const pages = Math.max(1, Math.ceil(list.length / per));
   v.page = Math.min(Math.max(0, v.page), pages - 1);
   const tabs = engines.map(e => { const all = of(e); return `<button type="button" class="model-tab" data-engine="${e}" aria-pressed="${e === v.engine}">${ENGINES[e]} ${all.filter(m => !hidden.has(m)).length}/${all.length}</button>`; }).join('');
-  const chips = list.slice(v.page * MODELS_PER_PAGE, (v.page + 1) * MODELS_PER_PAGE).map(m => {
+  const used = pages > 1 ? rows : Math.max(1, Math.ceil(v.order.length / MODEL_COLS));
+  const high = Math.max(26, Math.min(40, Math.floor((room + MODEL_GAP) / Math.min(rows, used)) - MODEL_GAP));
+  const chips = list.slice(v.page * per, (v.page + 1) * per).map(m => {
     const out = st.outside?.includes(m);
     return `<button type="button" class="model-chip${out ? ' outside' : ''}" data-model="${esc(m)}" aria-pressed="${!hidden.has(m)}"${out ? ' title="不在 GOAT 套餐里"' : ''}>${esc(modelShort(m))}</button>`;
   }).join('');
-  const many = v.order.length > MODELS_PER_PAGE;
-  const tools = many ? `<div class="model-tools"><input id="s-model-q" autocomplete="off" spellcheck="false" placeholder="搜模型" value="${esc(v.q)}"><button type="button" class="link-quiet" data-page="-1" aria-label="上一页" ${v.page ? '' : 'disabled'}>‹</button><span>${v.page + 1} / ${pages}</span><button type="button" class="link-quiet" data-page="1" aria-label="下一页" ${v.page < pages - 1 ? '' : 'disabled'}>›</button></div>` : '';
-  box.innerHTML = `<div class="model-tabs">${tabs}</div><div class="model-chips${many ? ' many' : ''}">${chips || '<span class="muted">没有这个模型</span>'}</div>${tools}`;
+  const tools = search ? `<div class="model-tools"><input id="s-model-q" autocomplete="off" spellcheck="false" placeholder="搜模型" value="${esc(v.q)}">${pages < 2 ? '' : `<button type="button" class="link-quiet" data-page="-1" aria-label="上一页" ${v.page ? '' : 'disabled'}>‹</button><span>${v.page + 1} / ${pages}</span><button type="button" class="link-quiet" data-page="1" aria-label="下一页" ${v.page < pages - 1 ? '' : 'disabled'}>›</button>`}</div>` : '';
+  box.innerHTML = `<div class="model-tabs">${tabs}</div><div class="model-chips">${chips || '<span class="muted">没有这个模型</span>'}</div>${tools}`;
+  box.querySelector('.model-chips').style.gridAutoRows = `${high}px`;   // CSP 不让写 style 属性
 }
+let modelBoxH = 0;
+new ResizeObserver(() => {   // 打开机房、拉窗口：高度变了才重排
+  const h = $('#s-models').clientHeight;
+  if (!h || h === modelBoxH || !appState) return;
+  modelBoxH = h;
+  if (document.activeElement?.id !== 's-model-q') drawModels();
+}).observe($('#s-models'));
 document.addEventListener('input', e => {
   if (e.target.id !== 's-model-q' || e.isComposing) return;
   modelView.q = e.target.value; modelView.page = 0;

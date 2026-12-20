@@ -111,7 +111,8 @@ function update(dataDir, id, input) {
   if (moved) place.checkTarget(dataDir, String(input.device));
   const here = moved ? [me, place.EVERYWHERE].includes(String(input.device)) : old.here;
   const fields = clean(input, here);
-  const raw = { id, ...fields, createdAt: old.createdAt };
+  const raw = { id, ...fields, ...(was.paused ? { paused: true } : {}), createdAt: old.createdAt };   // 停用只在人事部改，编辑框存的时候照旧
+  if (raw.paused && raw.lead) throw new Error('停用的 bot 不能当主管，先复工');
   const inBotJson = here && place.inBotJson(dataDir, id);
   if (!inBotJson) Object.assign(raw, { workdir: was.workdir || '', allow: was.allow || [] });
   // 换模型等于换了脑子：记进它自己的记忆，它下次就知道
@@ -121,6 +122,50 @@ function update(dataDir, id, input) {
   fs.writeFileSync(file, JSON.stringify(raw, null, 2));
   if (raw.lead) clearOtherLeads(dataDir, id);
   return get(dataDir, id);
+}
+
+// 人事部：只改给了的那几项（换模型和思考强度、换电脑、停用 / 复工），别的一概不碰，所以绑在别台的也能改
+function patch(dataDir, id, { model, effort, device, paused } = {}) {
+  const old = get(dataDir, id);
+  const file = path.join(old.dir, 'bot.json');
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const before = JSON.stringify(raw);
+  const target = String(device || '');
+  if (target) place.checkTarget(dataDir, target);
+  if (paused && old.lead) throw new Error('主管不能停用：先把别的 bot 设成主管');
+  if (model !== undefined) {
+    const next = String(model || '').trim();
+    if (!next) throw new Error('bot 要选一个模型');
+    if (next !== old.model) fs.appendFileSync(old.memoryPath, `\n- ${new Date().toISOString().slice(0, 10)} 模型从 ${old.model} 换成 ${next}`);
+    raw.model = next;
+  }
+  if (effort !== undefined) { if (/^[a-z0-9-]+$/.test(effort)) raw.effort = effort; else delete raw.effort; }   // 空着 = 默认
+  if (paused === true) raw.paused = true;
+  if (paused === false && raw.paused) {
+    delete raw.paused;
+    // 停用期间错过的定时不补跑，从下一次开始
+    const now = new Date(), list = schedules(old);
+    if (list.length) writeList(schedulesFile(old), list.map(s => (nextRun(s, new Date(s.lastRun || s.createdAt)) <= now ? { ...s, lastRun: now.toISOString() } : s)));
+  }
+  if (JSON.stringify(raw) !== before) fs.writeFileSync(file, JSON.stringify(raw, null, 2));
+  if (target && target !== old.device) place.set(dataDir, id, target);
+  return get(dataDir, id);
+}
+
+// 复制一个：职业、装备、模型、边界、路径、在哪台都一样；记忆、对话、定时不带，也不当主管。bot 之间按名字找人，名字不能重
+function copy(dataDir, id) {
+  const old = get(dataDir, id), names = new Set(list(dataDir).map(b => b.name));
+  const { lead, paused, ...raw } = JSON.parse(fs.readFileSync(path.join(old.dir, 'bot.json'), 'utf8'));
+  let n = 2;
+  while (names.has(`${old.name} ${n}`)) n++;
+  Object.assign(raw, { id: Date.now().toString(36) + '-' + crypto.randomBytes(3).toString('hex'), name: `${old.name} ${n}`, createdAt: new Date().toISOString() });
+  const dir = path.join(botsDir(dataDir), raw.id);
+  fs.mkdirSync(path.join(dir, 'sessions'), { recursive: true });
+  if (fs.existsSync(path.join(old.dir, 'place.json'))) fs.copyFileSync(path.join(old.dir, 'place.json'), path.join(dir, 'place.json'));
+  if (fs.existsSync(path.join(old.dir, 'at'))) fs.cpSync(path.join(old.dir, 'at'), path.join(dir, 'at'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'MEMORY.md'), '');
+  fs.writeFileSync(path.join(dir, 'bot.json'), JSON.stringify(raw, null, 2));
+  return expand(dataDir, raw);
 }
 
 function allowFolder(dataDir, id, folder) {
@@ -154,7 +199,7 @@ function remove(dataDir, id) {
   return { id, name: bot.name, to };
 }
 
-module.exports = { list, get, create, update, remove, allowFolder, memory, DEFAULT_MODEL };
+module.exports = { list, get, create, update, patch, copy, remove, allowFolder, memory, DEFAULT_MODEL };
 
 // ---------------------------------------------------------------- 定时
 // bots/<编号>/schedules.json：[{ id, what, every: hour|day|weekday|week, at: "HH:MM", day: 0-6（每周几，0=周日）, createdAt, lastRun }]

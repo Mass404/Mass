@@ -121,6 +121,7 @@ function make({ dataDir, store, place, canRun, active, chatting, jobQueue, syncO
       id: b.id, name: b.name, duty: b.duty || '', model: b.model, lead: !!b.lead,
       device: b.deviceName || '', here: b.here, face: faces[b.id],
       ...(b.here ? local(b, isToday) : remote(b, all, reg)),
+      ...(b.paused ? { state: 'paused', deny: `「${b.name}」停用了，在人事部复工了才接活` } : {}),
     }));
     cards.sort((a, b) => b.lead - a.lead);
     const taken = taker();
