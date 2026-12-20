@@ -130,12 +130,15 @@ function placesOf(dataDir, p) {
   return rows;
 }
 
+/** 能选的记忆范围：认得名字的几个，加上大脑里已经用着的（通用、本机哪间都看得到，不用选） */
+const scopes = dataDir => [...new Set([...Object.keys(brain.SCOPE_WORDS), ...brain.list(dataDir).map(e => e.scope)])].filter(s => s && !['通用', '本机'].includes(s));
+
 /** input.dirs 直接写 dirs；input.places = { 设备: [目录] } 按设备写，没提到的设备不动 */
 function saveProject(dataDir, input) {
   const name = String(input.name || '').trim();
   if (!name) throw new Error('项目要有名字');
-  const scope = input.scope ? String(input.scope).trim() : null;
-  if (scope && !(scope in brain.SCOPE_WORDS)) throw new Error(`没有这个规范范围：${scope}（可用：${Object.keys(brain.SCOPE_WORDS).join('、')}）`);
+  let scope = input.scope ? String(input.scope).trim() : null;
+  if (scope && !scopes(dataDir).includes(scope)) throw new Error(`没有这个记忆范围：${scope}（可用：${scopes(dataDir).join('、')}）`);
   let dirs = input.places && input.dirs === undefined ? null : cleanDirs(input.dirs);   // null = 老 dirs 原样留着
   const elsewhere = [];
   for (const [device, list] of Object.entries(input.places || {})) {
@@ -145,14 +148,17 @@ function saveProject(dataDir, input) {
   const raw = rawProjects(dataDir), all = dedupe(raw);
   const old = input.id && all.find(p => isProject(p, input.id));
   if (all.some(p => p.name === name && p !== old)) throw new Error(`已经有叫「${name}」的项目`);
+  // 没选范围的项目，记忆按项目名归它；改名前已经有记忆的，把旧名字留作范围，不然全认不出来了
+  if (old && !scope && name !== old.name && brain.list(dataDir).some(e => e.scope === old.name.slice(0, 20))) scope = old.name.slice(0, 20);
+  const look = String(input.look ?? old?.look ?? '').replace(/[^a-z0-9]/g, ''), more = look ? { look } : {};   // 办公室背景，空着就按项目自动配
   let saved;
   if (!old) {
-    saved = { id: newId(), name, dirs: dirs || [], scope, createdAt: new Date().toISOString() };
+    saved = { id: newId(), name, dirs: dirs || [], scope, ...more, createdAt: new Date().toISOString() };
     writeList(projectsFile(dataDir), [...raw, saved]);
   } else {
     // 同名的几条一起改，不然改完名，旧名字那条又作为另一个项目冒出来
-    writeList(projectsFile(dataDir), raw.map(p => (p.name === old.name ? { id: p.id, name, dirs: dirs ?? p.dirs ?? [], scope, createdAt: p.createdAt } : p)));
-    saved = { id: old.id, name, dirs: dirs ?? old.dirs ?? [], scope, createdAt: old.createdAt, ...(old.aliases ? { aliases: old.aliases } : {}) };
+    writeList(projectsFile(dataDir), raw.map(p => (p.name === old.name ? { id: p.id, name, dirs: dirs ?? p.dirs ?? [], scope, ...more, createdAt: p.createdAt } : p)));
+    saved = { id: old.id, name, dirs: dirs ?? old.dirs ?? [], scope, ...more, createdAt: old.createdAt, ...(old.aliases ? { aliases: old.aliases } : {}) };
   }
   for (const [device, list] of elsewhere) {
     const file = dirsFile(dataDir, device), map = readMap(file);
@@ -464,4 +470,4 @@ function leadOpenedNote(workId, projectName) {
   return `（这个需求已经开成事 ${workId}，项目「${projectName}」。直接用这件事，不要再 work_start；标题不合适就 work_rename。）`;
 }
 
-module.exports = { seedId, addSeed, localDirs, leadOpenedNote, workUsage, approvalRef, pieceStatus, pendingSubmitText, importWorkbench, KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, rename, autoTitle, interventions, interventionStats, summary, projectList };
+module.exports = { scopes, seedId, addSeed, localDirs, leadOpenedNote, workUsage, approvalRef, pieceStatus, pendingSubmitText, importWorkbench, KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, rename, autoTitle, interventions, interventionStats, summary, projectList };

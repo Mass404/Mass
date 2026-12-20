@@ -19,6 +19,14 @@ ok('scope 不认识就拒', bad);
 bad = false; try { projects.saveProject(dir, { name: '测试项目' }); } catch { bad = true; }
 ok('重名拒', bad);
 
+const lookNow = () => projects.getProject(dir, '测试项目').look;
+projects.saveProject(dir, { id: p.id, name: '测试项目', scope: 'hvz', places: {}, look: 'dev2' });
+ok('办公室背景存得住', lookNow() === 'dev2');
+projects.saveProject(dir, { id: p.id, name: '测试项目', scope: 'hvz', places: {} });
+ok('改别的不动背景，目录也还在', lookNow() === 'dev2' && projects.getProject(dir, '测试项目').dirs.includes(real));
+projects.saveProject(dir, { id: p.id, name: '测试项目', scope: 'hvz', places: {}, look: '' });
+ok('选回自动', lookNow() === undefined);
+
 ok('按工作目录匹配（子目录也算）', projects.match(dir, { dir: path.join(real, 'sub', 'deep') })?.id === p.id);
 ok('话里写了目录', projects.match(dir, { text: `去 ${real} 里改` })?.id === p.id);
 ok('不存在的目录不参与匹配', projects.match(dir, { dir: path.join(missing, 'a') }) === null);

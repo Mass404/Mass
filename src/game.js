@@ -88,7 +88,7 @@
     relayout();
   }
   const projects = () => [...document.querySelectorAll('#projects .proj-item')].map(el => ({
-    id: el.dataset.id, room: el.dataset.room || 'dev', name: el.querySelector('.bot-name')?.textContent || '', open: Number(el.querySelector('.count')?.textContent) || 0,
+    id: el.dataset.id, room: el.dataset.room || 'dev', scope: el.dataset.scope || '', look: el.dataset.look || '', name: el.querySelector('.bot-name')?.textContent || '', open: Number(el.querySelector('.count')?.textContent) || 0,
   }));
   const waiting = () => Number($('#inbox-count')?.textContent) || 0;
   const leadBot = () => (team.bots || []).find(b => b.lead);
@@ -558,9 +558,11 @@
       }
     },
   };
-  const DEV_ART = ['dev', 'dev2', 'dev3', 'dev4'];   // 几种底图轮着用，相邻的不重样
+  // 背景跟着项目走：自己选的 → 这个项目专属的 → 没有专属的在两张普通的里按编号挑（不按先后，添了删了别的项目它也不变）
+  const LOOK_OF = { sol: 'dev2', crawler: 'dev3', hvz: 'devhvz', workbench: 'devbench' };
+  const lookOf = p => (LOOKS.some(l => l[0] === p.look) ? p.look : LOOK_OF[p.scope]) || ['dev', 'dev4'][[...p.id].reduce((n, c) => n + c.charCodeAt(0), 0) % 2];
   defineRoom({
-    ...office, kind: 'dev', order: 40, art: r => DEV_ART[r.i % DEV_ART.length], name: r => r.proj.name, badge: r => ({ n: r.proj.open }),
+    ...office, kind: 'dev', order: 40, art: r => lookOf(r.proj), name: r => r.proj.name, badge: r => ({ n: r.proj.open }),
     floors: ctx => { const n = ctx.projs.filter(p => p.room === 'dev').length; return n + n % 2; },   // 一层两间；剩一格就是待建的新项目
     split: (it, ctx) => { const p = ctx.projs.filter(x => x.room === 'dev')[it.i]; return [p ? { kind: 'dev', extra: { proj: p, i: it.i } } : { kind: 'site' }]; },
     base(g, r) { walls(g, r.x, r.y, r.w, r.h, '#d4e1ea', '#c3d3df'); floorboards(g, r.x, r.y + r.h, r.w); },

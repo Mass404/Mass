@@ -22,6 +22,7 @@ FORCE = {'site': 'art_drafts/rooms/site.png',
          'dev': 'art_drafts/rooms/dev_wide.png', 'editorial': 'art_drafts/rooms/editorial_wide.png', 'publishing': 'art_drafts/rooms/publishing_wide.png',
          'mass_half': 'art_drafts/parts/mass_half_cut.png', 'hr_half': 'art_drafts/parts/hr_half_cut.png',
          'dev2': 'art_drafts/rooms/dev2_wide.png', 'dev3': 'art_drafts/rooms/dev3_wide.png', 'dev4': 'art_drafts/rooms/dev4_wide.png', 'site_wide': 'art_drafts/rooms/site_wide.png',
+         'devhvz': 'art_drafts/rooms/devhvz_wide.png', 'devbench': 'art_drafts/rooms/devbench_wide.png',
          'post_desk': 'art_drafts/rooms/post_desk_wide.png', 'post_chair': 'art_drafts/rooms/post_chair_wide.png'}   # 自动配对配错的，手动指定
 for cur in sorted(glob.glob('assets/building/*.png')):
     name = os.path.basename(cur)[:-4]

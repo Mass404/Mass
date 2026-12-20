@@ -22,6 +22,7 @@ const thread = require('./thread');
 const link = require('./link');
 const gear = require('./gear');
 const quotaView = require('./quotaview');
+const roomMem = require('./roommem');
 const posts = require('./posts');   // 岗位归项目，bot 来上岗
 const workops = require('./workops');
 const workOps = workops.make(() => dataDir());
@@ -279,7 +280,7 @@ function withLinks(entries, skip = new Set()) {
 }
 
 // 跟用户的约定：每个 bot 每次都带（只带标题，要细节可以 recall 编号）
-const pinnedText = () => brain.always(dataDir()).map(e => `- ${e.title}（${e.id}）`).join('\n');
+const pinnedText = bot => brain.always(dataDir()).filter(roomMem.forPost(dataDir(), bot.post)?.keeps || (() => true)).map(e => `- ${e.title}（${e.id}）`).join('\n');
 
 /** 给 bot 看的「这台电脑」 */
 function machineText() {
@@ -500,12 +501,17 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
       if (mine && !mine.run.work) { mine.run.work = ref; store.saveRun(mine.bot, mine.run); }
     }),
     ...(bot().profile.gear.some(g => g.id === 'weekly-checkup') ? { checkup: a => runCheckup(bot(), a) } : {}),
-    recall: query => {
-      const found = brain.search(dataDir(), query, { n: 8 });
-      brain.logUse(dataDir(), device().id, bot().name, 'recall', found.map(r => r.e.id));
-      return withLinks(found.map(r => r.e));
+    // 上了岗先在自己办公室的记忆里找；没有，或者自己说要（all），才翻整个图书馆
+    recall: (query, all = false) => {
+      const d = dataDir(), room = all ? null : roomMem.forPost(d, bot().post);
+      let found = brain.search(d, query, { n: 8, where: room && room.sees(roomMem.scopesIn(d, String(query))) }), note = '';
+      if (room && found.length) note = `\n（只搜了「${room.name}」自己的和通用的；要翻整个图书馆，all 填 true）`;
+      else if (room) { found = brain.search(d, query, { n: 8 }); if (found.length) note = `\n（「${room.name}」没有相关的，这些是图书馆里别处的）`; }
+      brain.logUse(d, device().id, bot().name, 'recall', found.map(r => r.e.id));
+      return found.length ? withLinks(found.map(r => r.e)) + note : '';
     },
     brainPropose: input => {
+      if (!input.scope) input = { ...input, scope: roomMem.forPost(dataDir(), bot().post)?.scope };   // 没写范围就算自己办公室的
       const refs = (Array.isArray(input.refs) ? input.refs : []).map(String).filter(id => brain.resolve(dataDir(), id));
       if (refs.length) input = { ...input, body: `${input.body || ''}${input.body ? '\n\n' : ''}（参 ${refs.join('、')}）` };
       const e = brain.propose(dataDir(), input, `bot:${bot().name}`);
@@ -524,11 +530,12 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
         const topic = brain.withoutScopeWords(prompt);   // 项目名只用来定项目，不拿来比内容
         // 这次说到了哪个项目（或 bot 就在那个项目里干活）：规范只带这个项目的；经验也只在这个项目和通用的里面找，免得别的项目碰巧同词的混进来
         const b = bot();
-        const scopes = brain.scopesIn(b.workdir !== b.dir ? `${prompt}\n${b.workdir}` : prompt);   // 自己的 bot 文件夹路径里带 Mass，不算
-        const inScope = e => !scopes.length || scopes.includes(e.scope) || ['通用', '本机', 'mass'].includes(e.scope);
+        const scopes = roomMem.scopesIn(d, b.workdir !== b.dir ? `${prompt}\n${b.workdir}` : prompt);   // 自己的 bot 文件夹路径里带 Mass，不算
+        const room = roomMem.forPost(d, b.post);   // 上了岗：自己办公室的、通用的，加上这次说到的项目
+        const inScope = room ? room.sees(scopes) : e => !scopes.length || scopes.includes(e.scope) || ['通用', '本机', 'mass'].includes(e.scope);
         const exp = brain.search(d, topic, { n: 4, minHits: 2, exclude: shown, maxDf: 0.12, where: e => e.kind !== '约定' && inScope(e) }).filter(r => r.score >= 12);
         for (const r of exp) shown.add(r.e.id);
-        const rules = scopes.length ? brain.search(d, topic, { n: 5, minHits: 2, exclude: shown, where: e => e.kind === '规范' && scopes.includes(e.scope) }) : [];
+        const rules = scopes.length || room ? brain.search(d, topic, { n: 5, minHits: 2, exclude: shown, where: e => e.kind === '规范' && (scopes.includes(e.scope) || !!room?.own(e)) }) : [];
         for (const r of rules) shown.add(r.e.id);
         const found = [...rules, ...exp];
         brain.logUse(d, device().id, bot().name, 'auto', found.map(r => r.e.id));
@@ -643,7 +650,7 @@ async function wrapUp(bot, file, { run = null } = {}) {
     brain.logUse(dataDir(), device().id, bot.name, 'used', used);
     for (const b of (Array.isArray(json.brain) ? json.brain : []).slice(0, 2)) {
       if (brain.similar(dataDir(), { title: String(b?.title || ''), body: String(b?.body || ''), tags: b?.tags }, { n: 1, min: 0.45 }).length) continue;
-      try { brain.propose(dataDir(), b, `bot:${bot.name}（收尾）`); } catch { /* 空标题之类：不要 */ }
+      try { brain.propose(dataDir(), { ...b, scope: b?.scope || roomMem.forPost(dataDir(), bot.post)?.scope }, `bot:${bot.name}（收尾）`); } catch { /* 空标题之类：不要 */ }
     }
     if (!run) { store.addActivity(bot, 'chat', json.log || '', fs.statSync(file).mtimeMs); markWrapped(bot, file); retries.ok(file); }
     notifyChanged(bot.id);
@@ -845,7 +852,7 @@ async function openChat(botId, fresh) {
   const owner = delegation.owner();
   const imageDir = attach.dirFor(imagesRoot(), botId);
   fs.mkdirSync(imageDir, { recursive: true });   // Claude Code 的 --add-dir 要它已经在
-  const session = await engine.open({ ...bot, readRoots: [imageDir], imageDir }, { agentDir: agentDir(), fresh: !sessionFile, sessionFile, recent: store.recentText(bot), colleagues: colleaguesText(botId), machine: machineText(), pinned: pinnedText(), hooks: hooksFor(botId, owner, undefined, 0, null, imageDir) });
+  const session = await engine.open({ ...bot, readRoots: [imageDir], imageDir }, { agentDir: agentDir(), fresh: !sessionFile, sessionFile, recent: store.recentText(bot), colleagues: colleaguesText(botId), machine: machineText(), pinned: pinnedText(bot), hooks: hooksFor(botId, owner, undefined, 0, null, imageDir) });
   const chat = { session, owner, unsubscribe: null, lastAt: Date.now() };
   chat.unsubscribe = session.subscribe(e => {
     if (e.type === 'message_update' && e.assistantMessageEvent.type === 'text_delta') { send(botId, { type: 'delta', text: e.assistantMessageEvent.delta }); if (everywhere(botId)) linkTyping(botId, chat, e.assistantMessageEvent.delta); }
@@ -930,7 +937,7 @@ async function execRun(bot, run, prompt, { fresh }) {
     session = await engine.open(scoped, {
       agentDir: agentDir(), mode: 'run', fresh, sessionFile: fresh ? null : run.sessionFile, task: run.title, recent: store.recentText(bot),
       colleagues: colleaguesText(bot.id),
-      machine: machineText(), pinned: pinnedText(),
+      machine: machineText(), pinned: pinnedText(bot),
       hooks: hooksFor(bot.id, entry, (question, options, access) => {
         // 被拒过，或是同事 / 外部 agent 交来的活（有人在盯）：不问你，直接拦，bot 绕开接着做。另一台派来的要停下，把申请交回去
         if (access && (jobRun ? run.denied : run.denied || run.from || run.via)) return false;
@@ -1671,7 +1678,8 @@ handle('works:rename', (projectId, workId, title) => projects.rename(dataDir(), 
 handle('works:start', (projectId, input) => projects.start(dataDir(), projectId, input || {}));
 handle('works:log', (projectId, workId, event) => projects.log(dataDir(), projectId, workId, event || {}));
 handle('works:reopen', (projectId, workId, input) => projects.reopen(dataDir(), projectId, workId, input || {}));
-handle('projects:scopes', () => Object.keys(brain.SCOPE_WORDS));
+handle('projects:scopes', () => projects.scopes(dataDir()));
+handle('projects:memory', (id, opts) => { const r = roomMem.browse(dataDir(), id, opts || {}); return { ...r, items: withUse(r.items) }; });
 handle('works:done', (projectId, workId, input) => projects.done(dataDir(), projectId, workId, input || {}));
 // 用户在「现在」页提需求：当作用户亲自发给主管的一件活；主管忙就拒（先不排队）
 handle('lead:ask', text => {

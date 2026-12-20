@@ -166,10 +166,10 @@ function massTools(hooks, mode) {
   tools.push(defineTool({
     name: 'recall',
     label: '查大脑',
-    description: '在大脑（所有 bot 和 agent 共用的长期记忆：约定、规范、经验）里搜。动手做不熟的事之前先搜一下。',
-    parameters: Type.Object({ query: Type.String({ description: '关键词或一句话，中文英文都行' }) }),
+    description: '在大脑（所有 bot 和 agent 共用的长期记忆：约定、规范、经验）里搜。动手做不熟的事之前先搜一下。上了岗的默认只搜自己办公室的和通用的。',
+    parameters: Type.Object({ query: Type.String({ description: '关键词或一句话，中文英文都行' }), all: Type.Optional(Type.Boolean({ description: '填 true 翻整个图书馆，包括别的项目的' })) }),
     async execute(_id, params) {
-      return text(hooks.recall(params.query) || '没搜到相关的');
+      return text(hooks.recall(params.query, params.all === true) || '没搜到相关的');
     },
   }));
   tools.push(defineTool({

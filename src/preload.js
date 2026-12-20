@@ -88,6 +88,7 @@ contextBridge.exposeInMainWorld('mass', {
   startWork: (projectId, input) => ipcRenderer.invoke('works:start', projectId, input),
   logWork: (projectId, workId, event) => ipcRenderer.invoke('works:log', projectId, workId, event),
   reopenWork: (projectId, workId, input) => ipcRenderer.invoke('works:reopen', projectId, workId, input),
+  projectMemory: (id, opts) => ipcRenderer.invoke('projects:memory', id, opts),
   projectScopes: () => ipcRenderer.invoke('projects:scopes'),
   doneWork: (projectId, workId, input) => ipcRenderer.invoke('works:done', projectId, workId, input),
   inbox: () => ipcRenderer.invoke('inbox:list'),
