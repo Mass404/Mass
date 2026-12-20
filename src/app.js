@@ -66,6 +66,7 @@ const ICONS = {
   right: '<path d="M8 5l5 5-5 5"/>',
   arrow: '<path d="M3.5 10h13M12.5 6l4 4-4 4"/>',
   shot: '<path d="M3.5 7V5a1.5 1.5 0 0 1 1.5-1.5h2M13 3.5h2A1.5 1.5 0 0 1 16.5 5v2M16.5 13v2a1.5 1.5 0 0 1-1.5 1.5h-2M7 16.5H5A1.5 1.5 0 0 1 3.5 15v-2"/><circle cx="10" cy="10" r="2.75"/>',
+  file: '<path d="M5.5 2.5h6L15 6v11.5H5.5z"/><path d="M11.5 2.5V6H15"/>',
 };
 const ico = name => `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 function paintIcons(root = document) { for (const el of root.querySelectorAll('i.ico[data-ico]')) if (!el.firstChild) el.innerHTML = ico(el.dataset.ico); }
@@ -168,10 +169,16 @@ function botRow(inner, cls = '') {
 }
 
 function itemHtml(m) {
-  if (m.kind === 'user') return m.images?.length
-    ? `<div class="msg user"><div class="msg-images">${m.images.map(id => `<img alt="" data-shot="${esc(id)}">`).join('')}</div>${m.text ? `<div class="msg-text">${esc(m.text)}</div>` : ''}</div>`
-    : `<div class="msg user">${esc(m.text)}</div>`;
-  if (m.kind === 'assistant') return botRow(md(m.text));
+  if (m.kind === 'user') {
+    const images = m.images || [], docs = m.docs || [];
+    if (images.length || docs.length) {
+      const imgHtml = images.length ? `<div class="msg-images">${images.map(id => `<img alt="" data-shot="${esc(id)}">`).join('')}</div>` : '';
+      const docHtml = docs.length ? `<div class="msg-files">${docs.map(f => `<span class="msg-file">${ico('file')}<span>${esc(f.name)}</span></span>`).join('')}</div>` : '';
+      return `<div class="msg user">${imgHtml}${docHtml}${m.text ? `<div class="msg-text">${esc(m.text)}</div>` : ''}</div>`;
+    }
+    return `<div class="msg user">${esc(m.text)}</div>`;
+  }
+  if (m.kind === 'assistant') return botRow(md(m.text), m.live ? 'live' : '');
   if (m.kind === 'tool') return toolHtml(m);
   if (m.kind === 'error') return `<div class="msg error">${esc(m.text)}</div>`;
   // 「每台电脑」的 bot 在别台上说的：样子和本机的一样，上面标是哪台、什么时候
@@ -196,6 +203,19 @@ function renderLog(messages) {
   for (const g of document.querySelectorAll('#log .tools')) syncTools(g);
   loadShotThumbs();
   scrollDown();
+}
+
+// 按主进程给的一段对话重画；正在出的那条（streaming 是已经出了的字）接着往后面的 delta 上写
+function applyChat(r) {
+  renderLog(r.messages);
+  if (!r.streaming) { live.delete(current); return; }   // 没在出字：清掉旧的那条，免得下一个 delta 写进已经换掉的元素
+  const st = liveText(current);
+  st.buffer = r.streaming;
+  st.text = document.querySelector('#log .msg.live');
+  if (!st.text) {
+    $('#log').insertAdjacentHTML('beforeend', botRow(md(r.streaming), 'live'));
+    st.text = $('#log').lastElementChild.querySelector('.msg');
+  }
 }
 
 // 消息里的图只有编号，缩略图现向主进程要；过了 7 天删掉的就不显示
@@ -245,10 +265,10 @@ async function selectBot(id) {
   loadPanel();
   $('#log').innerHTML = '';
   try {
-    const { messages, busy: isBusy } = await call(window.mass.open(id, false));
+    const r = await call(window.mass.open(id, false));
     if (current !== id) return;
-    renderLog(messages);
-    setBusy(id, isBusy);
+    applyChat(r);
+    setBusy(id, r.busy);
   } catch (error) { $('#log').innerHTML = `<div class="msg error">${esc(error.message)}</div>`; }
   $('#input').focus();
 }
@@ -944,12 +964,12 @@ window.mass.onEvent(e => {
     loadProjects(); loadBots().then(() => { loadInbox(); if (current && view === 'chat' && panel) loadPanel(); }); refreshAccount();
     // 「每台电脑」的 bot：别台刚说的同步过来了，没在出字就重新拿一遍对话
     const b = bots.find(x => x.id === current);
-    if (b && b.device === '*' && view === 'chat' && !busy.has(current)) window.mass.open(current, false).then(r => { if (r.ok && current === b.id && !busy.has(current)) renderLog(r.value.messages); });
+    if (b && b.device === '*' && view === 'chat' && !busy.has(current)) window.mass.open(current, false).then(r => { if (r.ok && current === b.id && !busy.has(current)) applyChat(r.value); });
     return;
   }
   // 两台直连：别台刚说完一句（马上，不等同步）→ 跟同步过来一样重拿对话；别台正在出字 → 末尾一条「在 X 上正在回复」
   if (e.type === 'thread') {
-    if (e.botId === current && view === 'chat' && !busy.has(current)) window.mass.open(current, false).then(r => { if (r.ok && current === e.botId && !busy.has(current)) renderLog(r.value.messages); });
+    if (e.botId === current && view === 'chat' && !busy.has(current)) window.mass.open(current, false).then(r => { if (r.ok && current === e.botId && !busy.has(current)) applyChat(r.value); });
     return;
   }
   if (e.type === 'remote-typing') {
@@ -1007,21 +1027,23 @@ window.mass.onEvent(e => {
 async function sendMessage() {
   const text = $('#input').value.trim();
   const id = current;
-  const images = attachments.get(id) || [];
-  if ((!text && !images.length) || !id) return;
+  const list = attachments.get(id) || [];
+  const images = list.filter(x => x.kind !== 'file');
+  const docs = list.filter(x => x.kind === 'file');
+  if ((!text && !list.length) || !id) return;
   $('#input').value = '';
   attachments.delete(id);
   renderAttach();
   autosize();
-  $('#log').insertAdjacentHTML('beforeend', itemHtml({ kind: 'user', text, images: images.map(x => x.id) }));
+  $('#log').insertAdjacentHTML('beforeend', itemHtml({ kind: 'user', text, images: images.map(x => x.id), docs: docs.map(x => ({ id: x.id, name: x.name })) }));
   $('#log').lastElementChild?.classList.add('enter');
   loadShotThumbs();
   liveText(id).text = null;
   scrollDown();
-  try { await call(window.mass.send(id, text, images.map(x => x.id))); }
+  try { await call(window.mass.send(id, text, images.map(x => x.id), docs.map(x => x.id))); }
   catch (error) {
-    if (images.length) {   // 没发出去：图挂回输入框，字也放回去
-      attachments.set(id, [...images, ...(attachments.get(id) || [])]);
+    if (list.length) {   // 没发出去：图和文件挂回输入框，字也放回去
+      attachments.set(id, [...list, ...(attachments.get(id) || [])]);
       if (id === current && !$('#input').value) { $('#input').value = text; autosize(); }
       renderAttach();
     }
@@ -1029,23 +1051,62 @@ async function sendMessage() {
   }
 }
 
-// ---------------------------------------------------------------- 聊天里截图 / 粘图
-const attachments = new Map();   // bot 编号 → [{ id, thumb }]，挂在输入框上还没发的
+// ---------------------------------------------------------------- 聊天里截图 / 贴图和文件
+const attachments = new Map();   // bot 编号 → [{ kind: 'image', id, thumb } | { kind: 'file', id, name, size }]，挂在输入框上还没发的
 let shotSetup = { ready: false, key: '' };
+const MAX_ATTACH_BYTES = 30 * 1024 * 1024;
+const IMAGE_MIME = /^image\/(png|jpe?g|gif|webp|bmp)$/i;
+const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp)$/i;
+const isImageFile = file => IMAGE_MIME.test(file.type || '') || IMAGE_EXT.test(file.name || '');
+function fmtSize(n) {
+  if (!Number.isFinite(n)) return '';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
 
 function renderAttach() {
   const list = attachments.get(current) || [];
   $('#attach').hidden = !list.length;
-  $('#attach').innerHTML = list.map(x => `<span class="attach-item"><img alt="" data-id="${esc(x.id)}"><button type="button" data-drop="${esc(x.id)}" aria-label="去掉">${ico('close')}</button></span>`).join('');
-  for (const [i, img] of [...$('#attach').querySelectorAll('img')].entries()) img.src = list[i].thumb;
+  $('#attach').innerHTML = list.map(x => x.kind === 'file'
+    ? `<span class="attach-item file"><i class="ico">${ico('file')}</i><span class="attach-name">${esc(x.name)}</span><span class="attach-size">${esc(fmtSize(x.size))}</span><button type="button" data-drop="${esc(x.id)}" data-kind="file" aria-label="去掉">${ico('close')}</button></span>`
+    : `<span class="attach-item"><img alt="" data-id="${esc(x.id)}"><button type="button" data-drop="${esc(x.id)}" data-kind="image" aria-label="去掉">${ico('close')}</button></span>`
+  ).join('');
+  for (const x of list) if (x.kind !== 'file') {
+    const img = $('#attach').querySelector(`img[data-id="${CSS.escape(x.id)}"]`);
+    if (img) img.src = shotThumbs.get(x.id) || x.thumb || '';
+  }
   $('#composer').classList.toggle('has-text', !!$('#input').value.trim() || !!list.length);
   $('#shot').hidden = !shotSetup.ready;
 }
 
 function addAttachment(id, image) {
-  shotThumbs.set(image.id, image.thumb);
-  attachments.set(id, [...(attachments.get(id) || []), image]);
+  const item = image.kind ? image : { kind: 'image', ...image };
+  if (item.kind !== 'file' && item.thumb) shotThumbs.set(item.id, item.thumb);
+  attachments.set(id, [...(attachments.get(id) || []), item]);
   renderAttach();
+}
+
+async function addFiles(id, files) {
+  if (!id) return;
+  for (const file of [...files]) {
+    if (!file) continue;
+    if (file.size > MAX_ATTACH_BYTES) { toast(`${file.name || '文件'} 太大了（最多 30MB）`); continue; }
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (id !== current) return;
+      if (isImageFile(file)) {
+        const image = await call(window.mass.shotPaste(id, bytes));
+        if (id !== current) { window.mass.shotDrop(id, image.id); return; }
+        addAttachment(id, { kind: 'image', ...image });
+      } else {
+        const doc = await call(window.mass.fileAdd(id, file.name || 'file', bytes));
+        if (id !== current) { window.mass.fileDrop(id, doc.id); return; }
+        addAttachment(id, { kind: 'file', ...doc });
+      }
+    } catch (error) { toast(error.message); }
+  }
+  if (id === current) $('#input').focus();
 }
 
 async function shootToChat() {
@@ -1077,20 +1138,48 @@ document.addEventListener('keydown', e => {
 $('#attach').addEventListener('click', e => {
   const b = e.target.closest('[data-drop]');
   if (!b || !current) return;
-  window.mass.shotDrop(current, b.dataset.drop);
+  if (b.dataset.kind === 'file') window.mass.fileDrop(current, b.dataset.drop);
+  else window.mass.shotDrop(current, b.dataset.drop);
   attachments.set(current, (attachments.get(current) || []).filter(x => x.id !== b.dataset.drop));
   renderAttach();
   $('#input').focus();
 });
-$('#input').addEventListener('paste', async e => {
-  const files = [...(e.clipboardData?.items || [])].filter(x => x.kind === 'file' && x.type.startsWith('image/')).map(x => x.getAsFile()).filter(Boolean);
-  if (!files.length || !current || e.clipboardData.getData('text/plain')) return;   // 带文字的（从表格、网页复制的）照常粘文字
+$('#file').addEventListener('click', () => { if (current) $('#file-input').click(); });
+$('#file-input').addEventListener('change', e => {
+  const files = [...(e.target.files || [])];
+  e.target.value = '';
+  if (current && files.length) addFiles(current, files);
+});
+// 粘贴带文件（截图、复制的图片、文件）；带文字的（从表格、网页复制的）照常粘文字
+document.addEventListener('paste', e => {
+  if (view !== 'chat' || !current || $('#composer').hidden || document.querySelector('dialog[open]')) return;
+  const dt = e.clipboardData;
+  if (!dt) return;
+  const files = [...(dt.files || [])];
+  if (!files.length) files.push(...[...(dt.items || [])].filter(x => x.kind === 'file').map(x => x.getAsFile()).filter(Boolean));
+  if (!files.length) return;
+  const target = e.target;
+  if (target && target !== $('#input') && target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+  if (dt.getData('text/plain') && files.every(isImageFile)) return;
   e.preventDefault();
-  const id = current;
-  for (const file of files) {
-    try { addAttachment(id, await call(window.mass.shotPaste(id, new Uint8Array(await file.arrayBuffer())))); }
-    catch (error) { toast(error.message); return; }
-  }
+  addFiles(current, files);
+});
+// 拖文件进聊天窗口
+const chatDrop = $('#chat');
+chatDrop.addEventListener('dragover', e => {
+  if (view !== 'chat' || !current || $('#composer').hidden || !Array.from(e.dataTransfer?.types || []).includes('Files')) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'copy';
+  chatDrop.classList.add('dropping');
+});
+chatDrop.addEventListener('dragleave', e => {
+  if (!chatDrop.contains(e.relatedTarget)) chatDrop.classList.remove('dropping');
+});
+chatDrop.addEventListener('drop', e => {
+  chatDrop.classList.remove('dropping');
+  if (view !== 'chat' || !current || $('#composer').hidden || !e.dataTransfer?.files?.length) return;
+  e.preventDefault();
+  addFiles(current, [...e.dataTransfer.files]);
 });
 window.mass.features().then(r => { if (r.ok) applyShotSetup(r.value); });
 
@@ -1213,6 +1302,19 @@ $('#bot-dialog').addEventListener('mouseover', e => {
   if (g) $('#bag-info').innerHTML = `<b>${esc(g.name)}</b>　${esc(g.in)} → ${esc(g.out)}<span class="bag-hint">${b.dataset.kind === 'gear' || b.classList.contains('worn') ? '点一下卸下' : '点一下装上'}</span>`;
 });
 
+// 思考强度：只列这个模型真实支持的档位；不支持的隐藏下拉并说明，默认不设就照旧
+const EFFORT_TEXT = { low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高', ultra: '超强', persistent: '持续' };
+function renderEfforts(model, keep) {
+  const list = appState.efforts?.[model] || [];
+  const row = $('#f-effort-row'), sel = $('#f-effort'), none = $('#f-effort-none');
+  row.hidden = !list.length;
+  none.hidden = !!list.length;
+  if (!list.length) { sel.innerHTML = ''; return; }
+  const cur = list.includes(keep) ? keep : '';
+  sel.innerHTML = '<option value="">默认（不设置）</option>' + list.map(v => `<option value="${esc(v)}">${esc(v)}${EFFORT_TEXT[v] ? ` · ${EFFORT_TEXT[v]}` : ''}</option>`).join('');
+  sel.value = cur;
+}
+
 async function openBotDialog(bot) {
   appState = await call(window.mass.state());   // 设备列表可能刚同步变过
   editing = bot;
@@ -1239,6 +1341,7 @@ async function openBotDialog(bot) {
   // 机房「模型列表」里藏起来的不列；这个 bot 正在用的总留着，不然一打开设置就被换掉
   const shown = appState.models.filter(m => m === chosen || !(appState.hiddenModels || []).includes(m));
   $('#f-model').innerHTML = shown.map(m => `<option value="${esc(m)}" ${m === chosen ? 'selected' : ''}>${esc(modelLabel(m))}</option>`).join('');
+  renderEfforts(chosen, bot?.effort || '');
   $('#bot-error').textContent = '';
   const del = $('#bot-del');   // 删除：只有编辑已有的、不是主管的才有；点两次才删
   del.hidden = !bot || !!bot.lead;
@@ -1253,12 +1356,14 @@ async function openBotDialog(bot) {
   $('#f-name').focus();
 }
 
+$('#f-model').addEventListener('change', () => renderEfforts($('#f-model').value, $('#f-effort').value));
+
 $('#bot-form').addEventListener('submit', async event => {
   if (event.submitter?.value !== 'save') return;
   event.preventDefault();
   if (!$('#f-name').value.trim()) { botPage('gear'); $('#f-name').focus(); $('#bot-error').textContent = '先起个名字'; return; }
   const g = gearDraft;
-  const input = { name: $('#f-name').value, note: $('#f-duty').value, jobs: [...g.jobs], gearAdd: [...g.gearAdd], gearOff: [...g.gearOff], limits: [...g.limits], talk: [...g.talk], workdir: $('#f-workdir').value, model: $('#f-model').value, allow: allowDraft, lead: $('#f-lead').checked };
+  const input = { name: $('#f-name').value, note: $('#f-duty').value, jobs: [...g.jobs], gearAdd: [...g.gearAdd], gearOff: [...g.gearOff], limits: [...g.limits], talk: [...g.talk], workdir: $('#f-workdir').value, model: $('#f-model').value, effort: $('#f-effort').value, allow: allowDraft, lead: $('#f-lead').checked };
   const device = $('#f-device').value;
   if (!editing || device !== $('#f-device').dataset.was) input.device = device;   // 没动就不送：老 bot 保持没绑
   try {

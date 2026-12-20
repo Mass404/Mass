@@ -149,6 +149,8 @@ class ClaudeSession {
   }
 
   async followUp(text) { this.queue.push(text); }
+  getSteeringMessages() { return []; }
+  getFollowUpMessages() { return [...this.queue]; }
   async abort() { this.aborted = true; this.queue = []; killTree(this.child); }
   dispose() { this.reg?.dispose(); if (this.isStreaming) this.abort(); }
 
@@ -193,7 +195,11 @@ class ClaudeSession {
             this.emit({ type: 'tool_execution_start', toolCallId: c.id, toolName: name, args: c.input || {} });
           }
         }
-        if (content.length) this.push({ role: 'assistant', content, timestamp: Date.now() });
+        if (content.length) {
+          const message = { role: 'assistant', content, timestamp: Date.now() };
+          this.push(message);
+          this.emit({ type: 'message_end', message });
+        }
       } else if (e.type === 'user') {
         for (const c of e.message?.content || []) {
           if (c.type !== 'tool_result') continue;

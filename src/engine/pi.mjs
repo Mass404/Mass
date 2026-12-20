@@ -22,9 +22,48 @@ const PROVIDERS = {
     api: 'openai-completions',
     // OpenCode Go 要认出客户端和会话，不然会拒
     headers: { 'User-Agent': 'Mass/0.1', 'x-opencode-session': '$MASS_RUN_ID' },
-    models: [{ id: 'deepseek-v4.1-flash', contextWindow: 128000, maxTokens: 16384, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
+    models: [{
+      id: 'deepseek-v4.1-flash', contextWindow: 128000, maxTokens: 16384, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      // OpenCode Go 上这个模型真实支持的思考强度：off/minimal/medium/xhigh 没有，只有 low/high/max
+      reasoning: true,
+      thinkingLevelMap: { off: null, minimal: null, low: 'low', medium: null, high: 'high', xhigh: null, max: 'max' },
+      compat: { thinkingFormat: 'deepseek', requiresReasoningContentOnAssistantMessages: true, supportsReasoningEffort: true },
+    }],
   },
 };
+
+const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+// 模型真实支持的思考强度（不含 off；按 pi 的规则：显式 null 的不支持，xhigh/max 没映射的不支持）
+function effortLevels(model) {
+  if (!model?.reasoning) return [];
+  const map = model.thinkingLevelMap || {};
+  return THINKING_LEVELS.filter(l => {
+    if (l === 'off') return false;
+    const mapped = map[l];
+    if (mapped === null) return false;
+    if (l === 'xhigh' || l === 'max') return mapped !== undefined;
+    return true;
+  });
+}
+
+/** 每个模型可选的真实档位（设置页用） */
+export function modelEfforts() {
+  const out = {};
+  for (const [p, cfg] of Object.entries(PROVIDERS)) {
+    for (const m of cfg.models) {
+      const levels = effortLevels(m);
+      if (levels.length) out[`${p}/${m.id}`] = levels;
+    }
+  }
+  return out;
+}
+
+/** 所选档位 → 开会话的参数；不设或模型不支持时用不带 reasoning 的副本（请求和以前一样） */
+export function thinkingConfig(model, effort) {
+  if (effort && effortLevels(model).includes(effort)) return { model, thinkingLevel: effort };
+  return { model: { ...model, reasoning: false }, thinkingLevel: undefined };
+}
 
 let runtime = null;
 const keyed = { ocgo: false };       // 哪个接口现在有 key（值本身只在 runtime 里）
@@ -198,8 +237,9 @@ export async function open(bot, { agentDir, mode = 'chat', fresh = false, sessio
   if (!runtime) throw new Error('pi 还没准备好');
   await keyReady;
   const [provider, ...rest] = bot.model.split('/');
-  const model = runtime.getModel(provider, rest.join('/'));
-  if (!model) throw new Error(`没有这个模型：${bot.model}`);
+  const found = runtime.getModel(provider, rest.join('/'));
+  if (!found) throw new Error(`没有这个模型：${bot.model}`);
+  const { model, thinkingLevel } = thinkingConfig(found, bot.effort);
   process.env.MASS_RUN_ID = crypto.randomUUID();
   const cwd = bot.workdir;
   const settingsManager = SettingsManager.create(cwd, agentDir);
@@ -232,7 +272,7 @@ export async function open(bot, { agentDir, mode = 'chat', fresh = false, sessio
   const sessionManager = sessionFile ? SessionManager.open(sessionFile, dir)
     : fresh ? SessionManager.create(cwd, dir) : SessionManager.continueRecent(cwd, dir);
   const { session } = await createAgentSession({
-    cwd, agentDir, model, modelRuntime: runtime, resourceLoader: loader, sessionManager, settingsManager,
+    cwd, agentDir, model, ...(thinkingLevel ? { thinkingLevel } : {}), modelRuntime: runtime, resourceLoader: loader, sessionManager, settingsManager,
     customTools: [...shellTools(cwd, settingsManager), ...(hooks ? massTools(hooks, mode) : [])],
   });
   // 接着旧记录开的会话，先前的消息不算这一段
@@ -278,8 +318,9 @@ export function runnableModels() {
 export async function ask(bot, { agentDir, system, prompt }) {
   await keyReady;
   const [provider, ...rest] = bot.model.split('/');
-  const model = runtime.getModel(provider, rest.join('/'));
-  if (!model) throw new Error(`没有这个模型：${bot.model}`);
+  const found = runtime.getModel(provider, rest.join('/'));
+  if (!found) throw new Error(`没有这个模型：${bot.model}`);
+  const { model, thinkingLevel } = thinkingConfig(found, bot.effort);
   process.env.MASS_RUN_ID = crypto.randomUUID();
   const cwd = bot.dir;
   const loader = new DefaultResourceLoader({
@@ -288,7 +329,7 @@ export async function ask(bot, { agentDir, system, prompt }) {
     appendSystemPromptOverride: () => [],
   });
   await loader.reload();
-  const { session } = await createAgentSession({ cwd, agentDir, model, modelRuntime: runtime, resourceLoader: loader, sessionManager: SessionManager.inMemory(cwd), noTools: 'all' });
+  const { session } = await createAgentSession({ cwd, agentDir, model, ...(thinkingLevel ? { thinkingLevel } : {}), modelRuntime: runtime, resourceLoader: loader, sessionManager: SessionManager.inMemory(cwd), noTools: 'all' });
   try {
     await session.prompt(prompt);
     return session.getLastAssistantText() || '';

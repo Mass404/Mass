@@ -114,7 +114,7 @@ const localDirs = (dataDir, p) => dirsOn(dataDir, p, place.me());
 function placesOf(dataDir, p) {
   const me = place.me();
   if (!me) return [];
-  const devs = place.registry(dataDir).map(d => ({ id: d.id, name: d.name, lastSeen: d.lastSeen || '' }));
+  const devs = place.latestPerName(dataDir).map(d => ({ id: d.id, name: d.name, lastSeen: d.lastSeen || '' }));
   if (!devs.some(d => d.id === me)) devs.push({ id: me, name: place.myName(), lastSeen: '' });
   const legacy = devs.filter(d => place.isLegacyDevice(dataDir, d.id)).sort((a, b) => (b.id === me) - (a.id === me) || String(b.lastSeen).localeCompare(String(a.lastSeen)));
   const rows = [];

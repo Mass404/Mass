@@ -85,7 +85,7 @@ redactMod.setSource(() => {
   const saved = Object.values(readJson(keysPath(), {})).map(v => {
     try { return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(String(v), 'base64')) : ''; } catch { return ''; }
   });
-  return [...Object.values(envKeys), ...saved, ghToken()];
+  return [...Object.values(envKeys), ...saved, ghToken(), ghSecret('refresh')];
 });
 
 // ---------------------------------------------------------------- 密钥保险箱
@@ -194,6 +194,7 @@ function saveDevice(d) {
 let gitVer = '';   // 查到过就不再查；没装 git 的每次登记再看一眼
 
 function registerDevice() {
+  if (!place.shouldRegister({ packaged: app.isPackaged, devSync: process.env.MASS_DEV_SYNC })) return;
   const d = device();
   const dir = path.join(dataDir(), 'devices');
   fs.mkdirSync(dir, { recursive: true });
@@ -265,7 +266,7 @@ function machineText() {
 function devicesText() {
   const me = device().id, now = Date.now();
   const ago = ms => ms < 60e3 ? '刚刚' : ms < 3600e3 ? `${Math.round(ms / 60e3)} 分钟前` : ms < 86400e3 ? `${Math.round(ms / 3600e3)} 小时前` : `${Math.round(ms / 86400e3)} 天前`;
-  const rows = devices().filter(x => x.id && x.lastSeen).map(x => {
+  const rows = place.latestPerName(dataDir()).filter(x => x.id && x.lastSeen).map(x => {
     const ms = now - Date.parse(x.lastSeen);
     if (x.id !== me && ms > 30 * 86400e3) return null;   // 一个月没开过的旧记录不列
     const state = x.id === me ? '就是这台，在线' : ms < 15 * 60e3 ? `在线（${ago(ms)}记过）` : `不在线（最后一次 ${ago(ms)}）`;
@@ -328,9 +329,8 @@ async function openBrowserLogin(url) {
 }
 
 function devices() {
-  const dir = path.join(dataDir(), 'devices');
-  if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir).filter(f => f.endsWith('.json')).map(f => readJson(path.join(dir, f), null)).filter(Boolean);
+  // 同名旧编号只留最近报到的那条（重装、开发版留下的旧记录不再出现在设备卡/可选目标里）
+  return place.latestPerName(dataDir());
 }
 
 const canRun = bot => engine.runnableModels().includes(bot.model);
@@ -366,7 +366,9 @@ function simplify(messages, imageDir = '') {
       const { remote, text: raw } = thread.unwrap(textOf(m.content));   // 「每台电脑」的 bot：前面包着的别台对话拆回来显示
       for (const r of remote) out.push({ kind: 'remote', ...r });
       const said = attach.own(imageDir, raw);
-      out.push(said ? { kind: 'user', text: said.text, images: said.files.map(attach.idOf) } : { kind: 'user', text: raw });
+      out.push(said
+        ? { kind: 'user', text: said.text, ...(said.images.length ? { images: said.images.map(x => x.id) } : {}), ...(said.docs.length ? { docs: said.docs.map(x => ({ id: x.id, name: x.name })) } : {}) }
+        : { kind: 'user', text: raw });
     }
     else if (m.role === 'assistant') {
       const text = textOf(m.content);
@@ -384,6 +386,19 @@ function simplify(messages, imageDir = '') {
     }
   }
   return out;
+}
+
+// 给界面的整段对话：已落定的 + 还在出的那条（流式回复）+ 排队等这一轮做完的用户消息。
+// 正在出字的和排队中的都还不在 session.messages 里，快照时得补上，不然重新打开对话会把它们擦掉。
+function chatView(session, imageDir = '') {
+  const out = simplify(session.messages, imageDir);
+  const live = session.state?.streamingMessage;
+  const streaming = live?.role === 'assistant' && live.stopReason !== 'error' ? textOf(live.content) : '';
+  if (streaming) out.push({ kind: 'assistant', text: streaming, live: true });
+  const queued = [...(session.getSteeringMessages?.() || []), ...(session.getFollowUpMessages?.() || [])]
+    .map(text => ({ role: 'user', content: String(text) }));
+  if (queued.length) out.push(...simplify(queued, imageDir));
+  return { messages: out, streaming };
 }
 
 function send(botId, event) {
@@ -524,7 +539,12 @@ function chatFiles(bot) {
 function transcript(messages, imageDir = '') {
   const lines = [];
   for (const m of simplify(messages, imageDir)) {
-    if (m.kind === 'user') lines.push(`用户：${m.text}${m.images ? `（附了 ${m.images.length} 张图）` : ''}`);
+    if (m.kind === 'user') {
+      const bits = [];
+      if (m.images?.length) bits.push(`${m.images.length} 张图`);
+      if (m.docs?.length) bits.push(`${m.docs.length} 个文件`);
+      lines.push(`用户：${m.text}${bits.length ? `（附了 ${bits.join('、')}）` : ''}`);
+    }
     else if (m.kind === 'assistant') lines.push(`你：${m.text}`);
     else if (m.kind === 'tool') lines.push(`（用了 ${m.name}：${m.args}${m.isError ? '，出错' : ''}）`);
   }
@@ -731,29 +751,31 @@ function linkTyping(botId, chat, delta) {
   }, 400);
 }
 
-function threadTake(botId, prompt, said, images = 0) {
+function threadTake(botId, prompt, said, images = 0, docs = 0) {
   if (!everywhere(botId)) return prompt;
   const all = threadPending(botId);
   const wrapped = thread.wrap(thread.feed(all), prompt);
   if (all.length) setThreadSeen(botId, all.at(-1).at);
-  const e = thread.append(dataDir(), botId, { dev: device().id, name: device().name, role: 'user', text: redact(String(said || '').trim() + (images ? `（附了 ${images} 张图）` : '')) });
+  const bits = [];
+  if (images) bits.push(`${images} 张图`);
+  if (docs) bits.push(`${docs} 个文件`);
+  const e = thread.append(dataDir(), botId, { dev: device().id, name: device().name, role: 'user', text: redact(String(said || '').trim() + (bits.length ? `（附了 ${bits.join('、')}）` : '')) });
   if (e) linkPush({ type: 'thread', botId, entry: e });
   return wrapped;
 }
-/** 它在这台回完一轮：这一轮新说的文字记进自己那份 */
-function threadReply(botId, chat) {
-  if (!everywhere(botId)) return;
-  const said = chat.session.messages.slice(chat.threadFrom ?? chat.session.messages.length).filter(m => m.role === 'assistant').map(m => textOf(m.content).trim()).filter(Boolean).join('\n\n');
-  chat.threadFrom = chat.session.messages.length;
-  const e = said && thread.append(dataDir(), botId, { dev: device().id, name: device().name, role: 'bot', text: redact(said) });
+/** 它说完一条回复：这一条立刻记进自己那份（不等整轮 agent_settled，排队接着问也会各记各的） */
+function threadReply(botId, chat, text = '') {
   clearTimeout(chat.typingTimer); chat.typingTimer = null; chat.typed = '';
+  if (!everywhere(botId)) return;
+  const said = redact(String(text || '').trim());
+  const e = said && thread.append(dataDir(), botId, { dev: device().id, name: device().name, role: 'bot', text: said });
   if (e) linkPush({ type: 'thread', botId, entry: e });
   linkPush({ type: 'typing', botId, name: device().name, text: '' });
 }
 
 async function openChat(botId, fresh) {
   const old = chats.get(botId);
-  if (old && !fresh && Date.now() - old.lastAt <= IDLE_MS) return old;
+  if (old && !fresh && (Date.now() - old.lastAt <= IDLE_MS || old.session.isStreaming)) return old;   // 正在跑的这一段不换，再久也等它说完
   const bot = store.get(dataDir(), botId);
   place.needHere(dataDir(), bot);
   if (old) {
@@ -777,7 +799,8 @@ async function openChat(botId, fresh) {
     if (e.type === 'message_update' && e.assistantMessageEvent.type === 'text_delta') { send(botId, { type: 'delta', text: e.assistantMessageEvent.delta }); if (everywhere(botId)) linkTyping(botId, chat, e.assistantMessageEvent.delta); }
     else if (e.type === 'tool_execution_start') send(botId, { type: 'tool', id: e.toolCallId, name: e.toolName, args: briefArgs(e.args) });
     else if (e.type === 'tool_execution_end') send(botId, { type: 'toolDone', id: e.toolCallId, isError: e.isError, result: textOf(e.result?.content).slice(0, 4000) });
-    else if (e.type === 'agent_settled') { chat.lastAt = Date.now(); threadReply(botId, chat); send(botId, { type: 'idle', messages: simplify(session.messages, imageDir) }); }
+    else if (e.type === 'message_end') { if (e.message?.role === 'assistant' && e.message.stopReason !== 'error') threadReply(botId, chat, textOf(e.message.content)); }
+    else if (e.type === 'agent_settled') { chat.lastAt = Date.now(); threadReply(botId, chat); send(botId, { type: 'idle', messages: chatView(session, imageDir).messages }); }
   });
   chats.set(botId, chat);
   return chat;
@@ -1101,7 +1124,7 @@ function publicBot(b) {
   const ids = new Set([b.device, place.me(), ...devices().map(d => d.id)].filter(id => id !== place.EVERYWHERE));
   const at = Object.fromEntries([...ids].map(id => [id, place.paths(dataDir(), raw, id || place.of(dataDir(), b.id).device)]));
   if (!b.device && !b.here) at[''] = { workdir: raw.workdir || '', allow: raw.allow || [] };   // 老 bot、又还不知道 Mass-PC 是哪台
-  return { id: b.id, name: b.name, duty: b.duty, note: b.note, jobs: raw.jobs || [], gearAdd: raw.gearAdd || [], gearOff: raw.gearOff || [], limits: raw.limits || [], talk: raw.talk || [], model: b.model, workdir: b.workdir, ownDir: b.workdir === b.dir, allow: b.allow, lead: !!b.lead, device: b.device, deviceName: b.deviceName, here: b.here, at };
+  return { id: b.id, name: b.name, duty: b.duty, note: b.note, jobs: raw.jobs || [], gearAdd: raw.gearAdd || [], gearOff: raw.gearOff || [], limits: raw.limits || [], talk: raw.talk || [], model: b.model, effort: raw.effort || '', workdir: b.workdir, ownDir: b.workdir === b.dir, allow: b.allow, lead: !!b.lead, device: b.device, deviceName: b.deviceName, here: b.here, at };
 }
 
 // 模型列表里藏哪些：记在数据目录 models.json 的 hidden（按模型名一个键，同步时逐个合并，两台一份）；只管 bot 设置里的下拉，不管能不能跑
@@ -1118,7 +1141,7 @@ handle('models:setHidden', (model, hide) => {
 
 handle('app:state', () => ({
   version: app.getVersion(), dataDir: dataDir(), hasKey: !!readKey('ocgo'),
-  device: device(), models: [...new Set([...engine.knownModels(), ...devices().flatMap(d => d.models || [])])], runnable: engine.runnableModels(), hiddenModels: hiddenModels(), devices: devices(),
+  device: device(), models: [...new Set([...engine.knownModels(), ...devices().flatMap(d => d.models || [])])], runnable: engine.runnableModels(), hiddenModels: hiddenModels(), efforts: engine.modelEfforts?.() || {}, devices: devices(),
   syncRemote: settings().syncRemote || '', sync: syncState, github: githubView(),
   update: { ...update }, packaged: app.isPackaged,
   vault: vaultView(),
@@ -1276,16 +1299,22 @@ const gh = {
   error: null, working: false,
 };
 
-function ghToken() {
-  const saved = readJson(githubPath(), {}).token;
+function ghSecret(name) {
+  const saved = readJson(githubPath(), {})[name];
   if (!saved || !safeStorage.isEncryptionAvailable()) return '';
   try { return safeStorage.decryptString(Buffer.from(saved, 'base64')); } catch { return ''; }
 }
 
-function saveGh(token, login) {
+const ghToken = () => ghSecret('token');
+
+function saveGh({ token, refresh, expiresAt }, login) {
   if (!safeStorage.isEncryptionAvailable()) throw new Error('这台电脑上系统加密用不了，登录信息没地方安全地存');
   fs.mkdirSync(path.dirname(githubPath()), { recursive: true });
-  fs.writeFileSync(githubPath(), JSON.stringify({ login, token: safeStorage.encryptString(token).toString('base64') }, null, 2));
+  const lock = s => safeStorage.encryptString(s).toString('base64');
+  // 先写旁边再换上去：refresh 只能用一次，写到一半断电就得重新登录
+  const tmp = githubPath() + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify({ login, token: lock(token), ...(refresh ? { refresh: lock(refresh), expiresAt } : {}) }, null, 2));
+  fs.renameSync(tmp, githubPath());
 }
 
 function ghExpired(token) {
@@ -1294,12 +1323,35 @@ function ghExpired(token) {
   githubChanged();
 }
 
+// token 8 小时到期：快到期（或 GitHub 已经不认 stale 这个）就用 refresh 换新的。同时只换一次，refresh 用过就作废
+let ghRenewing = null;
+async function ghFresh(stale = '') {
+  const saved = readJson(githubPath(), {}), token = ghToken();
+  if (saved.expired) return '';
+  if (stale && token !== stale) return token;   // 别处已经换过了
+  const refresh = ghSecret('refresh');
+  if (!refresh || (!stale && Date.now() < saved.expiresAt - 10 * 60e3)) return stale ? '' : token;
+  ghRenewing ||= (async () => {
+    try {
+      const grant = await github.renew({ clientId: gh.clientId, loginBase: gh.loginBase, fetch: gh.fetch, refresh });
+      if (ghSecret('refresh') !== refresh) return ghToken();   // 换的工夫退出了或重新登录过
+      saveGh({ ...grant, refresh: grant.refresh || refresh }, saved.login);
+      return grant.token;
+    } catch (e) {
+      if (e.auth) { if (ghSecret('refresh') === refresh) ghExpired(token); return ghSecret('refresh') === refresh ? '' : ghToken(); }
+      if (!stale && Date.now() < saved.expiresAt) return token;   // 没连上，手上这个还能用
+      throw e;
+    }
+  })().finally(() => { ghRenewing = null; });
+  return ghRenewing;
+}
+
 function ghTransport({ owner, repo }) {
   return github.transport({
     owner, repo, gitBase: gh.gitBase, root: path.join(app.getPath('userData'), 'github-sync'),
     // 过期了就不再拿旧 token 去试，等重新登录
-    getToken: () => (readJson(githubPath(), {}).expired ? '' : ghToken()),
-    onAuthFail: ghExpired,
+    getToken: () => ghFresh(),
+    onAuthFail: async token => { const next = await ghFresh(token); if (!next) ghExpired(token); return next; },
   });
 }
 
@@ -1333,10 +1385,11 @@ function ghSelect(repo) {
 /** 查仓库、建仓库这一段：一次一个，出错记在 gh.error 里，token 不认了记成过期 */
 async function ghWork(fn) {
   if (gh.working) return;
-  const token = ghToken();
+  let token = '';
   gh.working = true; gh.error = null;
   githubChanged();
   try {
+    token = await ghFresh();
     await fn(token);
   } catch (e) {
     if (e.auth) ghExpired(token);
@@ -1352,10 +1405,10 @@ const ghLogin = github.makeLogin({
   onChange: githubChanged,
   // 验证码先放进剪贴板，用户在 GitHub 页面上直接粘贴，不用对着抄
   onCode: code => { try { require('electron').clipboard.writeText(code); } catch { /* 剪贴板用不了就照旧手抄 */ } return require('electron').shell.openExternal(github.DEVICE_PAGE); },
-  onToken: async (token, alive) => {
+  onToken: async (token, alive, grant) => {
     const login = await github.whoami({ fetch: gh.fetch, apiBase: gh.apiBase, token });
     if (!alive()) return;   // 问名字的工夫被取消了
-    saveGh(token, login);
+    saveGh(grant, login);
     await ghWork(async t => {
       let repo = null;
       try { repo = await github.findRepo({ fetch: gh.fetch, apiBase: gh.apiBase, token: t, login }); }
@@ -1439,30 +1492,33 @@ handle('chat:open', async (id, fresh) => {
     return { messages: [], busy: false };
   }
   const { session } = await openChat(id, !!fresh);
-  const messages = simplify(session.messages, attach.dirFor(imagesRoot(), id));
+  const view = chatView(session, attach.dirFor(imagesRoot(), id));
   // 别台上说过、还没交给这台的它的：排在后面显示，下一句时一起交给它
-  if (everywhere(id)) for (const e of thread.feed(threadPending(id))) messages.push({ kind: 'remote', ...thread.view(e) });
-  return { messages, busy: session.isStreaming };
+  if (everywhere(id)) for (const e of thread.feed(threadPending(id))) view.messages.push({ kind: 'remote', ...thread.view(e) });
+  return { messages: view.messages, busy: session.isStreaming, streaming: view.streaming };
 });
-handle('chat:send', async (id, text, images) => {
+handle('chat:send', async (id, text, images, docs) => {
   const bot = store.get(dataDir(), id);
   needRun(bot);
-  const said = String(text || ''), shots = images?.length || 0;
-  if (images?.length) {   // 界面只给编号，路径在这里拼
+  const said = String(text || ''), shots = images?.length || 0, filesCount = docs?.length || 0;
+  let prompt = said;
+  const imagePaths = [], docPaths = [];
+  if (shots) {   // 界面只给编号，路径在这里拼
     needVision(bot);
-    const files = images.map(x => attach.fileFor(imagesRoot(), id, x));
-    if (!files.every(f => fs.existsSync(f))) throw new Error('这张图不在了，重新截一张');
-    text = attach.compose(String(text || ''), files);
+    for (const x of images) imagePaths.push(attach.fileFor(imagesRoot(), id, x));
+    if (!imagePaths.every(f => fs.existsSync(f))) throw new Error('这张图不在了，重新截一张');
   }
+  if (filesCount) for (const x of docs) docPaths.push(attach.docOf(imagesRoot(), id, x).path);
+  if (imagePaths.length || docPaths.length) prompt = attach.compose(said, imagePaths, docPaths);
   const chat = await openChat(id, false);
   const { session } = chat;
   chat.lastAt = Date.now();
-  if (chat.threadFrom === undefined) chat.threadFrom = session.messages.length;
-  text = threadTake(id, text, said, shots);   // 「每台电脑」的 bot：别台的对话包在前面，这句记进同步那份
+  prompt = threadTake(id, prompt, said, shots, filesCount);   // 「每台电脑」的 bot：别台的对话包在前面，这句记进同步那份
+  text = prompt;
   if (session.isStreaming) { await session.followUp(text); return 'queued'; }
   chat.owner.stopped = false;   // 上一轮按过「停」，新的一轮照常能派活
   send(id, { type: 'busy' });
-  session.prompt(text).catch(error => send(id, { type: 'idle', error: error.message, messages: simplify(session.messages, attach.dirFor(imagesRoot(), id)) }));
+  session.prompt(text).catch(error => send(id, { type: 'idle', error: error.message, messages: chatView(session, attach.dirFor(imagesRoot(), id)).messages }));
   return 'sent';
 });
 handle('chat:abort', async id => { const chat = chats.get(id); if (chat) await stopLive(chat.owner, chat.session); return true; });
@@ -2359,6 +2415,13 @@ handle('shot:paste', (id, bytes) => {
   return { id: attach.save(imagesRoot(), id, img.toPNG()), thumb: thumbOf(img) };
 });
 handle('shot:drop', (id, imageId) => { attach.drop(imagesRoot(), id, imageId); return true; });
+handle('file:add', (id, name, bytes) => {
+  const bot = store.get(dataDir(), id);
+  needRun(bot);
+  if (/\.(png|jpe?g|gif|webp|bmp)$/i.test(String(name || ''))) needVision(bot);
+  return attach.saveFile(imagesRoot(), id, name, Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes || []));
+});
+handle('file:drop', (id, fileId) => { attach.dropFile(imagesRoot(), id, fileId); return true; });
 handle('shot:thumb', (id, imageId) => {
   const img = nativeImage.createFromPath(attach.fileFor(imagesRoot(), id, imageId));
   return img.isEmpty() ? '' : thumbOf(img);

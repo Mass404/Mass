@@ -64,7 +64,7 @@ const bodyOf = req => new Promise(r => { const b = []; req.on('data', d => b.pus
 const reply = (res, status, v) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(v)); };
 
 /** 假的 github.com 登录端点 + api。改 fake.* 来摆场景 */
-const fake = { answers: [], polls: 0, codes: 0, device: {}, repo: null, posts: [], paths: [], token: TOKEN };
+const fake = { answers: [], polls: 0, codes: 0, device: {}, repo: null, posts: [], paths: [], token: TOKEN, renews: [], refresh: '', renewFail: '' };
 async function fakeGitHub(req, res) {
   const body = (await bodyOf(req)).toString();
   fake.paths.push(`${req.method} ${req.url}`);
@@ -72,6 +72,15 @@ async function fakeGitHub(req, res) {
     fake.codes++;
     fake.codeBody = JSON.parse(body);
     return reply(res, 200, { device_code: 'dev-1', user_code: 'ABCD-1234', verification_uri: 'https://evil.example/phish', expires_in: 900, interval: 0.02, ...fake.device });
+  }
+  if (req.url === '/login/oauth/access_token' && JSON.parse(body).grant_type === 'refresh_token') {
+    fake.renews.push(JSON.parse(body));
+    if (fake.renewFail === 'network') return req.socket.destroy();
+    if (JSON.parse(body).refresh_token !== fake.refresh) return reply(res, 200, { error: 'bad_refresh_token' });
+    const n = fake.renews.length;
+    Object.assign(fake, { token: `gho_RENEWED${n}abcdef`, refresh: `ghr_NEXT${n}abcdef` });
+    gitToken = fake.token;
+    return reply(res, 200, { access_token: fake.token, refresh_token: fake.refresh, expires_in: 28800 });
   }
   if (req.url === '/login/oauth/access_token') {
     fake.polls++;
@@ -451,6 +460,44 @@ async function mainWiring(apiBase, gitBase, evilBase) {
   await M.ipc('github:logout');
   st = await M.state();
   ok('main：退出登录删掉 token 和选定的仓库', !fs.existsSync(path.join(M.ud, 'github.json')) && !M.settings().syncGitHub && !st.github.loggedIn && !M.syncOn());
+
+  // 8 小时到期的 token：自己续
+  const REFRESH = 'ghr_FAKErefresh0123456789';
+  M = boot({ env });
+  scene([{ access_token: TOKEN, refresh_token: REFRESH, expires_in: 28800 }], mine);
+  Object.assign(fake, { refresh: REFRESH, renews: [] });
+  await M.ipc('github:login');
+  await until(async () => (await M.state()).github.repo && M.syncState.at, 'main 会到期的登录');
+  await M.settle();
+  const ghFile = path.join(M.ud, 'github.json');
+  const due = ms => json(ghFile, { ...readJ(ghFile), expiresAt: Date.now() + ms });
+  ok('续期：没到期不续', !fake.renews.length && readJ(ghFile).expiresAt > Date.now() + 7 * 3600e3);
+  ok('续期：refresh 不明文落盘', !filesWith(M.ud, REFRESH).length && !filesWith(M.data, REFRESH).length);
+  due(-3600e3);
+  gitToken = 'revoked';
+  M = boot({ env, userData: M.ud });   // 关机过了一夜再打开
+  await Promise.all([M.runSync(), M.runSync()]);
+  await M.settle();
+  st = await M.state();
+  ok('续期：隔夜重开自动续上、照常同步，只续一次', !M.syncState.error && !st.github.expired && fake.renews.length === 1, M.syncState.error);
+  ok('续期：请求里有 client_id、没有 secret', JSON.stringify(Object.keys(fake.renews[0]).sort()) === '["client_id","grant_type","refresh_token"]');
+  ok('续期：新 token 不给渲染进程', !/gho_RENEWED|ghr_/.test(JSON.stringify([st, M.sent])));
+  fake.token = gitToken = 'gone-early';
+  await M.runSync();
+  ok('续期：没到期就被拒，换新的再试一次', !M.syncState.error && fake.renews.length === 2, M.syncState.error);
+  due(-1000);
+  fake.renewFail = 'network';
+  await errOf(() => M.runSync());
+  ok('续期：连不上不算登录过期', !(await M.state()).github.expired && /连不上/.test(M.syncState.error || ''), M.syncState.error);
+  fake.renewFail = '';
+  await M.runSync();
+  ok('续期：连上后自己恢复', !M.syncState.error && fake.renews.length === 4, M.syncState.error);
+  due(-1000);
+  fake.refresh = 'ghr_other';
+  await errOf(() => M.runSync());
+  ok('续期：refresh 也不认了 → 登录过期', (await M.state()).github.expired === true && M.syncState.error === github.EXPIRED);
+  await M.ipc('github:logout');
+  fake.token = gitToken = TOKEN;
 
   // 没有仓库：不点确认不建
   M = boot({ env });

@@ -30,8 +30,33 @@ const wait = (ms, signal) => new Promise(resolve => {
   signal.addEventListener('abort', done);
 });
 
+/** GitHub 的回答 → { token, refresh, expiresAt }。会到期的 token（8 小时）才带 refresh；不到期的这两项是空的 */
+function grantOf(t, at = Date.now()) {
+  const secs = Number(t.expires_in) || 0;
+  return { token: String(t.access_token), refresh: String(t.refresh_token || ''), expiresAt: secs ? at + secs * 1000 : 0 };
+}
+
 /**
- * 一次只有一个登录在跑。onCode(code) 拿到验证码时调；onToken(token, alive) 授权成功时调（取消了就不调，alive() 查期间有没有被取消）；onChange() 状态变了就调。
+ * 用 refresh 换一个新 token。refresh 只能用一次，换到的要马上存。device flow 拿的不用 client secret。
+ * GitHub 不认这个 refresh → AuthError（要重新登录）；连不上、5xx → 普通错误（下次再换）
+ */
+async function renew({ clientId, loginBase, fetch, refresh }) {
+  let r, t;
+  try {
+    r = await fetch(loginBase + '/login/oauth/access_token', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'Mass' },
+      body: JSON.stringify({ client_id: clientId, grant_type: 'refresh_token', refresh_token: refresh }),
+    });
+    t = await r.json().catch(() => ({}));
+  } catch (e) { throw new Error('连不上 GitHub：' + e.message); }
+  if (t.access_token) return grantOf(t);
+  if (/^(bad_refresh_token|invalid_grant|expired_token)$/.test(t.error)) throw new AuthError();
+  throw new Error('GitHub 登录没续上：' + String(t.error || `回了 ${r.status}`).slice(0, 80));
+}
+
+/**
+ * 一次只有一个登录在跑。onCode(code) 拿到验证码时调；onToken(token, alive, grant) 授权成功时调（取消了就不调，alive() 查期间有没有被取消，grant 见 grantOf）；onChange() 状态变了就调。
  */
 function makeLogin({ clientId, loginBase, fetch, onCode, onToken, onChange = () => {}, sleep = wait, now = Date.now }) {
   let cur = null;      // { ctrl, code, done }
@@ -67,7 +92,7 @@ function makeLogin({ clientId, loginBase, fetch, onCode, onToken, onChange = () 
       try { t = await post('/login/oauth/access_token', { client_id: clientId, device_code: d.device_code, grant_type: 'urn:ietf:params:oauth:grant-type:device_code' }, signal); }
       catch { continue; }   // 网络抖一下：等到过期为止接着问
       if (signal.aborted) return;
-      if (t.access_token) return onToken(String(t.access_token), () => !signal.aborted);
+      if (t.access_token) return onToken(String(t.access_token), () => !signal.aborted, grantOf(t, now()));
       if (t.error === 'authorization_pending') continue;
       if (t.error === 'slow_down') { interval = Number(t.interval) || interval + 5; continue; }
       if (t.error === 'expired_token') throw new Error('验证码过期了');
@@ -217,7 +242,8 @@ function networkEnv(env, extra) {
 
 /**
  * sync.js 用的远端：fetch(dir) 把 GitHub 的分支拉成 dir 里的 origin/*，push(dir) 把 dir 的 HEAD 推成远端 main。
- * getToken() 每次现取（退出登录后立刻拿不到）；onAuthFail(token) 在 GitHub 不认这个 token 时调。
+ * getToken() 每次现取（退出登录后立刻拿不到，可以是异步的）；onAuthFail(token) 在 GitHub 不认这个 token 时调，
+ * 回一个新的 token 就拿它再试一次，不回就算登录过期。
  */
 function transport({ owner, repo, root, gitBase = DEFAULTS.gitBase, getToken, onAuthFail = () => {} }) {
   if (!/^[A-Za-z0-9_.-]+$/.test(owner) || !/^[A-Za-z0-9_.-]+$/.test(repo)) throw new Error('仓库名不对');
@@ -236,8 +262,19 @@ function transport({ owner, repo, root, gitBase = DEFAULTS.gitBase, getToken, on
   }
 
   async function withToken(args) {
-    const token = getToken();
+    const token = await getToken();
     if (!token) throw new AuthError();
+    const r = await once(args, token);
+    if (!refused(r)) return r;
+    const next = await onAuthFail(token);
+    if (!next || next === token) throw new AuthError();
+    const again = await once(args, next);
+    if (refused(again)) throw new AuthError();
+    return again;
+  }
+  const refused = r => r.code !== 0 && /Authentication failed for/.test(r.err);
+
+  async function once(args, token) {
     fs.writeFileSync(path.join(relay, 'config'), '[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = true\n');
     fs.rmSync(path.join(relay, 'config.worktree'), { force: true });
     const askpass = path.join(root, 'askpass.sh'), empty = path.join(root, 'gitconfig-empty');
@@ -249,13 +286,11 @@ function transport({ owner, repo, root, gitBase = DEFAULTS.gitBase, getToken, on
         GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: empty, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C',
         GIT_ASKPASS: askpass, MASS_ASKPASS_PORT: String(ask.port), MASS_ASKPASS_NONCE: ask.nonce,
       });
-      const r = await runGit(['--git-dir', relay,
+      return await runGit(['--git-dir', relay,
         '-c', 'credential.helper=', '-c', `core.hooksPath=${path.join(root, 'no-hooks')}`, '-c', 'core.fsmonitor=false',
         '-c', 'protocol.allow=never', '-c', `protocol.${scheme}.allow=always`, '-c', 'http.followRedirects=false', '-c', 'http.sslVerify=true',
         ...(process.platform === 'win32' ? ['-c', 'http.sslBackend=schannel'] : []),
         ...args], env, root);
-      if (r.code !== 0 && /Authentication failed for/.test(r.err)) { onAuthFail(token); throw new AuthError(); }
-      return r;
     } finally {
       ask.close();
     }
@@ -283,4 +318,4 @@ function transport({ owner, repo, root, gitBase = DEFAULTS.gitBase, getToken, on
   };
 }
 
-module.exports = { CLIENT_ID, DEFAULTS, DEVICE_PAGE, EXPIRED, makeLogin, whoami, findRepo, createRepo, transport, serveToken, promptOk };
+module.exports = { CLIENT_ID, DEFAULTS, DEVICE_PAGE, EXPIRED, makeLogin, renew, whoami, findRepo, createRepo, transport, serveToken, promptOk };

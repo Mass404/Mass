@@ -31,12 +31,33 @@ const A = require(path.join(SRC, 'attach.js'));
   for (const bad of ['..', '../x', 'a/b', 'a\\b', '']) ok(`bot 编号拒绝 ${JSON.stringify(bad)}`, !!throws(() => A.dirFor(root, bad)));
   ok('空图不存', !!throws(() => A.save(root, 'bot-1', Buffer.alloc(0))));
   const old = A.fileFor(root, 'bot-1', A.save(root, 'bot-1', Buffer.from('old')));
+  const doc = A.saveFile(root, 'bot-1', '说明?.txt', Buffer.from('hello'));
+  const docPath = path.join(root, 'bot-1', doc.id, doc.name);
+  const gotDoc = A.docOf(root, 'bot-1', doc.id);
+  ok('文件：存进 <root>/<bot>/<文件编号>/<文件名>', doc.name === '说明_.txt' && doc.size === 5 && fs.readFileSync(docPath, 'utf8') === 'hello');
+  ok('文件：按编号取回路径、原名和大小', gotDoc.path === docPath && gotDoc.name === '说明_.txt' && gotDoc.size === 5);
+  ok('文件：空文件不存、太大不存', /空的/.test(throws(() => A.saveFile(root, 'bot-1', 'a.txt', Buffer.alloc(0)))) && /太大/.test(throws(() => A.saveFile(root, 'bot-1', 'a.bin', Buffer.alloc(A.MAX_BYTES + 1)))));
+  ok('文件：文件名去掉路径和非法字符', A.safeName('..\\..\\a/b:c*.txt') === 'b_c_.txt' && A.safeName('CON.txt') === '_CON.txt' && A.safeName('') === 'file');
+  const freshDoc = A.saveFile(root, 'bot-1', '新.txt', Buffer.from('new'));
   const past = new Date(Date.now() - 8 * 86400000);
   fs.utimesSync(old, past, past);
+  fs.utimesSync(docPath, past, past);
   A.sweep(root, Date.now(), 7 * 86400000);
   ok('sweep 删掉 7 天前的、留下新的', !fs.existsSync(old) && fs.existsSync(file));
+  ok('sweep 连文件目录一起删，新的留下', !fs.existsSync(path.dirname(docPath)) && fs.existsSync(path.join(root, 'bot-1', freshDoc.id, freshDoc.name)));
+  const freshPath = path.join(root, 'bot-1', freshDoc.id, freshDoc.name);
+  const both = A.compose('两个都看', [file], [freshPath]);
+  ok('compose → split：图片和文件一起拆得回来', JSON.stringify(A.split(both)) === JSON.stringify({ text: '两个都看', files: [file, freshPath] }));
+  ok('compose：只有文件时块也能认', JSON.stringify(A.split(A.compose('', [], [freshPath]))) === JSON.stringify({ text: '', files: [freshPath] }));
+  const own = A.own(path.join(root, 'bot-1'), both);
+  ok('own：分出图编号和文件名', !!own && own.text === '两个都看' && own.images.length === 1 && own.images[0].id === id && own.docs.length === 1 && own.docs[0].name === '新.txt' && own.files.length === 2);
+  ok('own：文件路径越出目录不认', A.own(path.join(root, 'bot-1'), A.compose('x', [], [path.join(root, 'bot-1', '..', 'keys.json')])) === null);
+  ok('own：文件不是 <编号>/<文件名> 两层不认', A.own(path.join(root, 'bot-1'), A.compose('x', [], [path.join(root, 'bot-1', freshDoc.id, 'sub', 'x.txt')])) === null);
   A.drop(root, 'bot-1', id);
   ok('drop 删掉那张', !fs.existsSync(file));
+  A.dropFile(root, 'bot-1', freshDoc.id);
+  ok('dropFile 删掉整个文件目录', !fs.existsSync(path.join(root, 'bot-1', freshDoc.id)) && /不在了/.test(throws(() => A.docOf(root, 'bot-1', freshDoc.id))));
+  ok('文件：编号不能越出目录', /不在了/.test(throws(() => A.docOf(root, 'bot-1', '../../keys'))) && /不在了/.test(throws(() => A.dropFile(root, 'bot-1', '../x'))));
   A.sweep(path.join(tmp, 'nope'), Date.now(), 1);
   ok('还没有目录时 sweep 不报错', true);
 }
@@ -119,6 +140,18 @@ async function mainTests() {
   ok('缩略图编号不能越出目录', /不在了/.test(await rejects(M.ipc('shot:thumb', 'cc', '../../keys'))));
   ok('删除编号不能越出目录', /不在了/.test(await rejects(M.ipc('shot:drop', 'cc', '../../keys'))) && fs.existsSync(path.join(userData, 'keys.json')));
 
+  // ---- 文件附件
+  const fileDoc = await M.ipc('file:add', 'cc', '说明?.txt', new Uint8Array(Buffer.from('hello')));
+  const fileDocPath = path.join(root, 'cc', fileDoc.id, '说明_.txt');
+  ok('文件：存进 userData/chat-images/<bot>/<编号>/<文件名>', fileDoc.name === '说明_.txt' && fs.readFileSync(fileDocPath, 'utf8') === 'hello');
+  ok('文件：不落进数据目录', !path.relative(data, fileDocPath).split(path.sep).every(x => x !== '..'));
+  ok('文件：看不了图的 bot 也收文字文件', (await M.ipc('file:add', 'ds', 'notes.md', new Uint8Array(Buffer.from('hi')))).name === 'notes.md');
+  ok('文件：看不了图的 bot 不收图片文件', /看不了图/.test(await rejects(M.ipc('file:add', 'ds', 'shot.png', new Uint8Array(PNG)))));
+  ok('文件：空文件拒', /空的/.test(await rejects(M.ipc('file:add', 'cc', 'empty.txt', new Uint8Array(0)))));
+  ok('文件：绑在别台的 bot 不收', !!(await rejects(M.ipc('file:add', 'far', 'a.txt', new Uint8Array(Buffer.from('x'))))));
+  ok('文件：文件名去掉路径', (await M.ipc('file:add', 'cc', '..\\..\\x?.txt', new Uint8Array(Buffer.from('x')))).name === 'x_.txt');
+  ok('文件：删除编号不能越出目录', /不在了/.test(await rejects(M.ipc('file:drop', 'cc', '../../keys'))) && fs.existsSync(path.join(userData, 'keys.json')));
+
   // ---- 发送
   await M.ipc('chat:send', 'cc', '这是什么', [pasted.id]);
   ok('发送：交给引擎的是文字 + 这张图的路径', prompts.at(-1) === A.compose('这是什么', [file]), prompts.at(-1));
@@ -134,6 +167,18 @@ async function mainTests() {
   ok('发送：编号是路径就拒', /不在了/.test(await rejects(M.ipc('chat:send', 'cc', 'x', [path.join(userData, 'keys.json')]))) && prompts.length === n);
   ok('发送：pi 的 bot 带图就拒，不开会话', /看不了图/.test(await rejects(M.ipc('chat:send', 'ds', 'x', [pasted.id]))) && prompts.length === n);
   ok('发送：绑在别台的 bot 照旧被拒', !!(await rejects(M.ipc('chat:send', 'far', 'x', [pasted.id]))) && prompts.length === n);
+  await M.ipc('chat:send', 'cc', '看图和文件', [pasted.id], [fileDoc.id]);
+  ok('发送：图走路径，文件也把路径交给引擎', prompts.at(-1) === A.compose('看图和文件', [file], [fileDocPath]), prompts.at(-1));
+  ok('发送：文件和图的块里都没有 base64', !/base64|iVBOR/.test(prompts.at(-1)));
+  await M.ipc('chat:send', 'cc', '', [], [fileDoc.id]);
+  ok('发送：只带文件也能发', prompts.at(-1) === A.compose('', [], [fileDocPath]), prompts.at(-1));
+  n = prompts.length;
+  ok('发送：文件没了就拒', /不在了/.test(await rejects(M.ipc('chat:send', 'cc', 'x', [], ['zzzzzzzzzzzz']))) && prompts.length === n);
+  ok('发送：文件编号是路径就拒', /不在了/.test(await rejects(M.ipc('chat:send', 'cc', 'x', [], [path.join(userData, 'keys.json')]))) && prompts.length === n);
+  const piDoc = await M.ipc('file:add', 'ds', 'notes.md', new Uint8Array(Buffer.from('hi')));
+  const piDocPath = path.join(root, 'ds', piDoc.id, piDoc.name);
+  await M.ipc('chat:send', 'ds', '看文件', [], [piDoc.id]);
+  ok('发送：pi 的 bot 可以带文字文件', prompts.at(-1) === A.compose('看文件', [], [piDocPath]), prompts.at(-1));
 
   // ---- 读权限
   const g = opened.find(o => o.bot.id === 'cc').opts.hooks.guard;
@@ -142,6 +187,7 @@ async function mainTests() {
   os.tmpdir = () => path.join(tmp, 'elsewhere');
   try {
     ok('边界：read 这张图放行', g('read', { path: file }) === null);
+    ok('边界：read 这个文件也放行', g('read', { path: fileDocPath }) === null);
     ok('边界：write 不放行', !!g('write', { path: file }));
     ok('边界：edit 不放行', !!g('edit', { path: file }));
     ok('边界：bash 不放行', !!g('bash', { command: `cat "${file}"` }));
@@ -155,9 +201,19 @@ async function mainTests() {
   const msgs = [{ role: 'user', content: [{ type: 'text', text: A.compose('这是什么', [file]) }] }, { role: 'user', content: '普通' }];
   ok('历史：路径换成图编号', JSON.stringify(M.simplify(msgs, dir)) === JSON.stringify([{ kind: 'user', text: '这是什么', images: [pasted.id] }, { kind: 'user', text: '普通' }]));
   ok('收尾：只说附了几张，不带路径', M.transcript(msgs, dir) === '用户：这是什么（附了 1 张图）\n用户：普通');
-  ok('发送：聊天会话带着自己的 imageDir', opened.at(-1).bot.imageDir === dir);
-  const forged = A.compose('看', [path.join(root, 'cx', `${pasted.id}.png`)]);
+  ok('发送：聊天会话带着自己的 imageDir', opened.find(o => o.bot.id === 'cc').bot.imageDir === dir);
   const asUser = t => [{ role: 'user', content: t }];
+  const docMsgs = [{ role: 'user', content: [{ type: 'text', text: A.compose('看图和文件', [file], [fileDocPath]) }] }];
+  ok('历史：文件和图的路径换成编号/文件名', JSON.stringify(M.simplify(docMsgs, dir)) === JSON.stringify([{ kind: 'user', text: '看图和文件', images: [pasted.id], docs: [{ id: fileDoc.id, name: fileDoc.name }] }]));
+  ok('收尾：图和文件都记数量，不带路径', M.transcript(docMsgs, dir) === '用户：看图和文件（附了 1 张图、1 个文件）');
+  const forgedDoc = A.compose('看', [], [path.join(root, 'cx', fileDoc.id, fileDoc.name)]);
+  ok('历史：别的 bot 目录的文件的块不显示成附件', JSON.stringify(M.simplify(asUser(forgedDoc), dir)) === JSON.stringify([{ kind: 'user', text: forgedDoc }]));
+  await M.ipc('chat:send', 'cc', forgedDoc);
+  ok('发送：文件块不带 files、文字里自带，原样交给引擎', prompts.at(-1) === forgedDoc);
+  const gds = opened.find(o => o.bot.id === 'ds').opts.hooks.guard;
+  os.tmpdir = () => path.join(tmp, 'elsewhere');
+  try { ok('边界：pi 的 bot 读自己的文字文件也放行', gds('read', { path: piDocPath }) === null); } finally { os.tmpdir = real; }
+  const forged = A.compose('看', [path.join(root, 'cx', `${pasted.id}.png`)]);
   await M.ipc('chat:send', 'cc', forged);
   ok('发送：不带 images、文字里自带这一块，原样交给引擎', prompts.at(-1) === forged);
   ok('历史：别的 bot 目录的块不显示成附图', JSON.stringify(M.simplify(asUser(forged), dir)) === JSON.stringify([{ kind: 'user', text: forged }]));
@@ -257,11 +313,26 @@ async function engineTests() {
     await cx.prompt('没有图');
     r = runs.at(-1);
     ok('codex：没图的一轮和以前一样', !r.args.some(a => a.startsWith('--image')) && r.input === '没有图');
+    const docFile = path.join(imageDir, 'ccc33333', '说明.txt');
+    await cx.prompt(A.compose('看文件', [], [docFile]));
+    r = runs.at(-1);
+    ok('codex：文件不产生 --image', !r.args.some(a => a.startsWith('--image')));
+    ok('codex：文件的路径留在文字里', r.input === A.compose('看文件', [], [docFile]), r.input);
+    await cx.prompt(A.compose('都看', [files[0]], [docFile]));
+    r = runs.at(-1);
+    ok('codex：图和文件一起带，只给图加 --image', JSON.stringify(r.args.filter(a => a.startsWith('--image'))) === JSON.stringify([`--image=${files[0]}`]) && r.input === A.compose('都看', [], [docFile]), r.input);
     const plain = async (name, session, paths) => {
       const t = A.compose('干活', paths);
       await session.prompt(t);
       const got = runs.at(-1);
       ok(`codex：${name}，不产生 --image`, !got.args.some(a => a.startsWith('--image')), got.args.filter(a => a.startsWith('--image')).join(' '));
+      ok(`codex：${name}，块原样留在文字里`, got.input === t, got.input);
+    };
+    const plainDoc = async (name, session, docPath) => {
+      const t = A.compose('干活', [], [docPath]);
+      await session.prompt(t);
+      const got = runs.at(-1);
+      ok(`codex：${name}，不产生 --image`, !got.args.some(a => a.startsWith('--image')));
       ok(`codex：${name}，块原样留在文字里`, got.input === t, got.input);
     };
     const sep = path.sep, out = path.join(tmp, 'secret', 'abc12345.png');
@@ -272,6 +343,9 @@ async function engineTests() {
     await plain('相对路径', cx, ['abc12345.png']);
     await plain('逗号里夹第二个路径', cx, [`${path.join(imageDir, 'abc12345.png')},${out}`]);
     await plain('好的里面混一个坏的', cx, [files[0], out]);
+    await plainDoc('文件的 .. 走出去', cx, path.join(imageDir, '..', 'secret', 'abc12345', 'x.txt'));
+    await plainDoc('文件不是两层目录', cx, path.join(imageDir, 'abc12345', 'sub', 'x.txt'));
+    await plainDoc('文件编号不合法', cx, path.join(imageDir, 'short', 'x.txt'));
     for (const [name, mode, extra] of [['派活 / 定时的运行', 'run', {}], ['带着 imageDir 的运行', 'run', { imageDir }], ['接单的运行（有别的 readRoots）', 'run', { readRoots: [imageDir] }], ['没有附图目录的聊天', 'chat', {}]]) {
       const s = await codex.open({ ...bot, model: 'codex/gpt', ...extra }, { mode, system: 's', hooks: null });
       sessions.push(s);
@@ -298,7 +372,7 @@ async function engineTests() {
 function staticTests() {
   const app = fs.readFileSync(path.join(SRC, 'app.js'), 'utf8');
   const fn = name => { const i = app.indexOf(`function ${name}(`); return app.slice(i, app.indexOf('\n}', i) + 2); };
-  const ctx = vm.createContext({ esc: s => String(s ?? '').replace(/</g, '&lt;'), md: s => s });
+  const ctx = vm.createContext({ esc: s => String(s ?? '').replace(/</g, '&lt;'), md: s => s, ico: name => `<svg data-i="${name}"></svg>` });
   vm.runInContext(fn('keyCombo') + fn('itemHtml'), ctx);
   const key = e => ctx.keyCombo({ ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...e });
   ok('快捷键：Ctrl+Shift+A', key({ key: 'A', code: 'KeyA', ctrlKey: true, shiftKey: true }) === 'Ctrl+Shift+A');
@@ -310,8 +384,14 @@ function staticTests() {
   ok('消息：带图带字', ctx.itemHtml({ kind: 'user', text: '<b>', images: ['abc12345'] }) === '<div class="msg user"><div class="msg-images"><img alt="" data-shot="abc12345"></div><div class="msg-text">&lt;b></div></div>');
   ok('消息：只有图', ctx.itemHtml({ kind: 'user', text: '', images: ['abc12345'] }) === '<div class="msg user"><div class="msg-images"><img alt="" data-shot="abc12345"></div></div>');
   ok('消息：没图的和以前一样', ctx.itemHtml({ kind: 'user', text: 'hi', images: [] }) === '<div class="msg user">hi</div>');
+  ok('消息：带文件', ctx.itemHtml({ kind: 'user', text: '看这个', docs: [{ id: 'abc12345', name: '<a>.txt' }] }) === '<div class="msg user"><div class="msg-files"><span class="msg-file"><svg data-i="file"></svg><span>&lt;a>.txt</span></span></div><div class="msg-text">看这个</div></div>');
+  ok('消息：图和文件都有', ctx.itemHtml({ kind: 'user', text: '', images: ['abc12345'], docs: [{ id: 'def67890', name: 'a.txt' }] }) === '<div class="msg user"><div class="msg-images"><img alt="" data-shot="abc12345"></div><div class="msg-files"><span class="msg-file"><svg data-i="file"></svg><span>a.txt</span></span></div></div>');
   const html = fs.readFileSync(path.join(SRC, 'index.html'), 'utf8');
   ok('页面：输入框旁有截图按钮', /id="shot"[^>]*type="button"/.test(html));
+  ok('页面：输入框旁有附文件按钮和文件选择框', /id="file"[^>]*type="button"/.test(html) && /id="file-input"[^>]*type="file"/.test(html));
+  ok('聊天：支持拖入/粘贴文件、去掉文件附件', app.includes("addEventListener('drop'") && app.includes('window.mass.fileAdd') && app.includes('window.mass.fileDrop'));
+  const css = fs.readFileSync(path.join(SRC, 'style.css'), 'utf8');
+  ok('头像：紧跟着的上一条 bot 消息才藏头像，工具步骤后的回复照常显示', /\.msg-row \+ \.msg-row > \.avatar\s*\{\s*visibility: hidden;?\s*\}/.test(css) && !css.includes('.msg.tools + .msg-row'));
   ok('页面：CSP 放行 data: 图片', html.includes("img-src 'self' data:"));
   ok('页面：设置里有聊天快捷键', html.includes('id="f-chatkey"'));
   const csproj = fs.readFileSync(path.join(ROOT, 'tools', 'screenshot', 'MassScreenshot.csproj'), 'utf8');

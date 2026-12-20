@@ -461,7 +461,7 @@ function systemProcs(env = process.env) {
 
 // ---------------------------------------------------------------- 控制器
 const TEXT = {
-  off: '', choose: '选一台电脑', 'peer-missing': '对方还没开', fingerprint: '对方证书变了', 'peer-off': '对方没开',
+  off: '', unseen: '等一下再试', choose: '选一台电脑', 'peer-missing': '对方还没开', fingerprint: '对方证书变了', 'peer-off': '对方没开',
   'peer-unpaired': '等对方选这台', role: '两台选的主机不一样', 'peer-address': '对方没有局域网地址',
 };
 
@@ -614,7 +614,7 @@ function make(deps) {
       if (child !== c) return;   // 我们自己停的
       child = null;
       syncClipboard();
-      if (code === 5) { save({ ...local(), held: true }); why = 'held'; }   // 5 = 已经有一份 deskflow-core 在跑
+      if (code === 5) { quietAt = 0; save({ ...local(), held: true }); why = 'held'; }   // 5 = 已经有一份 deskflow-core 在跑
       else {
         fails = now() - c.startedAt > 60000 ? 1 : fails + 1;
         retryAt = now() + [5000, 15000, 60000, 300000][Math.min(fails, 4) - 1];
@@ -680,16 +680,28 @@ function make(deps) {
     const s = await survey();
     if (closed) return;
     if (s) rememberWorkbench(s.others);
-    if (!s || s.others.length) {
-      // 外面有一份（或者看不清有没有）：让开，并记住。它走了也不自己抢回来，要用户点「切换到 Mass」
+    if (!s) {
+      // 这一下没列出来（电脑忙的时候 tasklist 会超时）：不等于外面有一份。在跑的接着跑，没在跑的先不起，下一轮再看
+      if (!child) { why = l.held ? 'held' : 'unseen'; error = ''; }
+      return;
+    }
+    if (s.others.length) {
+      // 外面有一份：让开，并记住。它走了、连着 QUIET_MS 没再冒出来，再自己接回去
+      quietAt = 0;
       await stopChild();
-      if (s) await killOrphans(s.mine);
+      await killOrphans(s.mine);
       if (!l.held) save({ ...local(), held: true });
       why = 'held'; error = '';
       return;
     }
     if (s.mine.length) await killOrphans(s.mine);
-    if (l.held) { await stopChild(); why = 'held'; return; }
+    if (l.held) {
+      quietAt ||= now();
+      if (now() - quietAt < QUIET_MS) { await stopChild(); why = 'held'; return; }
+      quietAt = 0;
+      save({ ...local(), held: false });
+      l = local();
+    }
 
     const p = plan(l, deps.me(), peer);
     if (!p.run) { await stopChild(); why = p.why; error = ''; return; }
@@ -715,6 +727,7 @@ function make(deps) {
     startChild(p, l, fingerprint);
   }
 
+  let quietAt = 0;   // 让开以后，从什么时候起外面没有别的 Deskflow
   let pending = false;
   function again() {
     if (pending || closed) return;
@@ -743,6 +756,17 @@ function make(deps) {
     })();
   }
 
+  /** 设备表里同名只留最近报到的那条：旧编号不再进对端下拉，也不能被新选中 */
+  const latestDevices = () => {
+    const newest = new Map();
+    for (const d of deps.devices() || []) {
+      const key = String(d.name || d.id);
+      const prev = newest.get(key);
+      if (!prev || String(d.lastSeen || '') > String(prev.lastSeen || '')) newest.set(key, d);
+    }
+    return [...newest.values()];
+  };
+
   function set(patch) {
     if (patch.on === false) { offSeq++; downloading?.abort(); }
     return serial(async () => {
@@ -757,6 +781,7 @@ function make(deps) {
       if ('peer' in patch) {
         const peer = regs.get(patch.peer);
         if (!peer || peer.id === me) throw new Error('这台电脑还没开键鼠共享');
+        if (!latestDevices().some(d => d.id === peer.id)) throw new Error('这台电脑的登记已经旧了，请选同名的新设备');
         // 选中这一下就是放行：指纹记在本机。对方已经选了这台的话，谁当主机、哪边、端口先照它的
         l = peer.peer === me && [me, peer.id].includes(peer.server)
           ? { ...l, peer: peer.id, pin: peer.fingerprint, server: peer.server, side: peer.side, port: peer.port, rev: peer.rev }
@@ -913,11 +938,11 @@ function make(deps) {
   function view() {
     const l = local();
     const me = deps.me();
-    const names = new Map((deps.devices() || []).map(d => [d.id, String(d.name || d.id)]));
+    const names = new Map(latestDevices().map(d => [d.id, String(d.name || d.id)]));
     const regs = l.on ? readRegs(deps.dataDir()) : new Map();
     const peers = [...regs.values()].filter(r => r.id !== me && names.has(r.id)).map(r => ({ id: r.id, name: names.get(r.id) }));
     for (const p of peers) if (peers.some(q => q.id !== p.id && q.name === p.name)) p.dup = true;
-    const state = !l.on ? '' : step || error || (l.held || why === 'held' ? '工作台在管'
+    const state = !l.on ? '' : step || error || (l.held || why === 'held' ? '别的 Deskflow 在跑'
       : child ? (child.connected ? '已连接' : child.role === 'server' ? '等对方连过来' : '连接中') : TEXT[why] || '');
     return {
       on: l.on, held: l.on && (l.held || why === 'held'), busy: !!step, state, clip: l.clip,

@@ -23,6 +23,8 @@ export const claudeState = () => ({ exe: claude.exe(), loggedIn: claude.loggedIn
 export async function refreshClaude() { claude.setExe(claude.find()); await claude.checkAuth(); return claudeState(); }
 
 export const knownModels = () => [...pi.knownModels(), ...codex.models(), ...(claude.exe() ? claude.models() : [])];
+// 各模型真实支持的思考强度档位；Claude Code 的档位本机没法核实，先不给假选项
+export const modelEfforts = () => ({ ...pi.modelEfforts(), ...codex.modelEfforts() });
 export const runnableModels = () => [...pi.runnableModels(), ...(codex.ready() ? codex.models() : []), ...(claude.ready() ? claude.models() : [])];
 
 export async function open(bot, opts) {

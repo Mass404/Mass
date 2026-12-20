@@ -27,6 +27,20 @@ function registry(dataDir) {
 
 const isLegacyName = name => String(name || '').toLowerCase() === LEGACY_NAME.toLowerCase();
 
+/** 设备表里同名的几条只留最近报到的那条（重装、开发版会留下旧编号）；不同名字的照留 */
+function latestPerName(dataDir) {
+  const newest = new Map();
+  for (const d of registry(dataDir)) {
+    const key = String(d.name || d.id);
+    const prev = newest.get(key);
+    if (!prev || String(d.lastSeen || '') > String(prev.lastSeen || '')) newest.set(key, d);
+  }
+  return [...newest.values()];
+}
+
+/** 开发版不往数据目录的设备表里写自己（除非是专门测同步的 MASS_DEV_SYNC），免得给真数据留下幽灵设备 */
+const shouldRegister = ({ packaged, devSync }) => !!packaged || !!devSync;
+
 /**
  * 这台是不是老数据所属的那台。不记状态，每次现算，所以和两台谁先升级、谁先启动无关：
  * 叫 Mass-PC 就是；登记表里有别的 Mass-PC 就不是；都没有（别人的 Mass）时，没开同步或只登记了这一台才是。
@@ -67,7 +81,7 @@ function of(dataDir, botId) {
 /** 能绑的目标：本机，或登记表里有的设备 */
 function checkTarget(dataDir, device) {
   if (device === EVERYWHERE) return;
-  if (device !== me() && !registry(dataDir).some(d => d.id === device)) throw new Error(`没有这台电脑：${device}`);
+  if (device !== me() && !latestPerName(dataDir).some(d => d.id === device)) throw new Error(`没有这台电脑：${device}`);
 }
 
 function set(dataDir, botId, device) {
@@ -117,4 +131,4 @@ function scheduleMode(dataDir, botId, syncOn) {
   return syncOn && (!at.bound || at.everywhere) ? 'claim' : 'direct';   // 每台都在的：抢单，同一个点只有一台跑
 }
 
-module.exports = { EVERYWHERE, EVERYWHERE_NAME, setup, me, myName, registry, isLegacyDevice, of, checkTarget, set, hasPaths, paths, writePaths, inBotJson, needHere, needDispatchable, scheduleMode, UNKNOWN };
+module.exports = { EVERYWHERE, EVERYWHERE_NAME, setup, me, myName, registry, latestPerName, shouldRegister, isLegacyDevice, of, checkTarget, set, hasPaths, paths, writePaths, inBotJson, needHere, needDispatchable, scheduleMode, UNKNOWN };

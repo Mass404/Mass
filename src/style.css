@@ -71,8 +71,8 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
 .msg.bot { align-self: flex-start; }
 /* bot 的话：左边小头像 + 气泡；同一轮里接着说的不再重复头像（12-18） */
 .msg-row { display: flex; align-items: flex-start; gap: 8px; align-self: flex-start; max-width: 720px; min-width: 0; }
-.msg-row > .avatar { flex: none; width: 28px; height: 28px; margin-top: 2px; visibility: hidden; }
-.msg-row:first-child > .avatar, :is(.msg.user, .msg.error, .chat-empty) + .msg-row > .avatar { visibility: visible; }
+.msg-row > .avatar { flex: none; width: 28px; height: 28px; margin-top: 2px; visibility: visible; }
+.msg-row + .msg-row > .avatar { visibility: hidden; }
 .msg-row .msg.bot { min-width: 0; background: var(--field); padding: 8px 14px; border-radius: 4px 16px 16px 16px; }
 .msg-row .msg.bot > :first-child { margin-top: 0; }
 .msg-row .msg.bot > :last-child { margin-bottom: 0; }
@@ -345,10 +345,20 @@ body { grid-template-columns: 216px 1fr; }
 .attach img, .msg-images img { display: block; height: 64px; max-width: 160px; object-fit: cover; border-radius: 10px; background: var(--field); border: 1px solid var(--line); box-sizing: border-box; }
 .attach-item button { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; background: var(--ink); color: var(--bg); cursor: pointer; }
 .attach-item button svg { width: 12px; height: 12px; }
+.attach-item.file { display: flex; align-items: center; gap: 8px; max-width: 280px; height: 40px; padding: 6px 28px 6px 10px; border-radius: 10px; background: var(--field); border: 1px solid var(--line); box-sizing: border-box; }
+.attach-item.file .ico { width: 20px; height: 20px; color: var(--muted); }
+.attach-name { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.attach-size { flex: none; font-size: 11px; color: var(--muted); }
 .msg-images { display: flex; flex-wrap: wrap; gap: 6px; }
 .msg-images + .msg-text { margin-top: 6px; }
 .msg-images img { height: 96px; max-width: 240px; }
 .msg-images img:not([src]) { width: 96px; }
+.msg-files { display: flex; flex-wrap: wrap; gap: 6px; }
+.msg-images + .msg-files, .msg-files + .msg-text { margin-top: 6px; }
+.msg-file { display: inline-flex; align-items: center; gap: 6px; max-width: 280px; padding: 5px 10px; border-radius: 8px; background: var(--field); border: 1px solid var(--line); font-size: 12px; line-height: 1.4; box-sizing: border-box; }
+.msg-file .ico { width: 16px; height: 16px; flex: none; color: var(--muted); }
+.msg-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#chat.dropping .composer-box { outline: 2px dashed var(--accent); outline-offset: 2px; }
 .composer textarea { background: transparent; padding: 7px 0; border-radius: 0; line-height: 1.6; }
 .send {
   flex: none; display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 50%;
@@ -357,6 +367,8 @@ body { grid-template-columns: 216px 1fr; }
 .composer.has-text .send:not(.stop), .send.stop { background: var(--accent); color: var(--accent-ink); }
 .send:hover { color: var(--ink); }
 .composer.has-text .send:not(.stop):hover, .send.stop:hover { color: var(--accent-ink); filter: brightness(1.08); }
+.composer.has-text .send.file:not(.stop) { background: transparent; color: var(--muted); }
+.composer.has-text .send.file:not(.stop):hover { background: transparent; color: var(--ink); filter: none; }
 
 /* 记忆面板 */
 .memory { width: 300px; padding: 16px 18px; background: var(--card); border-radius: 14px; margin: 0 14px 14px 0; }

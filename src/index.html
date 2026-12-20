@@ -73,6 +73,8 @@
         <div id="attach" class="attach" hidden></div>
         <div class="composer-box">
           <textarea id="input" rows="1"></textarea>
+          <input id="file-input" type="file" multiple hidden>
+          <button id="file" class="send file" type="button" title="附图片或文件" aria-label="附图片或文件"><i class="ico" data-ico="file"></i></button>
           <button id="shot" class="send shot" type="button" title="截图" aria-label="截图" hidden><i class="ico" data-ico="shot"></i></button>
           <button id="send" class="send" type="submit" title="发送" aria-label="发送"><i class="ico" data-ico="send"></i></button>
           <button id="stop" class="send stop" type="button" title="停止" aria-label="停止" hidden><i class="ico" data-ico="stop"></i></button>
@@ -164,6 +166,8 @@
         </div>
         <div class="bot-col">
           <label>模型<select id="f-model"></select></label>
+          <label id="f-effort-row" hidden>思考强度<select id="f-effort"></select></label>
+          <span id="f-effort-none" class="muted small" hidden>这个模型暂不支持选思考强度</span>
           <label class="lead-row"><span>主管</span><input type="checkbox" class="switch" id="f-lead"></label>
           <label>补充<textarea id="f-duty" rows="4" placeholder="职业和装备说不到的，写在这里"></textarea></label>
         </div>

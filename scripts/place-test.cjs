@@ -203,6 +203,31 @@ function projectTests() {
 }
 projectTests();
 
+// ---- 设备表同名旧编号只留最近报到那条；开发版不登记设备
+function deviceListTests() {
+  const dd = tmp('devlist');
+  json(path.join(dd, 'devices', 'old11111.json'), { id: 'old11111', name: 'ZimaPC', lastSeen: '2026-12-18T10:00:00.000Z' });
+  json(path.join(dd, 'devices', 'new22222.json'), { id: 'new22222', name: 'ZimaPC', lastSeen: '2026-12-19T10:00:00.000Z' });
+  json(path.join(dd, 'devices', 'other333.json'), { id: 'other333', name: 'Mass-PC', lastSeen: '2026-12-18T10:00:00.000Z' });
+  const list = typeof place.latestPerName === 'function' ? place.latestPerName(dd) : [];
+  ok('设备表同名旧编号只留最近报到那条', list.length === 2 && list.some(d => d.id === 'new22222') && list.some(d => d.id === 'other333') && !list.some(d => d.id === 'old11111'));
+  const reg = place.shouldRegister || (() => null);
+  ok('开发版不往数据目录登记设备', reg({ packaged: false, devSync: undefined }) === false);
+  ok('测同步的开发版照常登记设备', reg({ packaged: false, devSync: '1' }) === true && reg({ packaged: true }) === true);
+
+  // 旧编号不能再被新绑定、新保存；已按 id 绑的仍能读出归属
+  place.setup({ id: 'new22222', name: 'ZimaPC', sync: () => true });
+  ok('旧同名编号不能作为新绑定目标', /没有这台电脑/.test(errOf(() => place.checkTarget(dd, 'old11111'))));
+  ok('最新同名的编号可以绑定', errOf(() => place.checkTarget(dd, 'new22222')) === '');
+  json(path.join(dd, 'bots', 'legacy', 'place.json'), { device: 'old11111', name: 'ZimaPC' });
+  ok('已绑旧编号的 bot 仍按 id 读到归属', place.of(dd, 'legacy').device === 'old11111' && place.of(dd, 'legacy').name === 'ZimaPC');
+  const proj = projects.saveProject(dd, { name: '回归项目', dirs: [], places: {} });
+  const rows = projects.projectList(dd).find(x => x.id === proj.id).places;
+  ok('项目页同名旧编号不单独成行', rows.filter(r => r.name === 'ZimaPC').length === 1 && rows.some(r => r.id === 'new22222') && !rows.some(r => r.id === 'old11111'));
+  ok('保存项目不能写到同名旧编号', /没有这台电脑/.test(errOf(() => projects.saveProject(dd, { id: proj.id, name: '回归项目', places: { old11111: [ghost] } }))));
+}
+deviceListTests();
+
 // ---- 派活拒绝：原文、没建运行、事里没留记录
 async function dispatchTests() {
   const dd = tmp('dispatch');

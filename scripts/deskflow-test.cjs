@@ -443,10 +443,15 @@ async function processTests() {
   a.table.push({ ...ext });
   await a.tick();
   ok('开着期间外面冒出一份：停我们的，不碰它', !a.live().length && !a.killed.includes(111) && a.table.some(p => p.pid === 111));
-  ok('让开了：显示工作台在管，记进本机设置', a.c.view().state === '工作台在管' && a.c.view().held && a.settings.held === true);
+  ok('让开了：显示别的在跑，记进本机设置', a.c.view().state === '别的 Deskflow 在跑' && a.c.view().held && a.settings.held === true);
   a.table = [];
   await a.tick(); await a.tick();
-  ok('外面那份走了：也不自己抢回来', !a.live().length && a.c.view().state === '工作台在管');
+  ok('外面那份刚走：先等着，不马上抢', !a.live().length && a.c.view().state === '别的 Deskflow 在跑');
+  a.clock += 15000; a.table.push({ ...ext }); await a.tick();
+  a.table = []; a.clock += 15000; await a.tick();
+  ok('等的时候它又冒出来：重新等', !a.live().length && a.settings.held);
+  a.clock += 21000; await a.tick();
+  ok('连着 20 秒没有别的：自己接回去', a.live().length === 1 && a.settings.held === false);
 
   const c = machine(A);
   c.table.push({ ...ext });
@@ -468,11 +473,11 @@ async function processTests() {
   ({ a } = await paired());
   a.listFails = true;
   await a.tick();
-  ok('列不出进程按「有」处理：停我们的、让开、一个都不杀', !a.live().length && a.settings.held && a.killed.length === 0);
+  ok('一时列不出进程：在跑的接着跑，不当成有人在抢', a.live().length === 1 && !a.settings.held && a.killed.length === 0);
   const f = machine(A);
   f.listFails = true;
   await f.set({ on: true });
-  ok('一开始就列不出进程：不起', !f.spawned.length && f.c.view().held);
+  ok('一开始就列不出进程：不起，也不当成有人在抢', !f.spawned.length && !f.c.view().held && f.c.view().state === '等一下再试');
 
   // 切换到 Mass
   ({ a } = await paired());
@@ -507,7 +512,7 @@ async function processTests() {
   // Deskflow 自己说「已经有一份了」
   ({ a } = await paired());
   a.spawned[0].proc.crash(5);
-  ok('我们那份以 5 退出（已有实例）：当成外面在管', a.settings.held === true && a.c.view().state === '工作台在管');
+  ok('我们那份以 5 退出（已有实例）：当成外面在管', a.settings.held === true && a.c.view().state === '别的 Deskflow 在跑');
 
   ({ a } = await paired());
   a.spawned[0].proc.crash(1);
@@ -691,7 +696,7 @@ async function workbenchTests() {
   ok('从没见过工作台：按原来的办法切，不找文件写', (await takeoverErr(a)) === '' && canWrite(w.conf) && !a.settings.wbLock.length);
   w.watch();
   await a.tick();
-  ok('它稍后才启动：我们让开', w.running() && !a.live().length && a.c.view().state === '工作台在管');
+  ok('它稍后才启动：我们让开', w.running() && !a.live().length && a.c.view().state === '别的 Deskflow 在跑');
   runClock(a, [w]);
   ok('再点一次：这回认得，设只读并停住', (await takeoverErr(a)) === '' && !canWrite(w.conf) && !w.running() && a.live().length === 1);
 
@@ -1030,11 +1035,29 @@ async function installFlow() {
   ok('下好校验过：装上并起', df.installed(a.appDir) && a.live().length === 1);
 }
 
+async function dupDeviceTests() {
+  const A2 = { ...A, lastSeen: '2026-12-19T00:00:00.000Z' };
+  const B2 = { ...B, lastSeen: '2026-12-19T00:00:00.000Z' };
+  const oldB = { id: 'oldbbbbb', name: 'Laptop', lastSeen: '2026-12-18T00:00:00.000Z' };
+  const devices = [A2, B2, oldB];
+  const a = machine(A2, { devices }), b = machine(B2, { devices });
+  await a.set({ on: true }); await b.set({ on: true });
+  sync(a, b);
+  const regDir = path.join(a.dataDir, 'devices', 'deskflow');
+  const regB = JSON.parse(read(path.join(regDir, `${B.id}.json`)));
+  fs.writeFileSync(path.join(regDir, 'oldbbbbb.json'), JSON.stringify({ ...regB, id: 'oldbbbbb' }));
+  await a.tick();
+  ok('键鼠共享：同名旧编号不进对端下拉', a.c.view().peers.map(p => p.id).join() === B.id);
+  ok('键鼠共享：同名旧编号不能被新选中', /旧/.test(await errOfAsync(() => a.set({ peer: 'oldbbbbb' }))) && !a.settings.peer);
+  ok('键鼠共享：按 id 的登记表仍能查到旧编号（内部查表不改）', df.readRegs(a.dataDir).has('oldbbbbb') && df.readRegs(a.dataDir).has(B.id));
+}
+
 (async () => {
   await downloadTests();
   await certTests();
   pureTests();
   await twoMachines();
+  await dupDeviceTests();
   await settingsPageTests();
   await trustTests();
   await processTests();

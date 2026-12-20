@@ -20,11 +20,41 @@ export const loggedIn = () => fs.existsSync(path.join(codexHome(), 'auth.json'))
 export const ready = () => !!exePath && fs.existsSync(exePath) && loggedIn();
 
 /** 这个账号能用的模型：Codex 自己缓存的模型表 */
-export function models() {
+function cacheModels() {
   try {
     const j = JSON.parse(fs.readFileSync(path.join(codexHome(), 'models_cache.json'), 'utf8'));
-    return (j.models || []).map(m => m.slug || m.id).filter(s => s && !/auto-review|reserve/.test(s)).map(s => `codex/${s}`);
+    return Array.isArray(j) ? j : (j.models || []);
   } catch { return []; }
+}
+
+const shownModel = m => {
+  const slug = m?.slug || m?.id;
+  return slug && !/auto-review|reserve/.test(slug) ? slug : '';
+};
+
+function modelLevels(m) {
+  return (m?.supported_reasoning_levels || []).map(x => typeof x === 'string' ? x : x?.effort).filter(Boolean);
+}
+
+export function models() {
+  return cacheModels().map(shownModel).filter(Boolean).map(s => `codex/${s}`);
+}
+
+/** 每个 Codex 模型真实支持的思考强度档位（来自 Codex 自己的 models_cache.json） */
+export function modelEfforts() {
+  const out = {};
+  for (const m of cacheModels()) {
+    const slug = shownModel(m);
+    const levels = modelLevels(m);
+    if (slug && levels.length) out[`codex/${slug}`] = levels;
+  }
+  return out;
+}
+
+function effortArgs(model, effort) {
+  const slug = String(model || '').startsWith('codex/') ? String(model).slice(6) : '';
+  const levels = modelLevels(cacheModels().find(m => shownModel(m) === slug));
+  return effort && levels.includes(effort) ? ['-c', `model_reasoning_effort=${toml(effort)}`] : [];
 }
 
 // ---------------------------------------------------------------- 会话
@@ -90,6 +120,8 @@ class CodexSession {
   }
 
   async followUp(text) { this.queue.push(text); }
+  getSteeringMessages() { return []; }
+  getFollowUpMessages() { return [...this.queue]; }
 
   async abort() { this.aborted = true; this.queue = []; killTree(this.child); }
 
@@ -99,6 +131,7 @@ class CodexSession {
     const roots = [...new Set([...(this.bot.roots || [this.bot.dir]), os.tmpdir()])];
     return [
       '--json', '--ignore-user-config', '--skip-git-repo-check', '-m', this.model,
+      ...effortArgs(this.bot.model, this.bot.effort),
       '-c', 'approval_policy="never"', '-c', 'sandbox_mode="workspace-write"', '-c', 'windows.sandbox="elevated"',
       '-c', 'sandbox_workspace_write.network_access=true',
       '-c', `sandbox_workspace_write.writable_roots=[${roots.map(toml).join(',')}]`,
@@ -115,8 +148,10 @@ class CodexSession {
     // 用户附的图原生传（--image=路径；用等号，不然 --image 会把后面的参数也当成图），文字里不再带路径。
     // 只认聊天会话自己附图目录里的：派来的活、定时的正文也走这里，里面写什么路径都当普通文字
     const said = this.mode === 'chat' ? attach.own(this.bot.imageDir, text) : null;
-    const images = (said?.files || []).map(f => `--image=${f}`);
-    let input = said ? (said.text || '看看这张图。') : text;
+    const images = (said?.images || []).map(f => `--image=${f.path}`);
+    let input = said
+      ? attach.compose(said.text || (said.images.length ? '看看这张图。' : '看看这个文件。'), [], said.docs.map(f => f.path))
+      : text;
     const found = this.hooks?.brainFor?.(text);
     if (found) input = `${input}\n\n<mass-brain>\n大脑里可能相关的记忆（用不上就不管）：\n${found}\n</mass-brain>`;
     const args = this.threadId ? ['exec', 'resume', ...this.args(), ...images, this.threadId, '-'] : ['exec', ...this.args(), ...images, '-C', this.bot.workdir, '-'];
@@ -151,8 +186,10 @@ class CodexSession {
           this.emit({ type: 'tool_execution_end', toolCallId: id(it.id), isError, result: { content: result } });
           if (this.asked) killTree(child);   // 问了用户：这一轮到此为止
         } else if (it.type === 'agent_message' && e.type === 'item.completed' && it.text) {
-          this.push({ role: 'assistant', content: [{ type: 'text', text: it.text }], timestamp: Date.now() });
+          const message = { role: 'assistant', content: [{ type: 'text', text: it.text }], timestamp: Date.now() };
+          this.push(message);
           this.emit({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: it.text } });
+          this.emit({ type: 'message_end', message });
         }
       }
     };
@@ -213,6 +250,7 @@ export async function ask(bot, { system, prompt }) {
   if (!ready()) throw new Error('这台电脑的 Codex 跑不了');
   const cwd = fs.existsSync(bot.dir) ? bot.dir : os.tmpdir();
   const args = ['exec', '--json', '--ignore-user-config', '--skip-git-repo-check', '--ephemeral', '-m', bot.model.split('/').slice(1).join('/'),
+    ...effortArgs(bot.model, bot.effort),
     '-c', 'approval_policy="never"', '-c', 'sandbox_mode="read-only"', '-c', `developer_instructions=${toml(system)}`, '-C', cwd, '-'];
   return new Promise((resolve, reject) => {
     const child = spawn(exePath, args, { cwd, windowsHide: true, env: secretenv.clean(process.env) });

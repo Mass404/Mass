@@ -64,7 +64,9 @@ function clean(input, here = true) {
   const allow = [...new Set((Array.isArray(input.allow) ? input.allow : []).map(p => String(p).trim()).filter(Boolean))];
   const ids = v => [...new Set((Array.isArray(v) ? v : []).map(x => String(x).trim()).filter(x => /^[a-z0-9-]+$/.test(x)))];
   // duty 存的是手写的「补充」；职业、加卸的装备、边界、说话都是编号
+  const effort = String(input.effort || '').trim();
   const out = { name, duty: String(input.note ?? input.duty ?? '').trim(), jobs: ids(input.jobs), gearAdd: ids(input.gearAdd), gearOff: ids(input.gearOff), limits: ids(input.limits), talk: ids(input.talk), workdir, model, allow };
+  if (/^[a-z0-9-]+$/.test(effort)) out.effort = effort;   // 思考强度：不设/空着就照旧，运行时按模型真实支持的档位传
   if (input.lead) out.lead = true;
   return out;
 }
