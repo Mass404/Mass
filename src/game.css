@@ -224,7 +224,7 @@ body.g-on :where(#main .card-nav .icon, #main .send) svg { width: 16px; height: 
 /* 屏幕缩放不是整数（比如 150%）时，字和边框按设备像素取整：--fs / --fs2 / --ap / --ap1 由 game.js 按 devicePixelRatio 算 */
 body.g-on #g-hud { box-sizing: border-box; height: var(--hud-h, 52px); }
 body.g-on #g-hud :is(.g-stat, .g-btn) { height: calc(var(--hud-h, 52px) - 20px) !important; }
-body.g-on #g-labels * { font-size: var(--fs, 12px) !important; line-height: 1 !important; }
+body.g-on #g-labels * { font-size: var(--lfs, var(--fs, 12px)) !important; line-height: 1 !important; }
 
 /* 新人物头像是高清图，平滑缩放，不要像素化 */
 body.g-on .avatar.pix img, body.g-on #inbox .card-portrait img, body.g-on #team .tb-pixface { image-rendering: auto; object-position: 50% 30%; }

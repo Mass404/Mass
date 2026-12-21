@@ -246,6 +246,7 @@ ${[...(bot.roots || [bot.dir]), os.tmpdir()].map(r => '- ' + r).join('\n')}
 临时脚本、抓下来的中间数据放临时目录（${os.tmpdir()}）里你自己的子文件夹，用完删掉；你自己的 bot 文件夹会同步到所有电脑，只放要留下的东西。`,
   ];
   parts.push(`## 大脑\n大脑是所有 bot 和 agent 共用的长期记忆，用户验收过的才算数。分三类：约定（你和用户怎么合作，下面全列着，每次都要守）、规范（某个项目必须照做的，说到那个项目时会带给你最相关的几条）、经验（踩过的坑、实测的做法，和这次相关的会自动带给你）。做不熟的事之前可以用 recall 再搜。大脑里的规则和你的记忆冲突时，以大脑为准。\n学到对谁都有用的经验，用 brain_propose 交上去（用户验收后生效；是某条已有记忆的例外或补充时，把它的编号写进 refs）；只关于你自己怎么干活的，写你自己的记忆。${pinned ? `\n\n跟用户的约定（每次都要守）：\n${pinned}` : ''}`);
+  if (bot.kbText) parts.push(bot.kbText);
   if (bot.lead) parts.push(fs.readFileSync(new URL('./lead.md', import.meta.url), 'utf8').trim());
   if (machine) parts.push(`## 这台电脑\n${machine}\n\n发现这台电脑上别的 bot 也该知道的事（装了什么、没装什么、某个命令的坑），用 device_note 记下来；只和你的职责有关的放你自己的记忆。`);
   parts.push(`## 同事\n${colleagues || '（没有）'}\n\n需要时用 ask_bot 找他们。`);

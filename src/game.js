@@ -954,6 +954,9 @@
     if (key === labelKey) return;
     labelKey = key;
     const dpr = devicePixelRatio || 1, u = cam.s / dpr;
+    // 牌子的字跟着楼的倍数走（12 设备像素的整数倍，字才清楚）：楼按 3 倍画时用 24，2 倍时用 12。
+    // 原来只按屏幕缩放挑，125% 的 Mass-PC 楼只画 2 倍、字却是 24，牌子盖满楼（12-21）
+    labels.style.setProperty('--lfs', `${12 * Math.max(1, Math.min(2, Math.round(cam.s * 2 / 3))) / dpr}px`);
     const out = [];
     for (const r of L.rooms) {
       if (RK[r.kind]?.inert || !nameOf(r)) continue;

@@ -104,9 +104,12 @@ export function massTools(hooks, mode, onAsk) {
       call: a => { hooks.scheduleRemove(a.id); return '已删'; } },
     { def: { name: 'recall', description: '在大脑（所有 bot 和 agent 共用的长期记忆：约定、规范、经验）里搜。动手做不熟的事之前先搜一下。上了岗的默认只搜自己办公室的和通用的。', inputSchema: obj({ query: str('关键词或一句话'), all: { type: 'boolean', description: '填 true 翻整个图书馆，包括别的项目的' } }, ['query']) },
       call: a => hooks.recall(a.query, a.all === true) || '没搜到相关的' },
+    ...(hooks.note ? [] : [
     { def: { name: 'brain_propose', description: '把一条对谁都有用的经验交给大脑，用户验收后所有 bot 和 agent 都能用上。只交过几个月还成立的：用户的规则和偏好、定下的决定、踩过的坑、某件事的正确做法。',
       inputSchema: obj({ kind: str('约定（用户和 bot 怎么合作：偏好、红线、做事方式，做什么都要守）/ 规范（某个项目必须照做的标准和定下的决定）/ 经验（踩过的坑、实测的做法）'), title: str('一句话说清，单独读也能懂'), body: str('补充：为什么、怎么做、例子'), tags: { type: 'array', items: { type: 'string' } }, refs: { type: 'array', items: { type: 'string' }, description: '相关的已有大脑条目编号' } }, ['kind', 'title']) },
-      call: a => hooks.brainPropose(a) },
+      call: a => hooks.brainPropose(a) }]),
+    ...(hooks.note ? [{ def: { name: 'note', description: '把学到的东西记进它的家：某件装备的坑、某个平台 / 项目 / 工具页的做法或事实。一条一句。已有意思一样的不会重复记。规矩和约定不能用这个改。', inputSchema: obj({ text: str('一句话：怎么做 / 坑在哪；和已有的矛盾就写明「改：原来说……，实际……」'), where: str('装备 id、装备名或页名（如 publish-xiaoheihe、小黑盒、HVZ）；拿不准就不填'), section: { type: 'string', enum: ['坑', '做法', '事实'], description: '默认 坑' } }, ['text']) },
+      call: a => hooks.note(a) }] : []),
     { def: { name: 'device_note', description: '记一条关于这台电脑的事实，这台电脑上所有 bot 以后都会看到。只记对谁都成立的：装了什么、没装什么、某个命令在这里怎么用才行。', inputSchema: obj({ text: str('一句话') }, ['text']) },
       call: a => `记下了：${hooks.deviceNote(a.text)}` },
     { def: { name: 'ask_bot', description: '把一件事交给另一个 bot 同事去做，等它做完把结果交回来。只在这件事明显属于对方职责、或者需要对方把关时用。', inputSchema: obj({ bot: str('同事的名字'), task: str('要它做的事，写完整：背景、要什么、交回什么'), work: str('挂在哪件事上（work_start 返回的 id）；不填就沿用你这次运行挂的事') }, ['bot', 'task']) },

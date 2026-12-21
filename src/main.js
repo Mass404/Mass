@@ -23,6 +23,7 @@ const link = require('./link');
 const gear = require('./gear');
 const quotaView = require('./quotaview');
 const roomMem = require('./roommem');
+const kb = require('./kb');
 const posts = require('./posts');   // 岗位归项目，bot 来上岗
 const workops = require('./workops');
 const workOps = workops.make(() => dataDir());
@@ -330,8 +331,30 @@ function withLinks(entries, skip = new Set()) {
   ].join('\n');
 }
 
-// 跟用户的约定：每个 bot 每次都带（只带标题，要细节可以 recall 编号）
-const pinnedText = bot => brain.always(dataDir()).filter(roomMem.forPost(dataDir(), bot.post)?.keeps || (() => true)).map(e => `- ${e.title}（${e.id}）`).join('\n');
+// 知识页试点的房间（12-21 编辑部）：约定带全文、带知识页、学到的东西用 note 记进它的家（见 kb.js）
+const KB_ROOMS = new Set(['editorial']);
+const kbOn = bot => KB_ROOMS.has(bot.post?.room);
+const keepsOf = bot => roomMem.forPost(dataDir(), bot.post)?.keeps || (() => true);
+/** 试点房间的 bot 开头带的：约定全文、这个房间每次都带的页、所有页的目录、怎么记 */
+function kbText(bot) {
+  if (!kbOn(bot)) return '';
+  const d = dataDir(), pages = kb.list(d), room = bot.post.room, label = require('./posts').label(bot.post);
+  // 自己房间的、通用的、本机的带全文；别处的（Mass、工作台怎么做）只带标题，要细节 recall 编号
+  const full = e => ['通用', '本机', roomMem.forPost(d, bot.post)?.scope].includes(e.scope);
+  const rules = brain.always(d).filter(keepsOf(bot)).sort((a, b) => full(b) - full(a)).map(e => full(e) ? `- **${e.title}**${e.body ? `：${String(e.body).replace(/\s+/g, ' ').slice(0, 300)}` : ''}（${e.id}）` : `- ${e.title}（${e.id}）`);
+  const mine = pages.filter(p => p.rooms.includes(room) || (p.kind === '岗位' && p.name === label));
+  const others = pages.filter(p => !mine.includes(p));
+  const byKind = kb.KINDS.map(k => [k, others.filter(p => p.kind === k).map(p => p.name)]).filter(([, l]) => l.length);
+  return [
+    `## 跟用户的约定（每次都要守）\n${rules.join('\n') || '（没有）'}`,
+    `## 知识页\n记忆按「什么时候用」放在知识页里：平台页、工具页、项目档案、口味库、岗位笔记；做某件活的做法和坑在那件装备文件的「## 坑」节。说到哪个平台、项目，相关的页会自动带给你；也可以自己读文件（${kb.root(d)}）。\n${byKind.map(([k, l]) => `- ${k}：${l.join('、')}`).join('\n') || '（还没有别的页）'}`,
+    ...mine.map(kb.view),
+    `## 学到东西怎么记\n用 note 记：一条一句，写清怎么做 / 坑在哪；where 填装备 id、装备名或页名（拿不准就不填，系统找家，找不到进收件箱）。已有意思一样的不会重复记；和已有的矛盾，在 text 里写明「改：原来说……，实际……」。规矩和约定只有用户能改，要改用 ask_user 问。不再用 brain_propose。只关于你自己怎么干活的，照旧写你自己的记忆文件。`,
+  ].join('\n\n');
+}
+
+// 跟用户的约定：每个 bot 每次都带（只带标题，要细节可以 recall 编号）；试点房间的在 kbText 里带全文
+const pinnedText = bot => kbOn(bot) ? '' : brain.always(dataDir()).filter(roomMem.forPost(dataDir(), bot.post)?.keeps || (() => true)).map(e => `- ${e.title}（${e.id}）`).join('\n');
 
 /** 给 bot 看的「这台电脑」 */
 function machineText() {
@@ -594,10 +617,14 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
         for (const r of rules) shown.add(r.e.id);
         const found = [...rules, ...exp];
         brain.logUse(d, device().id, bot().name, 'auto', found.map(r => r.e.id));
-        return withLinks(found.map(r => r.e), shown);
+        // 试点房间：说到的平台、项目、工具的页先带上（开头已经带过的、这段对话带过的不再带）
+        const pages = kbOn(b) ? kb.match(d, prompt).filter(p => !shown.has(p.file) && !p.rooms.includes(b.post.room)).slice(0, 3) : [];
+        for (const p of pages) shown.add(p.file);
+        return [...pages.map(kb.view), withLinks(found.map(r => r.e), shown)].filter(Boolean).join('\n\n');
       };
     })(),
     deviceNote: text => { const n = addDeviceNote(text); notifyChanged(botId); return n; },
+    ...(kbOn(bot()) ? { note: a => { const r = kb.note(dataDir(), { ...a, by: bot().name }, bot().profile.gear || []); notifyChanged(botId); return r; } } : {}),
     guard: (toolName, input) => {
       const b = bot();
       const extra = access ? [...access.roots, ...(READ_TOOLS.has(toolName) ? access.readRoots : [])] : [];
@@ -704,6 +731,10 @@ async function wrapUp(bot, file, { run = null } = {}) {
     const used = (Array.isArray(json.used) ? json.used : []).map(String).filter(id => shown.includes(id));
     brain.logUse(dataDir(), device().id, bot.name, 'used', used);
     for (const b of (Array.isArray(json.brain) ? json.brain : []).slice(0, 2)) {
+      if (kbOn(bot)) {   // 试点房间：不进大脑，记进它的家（约定类的不归 bot 记，丢掉）
+        if (b?.kind !== '约定') try { kb.note(dataDir(), { text: [b?.title, b?.body].filter(Boolean).join('：').slice(0, 400), by: `${bot.name}（收尾）` }, bot.profile.gear || []); } catch { /* 太长、空的：不要 */ }
+        continue;
+      }
       if (brain.similar(dataDir(), { title: String(b?.title || ''), body: String(b?.body || ''), tags: b?.tags }, { n: 1, min: 0.45 }).length) continue;
       try { brain.propose(dataDir(), { ...b, scope: b?.scope || roomMem.forPost(dataDir(), bot.post)?.scope }, `bot:${bot.name}（收尾）`); } catch { /* 空标题之类：不要 */ }
     }
@@ -907,7 +938,7 @@ async function openChat(botId, fresh) {
   const owner = delegation.owner();
   const imageDir = attach.dirFor(imagesRoot(), botId);
   fs.mkdirSync(imageDir, { recursive: true });   // Claude Code 的 --add-dir 要它已经在
-  const session = await engine.open({ ...bot, readRoots: [imageDir], imageDir }, { agentDir: agentDir(), fresh: !sessionFile, sessionFile, recent: store.recentText(bot), colleagues: colleaguesText(botId), machine: machineText(), pinned: pinnedText(bot), hooks: hooksFor(botId, owner, undefined, 0, null, imageDir) });
+  const session = await engine.open({ ...bot, readRoots: [imageDir], imageDir, kbText: kbText(bot) }, { agentDir: agentDir(), fresh: !sessionFile, sessionFile, recent: store.recentText(bot), colleagues: colleaguesText(botId), machine: machineText(), pinned: pinnedText(bot), hooks: hooksFor(botId, owner, undefined, 0, null, imageDir) });
   const chat = { session, owner, unsubscribe: null, lastAt: Date.now() };
   chat.unsubscribe = session.subscribe(e => {
     if (e.type === 'message_update' && e.assistantMessageEvent.type === 'text_delta') { send(botId, { type: 'delta', text: e.assistantMessageEvent.delta }); if (everywhere(botId)) linkTyping(botId, chat, e.assistantMessageEvent.delta); }
@@ -988,7 +1019,7 @@ async function execRun(bot, run, prompt, { fresh }) {
   let session = null;
   try {
     const access = jobQueue.runAccess(run);
-    const scoped = access.roots.length || access.readRoots.length ? { ...bot, roots: [...bot.roots, ...access.roots], readRoots: access.readRoots } : bot;
+    const scoped = { ...(access.roots.length || access.readRoots.length ? { ...bot, roots: [...bot.roots, ...access.roots], readRoots: access.readRoots } : bot), kbText: kbText(bot) };
     session = await engine.open(scoped, {
       agentDir: agentDir(), mode: 'run', fresh, sessionFile: fresh ? null : run.sessionFile, task: run.title, recent: store.recentText(bot),
       colleagues: colleaguesText(bot.id),
