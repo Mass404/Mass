@@ -919,3 +919,5 @@ body.g-on #g-sky * { font-size: var(--fs, 12px) !important; line-height: 1.5 !im
 .tool-card.key-card .q-lines .q-line > span { grid-column: 1 / -1; grid-row: 3; font-size: var(--fs1, 13px) !important; }
 .tool-card.key-card .q-lines .q-line b { justify-self: end; }
 body.g-on #project .pw-row .pw-why { display: inline-block; margin-right: 6px; padding: 0 5px; background: #c2392c; color: #fffaee; }
+body.g-on #f-browser-site + .px-select { width: 12em !important; flex: none !important; }   /* 登录网站：选站的下拉框和「登录」挨着，不撑满一行 */
+body.g-on #settings:has(.px-select.open), body.g-on #settings .set-group:has(.px-select.open) { overflow: visible !important; }   /* 下拉展开时别被设置页裁掉 */

@@ -93,13 +93,15 @@ const allLines = text => text.split(/\r?\n/).filter(l => /^\s*-\s/.test(l));
  * 记一条。where：装备 id / 装备名 / 页名（可空，空就按词找家，找不到进收件箱）；section：做法 / 坑 / 事实。
  * gear：装备表 [{ id, name, path }]，用来认 where 和按名字找家。返回一句结果。
  */
-function note(d, { text, where = '', section = '坑', by = '' }, gear = []) {
+function note(d, { text, where = '', section = '坑', by = '', said = '' }, gear = []) {
   text = String(text || '').replace(/\s+/g, ' ').trim();
   if (!text) throw new Error('text 不能空');
   if (text.length > 400) throw new Error('一条太长（超过 400 字）：拆成几条，或者是整套做法的话写进装备步骤（交回里说「装备要改」）');
   section = String(section || '坑').trim();
-  if (section === '规矩') throw new Error('规矩只有用户能改；要改规矩用 ask_user 问用户');
-  if (!BOT_SECTIONS.includes(section)) throw new Error(`section 只能是 ${BOT_SECTIONS.join(' / ')}`);
+  // 规矩只记用户亲口说的：said 放用户原话，行尾标「用户原话」，主管体检时核（12-22 用户在聊天里给编辑定开网页的规矩，原来没地方放）
+  said = String(said || '').replace(/\s+/g, ' ').trim();
+  if (section === '规矩' && !said) throw new Error('规矩只记用户亲口说的：把用户的原话放进 said；不是用户说的就记成做法或坑');
+  if (section !== '规矩' && !BOT_SECTIONS.includes(section)) throw new Error(`section 只能是 ${BOT_SECTIONS.join(' / ')} / 规矩`);
   const pages = list(d);
   const w = String(where || '').trim();
   let target = null;
@@ -118,7 +120,7 @@ function note(d, { text, where = '', section = '坑', by = '' }, gear = []) {
     else if (p) target = { file: p.file, label: `${p.kind}页「${p.name}」` };
   }
   const by_ = by ? ` ${by}` : '';
-  const line = `- ${text}（${today()}${by_}）`;
+  const line = section === '规矩' ? `- ${text}（${today()} 用户原话：「${said.slice(0, 120)}」）` : `- ${text}（${today()}${by_}）`;
   if (!target) {
     fs.mkdirSync(root(d), { recursive: true });
     const f = inboxFile(d), old = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : `# ${INBOX}\n\n分不进哪个家的先放这里，主管每周分拣。\n\n## 待分拣\n`;

@@ -1063,7 +1063,7 @@
     { name: '不息屏', icon: 'i_energy', sw: '#f-awake' },
     { name: '派活接口', icon: 'i_key', sw: '#f-mcp', state: '#f-mcp-state', more: ['#f-mcp-copy'] },
     { name: '键鼠共享', icon: 'i_wrench', state: '#f-df-state', more: ['#f-df-more'], sw: ['#f-df-act', '#f-df'], row: '#f-df-row', wide: true },   // 设置多，占一整行排成一排（半宽时挤成两行乱糟糟）
-    { name: '浏览器', icon: 'i_search', sw: '#f-browser', more: ['#f-browser-login', '#f-headed-row'], wide: true },
+    { name: '浏览器', icon: 'i_search', sw: '#f-browser', more: ['#f-browser-site', '#f-browser-login', '#f-headed-row'], wide: true },
     { name: '截图', icon: 'i_note', sw: '#f-shot', state: '#f-shot-state', more: ['#f-shot-more', '#f-shot-chat'], wide: true },
   ];
   // 机房：三台引擎，一台一行；右边是它的动作按钮（安装 / 登录 / 退出），登录要的授权码出现在中间

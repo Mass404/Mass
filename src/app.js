@@ -2234,7 +2234,13 @@ $('#f-mcp-copy').addEventListener('click', async e => {
   toast('已复制');
 });
 $('#f-headed').addEventListener('change', e => setFeature({ browserHeaded: e.target.checked }));
-$('#f-browser-login').addEventListener('click', e => { e.preventDefault(); call(window.mass.browserLogin('https://x.com/login')); });
+// 登录网站：选哪个站开哪个，记住上次选的（12-22 用户：每次点都只打开 X）
+{
+  const site = $('#f-browser-site');
+  if (localStorage.loginSite != null && [...site.options].some(o => o.value === localStorage.loginSite)) site.value = localStorage.loginSite;
+  site.addEventListener('change', () => { localStorage.loginSite = site.value; });
+  $('#f-browser-login').addEventListener('click', e => { e.preventDefault(); call(window.mass.browserLogin(site.value)); });
+}
 $('#f-shot').addEventListener('change', e => setFeature({ screenshot: e.target.checked }));
 $('#f-dir-pick').addEventListener('click', async () => {
   const dir = await call(window.mass.chooseShotDir());

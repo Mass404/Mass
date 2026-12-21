@@ -23,7 +23,9 @@ const xhh = fs.readFileSync(path.join(d, 'kb/平台/小黑盒.md'), 'utf8');
 ok(/## 坑\n- 封面预切 1275×680 再传\n- 小黑盒视频帖网页端不能编辑，发前核对标题（\d\d-\d\d 编辑）/.test(xhh), '加在坑节末尾，带日期和谁');
 ok(/没再加/.test(kb.note(d, { text: '封面要预切成 1275×680 再传', where: '小黑盒' })), '意思一样的不重复记');
 let threw = ''; try { kb.note(d, { text: '可以放链接了', where: '小黑盒', section: '规矩' }); } catch (e) { threw = e.message; }
-ok(/只有用户/.test(threw), '规矩节 bot 不能写');
+ok(/原话/.test(threw), '没有用户原话不能写规矩');
+ok(/规矩/.test(kb.note(d, { text: '填好的发布页留着给用户看，不要填一个关一个', where: '小黑盒', section: '规矩', said: '填完的要留在给我看的' })), '带用户原话能记规矩');
+ok(/## 规矩\n- 不放 Steam 链接\n- 填好的发布页留着给用户看，不要填一个关一个（\d\d-\d\d 用户原话：「填完的要留在给我看的」）/.test(fs.readFileSync(path.join(d, 'kb/平台/小黑盒.md'), 'utf8')), '规矩行标着用户原话');
 ok(/装备「填 X」/.test(kb.note(d, { text: '填 X 时首行限 120 字', section: '坑' }, gear)), '按装备名找到装备');
 ok(/## 坑\n- 填 X 时首行限 120 字/.test(fs.readFileSync(gear[0].path, 'utf8')), '装备文件补出坑节');
 ok(/装备「填 X」/.test(kb.note(d, { text: 'X 图片最多 4 张', where: 'publish-x', section: '做法' }, gear)), 'where 给装备 id');

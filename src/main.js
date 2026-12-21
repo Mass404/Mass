@@ -349,7 +349,7 @@ function kbText(bot) {
     `## 跟用户的约定（每次都要守）\n${rules.join('\n') || '（没有）'}`,
     `## 知识页\n记忆按「什么时候用」放在知识页里：平台页、工具页、项目档案、口味库、岗位笔记；做某件活的做法和坑在那件装备文件的「## 坑」节。说到哪个平台、项目，相关的页会自动带给你；也可以自己读文件（${kb.root(d)}）。\n${byKind.map(([k, l]) => `- ${k}：${l.join('、')}`).join('\n') || '（还没有别的页）'}`,
     ...mine.map(kb.view),
-    `## 学到东西怎么记\n用 note 记：一条一句，写清怎么做 / 坑在哪；where 填装备 id、装备名或页名（拿不准就不填，系统找家，找不到进收件箱）。已有意思一样的不会重复记；和已有的矛盾，在 text 里写明「改：原来说……，实际……」。规矩和约定只有用户能改，要改用 ask_user 问。不再用 brain_propose。只关于你自己怎么干活的，照旧写你自己的记忆文件。`,
+    `## 学到东西怎么记\n用 note 记：一条一句，写清怎么做 / 坑在哪；where 填装备 id、装备名或页名（拿不准就不填，系统找家，找不到进收件箱）。已有意思一样的不会重复记；和已有的矛盾，在 text 里写明「改：原来说……，实际……」。用户在对话里给你定规矩（「以后要……」「不要……」）时，记成规矩：section 填 规矩、said 放用户原话，where 填它管的那件装备或那一页（管所有网页操作的填「浏览器自动化」），不要只写进自己的记忆。你自己想改规矩或约定，用 ask_user 问用户。不再用 brain_propose。只关于你自己、别人用不上的习惯，才写你自己的记忆文件。`,
   ].join('\n\n');
 }
 
@@ -401,6 +401,7 @@ function browserExe() {
     'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
   ].find(p => fs.existsSync(p)) || '';
 }
+const BROWSER_SESSION = 'mass';
 const browserReady = () => !!browserExe() && toolDirs().some(d => fs.existsSync(path.join(d, 'agent-browser.exe')));
 
 function applyBrowser() {
@@ -408,8 +409,10 @@ function applyBrowser() {
   const rest = (process.env.PATH || '').split(';').filter(p => p && !dirs.includes(p));
   const on = featureOn('browser') && browserReady();
   process.env.PATH = (on ? [...dirs, ...rest] : rest).join(';');   // pi 的 bash 继承这个 PATH
-  for (const k of ['AGENT_BROWSER_PROFILE', 'AGENT_BROWSER_EXECUTABLE_PATH', 'AGENT_BROWSER_HEADED']) delete process.env[k];
+  for (const k of ['AGENT_BROWSER_PROFILE', 'AGENT_BROWSER_EXECUTABLE_PATH', 'AGENT_BROWSER_HEADED', 'AGENT_BROWSER_SESSION']) delete process.env[k];
   if (on) {
+    // 一台电脑一个浏览器：配置目录只能一个 Chrome 用，各 bot 各开 session 时第二个会启动失败、留下一串空白窗口（12-22 用户：每一页都是一个新的弹窗）
+    process.env.AGENT_BROWSER_SESSION = BROWSER_SESSION;
     process.env.AGENT_BROWSER_PROFILE = browserProfile();
     process.env.AGENT_BROWSER_EXECUTABLE_PATH = browserExe();
     if (settings().browserHeaded === true) process.env.AGENT_BROWSER_HEADED = 'true';   // 有的网站不接待无窗口的浏览器：显示窗口跑
@@ -420,7 +423,8 @@ function browserText() {
   if (!featureOn('browser') || !browserReady()) return '';
   return [
     '浏览器：用 agent-browser 命令上网（真的 Chrome，用户在里面登录过的网站都是登录状态）。第一次用先跑 `agent-browser skills get core` 看用法。',
-    '每条命令都加 `--session <你的名字>`，免得和别的 bot 抢同一个页面；用完 `agent-browser --session <你的名字> close`。',
+    '这台电脑上所有 bot 共用一个浏览器窗口，Mass 已经设好：命令里不要加 --session，也不要 `agent-browser close`（会把所有页面连同别人填好的都关掉）。',
+    '一个网站一个标签页：`agent-browser tab new --label <短名> <网址>` 开新页，`agent-browser tab <短名>` 切回去，`agent-browser tab list` 看有哪些；查资料、预览这类临时页用完 `tab close <短名>`。新页一律用 tab new 开，不要在 eval 里 window.open（会弹成单独的窗口）。开新页前先 tab list，已经开着的就切过去，别重复开。',
     '遇到要登录、人机验证的页面：停下来告诉用户去 Mass 设置里点「登录网站」登一次，不要自己填账号密码。',
     '不要改浏览器的可视区域（set viewport）：窗口是用户看得见的，改大了页面底部的按钮会跑到屏幕外；要整页图用 screenshot --full。',
     '要用户审核或确认的页面（发布、提交、付款这类）：填好就停，不点最后那个按钮，窗口留着给用户。',
@@ -431,6 +435,11 @@ function browserText() {
 /** 「登录网站」：用 bot 的浏览器配置开一个普通窗口，用户自己登录，关掉后登录状态留在配置里 */
 async function openBrowserLogin(url) {
   const ab = toolDirs().map(d => path.join(d, 'agent-browser.exe')).find(p => fs.existsSync(p));
+  const run = args => new Promise(r => require('child_process').execFile(ab, args, { windowsHide: true, timeout: 15000, env: process.env }, (e, out) => r(e ? '' : String(out))));
+  // bot 的浏览器开着窗口时，在它里面加一页登录，bot 填好的页面都留着；没开或在后台跑，才关掉换成普通窗口
+  if (ab && settings().browserHeaded === true && new RegExp(`^\\W*${BROWSER_SESSION}\\s*$`, 'm').test(await run(['session', 'list']))) {
+    if ((await run(['--session', BROWSER_SESSION, 'tab', 'new', ...(url ? [url] : [])])) !== '') return true;
+  }
   if (ab) await new Promise(r => require('child_process').execFile(ab, ['close', '--all'], { windowsHide: true, timeout: 15000 }, () => r()));   // 配置目录不能两个浏览器同时用
   const args = [`--user-data-dir=${browserProfile()}`, '--no-first-run', '--no-default-browser-check'];
   if (url) args.push(url);
