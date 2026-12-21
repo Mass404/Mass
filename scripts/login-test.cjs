@@ -395,7 +395,7 @@ function boot({ env = {}, packaged = false, encryption = true, userData, clientI
   req('./github').CLIENT_ID = clientId;   // 测试默认按「还没配置」起；真的 id 在 github.js
   const mod = { exports: {} };
   const src = fs.readFileSync(MAIN, 'utf8') + `
-;module.exports = { setEngine: e => { engine = e; }, setWin: w => { win = w; }, settings, saveSettings, dropSavedPass, runSync, syncState, syncOn, syncTarget, savedKey, saveKey, chain: () => syncChain };`;
+;module.exports = { setEngine: e => { engine = e; }, setWin: w => { win = w; }, settings, saveSettings, dropSavedPass, autoVault, rememberedPass, runSync, syncState, syncOn, syncTarget, savedKey, saveKey, chain: () => syncChain };`;
   const fakeProcess = { env: { ...env }, argv: [], platform: process.platform, pid: process.pid };
   vm.compileFunction(src, ['require', 'module', 'exports', '__filename', '__dirname', 'process', 'console'], { filename: MAIN })(
     id => (id === 'electron' ? electron : req(id)), mod, mod.exports, MAIN, SRC, fakeProcess, { log() {}, error() {} });
@@ -622,31 +622,37 @@ async function passphrase() {
   ok('设口令：太短不行', /至少 8/.test(await errOf(() => M.ipc('settings:setVault', 'short'))) && !fs.existsSync(secrets));
   await M.ipc('settings:setVault', PASS);
   ok('设口令：本机的 key 加密写进仓库', vault.readAll(M.data, PASS).ocgo === 'sk-first');
-  ok('设口令：口令哪里都没存', !('_vault' in readJ(keysFile)) && !filesWith(M.ud, PASS).length && !filesWith(M.data, PASS).length && !filesWith(M.ud, b64(PASS)).length);
+  ok('设口令：口令只用系统加密记在本机，不明文、不进同步的目录', M.rememberedPass() === PASS && !('_vault' in readJ(keysFile)) && !filesWith(M.ud, PASS).length && !filesWith(M.data, PASS).length && !filesWith(M.data, b64(PASS)).length);
 
   const sealed = read(secrets);
   ok('输错：口令不对', (await errOf(() => M.ipc('settings:setVault', 'wrong passphrase'))) === '口令不对');
   ok('输错：密文没被改', read(secrets) === sealed);
 
   M.saveSettings({ ...M.settings(), vaultStale: false });
-  // 本机改了 key：密文旧了，输一次口令写上去
+  // 12-21 用户：输过一次口令后两边自动同步。本机改了 key：马上写上去，不用再输
   M.setEngine({ setKey() {}, runnableModels: () => [], knownModels: () => [] });
   await M.ipc('settings:setKey', 'ocgo', 'sk-second').catch(() => {});
-  ok('本机改 key：标成旧的、密文没动', (await M.state()).vault.stale === true && read(secrets) === sealed);
-  ok('本机改 key：输错不写、还是旧的', (await errOf(() => M.ipc('settings:setVault', 'wrong passphrase'))) === '口令不对' && read(secrets) === sealed && (await M.state()).vault.stale);
-  await M.ipc('settings:setVault', PASS);
-  ok('本机改 key：输对了密文更新、标记清掉', vault.readAll(M.data, PASS).ocgo === 'sk-second' && !(await M.state()).vault.stale);
+  ok('本机改 key：记着口令就马上写进密文、不留旧标记', vault.readAll(M.data, PASS).ocgo === 'sk-second' && !(await M.state()).vault.stale && (await M.state()).vault.auto === true);
 
-  // 别的电脑换了 key 同步过来：这台没改过，输口令是拿下来，不是把旧的盖回去
-  vault.write(M.data, PASS, { ocgo: 'sk-from-other' });
-  await M.ipc('settings:setVault', PASS);
-  ok('别台换了 key：这台输口令拿到新的、没把旧的盖回去', M.savedKey('ocgo') === 'sk-from-other' && vault.readAll(M.data, PASS).ocgo === 'sk-from-other');
+  // 别的电脑换了 key 同步过来：自动拿下来，不是把旧的盖回去
+  vault.write(M.data, PASS, { ocgo: 'sk-from-other', cmdcode: 'cc-from-other' });
+  const got = M.autoVault();
+  ok('别台换了 key：同步下来自动换上、没盖回去', got.imported === 2 && M.savedKey('ocgo') === 'sk-from-other' && M.savedKey('cmdcode') === 'cc-from-other' && vault.readAll(M.data, PASS).ocgo === 'sk-from-other');
+  ok('什么都没变：不写也不导', JSON.stringify(M.autoVault()) === JSON.stringify({ imported: 0, written: 0 }));
 
   ok('换口令：旧的不对不许换', (await errOf(() => M.ipc('settings:changeVault', 'wrong passphrase', NEXT))) === '口令不对' && vault.readAll(M.data, PASS).ocgo === 'sk-from-other');
   ok('换口令：新的太短不许换', /至少 8/.test(await errOf(() => M.ipc('settings:changeVault', PASS, 'short'))));
   await M.ipc('settings:changeVault', PASS, NEXT);
   ok('换口令：新的解得开、旧的解不开', vault.readAll(M.data, NEXT).ocgo === 'sk-from-other' && /./.test(await errOf(() => vault.readAll(M.data, PASS))));
-  ok('换口令：两个口令都没存下来', ![PASS, NEXT].some(p => filesWith(M.ud, p).length || filesWith(M.data, p).length));
+  ok('换口令：记的换成新的，两个都不是明文', M.rememberedPass() === NEXT && ![PASS, NEXT].some(p => filesWith(M.ud, p).length || filesWith(M.data, p).length));
+  // 口令在别台换过：这台记的解不开就忘掉，等重新输
+  const O = boot();
+  fs.copyFileSync(secrets, path.join(O.data, 'secrets.json'));
+  await O.ipc('settings:setVault', NEXT);
+  vault.write(M.data, 'third passphrase here', vault.readAll(M.data, NEXT));
+  fs.copyFileSync(secrets, path.join(O.data, 'secrets.json'));
+  ok('别台换了口令：这台解不开就忘掉、不乱写', O.autoVault().forgot === true && O.rememberedPass() === '' && (await O.state()).vault.auto === false);
+  vault.write(M.data, NEXT, vault.readAll(M.data, 'third passphrase here'));
 
   // 新电脑
   const N = boot();
@@ -658,12 +664,12 @@ async function passphrase() {
   ok('弹过一次：不再自动弹，设置里还能输', (await N.state()).vault.prompt === false && (await N.state()).vault.inRepo === true);
   ok('新电脑：输错可以重试', (await errOf(() => N.ipc('settings:setVault', 'wrong passphrase'))) === '口令不对');
   const r = await N.ipc('settings:setVault', NEXT);
-  ok('新电脑：输对了 key 存到本机', r.imported === 1 && N.savedKey('ocgo') === 'sk-from-other' && !('_vault' in readJ(path.join(N.ud, 'keys.json'))));
+  ok('新电脑：输对了 key 存到本机', r.imported === 2 && N.savedKey('ocgo') === 'sk-from-other' && !('_vault' in readJ(path.join(N.ud, 'keys.json'))));
   await N.settle();
 
   const E = boot();
   ok('没有 key 又没有密文：设口令报错', /还没有 key/.test(await errOf(() => E.ipc('settings:setVault', PASS))));
-  ok('keys.json 的写入里不再有记口令的代码', !/saveKey\(VAULT|savedKey\(VAULT|autoImportVault|updateVault/.test(read(path.join(SRC, 'main.js'))));
+  ok('口令不记在 keys.json 里', !/saveKey\(VAULT|savedKey\(VAULT|saveKey\('_vault'/.test(read(path.join(SRC, 'main.js'))));
 }
 
 function ui() {

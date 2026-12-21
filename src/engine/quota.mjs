@@ -2,7 +2,8 @@
 //   Codex：codex app-server 的 account/rateLimits/read（不花额度）
 //   Claude Code：stream-json 的 get_usage（不发对话，不花额度）
 //   OpenCode Go：GET /inference/go/v1/usage（https://opencode.ai/docs/console/go ），用自己的 key
-//   Command Code：文档里没有能查的接口，只能在它自己的命令行里看 /usage，这里不猜
+//   Command Code：文档里没写，但它的命令行 /usage 用的是 api.commandcode.ai 的 /v1/whoami、/v1/billing/credits、
+//     /v1/billing/subscriptions、/v1/usage/summary（command-code 1.100.1 的 dist/cli.mjs），用同一个 key、算法照它的
 // 统一成 { tiers: [{ key: '5h' | 'week' | 'month' | …, label, used: 0–100, resetsAt: ISO | '' }], credits? }
 import os from 'node:os';
 import { spawn } from 'node:child_process';
@@ -85,4 +86,39 @@ export async function askOpenCode(key, fetch = globalThis.fetch) {
   if (r.status === 403) throw new Error('这个 key 没有 Go 套餐');
   if (!r.ok) throw new Error(`OpenCode 回了 ${r.status}`);
   return fromOpenCode(await r.json());
+}
+
+// Command Code 各套餐每月的额度（美元），和它命令行里的表一样
+const CC_PLANS = { 'individual-go': 10, 'individual-go-v1': 10, 'individual-goat': 70, 'individual-pro': 30, 'individual-pro-v1': 80, 'individual-provider': 15, 'individual-max': 150, 'individual-ultra': 300, 'teams-pro': 40 };
+const ccPlan = id => { const p = String(id || '').toLowerCase().replace(/_/g, '-'); const k = Object.keys(CC_PLANS).sort((a, b) => b.length - a.length).find(x => p.startsWith(x)); return k ? CC_PLANS[k] : null; };
+const share = w => (w && +w.cap > 0 ? (+w.used / +w.cap) * 100 : null);
+/** credits / subscription / summary 三份 → 5 小时、每周、本月。本月的算法照它命令行的 projectUsageView */
+export function fromCommandCode({ credits, subscription, summary }) {
+  const c = credits?.credits || {}, sub = subscription?.data || null, wl = c.windowLimits || {};
+  const monthly = Math.max(0, +c.monthlyCredits || 0), bought = Math.max(0, +c.purchasedCredits || 0), free = Math.max(0, +c.freeCredits || 0);
+  const left = monthly + bought + free, spent = Math.max(0, +summary?.totalCost || 0);
+  const plan = sub?.status === 'active' ? ccPlan(sub.planId) : null;
+  const pool = plan !== null ? Math.max(plan, monthly) + bought + free : spent + left;
+  const month = left > 0 || spent > 0 ? ((pool - left) / pool) * 100 : null;
+  const tiers = good([
+    ...(wl.fiveHour ? [tier('5h', '5 小时', share(wl.fiveHour), wl.fiveHour.resetAt)] : []),
+    ...(wl.weekly ? [tier('week', '每周', share(wl.weekly), wl.weekly.resetAt)] : []),
+    tier('month', '每月', month, sub?.currentPeriodEnd),
+  ]);
+  if (!tiers.length) throw new Error('Command Code 没说额度');
+  return { tiers };
+}
+export async function askCommandCode(key, fetch = globalThis.fetch) {
+  const get = async (p, q = {}) => {
+    const u = new URL(p, 'https://api.commandcode.ai');
+    for (const [k, v] of Object.entries(q)) if (v != null && v !== '') u.searchParams.set(k, v);
+    const r = await fetch(u.href, { headers: { Authorization: `Bearer ${key}`, Accept: 'application/json', 'User-Agent': 'Mass/0.1' }, redirect: 'error', signal: AbortSignal.timeout(20000) });
+    if (r.status === 401 || r.status === 403) throw new Error('key 不对，或这个 key 查不了额度');
+    if (!r.ok) throw new Error(`Command Code 回了 ${r.status}`);
+    return r.json();
+  };
+  const orgId = (await get('/v1/whoami', { limits: '1' }))?.org?.id || '';
+  const [credits, subscription] = await Promise.all([get('/v1/billing/credits', { orgId }), get('/v1/billing/subscriptions', { orgId })]);
+  const summary = await get('/v1/usage/summary', { orgId, since: subscription?.data?.currentPeriodStart || '' }).catch(() => null);
+  return fromCommandCode({ credits, subscription, summary });
 }

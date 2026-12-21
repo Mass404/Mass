@@ -1595,7 +1595,7 @@ function showAccount(state) {
   button($('#s-gh-alt'), ...alt);
   showSyncState(state.sync, !!(state.syncRemote || g.repo));
   $('#s-sync-now').hidden = !state.syncRemote || !!g.repo;
-  if (!vaultChange) $('#s-vault').placeholder = v.stale ? '输入口令，更新仓库里的 key' : v.inRepo ? (v.hasLocal ? '输入口令' : '输入口令，取回 key') : '设一个口令';
+  if (!vaultChange) $('#s-vault').placeholder = v.auto ? '口令记住了，key 两边自动同步' : v.stale ? '输入口令，更新仓库里的 key' : v.inRepo ? (v.hasLocal ? '输入口令' : '输入口令，取回 key') : '设一个口令';
   $('#s-vault-change').hidden = !v.inRepo || vaultChange;
 }
 

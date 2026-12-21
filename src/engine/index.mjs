@@ -29,10 +29,11 @@ export const claudeState = () => ({ exe: claude.exe(), loggedIn: claude.loggedIn
 export async function refreshClaude() { claude.setExe(claude.find()); await claude.checkAuth(); return claudeState(); }
 
 /** 这台电脑能查的几家额度各怎么查；没装、没登录、没 key 的不列 */
-export const quotaAsks = ({ ocgoKey, fetch }) => ({
+export const quotaAsks = ({ ocgoKey, cmdcodeKey, fetch }) => ({
   ...(codex.ready() ? { codex: () => quota.askCodex(codex.exe()) } : {}),
   ...(claude.ready() ? { claude: () => quota.askClaude(claude.exe()) } : {}),
   ...(ocgoKey ? { ocgo: () => quota.askOpenCode(ocgoKey, fetch) } : {}),
+  ...(cmdcodeKey ? { cmdcode: () => quota.askCommandCode(cmdcodeKey, fetch) } : {}),
 });
 
 export const knownModels = () => [...pi.knownModels(), ...codex.models(), ...(claude.exe() ? claude.models() : [])];

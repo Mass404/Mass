@@ -93,8 +93,9 @@ redactMod.setSource(() => {
 });
 
 // ---------------------------------------------------------------- 密钥保险箱
-// key 用用户的口令加密后放进数据目录（secrets.json，跟着同步）。口令哪里都不存：设、更新、导入都是当次输入，用完即弃。
-// 新装的电脑：同步拉下来后输入同一个口令，就把 key 解出来存到本机。
+// key 用用户的口令加密后放进数据目录（secrets.json，跟着同步）。
+// 12-21 用户：每台输一次口令就够了，之后两边自动同步。所以口令用系统加密记在本机（vault-pass.json，和 key 一样只在这台、不同步）：
+//   这台改了 key → 马上加密写进 secrets.json；同步拉下来别台改过的 → 自动解出来换上。口令在别台换过、解不开了，就忘掉、等重新输。
 // settings.vaultStale：key 是在这台改的、仓库里的密文还是旧的。下次输口令时是「写上去」，没有这个标记时是「拿下来」。
 const PROVIDERS = ['ocgo', 'cmdcode'];   // 和 engine/providers.mjs 里的对得上
 
@@ -110,6 +111,30 @@ function dropSavedPass() {
   if (!('_vault' in keys)) return;
   delete keys._vault;
   fs.writeFileSync(keysPath(), JSON.stringify(keys, null, 2));
+}
+
+const passPath = () => path.join(app.getPath('userData'), 'vault-pass.json');
+function rememberedPass() {
+  const v = readJson(passPath(), null)?.pass;
+  if (!v || !safeStorage.isEncryptionAvailable()) return '';
+  try { return safeStorage.decryptString(Buffer.from(v, 'base64')); } catch { return ''; }
+}
+function rememberPass(pass) {
+  if (!pass) { fs.rmSync(passPath(), { force: true }); return; }
+  fs.writeFileSync(passPath(), JSON.stringify({ pass: safeStorage.encryptString(pass).toString('base64') }));
+}
+/** 记着口令时：本机改过的写上去，仓库里别台改过的拿下来。同步拉完、开机、改 key 后都调 */
+function autoVault() {
+  const pass = rememberedPass();
+  if (!pass || !vault.providers(dataDir()).length) return { imported: 0 };
+  let repo;
+  try { repo = vault.readAll(dataDir(), pass); } catch { rememberPass(''); return { imported: 0, forgot: true }; }   // 口令在别台换过
+  const local = localKeys(), stale = staleKeys();
+  const up = Object.fromEntries(PROVIDERS.filter(p => local[p] && (!repo[p] || stale.includes(p))).map(p => [p, local[p]]));
+  if (Object.keys(up).length) vault.write(dataDir(), pass, up);
+  if (stale.length) setStale(null);
+  const imported = importKeys(Object.fromEntries(PROVIDERS.filter(p => repo[p] && !up[p]).map(p => [p, repo[p]])));
+  return { imported, written: Object.keys(up).length };
 }
 
 const localKeys = () => Object.fromEntries(PROVIDERS.map(p => [p, savedKey(p)]));
@@ -148,6 +173,7 @@ function setVaultPass(pass) {
     if (!Object.values(local).some(Boolean)) throw new Error('这台电脑上还没有 key');
     vault.write(dataDir(), pass, local);
     setStale(null);
+    rememberPass(pass);
     return { imported: 0, written: true };
   }
   const repo = openVault(pass);
@@ -155,6 +181,7 @@ function setVaultPass(pass) {
   const written = vault.write(dataDir(), pass, up);
   const imported = importKeys({ ...repo, ...Object.fromEntries(Object.entries(up).filter(([, k]) => k)) });
   setStale(null);
+  rememberPass(pass);
   return { imported, written };
 }
 
@@ -169,6 +196,7 @@ function changeVaultPass(old, next) {
   vault.write(dataDir(), next, keys);
   importKeys(keys);
   setStale(null);
+  rememberPass(next);
   return true;
 }
 
@@ -176,7 +204,7 @@ function changeVaultPass(old, next) {
 function setOwnKey(provider, key) {
   const before = savedKey(provider);
   saveKey(provider, key);
-  if (key && key !== before && vault.providers(dataDir()).length) setStale(provider);
+  if (key && key !== before && vault.providers(dataDir()).length) { setStale(provider); autoVault(); }
 }
 
 // ---------------------------------------------------------------- 设备
@@ -206,7 +234,7 @@ function refreshQuota(minMs = 60e3) {
   if (quotaBusy) return quotaBusy;
   if (!engine?.quotaAsks || Date.now() - quotaAt < minMs) return Promise.resolve(false);
   quotaAt = Date.now();
-  const asks = engine.quotaAsks({ ocgoKey: readKey('ocgo'), fetch: (u, o) => require('electron').net.fetch(u, o) });
+  const asks = engine.quotaAsks({ ocgoKey: readKey('ocgo'), cmdcodeKey: readKey('cmdcode'), fetch: (u, o) => require('electron').net.fetch(u, o) });
   for (const k of Object.keys(quotas)) if (!asks[k]) delete quotas[k];   // 退出登录、清了 key 的不再显示
   const before = JSON.stringify(quotas);
   quotaBusy = Promise.all(Object.entries(asks).map(async ([k, ask]) => {
@@ -216,13 +244,24 @@ function refreshQuota(minMs = 60e3) {
   return quotaBusy;
 }
 /** 一个 bot 用的那家还剩多少：key 两台同一份，看本机的；Codex、Claude 各台自己登录，看它跑的那台 */
+/** 查不到额度时一句话说为什么：哪台没报、没填 key、对方回了什么 */
+function quotaWhy(bot, service, q) {
+  if (q?.error) return q.error;
+  if (!bot.here) {
+    const d = devices().find(x => x.id === bot.device);
+    return d ? `${d.name} 还没报额度${d.app ? `（那台是 ${d.app}）` : ''}` : '那台电脑还没登记';
+  }
+  if (['ocgo', 'cmdcode'].includes(service) && !readKey(service)) return '这台没填 key';
+  if (['codex', 'claude'].includes(service)) return `这台没登录 ${quotaView.SERVICES[service]}`;
+  return '还没查到';
+}
 function quotaOf(bot) {
   const service = quotaView.serviceOf(bot.model);
   if (!service) return null;
   const there = devices().find(d => d.id === bot.device)?.quota?.[service];
   const q = bot.here ? quotas[service] : ['codex', 'claude'].includes(service) ? there : quotas[service] || there;
   const v = quotaView.forModel(quotaView.view(q), bot.model);
-  return { service: quotaView.SERVICES[service], ...(v || { tiers: [] }), tight: quotaView.tightest(v) };
+  return { service: quotaView.SERVICES[service], ...(v || { tiers: [] }), tight: quotaView.tightest(v), ...(v ? {} : { why: quotaWhy(bot, service, q) }) };
 }
 handle('quota:get', async force => {
   await refreshQuota(force ? 5e3 : 60e3);
@@ -1065,6 +1104,7 @@ function runSync() {
       const step = (i, text) => { syncState.step = { i, n: 4, text }; if (win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'sync-step', step: syncState.step }); };
       const r = await sync.syncUntilPushed(dataDir(), { ...remote, deviceName: device().name, step });
       Object.assign(syncState, { at: new Date().toISOString(), error: null });
+      if (r.pulled) { try { if (autoVault().imported) notifyChanged(''); } catch (e) { console.error('自动同步 key', e.message); } }
       if (r.pulled && win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'synced' });
       return r;
     } catch (error) {
@@ -1355,7 +1395,7 @@ function vaultView() {
   const inRepo = vault.providers(dataDir()).length > 0;
   const hasLocal = Object.values(localKeys()).some(Boolean);
   const s = settings();
-  return { inRepo, hasLocal, stale: inRepo && staleKeys().length > 0, prompt: inRepo && !hasLocal && !!syncTarget()?.github && !s.vaultPrompted };
+  return { inRepo, hasLocal, auto: inRepo && !!rememberedPass(), stale: inRepo && staleKeys().length > 0, prompt: inRepo && !hasLocal && !!syncTarget()?.github && !s.vaultPrompted };
 }
 
 // ---------------------------------------------------------------- 用 GitHub 登录

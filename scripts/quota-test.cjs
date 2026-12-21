@@ -32,6 +32,13 @@ const errOf = async fn => { try { await fn(); return ''; } catch (e) { return e.
   // 假的 codex：照 app-server 的规矩一问一答
   ok('程序不在：报错，不挂住', !!await errOf(() => Q.askCodex(path.join(os.tmpdir(), '没有这个.exe'))));
   ok('程序马上退了：报错，不挂住', !!await errOf(() => Q.askCodex(process.execPath)));
+  q = Q.fromCommandCode({ credits: { credits: { monthlyCredits: 52.5, purchasedCredits: 0, freeCredits: 0, windowLimits: { fiveHour: { used: 3, cap: 10, resetAt: soon }, weekly: { used: 20, cap: 40, resetAt: soon } } } }, subscription: { data: { planId: 'individual-goat', status: 'active', currentPeriodEnd: soon } }, summary: { totalCost: 17.5 } });
+  ok('Command Code：5 小时、每周按用量/上限，本月按 GOAT 的 70 刀算', q.tiers.map(t => `${t.key}:${t.used}`).join() === '5h:30,week:50,month:25', JSON.stringify(q));
+  q = Q.fromCommandCode({ credits: { credits: { monthlyCredits: 10 } }, subscription: { data: { planId: 'individual-goat', status: 'active' } } });
+  ok('Command Code 没有窗口限额时只有本月', q.tiers.length === 1 && q.tiers[0].key === 'month' && q.tiers[0].used === 86);
+  let asked = [];
+  q = await Q.askCommandCode('k', async u => { asked.push(new URL(u).pathname); const p = new URL(u).pathname; return { ok: true, status: 200, json: async () => (p === '/v1/whoami' ? { org: { id: 'o1' } } : p === '/v1/billing/credits' ? { credits: { monthlyCredits: 35 } } : p === '/v1/billing/subscriptions' ? { data: { planId: 'individual-goat', status: 'active', currentPeriodStart: soon } } : { totalCost: 35 }) }; });
+  ok('Command Code 问了四个接口，用 org 查', asked.sort().join() === '/v1/billing/credits,/v1/billing/subscriptions,/v1/usage/summary,/v1/whoami' && q.tiers[0].used === 50);
   const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.html'), 'utf8'), js = fs.readFileSync(path.join(__dirname, '..', 'src', 'quotaui.js'), 'utf8');
   ok('页面载入了额度，机房四家都有位置', html.includes('quotaui.js') && ['ocgo', 'cmdcode', 'codex', 'claude'].every(k => html.includes(`data-quota="${k}"`)) && !/style\s*=/.test(js));
   console.log(fail ? `${fail} 项没过` : '全部通过');

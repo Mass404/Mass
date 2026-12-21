@@ -858,6 +858,7 @@ body.g-on #post-dialog .danger { color: #a3271d; }
 .hr-row > .q-row { display: flex; gap: 10px; }
 .q-cell { display: flex; align-items: center; gap: 4px; flex: 0 0 82px; } .q-cell:first-child { flex-basis: 94px; } .q-cell em { font-style: normal; color: #8a6a50; } .q-cell .q-bar { flex: 1; } .q-cell b { font-weight: 400; }
 .q-none { color: #a08a74; }
+.q-none small { margin-left: 6px; font-size: 0.85em; opacity: 0.85; }
 [data-quota]:empty { display: none; } [data-quota] { flex: 1 1 100%; min-width: 0; }
 .q-line { display: grid; grid-template-columns: max-content minmax(24px, 200px) max-content 1fr; gap: 6px; align-items: center; min-height: 26px; color: #3b2a2a; }
 .q-line em { font-style: normal; color: #8a6a50; } .q-line b { font-weight: 400; } .q-line > span { color: #7d7064; white-space: nowrap; } .q-line > em + span { grid-column: 2 / -1; }
