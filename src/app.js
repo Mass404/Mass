@@ -345,6 +345,10 @@ $('#schedule-list').addEventListener('click', async e => {
 
 // ---------------------------------------------------------------- 收件箱
 const needsMe = r => (r.status === 'ask' && !r.via) || (r.status !== 'running' && !r.seen);   // 外部 agent 派的活有问题也由它来答
+// 12-21 用户：每个项目自己管自己。挂在项目的事上的提问、交回留在那个项目的房间里（房间牌子变黄、点进那件事回答），大堂只放不属于哪个项目的
+const ownRoom = r => !!(r.work?.project && r.work.title);
+const lobbyNeeds = r => needsMe(r) && !ownRoom(r);
+const roomNeeds = projectId => inbox.filter(r => needsMe(r) && ownRoom(r) && r.work.project === projectId);
 const expanded = new Set();   // 点开的条目（看完也留在列表里，直到切走）
 
 async function loadInbox() {
@@ -353,10 +357,11 @@ async function loadInbox() {
   for (const r of inbox) if (r.status === 'running') running.add(r.botId);
   for (const id of stopSent) if (!inbox.some(r => r.id === id && stoppable(r))) stopSent.delete(id);
   renderRunStops();
-  const n = inbox.filter(needsMe).length;
+  const n = inbox.filter(lobbyNeeds).length;
   $('#inbox-count').hidden = !n;
   $('#inbox-count').textContent = n;
   renderBots();
+  try { if (projects.length) renderProjects(); } catch { /* 项目还没载入 */ }
   if (view === 'inbox') renderInbox();
 }
 
@@ -481,7 +486,7 @@ const jobTime = j => (j.state === 'queued' ? since(j.since) : j.silentSince ? si
 // 要你处理的排个先后：在问你的 → 出错的 → 做完的 → 大脑待验收；同类新的在前
 const cardRank = r => (r.status === 'ask' ? 0 : r.status === 'failed' ? 1 : r.type === 'brain' ? 3 : 2);
 function cardQueue() {
-  return inbox.filter(needsMe).sort((a, b) => cardRank(a) - cardRank(b) || (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  return inbox.filter(lobbyNeeds).sort((a, b) => cardRank(a) - cardRank(b) || (b.updatedAt || '').localeCompare(a.updatedAt || ''));
 }
 
 // 大楼里的信件是一段 RPG 对话：左边说话人的大头像和名牌（只在游戏外壳里）
@@ -702,7 +707,7 @@ async function loadProjects() {
 }
 
 function renderProjects() {
-  $('#projects').innerHTML = projects.map(p => `<button class="bot-item proj-item ${view === 'project' && p.id === proj.id ? 'active' : ''}" data-id="${esc(p.id)}" data-room="${esc(p.room)}" data-scope="${esc(p.scope || '')}" data-look="${esc(p.look || '')}"><span class="bot-name">${esc(p.name)}</span>${p.open ? `<span class="count">${p.open}</span>` : ''}</button>`).join('');
+  $('#projects').innerHTML = projects.map(p => `<button class="bot-item proj-item ${view === 'project' && p.id === proj.id ? 'active' : ''}" data-id="${esc(p.id)}" data-room="${esc(p.room)}" data-scope="${esc(p.scope || '')}" data-look="${esc(p.look || '')}" data-ask="${roomNeeds(p.id).filter(r => r.status === 'ask').length || ''}"><span class="bot-name">${esc(p.name)}</span>${p.open ? `<span class="count">${p.open}</span>` : ''}</button>`).join('');
 }
 
 async function openProject(id, workId = null, editing = false) {
@@ -716,8 +721,7 @@ async function openProject(id, workId = null, editing = false) {
 }
 
 async function fetchProjData(p) {
-  const list = await call(window.mass.works(p.id));
-  return Promise.all(list.map(w => call(window.mass.work(p.id, w.id))));
+  return call(window.mass.allWorks(p.id));
 }
 
 // 谁参与了：每人参与的事数、交回的用量合计
@@ -847,6 +851,17 @@ function pieceHtml(c) {
   </section>${paras}`;
 }
 
+// 这件事上等你的：提问（带选项就点，没有就写一句）、交回的结果。在项目房间里处理，不去大堂
+function waitsHtml(w) {
+  const mine = inbox.filter(r => needsMe(r) && r.work?.id === w.id);
+  if (!mine.length) return '';
+  return mine.map(r => r.status === 'ask'
+    ? `<section class="piece w-ask" data-run="${esc(r.id)}" data-bot="${esc(r.botId)}"><div class="pc-head"><span class="pc-stage" data-stage="问">${esc(r.botName)} 问</span></div>
+        <p class="pc-p keep-lines">${esc(r.question || '')}</p>
+        <div class="pc-acts">${(r.options || []).map(o => `<button class="button primary" data-act="w-ans" data-a="${esc(o)}">${esc(o)}</button>`).join('')}<input class="pc-note w-note" placeholder="${r.options?.length ? '或者写一句' : '写一句回答'}" autocomplete="off" aria-label="回答"><button class="link-quiet" data-act="w-ans">答</button></div></section>`
+    : '').join('');
+}
+
 function workHtml(p, w, piece) {
   const total = usageText(sumUsage(w.events));
   const ev = w.events.map((e, i) => {
@@ -866,7 +881,7 @@ function workHtml(p, w, piece) {
   return `<div class="proj-title"><button class="link-quiet" data-act="p-back">‹ ${esc(p.name)}</button></div>
     ${proj.titleEditing ? `<input class="work-title work-title-input" value="${esc(w.title)}" autocomplete="off" aria-label="标题">` : `<h1 class="work-title" data-act="p-title">${esc(w.title)}</h1>`}
     <div class="work-meta">${avatar(w.by, 'xs')}<span>${esc(nameOf(w.by))} 提出</span>${total ? `<span>${esc(total)}</span>` : ''}<span>${w.status === 'done' ? '已完成' : w.waiting ? `进行中 · 等 ${esc(nameOf(w.waiting))}` : '进行中'}</span><span>你 ${w.interventions || 0} 次</span></div>
-    ${pieceHtml(piece)}
+    ${waitsHtml(w)}${pieceHtml(piece)}
     <div class="ev-list">${ev}</div>
     <form class="pw-note" data-work="${esc(w.id)}"><input autocomplete="off" aria-label="备注"><button class="link-quiet" type="button" data-act="${w.status === 'done' ? 'p-reopen' : 'p-finish'}">${w.status === 'done' ? '重开' : '完成'}</button>${w.status === 'done' ? '' : window.MassPosts?.giveHtml(p.id) || ''}</form>`;
 }
@@ -940,6 +955,12 @@ $('#project').addEventListener('click', async e => {
       const key = b.closest('.ev').dataset.key;
       if (evOpen.has(key)) evOpen.delete(key); else evOpen.add(key);
       return renderProject();
+    }
+    if (act === 'w-ans') {
+      const box = b.closest('.w-ask'), a = b.dataset.a || box.querySelector('.w-note')?.value || '';
+      if (!a.trim()) return toast('写一句回答');
+      await call(window.mass.reply(box.dataset.bot, box.dataset.run, a.trim()));
+      await loadInbox(); await loadProjects(); return;
     }
     if (act === 'pc-ok') { await call(window.mass.approvePiece(p.id, proj.work)); await loadProjects(); return; }
     if (act === 'pc-no') {

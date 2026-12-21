@@ -1702,18 +1702,29 @@ handle('projects:save', p => projects.saveProject(dataDir(), p));
 handle('projects:remove', id => { projects.removeProject(dataDir(), id); return true; });
 handle('works:list', projectId => projects.works(dataDir(), projectId).map(projects.summary));
 // 取一件事的详情；事件里的运行在本机找得到的，带上 bot 编号（界面据此展开过程）
-handle('works:get', (projectId, workId) => {
-  const w = projects.works(dataDir(), projectId).find(x => x.id === workId);
-  if (!w) throw new Error('没有这件事');
+// 一件事给界面看的全貌。runOf：运行编号 → bot 编号（一次列好，不每条事件都去翻全部 bot 的运行记录）
+function workDetail(w, runOf) {
   return { ...w, interventions: projects.interventions(w), usage: projects.workUsage(w.events), events: w.events.map(e => {
     if (e.kind === '派活' && jobs.okJobId(e.ref?.job)) {
       const action = jobQueue.actionOf(e.ref.job), trace = jobQueue.trace(e.ref.job).length > 0;
       return action || trace ? { ...e, ...(action ? { action } : {}), ...(trace ? { trace } : {}) } : e;
     }
-    if (!e.ref?.run) return e;
-    try { return { ...e, local: findRun(e.ref.run).bot.id }; } catch { return e; }
+    const bot = e.ref?.run && runOf(String(e.ref.run));
+    return bot ? { ...e, local: bot } : e;
   }) };
+}
+function runIndex() {
+  const m = new Map();
+  for (const bot of store.list(dataDir())) for (const r of store.runs(bot)) m.set(r.id, bot.id);
+  return id => m.get(id);
+}
+handle('works:get', (projectId, workId) => {
+  const w = projects.works(dataDir(), projectId).find(x => x.id === workId);
+  if (!w) throw new Error('没有这件事');
+  return workDetail(w, runIndex());
 });
+// 打开房间：一次取回这个项目的全部事（原来一件一件取，每件又把整个项目重读一遍）
+handle('works:all', projectId => { const runOf = runIndex(); return projects.works(dataDir(), projectId).map(w => workDetail(w, runOf)); });
 handle('works:rename', (projectId, workId, title) => projects.rename(dataDir(), projectId, workId, title));
 handle('works:start', (projectId, input) => projects.start(dataDir(), projectId, input || {}));
 handle('works:log', (projectId, workId, event) => projects.log(dataDir(), projectId, workId, event || {}));

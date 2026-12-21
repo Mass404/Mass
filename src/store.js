@@ -29,7 +29,7 @@ function expand(dataDir, raw) {
     dir,
     workdir,
     allow: local.allow,
-    roots: [...new Set([dir, workdir, ...local.allow, ...profile.dirs, path.join(dataDir, 'gear')])],   // 装备文件每个 bot 都要能读；上岗的能进岗位那个项目的目录，下岗就没了
+    roots: [...new Set([dir, workdir, ...local.allow, ...profile.dirs, path.join(dataDir, 'gear'), ...(['editorial', 'publishing'].includes(profile.post?.room) ? [path.join(dataDir, 'brand')] : [])])],   // 装备文件每个 bot 都要能读；上岗的能进岗位那个项目的目录，下岗就没了
     device: at.device,
     deviceName: at.name,
     here: at.here,

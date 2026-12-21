@@ -88,7 +88,7 @@
     relayout();
   }
   const projects = () => [...document.querySelectorAll('#projects .proj-item')].map(el => ({
-    id: el.dataset.id, room: el.dataset.room || 'dev', scope: el.dataset.scope || '', look: el.dataset.look || '', name: el.querySelector('.bot-name')?.textContent || '', open: Number(el.querySelector('.count')?.textContent) || 0,
+    id: el.dataset.id, room: el.dataset.room || 'dev', scope: el.dataset.scope || '', look: el.dataset.look || '', name: el.querySelector('.bot-name')?.textContent || '', open: Number(el.querySelector('.count')?.textContent) || 0, ask: Number(el.dataset.ask) || 0,
   }));
   const waiting = () => Number($('#inbox-count')?.textContent) || 0;
   const leadBot = () => (team.bots || []).find(b => b.lead);
@@ -562,7 +562,7 @@
   const LOOK_OF = { sol: 'dev2', crawler: 'dev3', hvz: 'devhvz', workbench: 'devbench' };
   const lookOf = p => (LOOKS.some(l => l[0] === p.look) ? p.look : LOOK_OF[p.scope]) || ['dev', 'dev4'][[...p.id].reduce((n, c) => n + c.charCodeAt(0), 0) % 2];
   defineRoom({
-    ...office, kind: 'dev', order: 40, art: r => lookOf(r.proj), name: r => r.proj.name, badge: r => ({ n: r.proj.open }),
+    ...office, kind: 'dev', order: 40, art: r => lookOf(r.proj), name: r => r.proj.name, badge: r => (r.proj.ask ? { n: r.proj.ask, warn: true } : { n: r.proj.open }),
     floors: ctx => { const n = ctx.projs.filter(p => p.room === 'dev').length; return n + n % 2; },   // 一层两间；剩一格就是待建的新项目
     split: (it, ctx) => { const p = ctx.projs.filter(x => x.room === 'dev')[it.i]; return [p ? { kind: 'dev', extra: { proj: p, i: it.i } } : { kind: 'site' }]; },
     base(g, r) { walls(g, r.x, r.y, r.w, r.h, '#d4e1ea', '#c3d3df'); floorboards(g, r.x, r.y + r.h, r.w); },
@@ -570,7 +570,7 @@
   defineRoom({ kind: 'site', art: 'site_wide', name: '＋ 新项目', stay: true, open: () => click('#new-project'), base(g, r) { walls(g, r.x, r.y, r.w, r.h, '#bfb4a3', '#b2a693', false); floorboards(g, r.x, r.y + r.h, r.w, '#8d8174', '#776b5f'); } });
   // 2 层：左边一格分两个半间（Mass 开发室、人事部），右边编辑部；发行部在大堂旁边
   defineRoom({ kind: 'second', order: 50, split: () => [{ kind: 'mass' }, { kind: 'hr' }] });
-  const fixed = (kind, name, c, more) => defineRoom({ ...office, kind, name, art: kind, badge: r => ({ n: projOf(r)?.open || 0 }), base(g, r) { walls(g, r.x, r.y, r.w, r.h, ...c); floorboards(g, r.x, r.y + r.h, r.w); }, ...more });
+  const fixed = (kind, name, c, more) => defineRoom({ ...office, kind, name, art: kind, badge: r => { const p = projOf(r); return p?.ask ? { n: p.ask, warn: true } : { n: p?.open || 0 }; }, base(g, r) { walls(g, r.x, r.y, r.w, r.h, ...c); floorboards(g, r.x, r.y + r.h, r.w); }, ...more });
   fixed('mass', 'Mass 开发室', ['#ddd8d0', '#cfc9bf'], { art: 'mass_half' });
   fixed('editorial', '编辑部', ['#ecd3bd', '#e0c3a9'], { order: 51 });
   fixed('publishing', '发行部', ['#ecdca8', '#dfcd93'], { order: 61, beside: true });
@@ -936,7 +936,7 @@
   }
   let labelKey = '';
   function placeLabels() {
-    const key = `${cam.x}|${cam.y}|${cam.s}|${innerWidth}|${innerHeight}|${roomMode?.kind}|${L.rooms.map(r => r.proj ? r.proj.name + r.proj.open : '').join()}|${waiting()}|${[...L.desks.keys()].join()}|${(team.bots || []).map(b => b.name + b.state + (team.quota?.[b.id]?.tight?.left ?? '')).join()}`;
+    const key = `${cam.x}|${cam.y}|${cam.s}|${innerWidth}|${innerHeight}|${roomMode?.kind}|${L.rooms.map(r => r.proj ? r.proj.name + r.proj.open + r.proj.ask : '').join()}|${waiting()}|${[...L.desks.keys()].join()}|${(team.bots || []).map(b => b.name + b.state + (team.quota?.[b.id]?.tight?.left ?? '')).join()}`;
     if (key === labelKey) return;
     labelKey = key;
     const dpr = devicePixelRatio || 1, u = cam.s / dpr;
@@ -947,13 +947,18 @@
       if (p.y < va.y - 4 || p.y > va.y + va.h - 12) continue;   // 镜头外（比如被房间窗口盖住）的牌子不放
       out.push(`<span class="g-plate${r.locked ? ' locked' : ''}" data-x="${Math.round(p.x)}" data-y="${Math.round(p.y)}">${esc(nameOf(r))}${bd?.n ? `<b${bd.warn ? ' class="warn"' : ''}>${bd.n}</b>` : ''}</span>`);
     }
-    if (u >= 1.4) for (const [id, d] of L.desks) {
+    // 楼画得小（窗口不大）时名字会挤在一起：只留额度的小牌子（12-21 用户：这台看不到 bot 下面的额度）
+    const mini = u < 1.4;
+    if (u >= 0.6) for (const [id, d] of L.desks) {
       const b = (team.bots || []).find(x => x.id === id);
       if (!b && !d.free) continue;
       const p = toScreen(d.x + d.w / 2, d.line + 1), va = viewArea();
+      if (d.free && mini) continue;
       if (d.free) { if (p.y >= va.y && p.y <= va.y + va.h - 10) out.push(`<span class="g-name free" data-x="${Math.round(p.x)}" data-y="${Math.round(p.y)}" data-c="1">缺${esc(d.post.name)}</span>`); continue; }
       if (p.y < va.y || p.y > va.y + va.h - 10) continue;
-      out.push(`<span class="g-name ${b.state}" data-x="${Math.round(p.x)}" data-y="${Math.round(p.y)}" data-c="1">${esc(b.name)}${b.state === 'paused' || d.stand ? '' : window.MassQuota?.tag(team.quota?.[id]) || ''}</span>`);
+      const tag = b.state === 'paused' || d.stand ? '' : window.MassQuota?.tag(team.quota?.[id]) || '';
+      if (mini) { if (tag) out.push(`<span class="g-name mini ${b.state}" title="${esc(b.name)}" data-x="${Math.round(p.x)}" data-y="${Math.round(p.y)}" data-c="1">${tag}</span>`); continue; }
+      out.push(`<span class="g-name ${b.state}" data-x="${Math.round(p.x)}" data-y="${Math.round(p.y)}" data-c="1">${esc(b.name)}${tag}</span>`);
     }
     labels.innerHTML = out.join('');
     for (const el of labels.children) {

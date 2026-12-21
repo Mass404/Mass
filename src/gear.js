@@ -103,6 +103,18 @@ function parse(text) {
   return meta;
 }
 
+// 装备文件头的缓存：列 bot 时每个 bot 都要过一遍全部装备，每次重读几十个文件太慢（12-21 用户嫌打开房间慢）。文件改了（时间或大小变了）才重读
+const metaCache = new Map();
+function metaOf(f) {
+  let st;
+  try { st = fs.statSync(f); } catch { metaCache.delete(f); return null; }
+  const hit = metaCache.get(f);
+  if (hit && hit.mtime === st.mtimeMs && hit.size === st.size) return hit.meta;
+  const meta = parse(fs.readFileSync(f, 'utf8'));
+  metaCache.set(f, { mtime: st.mtimeMs, size: st.size, meta });
+  return meta;
+}
+
 /** 全部装备：{ id, name, group, in, out, done, tools[], path } */
 function all(dataDir) {
   const root = gearDir(dataDir);
@@ -110,9 +122,8 @@ function all(dataDir) {
   const out = [];
   for (const d of fs.readdirSync(root, { withFileTypes: true })) {
     if (!d.isDirectory()) continue;
-    const f = path.join(root, d.name, 'GEAR.md');
-    if (!fs.existsSync(f)) continue;
-    const meta = parse(fs.readFileSync(f, 'utf8'));
+    const f = path.join(root, d.name, 'GEAR.md'), meta = metaOf(f);
+    if (!meta) continue;
     out.push({ id: d.name, name: meta.name || d.name, group: meta.group || '', in: meta.in || '', out: meta.out || '', done: meta.done || '', tools: (meta.tools || '').split(',').map(s => s.trim()).filter(Boolean), path: f });
   }
   const order = new Map(seed.GEAR.map((g, i) => [g.id, i]));
