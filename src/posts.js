@@ -11,6 +11,8 @@ const FIXED = [
   { room: 'mass', name: 'Mass', scope: 'mass', title: 'Mass 开发室' },
   { room: 'editorial', name: '厂牌', scope: '宣发', title: '编辑部' },
   { room: 'publishing', name: '发行部', scope: null, title: '发行部' },
+  // 老项目维护（12-21 用户）：不再开发新内容的项目（项目上标 maint）交给这间，由这里的全栈开发接
+  { room: 'legacy', name: '老项目维护', scope: null, title: '老项目维护' },
 ];
 const DEV = { room: 'dev', title: '项目办公室' };
 
@@ -18,12 +20,12 @@ const OUT = ['ask-first', 'no-password'];   // 对外的岗位默认带上：发
 const SEED = [
   { room: 'mass', key: 'coder', name: '程序', job: 'coder' },
   { room: 'mass', key: 'artist', name: '界面美术', job: 'artist' },
-  { room: 'mass', key: 'tester', name: '测试', gearAdd: ['run-tests'] },
   { room: 'editorial', key: 'writer', name: '主笔', job: 'writer', limits: ['no-password'], note: '用户的代笔，以用户的名义写文稿。只写、只研究怎么写好；配图和发布不归它。' },
   { room: 'editorial', key: 'editor', name: '编辑', job: 'editor', limits: ['no-publish', 'no-password'], note: '配图、加链接和平台组件、做小红书贴图版，把内容填进发布页（发布由用户点），看数据和评论、找选题。' },
   { room: 'editorial', key: 'video', name: '视频', job: 'video', limits: ['no-publish', 'no-password'], note: '只做视频，专门精进做视频；发布交给编辑。' },
   { room: 'publishing', key: 'store', name: '商店维护', gearAdd: ['edit-store-page', 'store-copy', 'store-shot'], limits: OUT, note: '维护所有在售游戏的商店页。' },
   { room: 'publishing', key: 'data', name: '数据', gearAdd: ['week-stats', 'research'], limits: OUT, note: '看所有在售游戏的销量、评价和流量。' },
+  { room: 'legacy', key: 'fullstack', name: '全栈开发', job: 'coder', note: '维护不再开发新内容的老项目：修 bug、兼容、小改动、发补丁，前后端都管。不加新内容。' },
   { room: 'publishing', key: 'release', name: '发行', job: 'publisher', limits: OUT, note: '传包、写更新日志、发激活码。' },
 ];
 
@@ -43,7 +45,7 @@ function roomOf(p) {
 /** 启动时：缺的固定项目补上；第一次把固定房间的岗位摆好，之后以文件为准（删掉的不再冒出来） */
 function ensure(dataDir) {
   for (const f of FIXED) if (!projects.projects(dataDir).some(p => roomOf(p) === f)) projects.addSeed(dataDir, { name: f.name, dirs: [], scope: f.scope });
-  if (fs.existsSync(file(dataDir))) return reshapeEditorial(dataDir);
+  if (fs.existsSync(file(dataDir))) { reshapeEditorial(dataDir); reshape1221(dataDir); return; }
   const all = projects.projects(dataDir);
   const of = room => projects.seedId(FIXED.find(f => f.room === room).name);
   write(dataDir, SEED.map(({ room, key, ...s }) => ({
@@ -66,6 +68,17 @@ function reshapeEditorial(dataDir) {
   write(dataDir, out);
 }
 
+// 12-21 用户：Mass 开发室只留程序、界面美术两个岗（测试岗没人时去掉）；新加老项目维护的全栈开发岗。各一次
+function reshape1221(dataDir) {
+  const all = read(dataDir);
+  let out = all.filter(p => !(p.id === 'mass-tester' && !p.bot));
+  if (!out.some(p => p.id === 'legacy-fullstack')) {
+    const proj = projects.projects(dataDir).find(p => roomOf(p).room === 'legacy'), s = SEED.find(x => x.key === 'fullstack');
+    if (proj) out = [...out, { id: 'legacy-fullstack', project: proj.id, name: s.name, job: s.job, gearAdd: [], gearOff: [], limits: [], note: s.note, createdAt: '2026-12-21T00:00:00.000Z' }];
+  }
+  if (out.length !== all.length || out.some((p, i) => p !== all[i])) write(dataDir, out);
+}
+
 /** 全部岗位，带项目名和房间。项目删了的不列；两台同时给一个 bot 安排了两个岗，只认后安排的 */
 function list(dataDir) {
   const all = read(dataDir);
@@ -82,7 +95,7 @@ function list(dataDir) {
 
 const of = (dataDir, botId) => list(dataDir).find(p => p.bot === botId) || null;
 /** 给人看的叫法：「SOL 程序」；固定房间用房间名：「编辑部 主笔」 */
-const label = p => `${p.room === 'editorial' || p.room === 'publishing' ? p.roomTitle : p.projectName} ${p.name}`;
+const label = p => `${p.room === 'editorial' || p.room === 'publishing' || p.room === 'legacy' ? p.roomTitle : p.projectName} ${p.name}`;
 
 const ids = v => [...new Set((Array.isArray(v) ? v : []).map(x => String(x).trim()).filter(x => /^[a-z0-9-]+$/.test(x)))];
 function save(dataDir, input) {
@@ -122,6 +135,7 @@ function refuse(dataDir, bot, projectId) {
   if (!post || !projectId || post.room === 'editorial' || post.room === 'publishing') return '';
   const proj = projects.projects(dataDir).find(p => idsOf(p).includes(projectId));
   if (!proj || proj.id === post.project) return '';
+  if (post.room === 'legacy' && proj.maint) return '';   // 老项目维护接标了 maint 的项目
   const there = list(dataDir).filter(p => p.project === proj.id && p.name === post.name);
   const who = there.find(p => p.bot);
   const name = who && require('./store').list(dataDir).find(b => b.id === who.bot)?.name;

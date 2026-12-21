@@ -362,6 +362,7 @@ async function loadInbox() {
   $('#inbox-count').textContent = n;
   renderBots();
   try { if (projects.length) renderProjects(); } catch { /* 项目还没载入 */ }
+  window.dispatchEvent(new Event('mass-asks'));
   if (view === 'inbox') renderInbox();
 }
 
@@ -617,6 +618,23 @@ async function loadRunLog(details) {
   details.querySelector('.log').innerHTML = messages.map(itemHtml).join('');
 }
 
+// 楼顶夜空的确认条（game.js 画）：所有等你点头的提问，不管属于哪个项目（12-21 用户：有要我确认的就直接在上面弹）
+window.MassMaint = () => projects.filter(p => p.maint).map(p => p.id);
+window.MassAsks = {
+  list: () => inbox.filter(r => r.status === 'ask' && needsMe(r)).sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')),
+  async answer(id, answer) {
+    const r = inbox.find(x => x.id === id);
+    if (!r || !String(answer || '').trim()) return;
+    try { await call(window.mass.reply(r.botId, r.id, String(answer).trim())); } catch (error) { toast(error.message); }
+    await loadInbox();
+  },
+  open(id) {   // 去看来龙去脉：属于项目的进那件事，其它的进大堂
+    const r = inbox.find(x => x.id === id), p = r?.work?.project && findProject(r.work.project);
+    if (p) { window.MassGame?.go(p.room === 'dev' ? 'dev' : p.room, p.id); openProject(p.id, r.work.id); }
+    else window.MassGame?.go('lobby');
+  },
+};
+
 async function replyRun(run, answer) {
   if (!answer.trim()) return;
   cardDir = 'next';
@@ -707,7 +725,7 @@ async function loadProjects() {
 }
 
 function renderProjects() {
-  $('#projects').innerHTML = projects.map(p => `<button class="bot-item proj-item ${view === 'project' && p.id === proj.id ? 'active' : ''}" data-id="${esc(p.id)}" data-room="${esc(p.room)}" data-scope="${esc(p.scope || '')}" data-look="${esc(p.look || '')}" data-ask="${roomNeeds(p.id).filter(r => r.status === 'ask').length || ''}"><span class="bot-name">${esc(p.name)}</span>${p.open ? `<span class="count">${p.open}</span>` : ''}</button>`).join('');
+  $('#projects').innerHTML = projects.map(p => `<button class="bot-item proj-item ${view === 'project' && p.id === proj.id ? 'active' : ''}" data-id="${esc(p.id)}" data-room="${esc(p.room)}" data-scope="${esc(p.scope || '')}" data-look="${esc(p.look || '')}" data-ask="${roomNeeds(p.id).filter(r => r.status === 'ask').length || ''}" data-maint="${p.maint ? 1 : ''}"><span class="bot-name">${esc(p.name)}</span>${p.open ? `<span class="count">${p.open}</span>` : ''}</button>`).join('');
 }
 
 async function openProject(id, workId = null, editing = false) {
@@ -782,18 +800,29 @@ function openGroups(open, row) {
   return names.map(g => (g ? `<h3 class="grp">${esc(g)}</h3>` : '') + groups.get(g).sort(byOrder).map(row).join('')).join('');
 }
 
+// 这件事是不是在等你：稿件交上来还没审、标着等你、或者有提问等你答
+function needsYou(w) {
+  const ev = w.events || [], subs = ev.filter(e => e.kind === '提交' && e.ref?.hash && !e.ref?.action), mine = ev.filter(e => e.who === '你' && e.ref && 'approved' in e.ref);
+  const unreviewed = subs.length && (!mine.length || (mine[mine.length - 1].at || '') < (subs[subs.length - 1].at || ''));
+  return inbox.some(r => needsMe(r) && r.status === 'ask' && r.work?.id === w.id) ? '有提问' : unreviewed ? '稿件待审' : w.waiting === '你' || inbox.some(r => needsMe(r) && r.work?.id === w.id) ? '等你看' : '';
+}
+
 function projectHtml(p) {
   const open = projData.filter(w => w.status !== 'done').sort((a, b) => lastAt(b).localeCompare(lastAt(a)));
   const done = projData.filter(w => w.status === 'done').sort((a, b) => lastAt(b).localeCompare(lastAt(a)));
   const row = w => `<div class="pw-row" data-act="p-work" data-work="${esc(w.id)}"><span class="pw-title">${esc(w.title)}</span>${w.waiting ? `<span class="pw-wait">等 ${avatar(w.waiting, 'xs')}${esc(nameOf(w.waiting))}</span>` : ''}<span class="run-time">${when(lastAt(w))}</span></div>`;
+  // 12-21 用户：要你处理的放第一页，别的从第二页起
+  const mine = open.filter(needsYou);
   const ppl = people(projData).map(x => {
     const u = usageText({ input: x.input, output: x.output, cost: x.cost });
     return `<div class="pp-row">${avatar(x.who, 'sm')}<span class="pp-name">${esc(nameOf(x.who))}</span><span class="pp-n">${x.works.size} 件事</span>${u ? `<span class="run-usage">${u}</span>` : ''}</div>`;
   }).join('');
   return `${proj.editing ? projectEditHtml(p) : `<div class="proj-title"><h1>${esc(p.room === 'dev' ? p.name : p.roomTitle)}</h1><button class="link-quiet proj-act" data-act="p-edit">改</button>${p.room === 'dev' ? '<button class="link-quiet proj-act" data-act="p-new">＋ 新项目</button>' : ''}</div>`}
-    <h3>岗位</h3>${window.MassPosts?.html(p.id) || ''}
+    ${mine.length ? `<h3>等你处理</h3>${mine.map(w => row(w).replace('class="pw-row"', 'class="pw-row need"').replace('<span class="pw-title">', `<span class="pw-why">${needsYou(w)}</span><span class="pw-title">`)).join('')}` : ''}
+    <h3${mine.length ? ' class="g-break"' : ''}>岗位</h3>${window.MassPosts?.html(p.id) || ''}
+    ${p.room === 'legacy' ? `<h3>接管的项目</h3>${projects.filter(x => x.maint).map(x => `<div class="pw-row" data-act="p-goto" data-id="${esc(x.id)}"><span class="pw-title">${esc(x.name)}</span>${x.open ? `<span class="count">${x.open} 件没做完</span>` : ''}</div>`).join('') || '<p class="muted small">还没有。项目「改」里选「不再开发新内容」就交过来了。</p>'}` : ''}
     ${ppl ? `<h3>参与的人</h3>${ppl}` : ''}
-    <h3>进行中<button class="link-quiet h3-add" data-act="p-add" aria-label="新开一件事">＋</button></h3>${proj.adding ? '<input class="new-work" autocomplete="off" aria-label="新事">' : ''}${openGroups(open, row)}
+    <h3>进行中<button class="link-quiet h3-add" data-act="p-add" aria-label="新开一件事">＋</button></h3>${proj.adding ? '<input class="new-work" autocomplete="off" aria-label="新事">' : ''}${openGroups(open.filter(w => !mine.includes(w)), row)}
     ${done.length ? `<h3><button class="link-quiet fold ${proj.doneOpen ? 'open' : ''}" data-act="p-done">已完成 ${done.length}</button></h3>${proj.doneOpen ? done.map(row).join('') : ''}` : ''}
     <h3>记忆</h3><div class="mem-kinds">${memKinds()}</div>`;
 }
@@ -807,6 +836,7 @@ function projectEditHtml(p) {
     <input name="name" value="${esc(p.name)}" autocomplete="off">
     ${places.length > 1 ? places.map(d => `<label class="proj-dir"><span>${esc(deviceLabel(d, places))}</span>${box(d)}</label>`).join('') : box(places[0])}
     <select name="scope"><option value="">无</option>${projScopes.map(s => `<option ${s === p.scope ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
+    ${p.room === 'dev' ? `<select name="maint" aria-label="开发状态"><option value="">还在开发新内容</option><option value="1" ${p.maint ? 'selected' : ''}>不再开发新内容：交给老项目维护</option></select>` : ''}
     ${p.room === 'dev' ? `<select name="look" aria-label="办公室背景"><option value="">背景：自动</option>${LOOKS.map(([id, name]) => `<option value="${id}" ${id === p.look ? 'selected' : ''}>背景：${name}</option>`).join('')}</select>` : ''}
     <div class="proj-acts"><button class="link-quiet" type="submit">保存</button><button class="link-quiet" type="button" data-act="p-cancel">取消</button><button class="link-quiet danger" type="button" data-act="p-del">${proj.confirmDel ? '再点一次删除' : '删除'}</button></div>
   </form>`;
@@ -925,6 +955,7 @@ $('#project').addEventListener('click', async e => {
   const p = projects.find(x => x.id === proj.id);
   try {
     if (act === 'p-new') return $('#new-project').click();
+    if (act === 'p-goto') return openProject(b.dataset.id);
     if (act === 'p-edit') { projScopes = await call(window.mass.projectScopes()); proj.editing = true; return renderProject(); }
     if (act === 'p-cancel') { proj.editing = false; proj.confirmDel = false; return renderProject(); }
     if (act === 'p-del') {
@@ -982,7 +1013,7 @@ $('#project').addEventListener('submit', async e => {
     if (f.matches('.proj-edit')) {
       // 只送改过的那几台，没碰的不写回去
       const places = Object.fromEntries([...f.querySelectorAll('textarea[data-device]')].filter(t => t.value !== t.defaultValue).map(t => [t.dataset.device, t.value.split('\n')]));
-      await call(window.mass.saveProject({ id: f.dataset.id, name: f.name.value, places, scope: f.scope.value || null, ...(f.look ? { look: f.look.value } : {}) }));
+      await call(window.mass.saveProject({ id: f.dataset.id, name: f.name.value, places, scope: f.scope.value || null, ...(f.look ? { look: f.look.value } : {}), ...(f.maint ? { maint: f.maint.value === '1' } : {}) }));
       proj.editing = false;
       await loadProjects();
     }
@@ -1554,7 +1585,7 @@ $('#s-devices').addEventListener('keydown', e => {
 async function openSettings() {
   const state = appState = await call(window.mass.state());
   renderDevices(state);
-  for (const el of document.querySelectorAll('.s-key')) { el.value = ''; el.placeholder = state.keys?.[el.dataset.provider] ? '已保存（留空不改）' : '贴上 key，回车'; }
+  for (const el of document.querySelectorAll('.s-key')) { el.value = ''; el.placeholder = state.keys?.[el.dataset.provider] ? 'key 已存，贴新的换' : '贴上 key，回车'; }
   $('#s-data').value = state.dataDir;
   $('#s-sync').value = shownRemote = state.syncRemote;
   $('#s-vault').value = '';
@@ -1712,7 +1743,7 @@ async function saveSettings(which) {
     await call(window.mass.setKey(box.dataset.provider, key));
     if (current) selectBot(current);
     box.value = '';
-    box.placeholder = '已保存（留空不改）';
+    box.placeholder = 'key 已存，贴新的换';
     appState = await call(window.mass.state());
     renderDevices(appState);
     toast('key 已保存');

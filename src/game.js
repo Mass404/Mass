@@ -88,7 +88,7 @@
     relayout();
   }
   const projects = () => [...document.querySelectorAll('#projects .proj-item')].map(el => ({
-    id: el.dataset.id, room: el.dataset.room || 'dev', scope: el.dataset.scope || '', look: el.dataset.look || '', name: el.querySelector('.bot-name')?.textContent || '', open: Number(el.querySelector('.count')?.textContent) || 0, ask: Number(el.dataset.ask) || 0,
+    id: el.dataset.id, room: el.dataset.room || 'dev', scope: el.dataset.scope || '', look: el.dataset.look || '', name: el.querySelector('.bot-name')?.textContent || '', open: Number(el.querySelector('.count')?.textContent) || 0, ask: Number(el.dataset.ask) || 0, maint: el.dataset.maint === '1',
   }));
   const waiting = () => Number($('#inbox-count')?.textContent) || 0;
   const leadBot = () => (team.bots || []).find(b => b.lead);
@@ -175,7 +175,8 @@
     const lobby = list.find(x => x.kind === 'lobby');
     const lobbyRoom = rooms.find(r => r.kind === 'lobby');
     const lead = leadBot();
-    if (lead && lobbyRoom) desks.set(lead.id, { fl: 'lobby', room: lobbyRoom, x: lobbyRoom.x + 104, w: 50, line: lobby.y + FH - 4, front: true });
+    const leadRoom = rooms.find(r => r.kind === 'lead');
+    if (lead && leadRoom) desks.set(lead.id, { fl: leadRoom.fl, room: leadRoom, x: leadRoom.x + leadRoom.w / 2 - SEAT_W / 2, w: SEAT_W, line: leadRoom.y + leadRoom.h - 4, post: { name: '主管' } });
     const grew = !L || L.worldH !== y + BOTTOM;
     L = { floors: list, rooms, desks, worldH: y + BOTTOM, groundY, lobby, lobbyX: lobbyRoom?.x ?? IX0 };
     syncActors();
@@ -189,19 +190,17 @@
   const actors = new Map();   // bot 编号 → { b, fl, x, dir, mode, path, ride }
   const elev = { y: 0, to: 0 };
   const SPEED = 38;           // 美术像素 / 秒
-  function targetOf(b, queueIdx) {
+  function targetOf(b) {
     const d = L.desks.get(b.id);
-    if ((b.state === 'waiting' || b.state === 'error') && !b.lead) return { fl: 'lobby', x: L.lobbyX + 160 + queueIdx * 20, mode: 'queue' };
     return d ? { fl: d.fl, x: d.x + d.w / 2, mode: d.stand ? 'stand' : 'sit' } : { fl: 'lobby', x: L.lobbyX + 200, mode: 'queue' };
   }
   function syncActors() {
     if (!L) return;
     const seen = new Set();
-    let q = 0;
     for (const b of team.bots || []) {
       if (b.state === 'paused') continue;   // 停用的人不在楼里，桌子空着
       seen.add(b.id);
-      const want = targetOf(b, (b.state === 'waiting' || b.state === 'error') && !b.lead ? q++ : 0);
+      const want = targetOf(b);
       let a = actors.get(b.id);
       if (!a || !floorOf(a.fl)) {                       // 第一次见：直接放到位，不从门口走进来
         a = { b, fl: want.fl, x: want.x, dir: -1, mode: want.mode, path: [], want };
@@ -329,6 +328,9 @@
       const k = still.matches ? -1 : f(t, 900) % 3;
       glyph(g, 'z', px + 12, y + 9 - (k === 0), '#8b7d6c'); glyph(g, 'z', px + 17, y + 4 - (k === 1), '#8b7d6c');
     }
+    // 12-21 用户：有问题不用跑到前台，就在自己桌上冒问号 / 感叹号（问题本身弹到楼顶夜空）
+    if (seated && st === 'waiting') bubble(g, px + 2, y - 12 + f(t, 900) % 2, '?', '#e39a1d');
+    if (seated && st === 'error') bubble(g, px + 2, y - 12, '!', '#d63f31');
   }
   function rack(g, x, y, h, t, seed, w = 14) {
     rect(g, '#22242b', x, y, w, h); rect(g, '#3a3d46', x + 1, y + 1, w - 2, h - 2);
@@ -464,7 +466,7 @@
   });
 
   defineRoom({
-    kind: 'server', art: 'server', b1: true, name: '机房 · 引擎', order: 10,
+    kind: 'server', art: 'server', b1: true, name: '机房', order: 10,
     open: () => settingsAt('引擎'),
     base(g, r) {
       walls(g, r.x, r.y, r.w, r.h, C.server, C.server2, false);
@@ -481,7 +483,7 @@
   });
 
   defineRoom({
-    kind: 'shop', art: 'shop', b1: true, name: '工具房 · 设置', order: 20,
+    kind: 'shop', art: 'shop', b1: true, name: '工具房', order: 20,
     open: () => settingsAt('功能'),
     base(g, r) {               // 工具房：工作台、洞洞板、相机、浏览器终端、拉杆
       walls(g, r.x, r.y, r.w, r.h, C.shop, C.shop2);
@@ -510,7 +512,7 @@
   });
 
   defineRoom({
-    kind: 'archive', art: 'archive', b1: true, name: '资料库 · 大脑', order: 30, shows: '#brain',
+    kind: 'archive', art: 'archive', b1: true, name: '资料库', order: 30, shows: '#brain',
     open: () => click('#brain-link'),
     base(g, r) {
       walls(g, r.x, r.y, r.w, r.h, C.archive, C.archive2);
@@ -563,17 +565,29 @@
   const lookOf = p => (LOOKS.some(l => l[0] === p.look) ? p.look : LOOK_OF[p.scope]) || ['dev', 'dev4'][[...p.id].reduce((n, c) => n + c.charCodeAt(0), 0) % 2];
   defineRoom({
     ...office, kind: 'dev', order: 40, art: r => lookOf(r.proj), name: r => r.proj.name, badge: r => (r.proj.ask ? { n: r.proj.ask, warn: true } : { n: r.proj.open }),
-    floors: ctx => { const n = ctx.projs.filter(p => p.room === 'dev').length; return n + n % 2; },   // 一层两间；剩一格就是待建的新项目
-    split: (it, ctx) => { const p = ctx.projs.filter(x => x.room === 'dev')[it.i]; return [p ? { kind: 'dev', extra: { proj: p, i: it.i } } : { kind: 'site' }]; },
+    floors: ctx => { const n = ctx.projs.filter(p => p.room === 'dev' && !p.maint).length; return n + n % 2; },   // 一层两间；剩一格就是待建的新项目
+    split: (it, ctx) => { const p = ctx.projs.filter(x => x.room === 'dev' && !x.maint)[it.i]; return [p ? { kind: 'dev', extra: { proj: p, i: it.i } } : { kind: 'site' }]; },
     base(g, r) { walls(g, r.x, r.y, r.w, r.h, '#d4e1ea', '#c3d3df'); floorboards(g, r.x, r.y + r.h, r.w); },
   });
   defineRoom({ kind: 'site', art: 'site_wide', name: '＋ 新项目', stay: true, open: () => click('#new-project'), base(g, r) { walls(g, r.x, r.y, r.w, r.h, '#bfb4a3', '#b2a693', false); floorboards(g, r.x, r.y + r.h, r.w, '#8d8174', '#776b5f'); } });
-  // 2 层：左边一格分两个半间（Mass 开发室、人事部），右边编辑部；发行部在大堂旁边
-  defineRoom({ kind: 'second', order: 50, split: () => [{ kind: 'mass' }, { kind: 'hr' }] });
+  // 2 层（12-21 用户改）：左边 Mass 开发室 + 一个空半间，右边编辑部、发行部各半间；1 楼大堂旁边是主管室、人事部
+  defineRoom({ kind: 'second', order: 50, split: () => [{ kind: 'mass' }, { kind: 'legacy' }] });
+  defineRoom({ kind: 'press', order: 51, split: () => [{ kind: 'editorial' }, { kind: 'publishing' }] });
+  defineRoom({ kind: 'ground2', beside: true, split: () => [{ kind: 'lead' }, { kind: 'hr' }] });
   const fixed = (kind, name, c, more) => defineRoom({ ...office, kind, name, art: kind, badge: r => { const p = projOf(r); return p?.ask ? { n: p.ask, warn: true } : { n: p?.open || 0 }; }, base(g, r) { walls(g, r.x, r.y, r.w, r.h, ...c); floorboards(g, r.x, r.y + r.h, r.w); }, ...more });
   fixed('mass', 'Mass 开发室', ['#ddd8d0', '#cfc9bf'], { art: 'mass_half' });
-  fixed('editorial', '编辑部', ['#ecd3bd', '#e0c3a9'], { order: 51 });
-  fixed('publishing', '发行部', ['#ecdca8', '#dfcd93'], { order: 61, beside: true });
+  fixed('editorial', '编辑部', ['#ecd3bd', '#e0c3a9'], { art: 'editorial_half' });
+  fixed('publishing', '发行部', ['#ecdca8', '#dfcd93'], { art: 'publishing_half' });
+  // 老项目维护：不再开发新内容的项目（荒诞日常、网友……）不单占房间，都归这间，牌子上的数是它们加起来的
+  fixed('legacy', '老项目维护', ['#d6dccb', '#c8cfbb'], { art: 'legacy_half',
+    badge: r => { const ps = [projOf(r), ...projects().filter(p => p.maint)].filter(Boolean), ask = ps.reduce((n, p) => n + (p.ask || 0), 0); return ask ? { n: ask, warn: true } : { n: ps.reduce((n, p) => n + (p.open || 0), 0) }; } });
+
+  // 主管室：主管管底层（人事部、机房、工具房、资料库、金库），不坐前台了（12-21 用户）。点进去是主管自己
+  defineRoom({
+    ...office, kind: 'lead', art: 'lead_half', name: '主管室', badge: null,
+    open: () => { const l = leadBot(); if (l) click($(`#bots .bot-item[data-id="${CSS.escape(l.id)}"]`)); },
+    base(g, r) { walls(g, r.x, r.y, r.w, r.h, '#d9cbb8', '#cbbba5'); floorboards(g, r.x, r.y + r.h); },
+  });
 
   // 空房：一层没填满的格子，以后的插件搬进来
   defineRoom({ kind: 'spare', inert: true, art: 'locked' });
@@ -613,16 +627,15 @@
         const cx = Math.round(mx + 2 + (i % 4) * 11.7), cy = Math.round(my + 2 + Math.floor(i / 4) * 7.3);
         rect(g, '#fffaee', cx + 1, cy + 1, 7, 4); rect(g, '#d63f31', cx + 4, cy + 2, 1, 1);
       }
-      // 前台：主管坐在台子后面，只露出上半身
-      const lead = leadBot(), a = lead && actors.get(lead.id), px = r.x + s.counter + 13;
-      if (lead && a && a.mode === 'sit' && a.fl === 'lobby') sprite(g, lead.face, lead.state === 'working' ? 3 + f(t, 300) % 2 : 3, 0, px, r.y + 10, false, 20);
+      // 前台：留给助理（12-21 用户：主管搬去主管室，前台换成新加的助理，做什么待定）
+      const px = r.x + s.counter + 13;
       if (waiting()) bubble(g, px + 14, r.y + 1 + f(t, 900) % 2, '!', '#e39a1d');
       stickies(g, r.x + s.board[0] + 3, r.y + s.board[1] + 3, (team.todos || []).length, 7);   // 没人接的事
     },
   });
 
   defineRoom({
-    kind: 'vault', art: 'vault', b1: true, name: '金库 · 数据', order: 70,
+    kind: 'vault', art: 'vault', b1: true, name: '金库', order: 70,
     open: () => settingsAt('数据'),
     base(g, r) {              // 地下：金库门、档案柜
       walls(g, r.x, r.y, r.w, r.h, C.vault, C.vault2, false);
@@ -843,11 +856,11 @@
 
   // ================================================================ 镜头
   const cam = { x: WORLD_W / 2, y: 300, s: 2, tx: 0, ty: 0, ts: 2, from: null, t0: 0 };
-  let cv = null, labels = null, hud = null, hover = null, hoverKey = '', roomMode = null;
+  let cv = null, labels = null, askBar = null, hud = null, hover = null, hoverKey = '', roomMode = null;
   const HUD_H = 52;   // 和 game.css 的 --hud-h 一样高
   function viewArea() {     // 能看楼的那块（CSS 像素）：进了房间就是顶上一条，窗口在下面
     const w = innerWidth, h = innerHeight - HUD_H;
-    return roomMode ? { x: 0, y: HUD_H, w, h: roomMode.areaH } : { x: 0, y: HUD_H, w, h };
+    return roomMode ? { x: 0, y: HUD_H, w, h: roomMode.areaH } : { x: 0, y: HUD_H + skyH, w, h: h - skyH };   // 有确认条时楼往下让
   }
   function fitCam(rect, pad = 1.1, maxK = 8) {
     const a = viewArea(), dpr = devicePixelRatio || 1;
@@ -936,6 +949,7 @@
   }
   let labelKey = '';
   function placeLabels() {
+    placeSky();
     const key = `${cam.x}|${cam.y}|${cam.s}|${innerWidth}|${innerHeight}|${roomMode?.kind}|${L.rooms.map(r => r.proj ? r.proj.name + r.proj.open + r.proj.ask : '').join()}|${waiting()}|${[...L.desks.keys()].join()}|${(team.bots || []).map(b => b.name + b.state + (team.quota?.[b.id]?.tight?.left ?? '')).join()}`;
     if (key === labelKey) return;
     labelKey = key;
@@ -964,6 +978,31 @@
     for (const el of labels.children) {
       el.style.setProperty('left', `${el.dataset.x}px`); el.style.setProperty('top', `${el.dataset.y}px`);
     }
+  }
+  // ================================================================ 楼顶夜空：等你点头的事（12-21 用户：利用上面的空间，有要我确认的就直接弹）
+  // 楼顶上面那片天就是消息栏：一条一张小卡，点选项就答，也能写一句；房间窗口开着时不弹（那时你在别的事里）
+  let skyKey = '', skyH = 0;   // skyH：确认条占的高度，楼往下让出这么多
+  function settle() { if (L) { cam.y = clampY(cam.y, cam.s); if (cam.from) cam.ty = clampY(cam.ty, cam.ts); } labelKey = ''; soon?.(); }
+  function placeSky() {
+    const asks = window.MassAsks?.list() || [];
+    const top = HUD_H + 6;
+    const key = `${roomMode ? 'room' : ''}|${innerWidth}|${asks.map(r => r.id).join()}`;
+    if (key === skyKey) return;
+    skyKey = key;
+    if (roomMode || !asks.length) { askBar.innerHTML = ''; askBar.hidden = true; if (skyH) { skyH = 0; settle(); } return; }
+    const MAX = 3, shown = asks.slice(0, MAX), more = asks.length - shown.length;
+    askBar.hidden = false;
+    askBar.style.setProperty('top', `${top}px`);
+    // 一条一行：谁 · 哪个项目 · 问什么（长的看详情）· 选项 · 写一句
+    askBar.innerHTML = shown.map(r => `<article class="g-ask" data-id="${esc(r.id)}">
+        <span class="g-ask-who">${esc(r.botName || '')}${r.work?.projectName ? `<small>${esc(r.work.projectName)}</small>` : ''}</span>
+        <span class="g-ask-q" title="${esc(r.question || '')}">${esc(r.question || r.title || '')}</span>
+        ${(r.options || []).map(o => `<button class="g-ask-opt" data-a="ans" data-v="${esc(o)}">${esc(o)}</button>`).join('')}
+        <input class="g-ask-in" placeholder="${r.options?.length ? '或写一句' : '写一句回答'}" autocomplete="off" aria-label="回答"><button class="g-ask-send" data-a="ans">答</button>
+        <button class="g-ask-open" data-a="open" title="看这件事的来龙去脉">详情</button>
+      </article>`).join('') + (more ? `<button class="g-ask-more" data-a="lobby">还有 ${more} 条，去大堂看</button>` : '');
+    const h = askBar.offsetHeight + 10;
+    if (h !== skyH) { skyH = h; settle(); }
   }
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -1026,8 +1065,9 @@
   ];
   // 机房：三台引擎，一台一行；右边是它的动作按钮（安装 / 登录 / 退出），登录要的授权码出现在中间
   const ENGINES = [
-    { name: 'OpenCode Go', icon: 'i_key', more: ['#s-key-ocgo', '#q-ocgo'] },
-    { name: 'Command Code', icon: 'i_key', more: ['#s-key-cmdcode', '#q-cmdcode'] },
+    // key 框放右边窄窄一条（12-21 用户：精简不丢信息），中间只放额度
+    { name: 'OpenCode Go', icon: 'i_key', sw: ['#s-key-ocgo'], more: ['#q-ocgo'], key: true },
+    { name: 'Command Code', icon: 'i_key', sw: ['#s-key-cmdcode'], more: ['#q-cmdcode'], key: true },
     { name: 'Codex', icon: 'i_server', state: '#f-codex-state', sw: ['#f-codex-act'], more: ['#f-codex-code-row', '#q-codex'] },
     { name: 'Claude Code', icon: 'i_server', state: '#f-claude-state', sw: ['#f-claude-act'], more: ['#f-claude-code-row', '#q-claude'] },
     { name: '模型列表', icon: 'i_book', more: ['#s-models'], wide: true },   // 亮着的才出现在 bot 设置的模型下拉里
@@ -1046,7 +1086,7 @@
     if (!grp || grp.querySelector('.tool-wall')) return;
     const wall = document.createElement('div'); wall.className = 'tool-wall';
     for (const t of list) {
-      const card = document.createElement('div'); card.className = `tool-card${t.wide ? ' wide' : ''}`;
+      const card = document.createElement('div'); card.className = `tool-card${t.wide ? ' wide' : ''}${t.key ? ' key-card' : ''}`;
       card.innerHTML = `<img class="tool-ico" src="../assets/ui/${t.icon}.png" alt=""><b class="tool-name">${esc(t.name)}</b><div class="tool-mid"><div class="tool-state"></div><div class="tool-more"></div></div><div class="tool-sw"></div>`;
       const state = card.querySelector('.tool-state'), more = card.querySelector('.tool-more');
       for (const sel of [].concat(t.sw || [])) { const sw = $(sel); if (sw) card.querySelector('.tool-sw').append(sw); }
@@ -1119,7 +1159,8 @@
       const pages = []; let top = null;
       for (const x of items) {
         const r = x.getBoundingClientRect();
-        if (top === null || (r.bottom - top > limit && pages[pages.length - 1].length)) { pages.push([]); top = r.top; }
+        // g-break：从这一项起另起一页（编辑部：等你处理的在第一页，别的从第二页起）
+        if (top === null || (pages[pages.length - 1].length && (r.bottom - top > limit || x.classList.contains('g-break')))) { pages.push([]); top = r.top; }
         pages[pages.length - 1].push(x);
       }
       if (pages.length < 2) continue;   // 一页放得下：不要「1 / 1」
@@ -1288,11 +1329,24 @@
     document.body.classList.add('g-on');
     cv = document.createElement('canvas'); cv.id = 'g-world'; cv.setAttribute('aria-hidden', 'true');
     labels = document.createElement('div'); labels.id = 'g-labels'; labels.setAttribute('aria-hidden', 'true');
+    askBar = document.createElement('div'); askBar.id = 'g-sky'; askBar.hidden = true; askBar.setAttribute('aria-label', '等你确认的事');
+    askBar.addEventListener('click', async e => {
+      const b = e.target.closest('[data-a]'); if (!b) return;
+      if (b.dataset.a === 'lobby') return window.MassGame.go('lobby');
+      const card = b.closest('.g-ask'), id = card.dataset.id;
+      if (b.dataset.a === 'open') return window.MassAsks.open(id);
+      const v = b.dataset.v || card.querySelector('.g-ask-in').value;
+      if (!v.trim()) { card.querySelector('.g-ask-in').focus(); return; }
+      card.classList.add('sent'); skyKey = '';
+      await window.MassAsks.answer(id, v);
+    });
+    askBar.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('.g-ask-in')) e.target.closest('.g-ask').querySelector('.g-ask-send').click(); });
+    window.addEventListener('mass-asks', () => { skyKey = ''; placeSky(); });
     hud = document.createElement('header'); hud.id = 'g-hud';
     const bar = document.createElement('div'); bar.id = 'g-bar';
     bar.innerHTML = '<span class="g-bar-title"></span><button class="g-close" title="返回大楼（Esc）" aria-label="返回大楼">×</button>';
     titleEl = bar.firstChild;
-    document.body.append(cv, labels, hud);
+    document.body.append(cv, labels, askBar, hud);
     $('#main').prepend(bar);
     bar.lastChild.addEventListener('click', leave);
     hud.addEventListener('click', e => {
@@ -1333,8 +1387,8 @@
   function unmount() {
     if (!cv) return;
     leave();
-    cv.remove(); labels.remove(); hud.remove(); $('#g-bar')?.remove();
-    cv = labels = hud = titleEl = null;
+    cv.remove(); labels.remove(); askBar.remove(); hud.remove(); $('#g-bar')?.remove();
+    cv = labels = askBar = hud = titleEl = null; skyKey = '';
     document.body.classList.remove('g-on', 'g-room');
   }
 
@@ -1365,7 +1419,7 @@
     go(kind, id) {
       if (!cv || !L) return false;
       if (kind === 'desk') { const r = L.desks.get(id)?.room; if (r) enter(r, id); return !!r; }
-      const r = L.rooms.find(x => x.kind === kind && (!id || x.proj?.id === id));
+      const r = L.rooms.find(x => x.kind === kind && (!id || (x.proj || projOf(x))?.id === id));   // 固定的房间（编辑部、发行部）没有 proj，按房间认项目
       if (r) enter(r);
       return !!r;
     },

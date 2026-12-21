@@ -151,6 +151,7 @@ function saveProject(dataDir, input) {
   // 没选范围的项目，记忆按项目名归它；改名前已经有记忆的，把旧名字留作范围，不然全认不出来了
   if (old && !scope && name !== old.name && brain.list(dataDir).some(e => e.scope === old.name.slice(0, 20))) scope = old.name.slice(0, 20);
   const look = String(input.look ?? old?.look ?? '').replace(/[^a-z0-9]/g, ''), more = look ? { look } : {};   // 办公室背景，空着就按项目自动配
+  if (input.maint ?? old?.maint) more.maint = true;   // 不再开发新内容：交给老项目维护（12-21）
   let saved;
   if (!old) {
     saved = { id: newId(), name, dirs: dirs || [], scope, ...more, createdAt: new Date().toISOString() };

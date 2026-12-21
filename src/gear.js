@@ -157,7 +157,10 @@ function describe(dataDir, raw0) {
   const talk = seed.TALK.filter(t => (raw.talk || []).includes(t.id));
   const note = String(raw.duty || '').trim();
   const line = [post ? posts.label(post) : jobNames.join('、'), post?.note, note].filter(Boolean).join('；');
-  const dirs = post && post.room !== 'editorial' && post.room !== 'publishing' ? projects.localDirs(dataDir, projects.getProject(dataDir, post.project)) : [];
+  // 老项目维护的岗位：管的是标了 maint 的那几个项目，目录是它们的
+  const maint = post?.room === 'legacy' ? projects.projects(dataDir).filter(p => p.maint) : [];
+  const dirs = !post || post.room === 'editorial' || post.room === 'publishing' ? [] : post.room === 'legacy' ? maint.flatMap(p => projects.localDirs(dataDir, p)) : projects.localDirs(dataDir, projects.getProject(dataDir, post.project));
+  if (post?.room === 'legacy') post.maintNames = maint.map(p => p.name);
   return { post, dirs, jobNames, gear, limits, talk, note, line };
 }
 
@@ -166,9 +169,10 @@ function promptText(d) {
   const parts = [];
   if (d.post) {
     const all = d.post.room === 'editorial' || d.post.room === 'publishing';
-    parts.push(`岗位：${posts.label(d.post)}。${all ? '各个游戏的活都接。' : `只做 ${d.post.projectName} 的活，别的项目的不接，说清楚该找那个项目的人。`}`);
+    const legacy = d.post.room === 'legacy' ? `接这几个老项目的维护：${(d.post.maintNames || []).join('、') || '（还没有）'}；别的项目的不接。` : '';
+    parts.push(`岗位：${posts.label(d.post)}。${legacy || (all ? '各个游戏的活都接。' : `只做 ${d.post.projectName} 的活，别的项目的不接，说清楚该找那个项目的人。`)}`);
     if (d.post.note) parts.push(`岗位要做的：${d.post.note}`);
-    if (d.dirs.length) parts.push(`${d.post.projectName} 在这台电脑上的目录：${d.dirs.join('、')}`);
+    if (d.dirs.length) parts.push(`${d.post.room === 'legacy' ? '这些项目' : d.post.projectName} 在这台电脑上的目录：${d.dirs.join('、')}`);
   } else if (d.jobNames.length) parts.push(`职业：${d.jobNames.join('、')}。`);
   if (d.talk.length) parts.push(`说话：${d.talk.map(t => t.text).join('')}`);
   if (d.note) parts.push(`补充：${d.note}`);

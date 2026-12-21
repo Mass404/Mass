@@ -94,8 +94,8 @@
     try { await call(window.mass.teamAssign(id, proj.work)); toast(`派给「${seats.get(id)?.name || ''}」了`); await loadProjects(); } catch (error) { toast(error.message); }
   });
   function giveHtml(projectId) {
-    const shared = new Set(['editorial', 'publishing']);
-    const can = [...seats.values()].filter(b => b.state !== 'paused').map(b => ({ b, p: list.find(p => p.id === b.post) })).filter(({ p }) => !p || p.project === projectId || shared.has(p.room)).sort((x, y) => (y.p?.project === projectId) - (x.p?.project === projectId));
+    const shared = new Set(['editorial', 'publishing']), maintIds = new Set((window.MassMaint?.() || []));
+    const can = [...seats.values()].filter(b => b.state !== 'paused').map(b => ({ b, p: list.find(p => p.id === b.post) })).filter(({ p }) => !p || p.project === projectId || shared.has(p.room) || (p.room === 'legacy' && maintIds.has(projectId))).sort((x, y) => (y.p?.project === projectId) - (x.p?.project === projectId));
     return can.length ? `<select class="work-give" aria-label="派给"><option value="">派给…</option>${can.map(({ b, p }) => `<option value="${esc(b.id)}">${esc(b.name)}${p ? ` · ${esc(p.name)}` : b.lead ? ' · 主管' : ''}</option>`).join('')}</select>` : '';
   }
   window.MassPosts = { load, html, giveHtml, open };

@@ -268,13 +268,25 @@ handle('quota:get', async force => {
   return Object.fromEntries(Object.entries(quotas).map(([k, q]) => [k, { ...quotaView.view(q), error: q.error || '' }]));
 });
 
+// 这台电脑底层的情况（主管排查用，跟着设备登记同步到每台）：只放状态，不放任何 key、token
+function healthOf() {
+  const out = { at: new Date().toISOString() };
+  try {
+    const sv = readJson(githubPath(), {});
+    out.github = sv.login ? { login: sv.login, renews: !!sv.refresh, expiresAt: sv.expiresAt ? new Date(sv.expiresAt).toISOString() : null, expired: !!sv.expiresAt && Date.now() > sv.expiresAt, error: gh.error || null } : { login: null };
+  } catch { out.github = { login: null }; }
+  out.sync = { on: !!syncTarget(), at: syncState.at, error: syncState.error || null };
+  try { const v = vaultView(); out.keys = { has: Object.fromEntries(PROVIDERS.map(p => [p, !!readKey(p)])), vault: v.inRepo, auto: v.auto, stale: v.stale }; } catch {}
+  out.quotaErrors = Object.fromEntries(Object.entries(quotas).filter(([, q]) => q.error).map(([k, q]) => [k, String(q.error).slice(0, 120)]));
+  return out;
+}
 function registerDevice() {
   if (!place.shouldRegister({ packaged: app.isPackaged, devSync: process.env.MASS_DEV_SYNC })) return;
   const d = device();
   const dir = path.join(dataDir(), 'devices');
   fs.mkdirSync(dir, { recursive: true });
   gitVer = gitVer || sync.gitVersion();
-  fs.writeFileSync(path.join(dir, `${d.id}.json`), JSON.stringify({ id: d.id, name: d.name, app: app.getVersion(), jobs: jobs.CAP, git: gitVer, models: engine.runnableModels(), tools: d.tools || {}, notes: d.notes || [], quota: Object.fromEntries(Object.entries(quotas).filter(([, q]) => q.tiers).map(([k, { error, ...q }]) => [k, q])), lastSeen: new Date().toISOString(), ...(linkServer?.port ? { lan: { ips: process.env.MASS_LINK_IPS ? process.env.MASS_LINK_IPS.split(',') : link.lanAddresses(), port: linkServer.port, key: linkKey() } } : {}) }, null, 2));
+  fs.writeFileSync(path.join(dir, `${d.id}.json`), JSON.stringify({ id: d.id, name: d.name, app: app.getVersion(), jobs: jobs.CAP, git: gitVer, models: engine.runnableModels(), tools: d.tools || {}, notes: d.notes || [], health: healthOf(), quota: Object.fromEntries(Object.entries(quotas).filter(([, q]) => q.tiers).map(([k, { error, ...q }]) => [k, q])), lastSeen: new Date().toISOString(), ...(linkServer?.port ? { lan: { ips: process.env.MASS_LINK_IPS ? process.env.MASS_LINK_IPS.split(',') : link.lanAddresses(), port: linkServer.port, key: linkKey() } } : {}) }, null, 2));
 }
 
 // 这台电脑上装了什么：在 bot 跑命令的那个 shell 里真跑一下 --version，跑得通才算有（Windows 的 python3 占位程序跑不通）
@@ -540,6 +552,10 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
       if (mine && !mine.run.work) { mine.run.work = ref; store.saveRun(mine.bot, mine.run); }
     }),
     ...(bot().profile.gear.some(g => g.id === 'weekly-checkup') ? { checkup: a => runCheckup(bot(), a) } : {}),
+    maint: {   // 主管的底层排查、省钱排查：带着对应装备才有
+      ...(bot().profile.gear.some(g => g.id === 'system-check') ? { system: () => { registerDevice(); return require('./health').report(dataDir()); } } : {}),
+      ...(bot().profile.gear.some(g => g.id === 'token-check') ? { tokens: a => require('./health').usageReport(store.list(dataDir()).map(b => ({ name: b.name, model: b.model, runs: store.runs(b), schedules: store.schedules(b) })), { days: Math.min(30, Math.max(1, Number(a.days) || 7)) }) } : {}),
+    },
     // 上了岗先在自己办公室的记忆里找；没有，或者自己说要（all），才翻整个图书馆
     recall: (query, all = false) => {
       const d = dataDir(), room = all ? null : roomMem.forPost(d, bot().post);

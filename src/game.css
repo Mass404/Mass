@@ -878,3 +878,44 @@ body.g-on #project .proj-title .proj-act { opacity: 1; visibility: visible; }
 .mem-row { display: flex; gap: 16px; align-items: center; min-height: 42px; padding: 0 10px; cursor: pointer; } .mem-row:hover { background: #fff3d6; }
 .mem-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .mem-row em { flex: none; font-style: normal; color: #8a6a50; }
 .mem-item.open .mem-row span { white-space: normal; padding: 8px 0; } .mem-body { padding: 0 10px 12px; }
+
+/* 楼顶夜空：等你确认的事（game.js placeSky）。一条一行叠在顶栏下面，楼往下让出这块（viewArea），不挡房间 */
+#g-sky { position: fixed; left: 50%; transform: translateX(-50%); width: min(1100px, calc(100vw - 40px)); z-index: 3; display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+#g-sky[hidden] { display: none; }
+.g-ask { display: flex; align-items: center; gap: 8px; height: 36px; box-sizing: border-box; padding: 0 6px 0 10px; background: #fff3d6; color: #3b2a2a;
+  box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 -3px 0 #e0c89a, 0 0 0 2px #e39a1d, 3px 3px 0 2px rgb(0 0 0 / .35); animation: g-ask-in .25s steps(3) both; }
+@keyframes g-ask-in { from { transform: translateY(-10px); opacity: 0; } }
+.g-ask.sent { opacity: .45; pointer-events: none; }
+.g-ask-who { color: #b04a3a; white-space: nowrap; flex: none; }
+.g-ask-who small { color: #8a6a50; margin-left: 6px; }
+.g-ask-q { flex: 1 1 auto; min-width: 8em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-ask button { flex: none; border: 0; cursor: pointer; font: inherit; height: 26px; padding: 0 9px; white-space: nowrap; }
+.g-ask-opt { background: #4f9e5c; color: #fffaee; box-shadow: inset 0 0 0 2px #2f6b3a, inset 0 -3px 0 #2f6b3a; }
+.g-ask-opt:hover { background: #5cb36a; }
+.g-ask-in { flex: 0 1 12em; min-width: 5em; height: 26px; box-sizing: border-box; padding: 0 6px; border: 0; background: #fffaee; box-shadow: inset 0 0 0 2px #8c6f4e; font: inherit; color: #3b2a2a; }
+.g-ask-send, .g-ask-open { background: #efe2c4; color: #3b2a2a; box-shadow: inset 0 0 0 2px #8c6f4e; }
+.g-ask-more { align-self: center; border: 0; cursor: pointer; font: inherit; height: 26px; padding: 0 12px; background: #3b2a2a; color: #fffaee; box-shadow: 0 0 0 2px #e39a1d; }
+body.g-on #g-sky * { font-size: var(--fs, 12px) !important; line-height: 1.5 !important; }
+
+/* 机房 key 卡（12-21 精简）：key 框在右边一条，额度每档一格排一行：档名 条 剩% 几时恢复 */
+.tool-card.key-card .tool-sw .s-key { width: 13em !important; height: 28px !important; }
+.q-lines { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+.q-lines .q-line { display: inline-flex; align-items: center; gap: 5px; min-height: 22px; white-space: nowrap; }
+.q-lines .q-line .q-bar { width: 56px; }
+.q-lines .q-line > span { color: #7d7064; }
+.tool-card.key-card { row-gap: 4px; }   /* 第一行：图标 名字 …… key 框；第二行：额度横排 */
+.tool-card.key-card .tool-sw { grid-column: 3 / -1; grid-row: 1; }
+.tool-card.key-card .tool-mid { grid-column: 2 / -1; grid-row: 2; }
+.tool-card.key-card .tool-mid:not(:has(.q-lines, .q-err)) { display: none; }
+.tool-card.key-card .tool-mid .q-lines { gap: 4px 14px; }
+.tool-card.key-card .tool-sw .s-key { width: 12em !important; }
+.tool-card.key-card .tool-mid, .tool-card.key-card .tool-more, .tool-card.key-card [data-quota] { width: 100%; align-items: stretch; }
+.tool-card.key-card .tool-mid .q-lines { width: 100%; flex-wrap: wrap; }
+.tool-card.key-card { align-content: start; }
+/* 每档一小列并排：「5时 100%」/ 条 / 「04:29恢复」，三档占一块，比一档一行矮得多 */
+.tool-card.key-card .q-lines { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 2px 18px; }
+.tool-card.key-card .q-lines .q-line { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto auto; align-items: center; gap: 1px 6px; min-height: 0; }
+.tool-card.key-card .q-lines .q-line .q-bar { grid-column: 1 / -1; grid-row: 2; width: 100%; height: 8px; }
+.tool-card.key-card .q-lines .q-line > span { grid-column: 1 / -1; grid-row: 3; font-size: var(--fs1, 13px) !important; }
+.tool-card.key-card .q-lines .q-line b { justify-self: end; }
+body.g-on #project .pw-row .pw-why { display: inline-block; margin-right: 6px; padding: 0 5px; background: #c2392c; color: #fffaee; }
