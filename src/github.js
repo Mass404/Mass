@@ -147,24 +147,24 @@ async function whoami({ fetch, apiBase, token }) {
 }
 
 const eqName = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
-function checkRepo(j, login) {
-  if (!eqName(j.owner?.login, login) || !eqName(j.name, REPO)) return null;
+function checkRepo(j, login, name = REPO) {
+  if (!eqName(j.owner?.login, login) || !eqName(j.name, name)) return null;
   if (j.private !== true) throw Object.assign(new Error(`${j.owner.login}/${j.name} 是公开仓库，不往里同步。改成私有或换个名字`), { isPublic: true });
   return { owner: String(j.owner.login), repo: String(j.name) };
 }
 
 /** 这个用户自己名下、叫 MassData 的私有仓库；没有返回 null；同名但公开的抛错 */
-async function findRepo({ fetch, apiBase, token, login }) {
-  const r = await api(fetch, apiBase, token, 'GET', `/repos/${encodeURIComponent(login)}/${REPO}`);
+async function findRepo({ fetch, apiBase, token, login, name = REPO }) {
+  const r = await api(fetch, apiBase, token, 'GET', `/repos/${encodeURIComponent(login)}/${name}`);
   if (r.status === 404) return null;
   if (!r.ok) throw new Error(`GitHub 回了 ${r.status}`);
-  return checkRepo(await r.json(), login);   // 改过名 / 转让过的会被 GitHub 转到别的仓库上：owner、name 对不上就当没有
+  return checkRepo(await r.json(), login, name);   // 改过名 / 转让过的会被 GitHub 转到别的仓库上：owner、name 对不上就当没有
 }
 
-async function createRepo({ fetch, apiBase, token, login }) {
-  const r = await api(fetch, apiBase, token, 'POST', '/user/repos', { name: REPO, private: true });
+async function createRepo({ fetch, apiBase, token, login, name = REPO }) {
+  const r = await api(fetch, apiBase, token, 'POST', '/user/repos', { name, private: true });
   if (r.status !== 201) throw new Error(`建不了仓库：GitHub 回了 ${r.status}`);
-  const repo = checkRepo(await r.json(), login);
+  const repo = checkRepo(await r.json(), login, name);
   if (!repo) throw new Error('建出来的仓库对不上，没拿来同步');
   return repo;
 }

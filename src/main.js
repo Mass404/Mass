@@ -1681,6 +1681,91 @@ handle('works:reopen', (projectId, workId, input) => projects.reopen(dataDir(), 
 handle('projects:scopes', () => projects.scopes(dataDir()));
 handle('projects:memory', (id, opts) => { const r = roomMem.browse(dataDir(), id, opts || {}); return { ...r, items: withUse(r.items) }; });
 handle('works:done', (projectId, workId, input) => projects.done(dataDir(), projectId, workId, input || {}));
+// ---------------------------------------------------------------- 编辑部稿件（src/editorial.js）
+// 稿件页：用户审稿（通过 / 打回）、交给编辑、发完清理本机素材。文稿另存到 GitHub 私有仓库 MassEditorial
+const editorial = require('./editorial');
+const edProject = () => projects.projects(dataDir()).find(p => posts.roomOf(p).room === 'editorial');
+const edMedia = workId => editorial.mediaDir(app.getPath('userData'), workId);
+function edWork(projectId, workId) {
+  const f = projects.find(dataDir(), String(workId));
+  if (f.project.id !== projectId || !editorial.isPiece(f.work)) throw new Error('这件事里没有稿件');
+  return f.work;
+}
+// 交给岗位上的人：没人在岗、在忙就说清楚，不悄悄丢掉
+function edSend(postId, projectId, workId, task, first) {
+  const post = posts.list(dataDir()).find(p => p.id === postId);
+  const bot = post?.bot && store.list(dataDir()).find(b => b.id === post.bot);
+  if (!bot) throw new Error(`编辑部的「${post?.name || postId}」岗还没人，先在人事部安排`);
+  dispatchTask(bot, { task, who: '你', first, title: first, workFor: () => ({ project: projectId, id: workId }) });
+  return bot.name;
+}
+handle('pieces:get', (projectId, workId) => {
+  const w = edWork(projectId, workId), editor = posts.list(dataDir()).find(p => p.id === 'editorial-editor');
+  return { ...editorial.pieceOf(w), media: edMedia(w.id), hasMedia: fs.existsSync(edMedia(w.id)), editor: editor?.bot ? store.list(dataDir()).find(b => b.id === editor.bot)?.name || '' : '', archive: edArchive.view() };
+});
+handle('pieces:approve', (projectId, workId) => {
+  const w = edWork(projectId, workId);
+  projects.log(dataDir(), projectId, w.id, { who: '你', kind: '答', text: '通过（稿件页）', ref: projects.approvalRef(w, '通过') });
+  edArchive.soon();
+  return true;
+});
+handle('pieces:reject', (projectId, workId, note) => {
+  const w = edWork(projectId, workId), text = String(note || '').trim();
+  if (!text) throw new Error('写一句要怎么改');
+  projects.log(dataDir(), projectId, w.id, { who: '你', kind: '返工', text, ref: { approved: '' } });
+  const by = editorial.pieceOf(w).by, bot = store.list(dataDir()).find(b => b.name === by);
+  if (!bot) return { sent: '' };
+  try {
+    dispatchTask(bot, { task: `「${w.title}」用户打回了，按这句改一版：${text}\n\n只改用户说的地方，别的保持原样。改好用 work_log 记 kind=提交，正文是整篇新稿。`, who: '你', first: `按意见改稿：${text.slice(0, 30)}`, title: `改稿：${w.title}`.slice(0, 40), workFor: () => ({ project: projectId, id: w.id }) });
+    return { sent: bot.name };
+  } catch (e) { return { sent: '', why: e.message }; }
+});
+handle('pieces:toEditor', (projectId, workId) => {
+  const w = edWork(projectId, workId), piece = editorial.pieceOf(w);
+  if (!piece.approved) throw new Error('稿子还没通过');
+  fs.mkdirSync(edMedia(w.id), { recursive: true });
+  return edSend('editorial-editor', projectId, w.id, [
+    `加工「${w.title}」并填好各平台的发布页。`,
+    `正文以这件事里最新一版提交为准，用户已经通过，一个字都不改；要改字就写给主笔。`,
+    `先调 brand 看 writing 里「加工和发布」那一节和 rules，再照「加工一篇文章」配图、加链接和平台组件，个人号长文结尾放作者卡片。`,
+    `图片、视频放在这个本机目录：${edMedia(w.id)}（不进仓库，发完用户会清理）。`,
+    `每个平台在 Mass 的浏览器里只填好内容、选好标签和封面，停在发布按钮前，告诉用户去点。发布按钮只由用户点。`,
+    `用户发完一个平台，用 work_log 记 kind=动手，text 写哪个平台发了，ref 带 platform 和 url。`,
+  ].join('\n'), `加工并填好发布页：${w.title}`.slice(0, 40));
+});
+handle('pieces:clean', (projectId, workId) => {
+  const w = edWork(projectId, workId);
+  fs.rmSync(edMedia(w.id), { recursive: true, force: true });
+  projects.log(dataDir(), projectId, w.id, { who: '你', kind: '备注', text: '发完了，清掉了本机的图片和视频', ref: { cleaned: true } });
+  edArchive.soon();
+  return true;
+});
+handle('pieces:open', url => { if (/^https:\/\//.test(String(url))) require('electron').shell.openExternal(String(url)); return true; });
+// 文稿仓库：用 GitHub 登录了才存；先等 3 秒攒一攒，之后每 10 分钟对一次（编辑记的链接也就跟着进去）
+const edArchive = (() => {
+  let timer = null, busy = false, state = { at: '', error: '', repo: '' };
+  async function run() {
+    timer = null;
+    if (busy) return soon();
+    const saved = readJson(githubPath(), {}), p = edProject();
+    if (!saved.token || saved.expired || !p) return;
+    const works = projects.works(dataDir(), p.id);
+    if (!works.some(editorial.isPiece)) return;
+    busy = true;
+    try {
+      const token = await ghFresh();
+      if (!token) return;
+      const opts = { fetch: gh.fetch, apiBase: gh.apiBase, token, login: saved.login, name: editorial.REPO };
+      const repo = await github.findRepo(opts) || await github.createRepo(opts);
+      await editorial.archive({ dir: path.join(app.getPath('userData'), 'editorial'), transport: ghTransport(repo), works, device: device().name });
+      state = { at: new Date().toISOString(), error: '', repo: `${repo.owner}/${repo.repo}` };
+    } catch (e) { state = { ...state, error: e.message }; console.error('文稿仓库', e.message); }
+    finally { busy = false; }
+  }
+  function soon() { clearTimeout(timer); timer = setTimeout(run, 3000); }
+  setInterval(() => { if (!timer) soon(); }, 10 * 60e3).unref?.();
+  return { soon, view: () => state };
+})();
 // 用户在「现在」页提需求：当作用户亲自发给主管的一件活；主管忙就拒（先不排队）
 handle('lead:ask', text => {
   const task = String(text || '').trim();

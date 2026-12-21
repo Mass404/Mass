@@ -748,7 +748,10 @@ async function renderProject() {
   if (view !== 'project' || proj.id !== id || proj.mem !== mem) return;
   const typing = document.activeElement?.id === 'proj-mem-q' ? document.activeElement : null, typed = typing?.value;
   const work = proj.work && projData.find(w => w.id === proj.work);
-  const html = work ? workHtml(p, work) : mem ? memHtml(p) : projectHtml(p);
+  // 编辑部的稿件：多一块审稿、交编辑、清理的面板
+  const piece = work && p.room === 'editorial' ? await window.mass.piece(p.id, work.id).then(r => (r.ok ? r.value : null), () => null) : null;
+  if (view !== 'project' || proj.id !== id) return;
+  const html = work ? workHtml(p, work, piece) : mem ? memHtml(p) : projectHtml(p);
   // 还是同一屏就留着外框：翻到第几页记在它身上，重画不跳回第一页
   const screen = JSON.stringify([id, work?.id, mem?.kind, mem?.q]), body = box.querySelector('.proj-body');
   if (body && body.dataset.screen === screen) body.innerHTML = html;
@@ -825,7 +828,26 @@ $('#project').addEventListener('input', e => {
 // ---- 一件事
 const EV_REF = e => [e.ref?.commit ? `提交 ${String(e.ref.commit).slice(0, 8)}` : '', e.ref?.version ? `版本 ${e.ref.version}` : '', e.ref?.files ? `${[].concat(e.ref.files).join('、')}` : ''].filter(Boolean).join(' · ');
 
-function workHtml(p, w) {
+// 稿件面板：正文全文 + 这一步该点的按钮。发布按钮永远在平台页面上，由用户亲手点
+function pieceHtml(c) {
+  if (!c || !c.text) return '';
+  const acts = {
+    '待你审': `<button class="button primary" data-act="pc-ok">通过</button><input class="pc-note" placeholder="哪里要改，写一句就打回给主笔" autocomplete="off" aria-label="打回意见"><button class="link-quiet" data-act="pc-no">打回</button>`,
+    '打回了': '<span class="muted small">等主笔改好再交一版</span>',
+    '已通过': c.editor ? `<button class="button primary" data-act="pc-edit">交给编辑（${esc(c.editor)}）配图、填好发布页</button>` : '<span class="muted small">编辑岗还没人，在人事部安排一个就能交过去</span>',
+    '已发布': c.hasMedia ? '<button class="link-quiet" data-act="pc-clean">都发完了：清掉本机的图片和视频</button>' : '',
+  }[c.stage] || '';
+  const links = c.links.map(l => `<a class="pc-link" href="${esc(l.url)}" data-act="pc-open">${esc(l.platform)}</a>`).join('');
+  const arc = c.archive?.error ? `文稿仓库没存上：${c.archive.error}` : c.archive?.repo ? `已存到 ${c.archive.repo}` : '';
+  // 一段一块：房间里按页翻（不滚动），长文也能分页；按钮放在最上面，不用翻到底
+  const paras = c.text.trim().split(/\n\s*\n/).map(t => `<p class="pc-p keep-lines ${/^\[配图/.test(t.trim()) ? 'pc-img' : ''} ${/^#/.test(t.trim()) ? 'pc-h' : ''}">${esc(t.trim().replace(/^#+\s*/, '')).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')}</p>`).join('');
+  return `<section class="piece">
+    <div class="pc-head"><span class="pc-stage" data-stage="${esc(c.stage)}">${esc(c.stage)}</span><span class="muted small">第 ${c.version} 版 · ${esc(nameOf(c.by))} 交的</span>${links ? `<span class="pc-links">${links}</span>` : ''}${arc ? `<span class="muted small pc-arc">${esc(arc)}</span>` : ''}</div>
+    ${acts ? `<div class="pc-acts">${acts}</div>` : ''}
+  </section>${paras}`;
+}
+
+function workHtml(p, w, piece) {
   const total = usageText(sumUsage(w.events));
   const ev = w.events.map((e, i) => {
     const key = `${w.id}/${e.id}`;
@@ -844,6 +866,7 @@ function workHtml(p, w) {
   return `<div class="proj-title"><button class="link-quiet" data-act="p-back">‹ ${esc(p.name)}</button></div>
     ${proj.titleEditing ? `<input class="work-title work-title-input" value="${esc(w.title)}" autocomplete="off" aria-label="标题">` : `<h1 class="work-title" data-act="p-title">${esc(w.title)}</h1>`}
     <div class="work-meta">${avatar(w.by, 'xs')}<span>${esc(nameOf(w.by))} 提出</span>${total ? `<span>${esc(total)}</span>` : ''}<span>${w.status === 'done' ? '已完成' : w.waiting ? `进行中 · 等 ${esc(nameOf(w.waiting))}` : '进行中'}</span><span>你 ${w.interventions || 0} 次</span></div>
+    ${pieceHtml(piece)}
     <div class="ev-list">${ev}</div>
     <form class="pw-note" data-work="${esc(w.id)}"><input autocomplete="off" aria-label="备注"><button class="link-quiet" type="button" data-act="${w.status === 'done' ? 'p-reopen' : 'p-finish'}">${w.status === 'done' ? '重开' : '完成'}</button>${w.status === 'done' ? '' : window.MassPosts?.giveHtml(p.id) || ''}</form>`;
 }
@@ -918,6 +941,15 @@ $('#project').addEventListener('click', async e => {
       if (evOpen.has(key)) evOpen.delete(key); else evOpen.add(key);
       return renderProject();
     }
+    if (act === 'pc-ok') { await call(window.mass.approvePiece(p.id, proj.work)); await loadProjects(); return; }
+    if (act === 'pc-no') {
+      const r = await call(window.mass.rejectPiece(p.id, proj.work, $('#project .pc-note')?.value || ''));
+      toast(r.sent ? `打回了，已交给${r.sent}改` : `打回了${r.why ? `，但没交给主笔：${r.why}` : ''}`);
+      await loadProjects(); return;
+    }
+    if (act === 'pc-edit') { const who = await call(window.mass.pieceToEditor(p.id, proj.work)); toast(`交给${who}了，填好会叫你去点发布`); await loadProjects(); return; }
+    if (act === 'pc-clean') { await call(window.mass.cleanPiece(p.id, proj.work)); await loadProjects(); return; }
+    if (act === 'pc-open') { e.preventDefault(); window.mass.openPieceLink(b.getAttribute('href')); return; }
     if (act === 'p-finish') { await call(window.mass.doneWork(p.id, proj.work, { who: '你' })); await loadProjects(); return; }
     if (act === 'p-reopen') { await call(window.mass.reopenWork(p.id, proj.work, { who: '你' })); await loadProjects(); return; }
   } catch (error) { toast(error.message); }
