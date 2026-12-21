@@ -5,7 +5,7 @@ const path = require('path');
 const projects = require('./projects');
 
 // 厂牌配置：数据目录/brand/ 下的这几个文件，缺哪个就给空
-const BRAND_FILES = ['brand.json', 'rules.json', 'games.json', 'guide.md'];
+const BRAND_FILES = ['brand.json', 'rules.json', 'games.json', 'guide.md', 'writing.md', 'writing-examples.md'];
 
 // 老数据里没有「厂牌」项目就补上
 function ensureBrand(dir) {

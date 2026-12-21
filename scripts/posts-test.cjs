@@ -61,6 +61,33 @@ ok('另一台加的岗位也在', !!at('SOL', '美术'));
 projects.removeProject(dir, P('SOL').id);
 ok('项目删了，岗位不再列，人就空出来', !posts.list(dir).some(p => p.id === a.id) && !posts.of(dir, x));
 
+// 编辑部从五个岗改成三个（12-20）：老数据照改一次，在岗的人跟着走；旧的发帖装备换成「填好不点发布」
+{
+  const old = fs.mkdtempSync(path.join(os.tmpdir(), 'mass-posts-old-'));
+  posts.ensure(old);
+  const ed = projects.projectList(old).find(p => posts.roomOf(p).room === 'editorial').id;
+  const list = JSON.parse(fs.readFileSync(path.join(old, 'posts.json'), 'utf8')).filter(p => !p.id.startsWith('editorial-'));
+  const mkp = (key, name, extra = {}) => ({ id: `editorial-${key}`, project: ed, name, job: '', gearAdd: [], gearOff: [], limits: ['ask-first', 'no-password'], note: '', createdAt: '2026-12-20T00:00:00.000Z', ...extra });
+  fs.writeFileSync(path.join(old, 'posts.json'), JSON.stringify([...list, mkp('writer', '主笔', { job: 'writer', bot: 'w1', since: '2026-12-20T01:00:00.000Z' }), mkp('cards', '图文编辑'), mkp('video', '视频编辑'), mkp('games', '游戏宣发'), mkp('ops', '运营', { bot: 'o1', since: '2026-12-20T02:00:00.000Z' })]));
+  posts.ensure(old);
+  const names = JSON.parse(fs.readFileSync(path.join(old, 'posts.json'), 'utf8')).filter(p => p.id.startsWith('editorial-'));
+  ok('编辑部改成主笔、编辑、视频', names.map(p => p.name).join() === '主笔,编辑,视频', names.map(p => p.name).join());
+  ok('在岗的人跟着走', names[0].bot === 'w1' && names[1].bot === 'o1' && !names[2].bot);
+  ok('编辑不点发布', names[1].limits.includes('no-publish') && names[1].job === 'editor');
+  posts.ensure(old);
+  ok('只改一次', JSON.parse(fs.readFileSync(path.join(old, 'posts.json'), 'utf8')).filter(p => p.id.startsWith('editorial-')).length === 3);
+  const gf = path.join(old, 'gear', 'publish-xiaoheihe', 'GEAR.md');
+  gear.ensure(old);
+  fs.writeFileSync(gf, fs.readFileSync(gf, 'utf8').replace(/在 Mass 的浏览器[^\n]*/, '发前把定稿给用户看，用户点头再发；只在用户的 Chrome 里发。'));
+  const jf = path.join(old, 'gear', 'jobs.json');
+  fs.writeFileSync(jf, JSON.stringify(JSON.parse(fs.readFileSync(jf, 'utf8')).filter(j => j.id !== 'editor' && j.id !== 'video')));
+  gear.ensure(old);
+  ok('旧的发帖装备换成填好就停', /停在发布按钮前/.test(fs.readFileSync(gf, 'utf8')) && !/用户的 Chrome/.test(fs.readFileSync(gf, 'utf8')));
+  const jobs = JSON.parse(fs.readFileSync(jf, 'utf8'));
+  ok('职业表补上编辑和视频', ['editor', 'video'].every(id => jobs.some(j => j.id === id)) && jobs.find(j => j.id === 'writer').gear[0] === 'column-article');
+  fs.rmSync(old, { recursive: true, force: true });
+}
+
 for (const d of [dir, other, real]) fs.rmSync(d, { recursive: true, force: true });
 console.log(fail ? `${fail} 项没过` : '全部通过');
 process.exit(fail ? 1 : 0);

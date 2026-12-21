@@ -71,6 +71,21 @@ function upgrade(dataDir) {
     const f = fileOf(dataDir, 'weekly-checkup');
     if (fs.readFileSync(f, 'utf8').includes('（还没写。')) fs.writeFileSync(f, gearMd(seed.GEAR.find(g => g.id === 'weekly-checkup')));
   } catch {}
+  for (const [id, mark] of Object.entries(seed.REWRITTEN || {})) {
+    const f = fileOf(dataDir, id);
+    try { if (fs.readFileSync(f, 'utf8').includes(mark)) fs.writeFileSync(f, gearMd(seed.GEAR.find(g => g.id === id))); } catch {}
+  }
+  // 编辑部改成主笔 / 编辑 / 视频（12-20）：职业表里没有「编辑」就补上编辑、视频，写稿加上「写一篇文章」
+  try {
+    const jobs = JSON.parse(fs.readFileSync(jf, 'utf8'));
+    if (!jobs.some(j => j.id === 'editor')) {
+      const w = jobs.find(j => j.id === 'writer');
+      if (w && !(w.gear || []).includes('column-article')) w.gear = ['column-article', ...(w.gear || [])];
+      const at = jobs.findIndex(j => j.id === 'promo');
+      jobs.splice(at < 0 ? jobs.length : at + 1, 0, ...seed.JOBS.filter(j => j.id === 'editor' || j.id === 'video'));
+      fs.writeFileSync(jf, JSON.stringify(jobs, null, 2) + '\n');
+    }
+  } catch {}
   for (const [id, [was, now]] of Object.entries(seed.RETITLED || {})) {
     const f = fileOf(dataDir, id);
     try {

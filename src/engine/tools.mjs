@@ -74,7 +74,7 @@ export function workTools(w) {
     t('work_start', '在项目里开一件事，返回它的 id。如果你这次运行还没挂事，就挂到这件上。', obj({ project: str('项目名（projects 能看到）'), title: str('这件事要做成什么，30 字内'), text: str('提出时的原话或背景，可不填') }, ['project', 'title']), a => w.start(a)),
     t('work_log', '往一件事里记一条自己做的事。kind：审查 / 返工 / 动手 / 备注 / 问 / 答 / 提交 / 发版。派活、交回 Mass 自己会记，不用报。', obj({ work: str('事的 id'), kind: str('类型'), text: str('一句话；提交时写完整的稿件各平台版本，或一条互动的原文'), ref: { type: 'object', description: '可选：{files:[…]} / {commit} / {run, bot}；互动提交 {platform, target, action}；发出去后的动手 {platform, url}' } }, ['work', 'kind', 'text']), a => w.log(a)),
     t('work_done', '这件事做完了：标记完成，不再等任何人。', obj({ work: str('事的 id'), text: str('一句话交代结果') }, ['work']), a => w.done(a)),
-    t('brand', '厂牌配置：brand（品牌与各平台）、rules（规则）、games（游戏）、guide（写作指南），缺的给空。写稿、起草互动前读。', obj({}), () => w.brand()),
+    t('brand', '厂牌配置：brand（品牌与各平台）、rules（规则）、games（游戏）、guide（写作指南）、writing（主笔的写法、各栏目格式、用户改过的意见）、writing-examples（用户改稿的前后对照），缺的给空。作者卡片这类固定素材在数据目录 brand/assets。写稿、加工、起草互动前读。', obj({}), () => w.brand()),
     t('piece_status', '一件事里稿件 / 互动的放行状态：{ approved, hash, posted, items }。approved 只在用户通过了最新一版提交时为真，对外发布前以它为准。', obj({ work: str('事的 id') }, ['work']), a => w.pieceStatus(a)),
     t('work_rename', '改一件事的标题。', obj({ work: str('事的 id'), title: str('新标题') }, ['work', 'title']), a => w.rename(a)),
     t('works', '看事的列表：状态、谁提出、现在等谁。不填 project 就列所有项目的。', obj({ project: str('项目名，可不填'), status: { type: 'string', enum: ['open', 'done'], description: '可不填' } }), a => w.works(a)),

@@ -15,7 +15,7 @@ const OC = [
   { id: 'jev-1.14', type: 'decision', api: { systemone: {} }, recommended_api: 'systemone' },
 ];
 const cc = (id, ...eps) => ({ id, name: id, context_length: 1000000, supported_endpoints: eps });
-const CC = [cc('claude-sonnet-5-5', '/messages'), cc('claude-opus-5-5', '/messages'), cc('gpt-6-luna', '/chat/completions', '/responses'), cc('deepseek/deepseek-v4.1-flash', '/chat/completions', '/responses', '/messages'), cc('zai-org/GLM-5.2', '/chat/completions'), cc('x/unheard-of', '/chat/completions'), cc('x/none', '/systemone')];
+const CC = [cc('claude-sonnet-5-5', '/messages'), cc('claude-opus-5-5', '/messages'), cc('gpt-6-luna', '/chat/completions', '/responses'), cc('deepseek/deepseek-v4.1-flash', '/chat/completions', '/responses', '/messages'), cc('google/gemini-helium', '/chat/completions', '/responses'), cc('zai-org/GLM-5.2', '/chat/completions'), cc('x/unheard-of', '/chat/completions'), cc('x/none', '/systemone')];
 let listDown = false, sent = [];
 globalThis.fetch = async (input, init) => {
   const url = String(input?.url || input), headers = new Headers(init?.headers || input?.headers);
@@ -32,12 +32,12 @@ const bot = model => ({ name: 't', duty: '', model, dir: work, workdir: work, ro
   ok('一天内不重拉', await P.refreshModels() === false);
   ok('同样的列表不算变化', await P.refreshModels({ force: true }) === false);
   const all = P.knownModels();
-  ok('两家都在；不是聊天的、地址不是自家的、接口不会说的不收', all.join() === 'ocgo/deepseek-v4.1-flash,ocgo/glm-5.4,ocgo/brand-new,ocgo/grok-4.7,cmdcode/claude-sonnet-5-5,cmdcode/claude-opus-5-5,cmdcode/gpt-6-luna,cmdcode/deepseek/deepseek-v4.1-flash,cmdcode/zai-org/GLM-5.2,cmdcode/x/unheard-of', all.join());
+  ok('两家都在；不是聊天的、地址不是自家的、接口不会说的不收', all.join() === 'ocgo/deepseek-v4.1-flash,ocgo/glm-5.4,ocgo/brand-new,ocgo/grok-4.7,cmdcode/claude-sonnet-5-5,cmdcode/claude-opus-5-5,cmdcode/gpt-6-luna,cmdcode/deepseek/deepseek-v4.1-flash,cmdcode/google/gemini-helium,cmdcode/zai-org/GLM-5.2,cmdcode/x/unheard-of', all.join());
   ok('没 key 的那家不算能跑', P.runnableModels().every(m => m.startsWith('ocgo/')) && P.runnableModels().length === 4);
   ok('看图：按列表和已有资料，不知道的当看不了', P.canSee('ocgo/glm-5.4') && !P.canSee('ocgo/brand-new') && P.canSee('cmdcode/claude-sonnet-5-5') && !P.canSee('cmdcode/zai-org/GLM-5.2') && !P.canSee('cmdcode/x/unheard-of'));
   const ef = P.modelEfforts();
   ok('思考档位：列表写了的照列表', ef['ocgo/glm-5.4']?.join() === 'low,high');
-  ok('思考档位：Command Code 只给 Claude、GPT', !!ef['cmdcode/claude-sonnet-5-5'] && !!ef['cmdcode/gpt-6-luna'] && !ef['cmdcode/deepseek/deepseek-v4.1-flash']);
+  ok('思考档位：Command Code 给 Claude、GPT 和 Gemini（低中高）', !!ef['cmdcode/claude-sonnet-5-5'] && !!ef['cmdcode/gpt-6-luna'] && !ef['cmdcode/deepseek/deepseek-v4.1-flash'] && ef['cmdcode/google/gemini-helium']?.join() === 'low,medium,high', JSON.stringify(ef['cmdcode/google/gemini-helium']));
   ok('默认只列推荐的', P.firstModels().join() === 'ocgo/deepseek-v4.1-flash,ocgo/brand-new,cmdcode/claude-sonnet-5-5,cmdcode/gpt-6-luna,cmdcode/deepseek/deepseek-v4.1-flash', P.firstModels().join());
   ok('GOAT 外的标出来', P.outsideModels().join() === 'cmdcode/claude-opus-5-5,cmdcode/x/unheard-of,cmdcode/x/none' || P.outsideModels().join() === 'cmdcode/claude-opus-5-5,cmdcode/x/unheard-of', P.outsideModels().join());
   await P.setKey('cmdcode', 'K-CC');
@@ -67,6 +67,8 @@ const bot = model => ({ name: 't', duty: '', model, dir: work, workdir: work, ro
   a.dispose(); b.dispose();
   const hi = await go('cmdcode/claude-sonnet-5-5', 'high');
   ok('Claude 选了强度会带上', JSON.stringify(hi.body.output_config || hi.body.thinking || '').includes('high'), JSON.stringify(Object.keys(hi.body)));
+  const gm = await go('cmdcode/google/gemini-helium', 'medium'), g0 = await go('cmdcode/google/gemini-helium');
+  ok('Gemini 选了中档带 reasoning_effort，不选不带', gm.body.reasoning_effort === 'medium' && !('reasoning_effort' in g0.body), JSON.stringify([gm.body.reasoning_effort, g0.body.reasoning_effort]));
   listDown = true;
   ok('拉不到：留着上次的', await P.refreshModels({ force: true }) === false && P.knownModels().length === all.length);
   const files = fs.readdirSync(agentDir).map(f => fs.statSync(path.join(agentDir, f)).isFile() ? fs.readFileSync(path.join(agentDir, f), 'utf8') : '').join('');

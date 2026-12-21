@@ -64,6 +64,7 @@ function fromOpenCode(m, known) {
 }
 
 /** Command Code 的一条。Claude 只走 /messages，GPT 走 /responses，别的走 /chat/completions */
+const GEMINI_LEVELS = { off: null, minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: null, max: null };
 function fromCommandCode(m, known) {
   const eps = m?.supported_endpoints || [];
   const s = slug(m.id);
@@ -77,14 +78,16 @@ function fromCommandCode(m, known) {
   const own = same.find(k => k.provider === (claude ? 'anthropic' : 'openai') && k.api === api);
   const any = own || same[0];
   const root = 'https://api.commandcode.ai/provider';
+  const gemini = /^google\//.test(m.id) && api === 'openai-completions';
   return {
     id: m.id, api, baseUrl: api === 'anthropic-messages' ? root : `${root}/v1`,
     ...base({ ...m, contextWindow: m.context_length, maxTokens: any?.maxTokens, cost: any?.cost }),
     input: same.length && (own ? [own] : same).every(k => (k.input || []).includes('image')) ? ['text', 'image'] : ['text'],
     // 思考强度怎么传，文档没写；Claude 和 GPT 走的是原厂接口格式，能照原厂的来，别的不列
-    reasoning: !!own?.reasoning,
-    ...(own?.thinkingLevelMap ? { thinkingLevelMap: own.thinkingLevelMap } : {}),
+    // Gemini 照 OpenAI 的 reasoning_effort 给低 / 中 / 高（12-21：用户要和 Antigravity 的 Helium Medium 比）。收不收文档没写，看返回的思考用量
+    ...(gemini ? { reasoning: true, thinkingLevelMap: GEMINI_LEVELS } : { reasoning: !!own?.reasoning, ...(own?.thinkingLevelMap ? { thinkingLevelMap: own.thinkingLevelMap } : {}) }),
     compat: {
+      ...(gemini ? { supportsReasoningEffort: true } : {}),
       ...(api === 'anthropic-messages' && own?.compat ? { forceAdaptiveThinking: own.compat.forceAdaptiveThinking, supportsTemperature: own.compat.supportsTemperature } : {}),
       ...(api === 'openai-completions' ? { supportsStore: false, supportsDeveloperRole: false, maxTokensField: 'max_tokens' } : {}),
       // 12-23 起每个请求要带会话编号，一段对话一个。pi 按会话发 x-session-affinity / session-id，它都认

@@ -19,11 +19,9 @@ const SEED = [
   { room: 'mass', key: 'coder', name: '程序', job: 'coder' },
   { room: 'mass', key: 'artist', name: '界面美术', job: 'artist' },
   { room: 'mass', key: 'tester', name: '测试', gearAdd: ['run-tests'] },
-  { room: 'editorial', key: 'writer', name: '主笔', job: 'writer', limits: OUT, note: '写个人 IP 的长文：小黑盒、X、公众号。' },
-  { room: 'editorial', key: 'cards', name: '图文编辑', job: 'artist', limits: OUT, note: '把长文改成小红书贴图，配封面。' },
-  { room: 'editorial', key: 'video', name: '视频编辑', gearAdd: ['video-script', 'promo-video'], limits: OUT, note: '做游戏推荐视频：抖音、B站、YouTube、TikTok。' },
-  { room: 'editorial', key: 'games', name: '游戏宣发', gearAdd: ['store-copy', 'short-post', 'week-schedule', 'promo-video'], limits: OUT, note: '自家游戏的节点、官宣、更新宣传。' },
-  { room: 'editorial', key: 'ops', name: '运营', job: 'promo', limits: OUT, note: '排期、发布、起草回复、记数据。' },
+  { room: 'editorial', key: 'writer', name: '主笔', job: 'writer', limits: ['no-password'], note: '用户的代笔，以用户的名义写文稿。只写、只研究怎么写好；配图和发布不归它。' },
+  { room: 'editorial', key: 'editor', name: '编辑', job: 'editor', limits: ['no-publish', 'no-password'], note: '配图、加链接和平台组件、做小红书贴图版，把内容填进发布页（发布由用户点），看数据和评论、找选题。' },
+  { room: 'editorial', key: 'video', name: '视频', job: 'video', limits: ['no-publish', 'no-password'], note: '只做视频，专门精进做视频；发布交给编辑。' },
   { room: 'publishing', key: 'store', name: '商店维护', gearAdd: ['edit-store-page', 'store-copy', 'store-shot'], limits: OUT, note: '维护所有在售游戏的商店页。' },
   { room: 'publishing', key: 'data', name: '数据', gearAdd: ['week-stats', 'research'], limits: OUT, note: '看所有在售游戏的销量、评价和流量。' },
   { room: 'publishing', key: 'release', name: '发行', job: 'publisher', limits: OUT, note: '传包、写更新日志、发激活码。' },
@@ -45,12 +43,27 @@ function roomOf(p) {
 /** 启动时：缺的固定项目补上；第一次把固定房间的岗位摆好，之后以文件为准（删掉的不再冒出来） */
 function ensure(dataDir) {
   for (const f of FIXED) if (!projects.projects(dataDir).some(p => roomOf(p) === f)) projects.addSeed(dataDir, { name: f.name, dirs: [], scope: f.scope });
-  if (fs.existsSync(file(dataDir))) return;
+  if (fs.existsSync(file(dataDir))) return reshapeEditorial(dataDir);
   const all = projects.projects(dataDir);
   const of = room => projects.seedId(FIXED.find(f => f.room === room).name);
   write(dataDir, SEED.map(({ room, key, ...s }) => ({
     id: `${room}-${key}`, project: all.find(p => roomOf(p).room === room)?.id || of(room), name: s.name, job: s.job || '', gearAdd: s.gearAdd || [], gearOff: [], limits: s.limits || [], note: s.note || '', createdAt: '2026-12-20T00:00:00.000Z',
   })));
+}
+
+// 编辑部从五个岗改成主笔 / 编辑 / 视频（12-20 用户定）。老布局（还有「运营」岗）才动，一次就好；在岗的人跟着走
+function reshapeEditorial(dataDir) {
+  const all = read(dataDir);
+  const ops = all.find(p => p.id === 'editorial-ops');
+  if (!ops) return;
+  const seed = key => SEED.find(s => s.room === 'editorial' && s.key === key);
+  const fields = s => ({ name: s.name, job: s.job, gearAdd: [], gearOff: [], limits: s.limits, note: s.note });
+  const gone = ['editorial-ops', 'editorial-games', 'editorial-cards'];
+  const out = all.filter(p => !gone.includes(p.id)).map(p => (p.id === 'editorial-writer' || p.id === 'editorial-video' ? { ...p, ...fields(seed(p.id.slice(10))) } : p));
+  const keep = gone.map(id => all.find(p => p.id === id)).find(p => p?.bot);
+  const at = out.findIndex(p => p.id === 'editorial-writer');
+  out.splice(at < 0 ? out.length : at + 1, 0, { id: 'editorial-editor', project: ops.project, ...fields(seed('editor')), ...(keep ? { bot: keep.bot, since: keep.since } : {}), createdAt: new Date().toISOString() });
+  write(dataDir, out);
 }
 
 /** 全部岗位，带项目名和房间。项目删了的不列；两台同时给一个 bot 安排了两个岗，只认后安排的 */
