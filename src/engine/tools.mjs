@@ -89,7 +89,7 @@ export function checkupTools(run, maint = {}) {
     ...(maint.tokens ? [{ def: { name: 'token_check', description: '省钱排查：每个 bot 最近几天的运行次数、读写 token、花费，累计读得特别多的、卡住的、失败的运行，以及它的定时。', inputSchema: obj({ days: { type: 'number', description: '看最近几天，默认 7' } }) }, call: async a => maint.tokens(a || {}) }] : []),
   ];
   if (!run) return extra;
-  return [...extra, { def: { name: 'brain_checkup', description: '体检大脑：用你的模型分批看完现行记忆，把冲突、重复、过时、没用、写得有问题的各出一张卡片，等用户在「大脑 · 待你定」里点。只出卡片，不动记忆。要几分钟，调一次就够。', inputSchema: obj({ scope: str('只看这个范围（如 hvz、sol、宣发）；不填就是全部') }) },
+  return [...extra, { def: { name: 'brain_checkup', description: '整理大脑：用你的模型分批看完现行和待验收的记忆，重复的合并、啰嗦的精简、过时没用的废弃（能找回），没毛病的待验收转现行，全自己做；只有牵涉用户「约定」的废弃、核实、冲突留卡片等用户定。要几分钟，调一次就够。', inputSchema: obj({ scope: str('只看这个范围（如 hvz、sol、宣发）；不填就是全部') }) },
     call: async a => json(await run(a || {})) }];
 }
 

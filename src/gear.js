@@ -23,7 +23,8 @@ function ensure(dataDir) {
   upgrade(dataDir);
   for (const g of seed.GEAR) {
     const f = fileOf(dataDir, g.id);
-    if (fs.existsSync(f)) continue;
+    // 12-21：体检从「只出卡片」改成自己整理；没被人改过的老说明换新（改过的不碰）
+    if (fs.existsSync(f) && !(g.id === 'weekly-checkup' && fs.readFileSync(f, 'utf8').includes('它只出卡片、不动记忆'))) continue;
     fs.mkdirSync(path.dirname(f), { recursive: true });
     fs.writeFileSync(f, gearMd(g));
   }
