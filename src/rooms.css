@@ -39,6 +39,7 @@ body.g-on #main .g-pager { margin: auto 0 0; padding-top: 8px; }
 body.g-on #main .g-pager button { background: none !important; box-shadow: none !important; color: var(--act); }
 body.g-on #main .g-pager button:hover:not(:disabled) { background: var(--pick) !important; }
 body.g-on #main .g-pager span { color: var(--dim); }
+body.g-on #main:has(.pj-foot) .g-pager { left: auto; right: 24px; }   /* 靠右：居中会压到底行的用量 */
 
 /* ---------------------------------------------------------------- 项目室、编辑部、开发室、发行部：左边事，右边人，底下一行 */
 .pj { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 26%); grid-template-rows: minmax(0, 1fr) auto; column-gap: 48px; height: 100%; padding: 16px 20px 12px; box-sizing: border-box; }
@@ -56,6 +57,15 @@ body.g-on .post-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) 
 .post-who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .post-who i { margin-left: 10px; font-style: normal; color: var(--dim); }
 .post-row em { font-style: normal; }
+/* 这个人手上的活，接在他那一行下面，和名字对齐 */
+.post-doing { margin: -8px 0 0; padding: 0 4px 10px 48px; color: var(--ink); border-bottom: 1px solid var(--rule); }
+body.g-on #main .post-row:has(+ .post-doing) { border-bottom-color: transparent !important; }
+.post-doing > b { display: flex; gap: 10px; font-weight: 400; color: var(--dim); }
+body.g-on #main .post-doing .run-time { color: inherit; min-width: 0; } .post-doing i { margin-left: auto; font-style: normal; color: var(--dim); }
+.post-doing > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.post-doing.s-running > b, .pw-on.s-running { color: #356f3f; } .post-doing:is(.s-ask, .s-rest, .s-queued, .s-off) > b, .pw-on:is(.s-ask, .s-rest, .s-queued, .s-off, .s-none) { color: #9a5b00; }
+.post-doing[data-act] { cursor: pointer; } .post-doing[data-act]:hover > span { text-decoration: underline; }
+.pw-on { flex: none; } body.g-on #main .pw-on .run-time { min-width: 0; margin-left: 10px; color: inherit; }
 .post-free { display: flex; flex-wrap: wrap; gap: 0 16px; padding: 10px 4px; }
 .post-free > span { color: var(--dim); }
 

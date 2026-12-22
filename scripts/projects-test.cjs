@@ -90,6 +90,8 @@ ok('空标题拒绝', rb);
 ok('截到句号前', projects.autoTitle('修好登录页的按钮。然后再看看别的') === '修好登录页的按钮');
 ok('截到冒号前', projects.autoTitle('来自X：做点事') === '来自X');
 ok('截到括号前', projects.autoTitle('加个功能（细节很多）') === '加个功能');
+ok('用户说：取他说的话', projects.autoTitle('用户说：「还有好多官方的节日呢」。上次只记了几个') === '还有好多官方的节日呢' && projects.autoTitle('用户说：') === '用户说');
+ok('超长先退到逗号', projects.autoTitle('试跑一次新装备「每天找发行机会」，今天不看星期几，做周五的主题') === '试跑一次新装备「每天找发行机会」，今天不看星期几');
 ok('超长按 30 个字截', [...projects.autoTitle('甲'.repeat(50))].length === 30);
 ok('取第一行', projects.autoTitle('\n  第一行\n第二行') === '第一行');
 ok('开头就是标点不截空', projects.autoTitle('：只有冒号开头') !== '');

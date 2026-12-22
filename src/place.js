@@ -11,7 +11,7 @@ const UNKNOWN = '另一台电脑';
 const EVERYWHERE = '*', EVERYWHERE_NAME = '每台电脑';
 
 let ctx = null;   // { id, name, sync: () => 开了同步没有 }；没设（脚本、别的测试）就不分设备
-function setup(c) { ctx = c || null; }
+function setup(c) { ctx = c || null; fs.clear?.(); }
 const me = () => ctx?.id || '';
 const myName = () => ctx?.name || '';
 
@@ -19,7 +19,8 @@ function readJson(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
 }
 
-function registry(dataDir) {
+const registry = dataDir => fs.memo(`registry|${dataDir}`, () => readRegistry(dataDir)).map(d => ({ ...d }));
+function readRegistry(dataDir) {
   const dir = path.join(dataDir, 'devices');
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir).filter(f => f.endsWith('.json')).map(f => readJson(path.join(dir, f), null)).filter(d => d && d.id);

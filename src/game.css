@@ -900,6 +900,8 @@ body.g-on #main #project .desk .dk-btn:hover:not(:disabled) { background: #ffe08
 body.g-on #main #project .desk .dk-btn.go { background: #4f9e5c; color: #fffaee; box-shadow: inset 0 0 0 2px #2e2019, inset 0 -4px 0 #357343; }
 body.g-on #main #project .desk .dk-btn.go:hover:not(:disabled) { background: #5fae5c; }
 body.g-on #main #project .desk .dk-btn.big { width: 100%; min-height: 42px; } body.g-on #main #project .desk .dk-btn.x { min-height: 24px; padding: 0 8px; box-shadow: none; background: none; }
+.send-row { display: flex; align-items: center; gap: 8px; margin: 4px 0; } .send-row b { flex: 1; min-width: 0; font-weight: normal; color: #a86a00; } .send-row.unsure b { color: #b3372b; }
+body.g-on #main .pw-row .pw-sent { flex: none; color: #4f8a4f; }
 .dk-unsure { gap: 6px; } .dk-unsure b { flex: 1; min-width: 0; color: #b3372b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .desk .dk-btn:disabled { opacity: .45; cursor: default; }
 .dk-side { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; }

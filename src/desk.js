@@ -98,7 +98,7 @@
       : (c.stage === '已通过' || (c.stage === '已发布' && c.approved && !c.cleaned)) && !n ? (c.editor ? `<button type="button" class="dk-btn go big" data-act="pc-edit"${off}>${c.stage === '已发布' ? `让${esc(c.editor)}核对、发剩下的平台` : `交给${esc(c.editor)}配图、填发布页`}</button>` : '<p class="dk-hint">编辑岗还没人，在人事部安排一个就能交过去</p>')
         : '';
     return `<div class="dk-stage"><em data-stage="${esc(c.stage)}">${esc(c.stage)}</em><span>第 ${c.version} 版 · ${esc(nameOf(c.by))} · ${chars} 字</span></div>
-      ${waitsHtml(ctx.w)}${links ? `<div class="dk-links">已发：${links}</div>` : ''}
+      ${waitsHtml(ctx.w)}${sendRows(ctx.w, ['ready'], 'dk-btn')}${links ? `<div class="dk-links">已发：${links}</div>` : ''}
       ${(c.unsure || []).map(p => `<div class="dk-row dk-unsure"><b title="填到一半断了，看不出发出去没有。先去${esc(p)}看一眼">${esc(p)} 发没发？</b>${[['1', '发了'], ['0', '没发']].map(([v, t]) => `<button type="button" class="dk-btn" data-act="pc-sure" data-platform="${esc(p)}" data-sent="${v}"${off}>${t}</button>`).join('')}</div>`).join('')}
       ${(c.unsure || []).length ? '<p class="dk-hint">填到一半断了，看不出发出去没有。先去看一眼，点了再往下。</p>' : `${n ? `<div class="dk-box"><b>批注 ${n} 处</b>${btn('notes-go', '按批注改', 'go big', off)}${btn('notes-x', '全去掉', '', off)}</div>` : `<p class="dk-hint">点正文里的一段，写要怎么改，或者自己动手改。</p>${act}`}
       ${c.stage === '打回了' ? '<p class="dk-hint">等主笔改好再交一版</p>' : ''}

@@ -140,7 +140,8 @@ function metaOf(f) {
 }
 
 /** 全部装备：{ id, name, group, in, out, done, tools[], path } */
-function all(dataDir) {
+const all = dataDir => fs.memo(`gear|${dataDir}`, () => readAll(dataDir)).slice();
+function readAll(dataDir) {
   const root = gearDir(dataDir);
   if (!fs.existsSync(root)) return [];
   const out = [];
@@ -154,7 +155,8 @@ function all(dataDir) {
   return out.sort((a, b) => (order.get(a.id) ?? 999) - (order.get(b.id) ?? 999) || a.name.localeCompare(b.name));
 }
 
-function jobs(dataDir) {
+const jobs = dataDir => fs.memo(`gearjobs|${dataDir}`, () => readJobs(dataDir));
+function readJobs(dataDir) {
   try { const j = JSON.parse(fs.readFileSync(path.join(gearDir(dataDir), 'jobs.json'), 'utf8')); if (Array.isArray(j)) return j; } catch {}
   return seed.JOBS;
 }

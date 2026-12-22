@@ -55,6 +55,37 @@ function make({ dataDir, store, place, canRun, active, chatting, jobQueue, syncO
     return w => taken.has(w.id) || away.has(w.waiting);
   }
 
+  /**
+   * 谁手上有什么活（12-23 用户：看不清楚这个活有没有人在干）：
+   * { bot, name, state: running 在做 | ask 停在问题上 | rest 免费额度用完在等恢复 | queued 派了还没接, off 那台没开, at 从什么时候起, title, work, project }
+   */
+  function doing() {
+    const d = dataDir(), bots = store.list(d), reg = place.registry(d), out = [];
+    for (const b of bots) for (const r of store.runs(b)) {
+      if (r.status === 'running' || r.status === 'ask') out.push({ bot: b.id, name: b.name, state: r.status === 'ask' ? 'ask' : r.off > now() ? 'rest' : 'running', at: Date.parse(r.startedAt) || 0, title: taskTitle(r.title), work: r.work?.id || '', project: r.work?.project || '' });
+    }
+    for (const j of jobList()) {
+      if (!open(j)) continue;
+      const s = jobs.readState(d, j.id), b = bots.find(x => x.id === j.to.bot);
+      if (s && b?.here) continue;   // 本机接了的，上面那份运行里已经有
+      // 开始的时刻：那台写回来的只有心跳时间，运行编号的前 8 位才是它开跑的时刻
+      const began = parseInt(String(s?.runId || '').slice(0, 8), 36), born = Date.parse(j.createdAt) || now();
+      const state = !s ? 'queued' : s.state === 'ask' ? 'ask' : 'running';
+      out.push({ bot: j.to.bot, name: b?.name || j.to.name, state, at: state !== 'queued' && began >= born - 600e3 && began <= now() + 600e3 ? began : born, title: taskTitle(firstLineOf(j.task)), work: j.work.id, project: j.work.project, ...(b && !b.here && offline(b, reg) ? { off: true } : {}) });
+    }
+    const rank = { running: 0, ask: 1, rest: 2, queued: 3 };
+    return out.sort((a, b) => rank[a.state] - rank[b.state] || a.at - b.at);
+  }
+
+  /** 每件事现在谁在做：takers()(事) → { list, idle }；idle = 写着等某个 bot，可是谁手上都没有这件活 */
+  function takers() {
+    const all = doing(), names = new Set(store.list(dataDir()).map(b => b.name));
+    return w => {
+      const list = all.filter(x => x.work === w.id).map(({ name, state, at, off }) => ({ name, state, at, ...(off ? { off } : {}) }));
+      return { list, idle: !list.length && w.status !== 'done' && names.has(String(w.waiting || '').split('@')[0]) };
+    };
+  }
+
   const offline = (bot, reg) => {
     const seen = Date.parse(reg.find(x => x.id === bot.device)?.lastSeen);
     // 算到上次同步成功为止：这台自己断网不算那台不在线
@@ -117,11 +148,13 @@ function make({ dataDir, store, place, canRun, active, chatting, jobQueue, syncO
     const isToday = iso => !!iso && new Date(iso) >= start;
     const bots = store.list(d), faces = facesFor(facesFile(), bots);
     const reg = place.registry(d), all = jobList();
+    const busy = doing(), nameOf = new Map(openWorks.map(w => [w.id, w]));
     const cards = bots.map(b => ({
       id: b.id, name: b.name, duty: b.duty || '', model: b.model, lead: !!b.lead,
       device: b.deviceName || '', here: b.here, face: faces[b.id], post: b.post?.id || '',
       fallback: b.fallback || '', effort: b.effort || '', job: b.post?.job || b.post?.id?.split('-').pop() || (b.jobs || [])[0] || '',
       ...(b.here ? local(b, isToday) : remote(b, all, reg)),
+      doing: busy.filter(x => x.bot === b.id).map(x => ({ state: x.state, at: x.at, work: x.work, project: x.project, title: nameOf.get(x.work)?.title || x.title, projectName: nameOf.get(x.work)?.projectName || '', ...(x.off ? { off: true } : {}) })),
       ...(b.here && b.intern && offDuty(b) ? { state: 'offline', off: offDuty(b) } : {}),   // 免费额度用完：下班，趴在桌上睡
       ...(b.paused ? { state: 'paused', deny: `「${b.name}」停用了，在人事部复工了才接活` } : {}),
     }));
@@ -140,7 +173,7 @@ function make({ dataDir, store, place, canRun, active, chatting, jobQueue, syncO
     return f;
   }
 
-  return { view, check };
+  return { view, check, takers };
 }
 
 /** 拖给 bot 时发给它的话 */

@@ -14,6 +14,8 @@ window.MassQuota = (() => {
   const tip = q => (q?.tiers?.length ? `${q.service || ''} 还剩\n${q.tiers.map(t => `${t.label} ${t.left}%${t.resetsAt ? `，${back(t.resetsAt)}` : ''}`).join('\n')}` : '');
   /** 最紧的那一档，写明是哪档 */
   const tag = q => (q?.tight ? `<i class="q-tag ${tone(q.tight.left)}">${esc(short(q.tight))}${q.tight.left}%</i>` : '');
+  /** 楼里工位的牌子：只写剩得最少的那个数，不写是哪档（12-23 用户）；分档在人事部看 */
+  const least = q => (q?.tight ? `<i class="q-tag ${tone(q.tight.left)}">${q.tight.left}%</i>` : '');
   const bar = left => `<i class="q-bar ${tone(left)}" data-left="${left}"><u></u></i>`;
   /** 每档一小条，一行排开 */
   const row = q => (q?.tiers?.length ? `<span class="q-row" title="${esc(tip(q))}">${q.tiers.map(t => `<span class="q-cell"><em>${esc(short(t))}</em>${bar(t.left)}<b>${t.left}%</b></span>`).join('')}</span>` : `<span class="q-none" title="${esc(q?.why || '')}">查不到${q?.why ? `<small>${esc(q.why)}</small>` : ''}</span>`);
@@ -36,5 +38,5 @@ window.MassQuota = (() => {
   const show = () => { if (document.querySelector('[data-quota]')?.parentElement.offsetParent) engines().catch(() => {}); };
   new MutationObserver(show).observe($('#settings'), { attributes: true, attributeFilter: ['hidden', 'class'] });
   setInterval(show, 60e3);
-  return { tag, row, full, tip, paint, engines };
+  return { tag, least, row, full, tip, paint, engines };
 })();

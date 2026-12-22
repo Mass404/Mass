@@ -441,7 +441,7 @@ async function doneTests() {
   let back = backOf(id);
   ok('A 那件事里恰好一条交回', back.length === 1);
   ok('交回：结论、status、usage、ref.job', back[0]?.text === '第一行结论：README 第一行是 Mass' && back[0].status === 'done' && back[0].usage.input === 100 && back[0].usage.cost === 0.5 && back[0].ref.job === id);
-  ok('交回后不再显示等那台', waiting() === '你', waiting());
+  ok('外部 agent 派的：交回后等它看，不挂到用户头上', waiting() === 'Claude Code', waiting());
   ok('交回后发起台定时器不再干活', !A.jobQueue.hasOpen());
   const v = await A.mcpApi.status(id, 0);
   ok('task_status 单号：done、全文、哪台', v.status === 'done' && v.text === full + '\n' && v.device === 'Laptop');
@@ -1228,7 +1228,7 @@ async function stopQueued() {
   const r = await A.mcpApi.stop(id);
   ok('task_stop 没领的单：当场 withdrawn', r.status === 'withdrawn' && closedA(id) === 'withdrawn' && A.jobs.statusOf(DA.data, id) === 'withdrawn');
   ok('撤回：同时写了 ctl/stop', A.jobs.ctlOf(DA.data, id).map(c => c.kind).join() === 'stop');
-  ok('撤回：事里当场一条交回，waiting 不再等那台', backOf(id).length === 1 && backOf(id)[0].text.startsWith('撤回了') && waiting() === '你', waiting());
+  ok('撤回：事里当场一条交回，waiting 不再等那台', backOf(id).length === 1 && backOf(id)[0].text.startsWith('撤回了') && waiting() === 'Claude Code', waiting());
   ok('撤回：task_status 报 withdrawn 和说明', await A.mcpApi.status(id, 0).then(v => v.status === 'withdrawn' && v.text.startsWith('撤回了')));
   ok('撤回：发起台不再 15 秒轮询，也没有按钮了', !A.jobQueue.hasOpen() && act(id) === null && !A.nowData().away.length);
   ok('task_stop 已结束的单：拒绝', /已经结束了（withdrawn）/.test(await errOf(() => A.mcpApi.stop(id))));

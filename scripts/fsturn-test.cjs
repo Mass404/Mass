@@ -20,6 +20,15 @@ const next = () => new Promise(r => setTimeout(r, 5));
   fs.readFileSync(f, 'utf8'); execFileSync(process.execPath, ['-e', `require('fs').writeFileSync(${JSON.stringify(f)},'6')`]);
   fs.clear(); ok('clear 以后马上重读', fs.readFileSync(f, 'utf8') === '6');
   await next(); await Promise.resolve(); n = 0; fs.readFileSync(f, 'utf8'); await Promise.resolve(); fs.readFileSync(f, 'utf8'); ok('只隔了 await 的还算同一轮', n === 1);
+  // 跨轮留着内容：没动过的不重读，动过的（哪怕大小没变、修改时间被改回去）要重读
+  const old = new Date(Date.now() - 60e3); real.writeFileSync(f, 'aa'); real.utimesSync(f, old, old); fs.readFileSync(f, 'utf8'); await next(); n = 0;
+  ok('隔了一轮、文件没动过：不重读', fs.readFileSync(f, 'utf8') === 'aa' && n === 0);
+  execFileSync(process.execPath, ['-e', `const fs=require('fs');fs.writeFileSync(${JSON.stringify(f)},'bb');const t=new Date(${old.getTime()});fs.utimesSync(${JSON.stringify(f)},t,t)`]);
+  await next(); ok('别的程序改了内容、大小和修改时间都一样：也读到新的', fs.readFileSync(f, 'utf8') === 'bb');
+  ok('没有的文件：看一眼是 null，写了再看就有', fs.peek(path.join(d, 'z')) === null && (fs.writeFileSync(path.join(d, 'z'), ''), fs.peek(path.join(d, 'z')).isFile()));
+  let made = 0; const mk = () => fs.memo('k', () => ++made); mk(); mk(); ok('一轮里只拼一次', made === 1);
+  fs.writeFileSync(path.join(d, 'y'), ''); mk(); ok('写过文件就重拼', made === 2);
+  fs.memo('w', () => { fs.writeFileSync(path.join(d, 'x'), ''); return 1; }); let again = 0; fs.memo('w', () => ++again); ok('拼到一半写了文件的那份不留', again === 1);
   const b = fs.readFileSync(f); ok('不带编码的照旧给 Buffer', Buffer.isBuffer(b));
   real.rmSync(d, { recursive: true, force: true });
   console.log(fail ? `${fail} 项没过` : '全部通过'); process.exit(fail ? 1 : 0);

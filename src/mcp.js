@@ -71,7 +71,7 @@ const TOOLS = [
   },
   {
     name: 'work_log',
-    description: '往一件事里记一条自己做的事：kind 是 审查 / 返工 / 动手 / 提交 / 发版 / 备注 / 纠正（也可以是 提出 / 派活 / 交回 / 问 / 答 / 完成）。用户在对话里纠正你、要你返工、亲自动手时，用 who 为「你」记 纠正/返工/动手。text 写一句话；ref 可选：{commit} / {version} / {files:[…]} / {run, bot}。派给 bot 的部分 Mass 自己会记，不用重复报。填稿时断了、卡住了，看不出到底发出去没有：记 kind=动手，ref {platform, unsure:true}，不要再填第二份。',
+    description: '往一件事里记一条自己做的事：kind 是 审查 / 返工 / 动手 / 提交 / 发版 / 备注 / 纠正（也可以是 提出 / 派活 / 交回 / 问 / 答 / 完成）。用户在对话里纠正你、要你返工、亲自动手时，用 who 为「你」记 纠正/返工/动手。text 写一句话；ref 可选：{commit} / {version} / {files:[…]} / {run, bot}。派给 bot 的部分 Mass 自己会记，不用重复报。填稿填好、停在发布前：记 kind=动手，ref {platform, ready:true}，用户才看得到「等你点发布」。填稿时断了、卡住了，看不出到底发出去没有：记 kind=动手，ref {platform, unsure:true}，不要再填第二份。',
     inputSchema: { type: 'object', properties: { work: { type: 'string' }, who: { type: 'string', description: '谁做的' }, kind: { type: 'string' }, text: { type: 'string' }, ref: { type: 'object' } }, required: ['work', 'who', 'kind', 'text'] },
   },
   {

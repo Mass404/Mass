@@ -1029,7 +1029,7 @@
       if (d.free && mini) continue;
       if (d.free) { if (p.y >= va.y && p.y <= va.y + va.h - 10) out.push(`<span class="g-name free" data-x="${Math.round(p.x)}" data-y="${Math.round(p.y)}" data-c="1">缺${esc(d.post.name)}</span>`); continue; }
       if (p.y < va.y || p.y > va.y + va.h - 10) continue;
-      const tag = b.state === 'paused' || d.stand ? '' : window.MassQuota?.tag(team.quota?.[id]) || '';
+      const tag = b.state === 'paused' || d.stand ? '' : window.MassQuota?.least(team.quota?.[id]) || '';
       if (mini) { if (tag) out.push(`<span class="g-name mini ${b.state}" title="${esc(b.name)}" data-x="${Math.round(p.x)}" data-y="${Math.round(p.y)}" data-c="1">${tag}</span>`); continue; }
       out.push(`<span class="g-name ${b.state}" data-x="${Math.round(p.x)}" data-y="${Math.round(p.y)}" data-c="1">${esc(b.name)}${tag}</span>`);
     }
@@ -1451,6 +1451,9 @@
       let h = r && !RK[r.kind]?.inert && !r.locked ? r : null;
       const d = desk && L.desks.get(desk);   // 鼠标在某张桌上：亮那一格（点了进那个人的工位），不是整间
       if (d && !d.front) h = { kind: h.kind, fl: h.fl, desk, ...seatBox(d) };
+      const who = desk && (team.bots || []).find(b => b.id === desk), does = who?.doing?.[0];   // 停在小人身上：写出在干什么
+      const tip = who ? `${who.name}：${does ? `${window.MassPosts.doText(does)}「${does.title}」` : who.chat ? '在和你说话' : '手上没有活'}` : '';
+      if (cv.title !== tip) cv.title = tip;
       const key = h ? `${h.fl}|${h.x}|${h.desk || ''}` : '';
       if (key !== hoverKey) { hoverKey = key; hover = h; soon(); }
       cv.style.setProperty('cursor', h || desk ? 'pointer' : 'default');

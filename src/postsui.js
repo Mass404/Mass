@@ -21,6 +21,15 @@
     list = ps; seats = new Map(t.bots.map(b => [b.id, b])); quota = t.quota || {};
     return list;
   }
+  /** 这个人手上的活：在做的写哪件、多久了；派了还没接的也写。没活就不占这一行 */
+  const DO = { running: '在做', rest: '等额度恢复', ask: '问你', queued: '还没接' };
+  const doText = x => (x.off && x.state !== 'queued' ? '做到一半' : DO[x.state]);
+  function doingHtml(b, projectId) {
+    const x = b.doing?.[0];
+    if (!x) return b.chat ? '<div class="post-doing"><b>在和你说话</b></div>' : '';
+    const link = x.work && x.project === projectId ? ` data-act="p-work" data-work="${esc(x.work)}"` : '', more = b.doing.length - 1;
+    return `<div class="post-doing s-${x.off ? 'off' : x.state}"${link} title="${esc(b.doing.map(y => `${doText(y)}：${y.title}`).join('\n'))}"><b>${doText(x)}${since(x.at)}${more ? `<i>后面还有 ${more} 件</i>` : ''}</b><span>${esc(x.title || '没写名字的活')}</span></div>`;
+  }
   /** 一个项目的岗位表：在岗的一人一行，空岗并成一行，点名字安排人 */
   function html(projectId) {
     const room = projects.find(p => p.id === projectId)?.room, projRoom = ['dev', 'mass', 'legacy'].includes(room);
@@ -28,10 +37,10 @@
     // 项目室：谁正在做这个项目，做完各回各的办公室
     const maintIds = new Set(room === 'legacy' ? window.MassMaint?.() || [] : []);
     const here = projRoom ? [...seats.values()].filter(b => b.at && (b.at === projectId || maintIds.has(b.at)) && !mine.some(p => p.bot === b.id)) : [];
-    const doing = here.map(b => `<div class="post-row"><img src="../assets/team/c/face_${b.face ?? 0}.png" alt="" draggable="false"><span class="post-who">${esc(b.name)}<i>${esc(list.find(p => p.id === b.post)?.name || '')}</i></span><em class="hr-state s-${b.state}">${(b.off ? '下班了' : STATE[b.state]) || ''}</em></div>`).join('');
+    const doing = here.map(b => `<div class="post-row"><img src="../assets/team/c/face_${b.face ?? 0}.png" alt="" draggable="false"><span class="post-who">${esc(b.name)}<i>${esc(list.find(p => p.id === b.post)?.name || '')}</i></span><em class="hr-state s-${b.state}">${(b.off ? '下班了' : STATE[b.state]) || ''}</em></div>${doingHtml(b, projectId)}`).join('');
     const rows = mine.filter(at).map(p => {
       const b = at(p);
-      return `<button type="button" class="post-row" data-post="${esc(p.id)}" title="${esc(p.note || '')}"><img src="../assets/team/c/face_${b.face ?? 0}.png" alt="" draggable="false"><span class="post-who">${esc(b.name)}<i>${esc(p.name)}</i></span><em class="hr-state s-${b.state}" title="${esc(MassQuota.tip(quota[b.id]))}">${(b.off ? '下班了' : STATE[b.state]) || ''}${b.state === 'paused' ? '' : MassQuota.tag(quota[b.id])}</em></button>`;
+      return `<button type="button" class="post-row" data-post="${esc(p.id)}" title="${esc(p.note || '')}"><img src="../assets/team/c/face_${b.face ?? 0}.png" alt="" draggable="false"><span class="post-who">${esc(b.name)}<i>${esc(p.name)}</i></span><em class="hr-state s-${b.state}" title="${esc(MassQuota.tip(quota[b.id]))}">${(b.off ? '下班了' : STATE[b.state]) || ''}${b.state === 'paused' ? '' : MassQuota.tag(quota[b.id])}</em></button>${doingHtml(b, projectId)}`;
     }).join('');
     const free = mine.filter(p => !at(p));
     if (projRoom) return `<h3>正在做</h3>${doing || '<p class="muted">现在没人在做</p>'}${mine.length ? `<h3>人</h3>${rows}` : ''}${free.length ? `<div class="post-free"><span>空着</span>${free.map(p => `<button type="button" class="link-quiet" data-post="${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div>` : ''}`;
@@ -108,5 +117,5 @@
     return can.length ? `<select class="work-give" aria-label="派给"><option value="">派给…</option>${can.map(({ b, p }) => `<option value="${esc(b.id)}">${esc(b.name)}${p ? ` · ${esc(p.name)}` : b.lead ? ' · 主管' : ''}</option>`).join('')}</select>` : '';
   }
   const crew = projectId => canDo(projectId).map(({ b, p }) => ({ id: b.id, name: b.name, post: p?.name || (b.lead ? '主管' : '') }));
-  window.MassPosts = { load, html, giveHtml, crew, open };
+  window.MassPosts = { load, html, doText, giveHtml, crew, open };
 })();

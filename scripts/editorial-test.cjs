@@ -43,6 +43,15 @@ ok('有链接：已发布', ed.pieceOf(get()).stage === '已发布' && ed.pieceO
   ops.log({ work: w3.id, who: '编辑', kind: '动手', text: '小红书没法确认', ref: { platform: '小红书', unsure: true } });
   projects.log(data, p.id, w3.id, { who: '你', kind: '动手', text: '小红书发了', ref: { platform: '小红书', sent: true } });
   ok('用户说发了：算发了，没链接也不再催', un() === '' && projects.pieceStatus(now()).posted.join() === 'X,小红书' && ed.unsent(now(), ['小红书']).length === 0);
+  const rd = () => projects.pieceStatus(now()).ready.join();
+  ops.log({ work: w3.id, who: '编辑', kind: '动手', text: 'B站填好了', ref: { platform: 'B站', ready: true } });
+  ok('填好了：等用户点发布，不算发了', rd() === 'B站' && !projects.pieceStatus(now()).posted.includes('B站'));
+  ops.log({ work: w3.id, who: '编辑', kind: '动手', text: 'B站 已发布', ref: { platform: 'B站', url: 'https://b.com/1' } });
+  ok('发了就不再等', rd() === '');
+  ops.log({ work: w3.id, who: '编辑', kind: '动手', text: '抖音填好了', ref: { platform: '抖音', ready: true } });
+  ops.log({ work: w3.id, who: '编辑', kind: '动手', text: '抖音没法确认', ref: { platform: '抖音', unsure: true } });
+  ok('填好之后又看不出发没发：改问发没发', rd() === '' && un() === '抖音');
+  projects.log(data, p.id, w3.id, { who: '你', kind: '动手', text: '抖音没发', ref: { platform: '抖音', notSent: true } });
   ops.log({ work: w3.id, who: '编辑', kind: '动手', text: '小黑盒没法确认', ref: { platform: '小黑盒', unsure: true } });
   projects.log(data, p.id, w3.id, { who: '你', kind: '动手', text: '小黑盒没发', ref: { platform: '小黑盒', notSent: true } });
   ok('用户说没发：放开，可以重填', un() === '' && ed.unsent(now(), ['小黑盒']).join() === '小黑盒'); }

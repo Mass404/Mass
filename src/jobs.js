@@ -54,7 +54,7 @@ function jobDir(dataDir, id) {
 
 // 只读普通文件：同步来的符号链接能指到本机任何地方
 function readFile(file) {
-  try { return fs.lstatSync(file).isFile() ? fs.readFileSync(file, 'utf8') : null; } catch { return null; }
+  try { return fs.peek(file)?.isFile() ? fs.readFileSync(file, 'utf8') : null; } catch { return null; }
 }
 function readObj(file) {
   try { const v = JSON.parse(readFile(file)); return v && typeof v === 'object' && !Array.isArray(v) ? v : null; } catch { return null; }
@@ -86,7 +86,8 @@ function read(dataDir, id) {
   };
 }
 
-function list(dataDir) {
+const list = dataDir => fs.memo(`jobs|${dataDir}`, () => readJobs(dataDir)).slice();
+function readJobs(dataDir) {
   let entries;
   try { entries = fs.readdirSync(jobsRoot(dataDir), { withFileTypes: true }); } catch { return []; }
   return entries.filter(e => e.isDirectory()).map(e => read(dataDir, e.name)).filter(Boolean);
@@ -377,7 +378,7 @@ function make(deps) {
       let waiting;
       if (work.status === 'done') waiting = '';
       // 还要叫醒派它的那个 bot 的，接下来等的是那个 bot
-      else if ([waitLabel(d, job), job.to.name].includes(work.waiting) || (hadAsk && work.waiting === '你')) waiting = waitingFor(d, deps.me(), job.work.id) || (willWake(job) ? job.from.name : '你');
+      else if ([waitLabel(d, job), job.to.name].includes(work.waiting) || (hadAsk && work.waiting === '你')) waiting = waitingFor(d, deps.me(), job.work.id) || (willWake(job) ? job.from.name : job.via || '你');   // 外部 agent 派的，交回等它看，不挂到用户头上
       projects.log(d, job.work.project, job.work.id, { id: eventId, who: job.to.name, kind: '交回', text: missed ? `${text}（插话没赶上：${missed}）` : text, ref: { job: job.id, bot: job.to.name }, status: status === 'done' ? 'done' : 'failed', usage }, waiting === undefined ? {} : { waiting });
       kick();
       // 你自己派的没有运行等着它：和本机的活跑完一样弹一下，收件箱里多一条

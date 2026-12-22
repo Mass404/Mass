@@ -84,13 +84,11 @@ function dedupe(list) {
 
 const isProject = (p, id) => p.id === id || !!p.aliases?.includes(id);
 
-function projects(dataDir) {
-  return dedupe(rawProjects(dataDir));
-}
+const projects = dataDir => fs.memo(`projects|${dataDir}`, () => dedupe(rawProjects(dataDir))).map(p => ({ ...p }));
 
 /** 一个项目编号（或它的旧编号）对应的所有编号，现用的在最前 */
 function idsOf(dataDir, projectId) {
-  const p = dedupe(readList(projectsFile(dataDir))).find(x => isProject(x, projectId));
+  const p = fs.memo(`projfile|${dataDir}`, () => dedupe(readList(projectsFile(dataDir)))).find(x => isProject(x, projectId));
   return p ? [p.id, ...(p.aliases || [])] : [projectId];
 }
 
@@ -285,6 +283,17 @@ function doubts(w) {
   }
   return [...open];
 }
+/** 填好停在发布前、等用户点发布的平台。发了（有链接或用户说发了）、用户说没发、或者变成没法确认，就不算了 */
+function readyOn(w) {
+  const open = new Set();
+  for (const e of w.events || []) {
+    const p = e.ref?.platform && String(e.ref.platform);
+    if (!p) continue;
+    if ((e.kind === '动手' && e.ref.url) || e.ref.sent || e.ref.notSent || e.ref.unsure) open.delete(p);
+    else if (e.kind === '动手' && e.ref.ready) open.add(p);
+  }
+  return [...open];
+}
 /** 发出去了的平台：有正式页链接，或者用户说发了 */
 const sentOn = w => [...new Set((w.events || []).filter(e => e.kind === '动手' && e.ref?.platform && (e.ref.url || e.ref.sent)).map(e => String(e.ref.platform)))];
 
@@ -299,6 +308,7 @@ function pieceStatus(w) {
     approved: !!hash && !!last && last.approved === hash,
     hash,
     posted: sentOn(w),
+    ready: readyOn(w),
     unsure: doubts(w),
     items: subs.filter(e => e.ref.action).map(e => ({ id: e.id, platform: e.ref.platform || '', action: e.ref.action, approved: !!last?.approved && all.has(e.ref.hash) })),
   };
@@ -362,14 +372,18 @@ function reopen(dataDir, projectId, workId, { who } = {}) {
   return update(dataDir, projectId, workId, w => { if (w.status === 'done') w.waiting = ''; w.events.push(e); w.status = 'open'; });
 }
 
-/** 自动开的事的标题：取第一行，截到第一个句号/冒号/括号前，最多 30 个字 */
+/** 自动开的事的标题：取第一行，截到第一个句号/冒号/括号前，最多 30 个字（超了先退到逗号）。开头是「用户说：」的取他说的话 */
 function autoTitle(text) {
   let t = firstLine(redact(String(text || '')));
+  const said = /^用户(?:原话|说)[：:]\s*(?:「([^」]+)」?)?/.exec(t);
+  if (said) t = said[1] || t.slice(said[0].length) || t;
   const cut = t.search(/[。：:（(]/);
   if (cut > 0) t = t.slice(0, cut);
   t = t.trim();
   const chars = [...t];
-  return chars.length > 30 ? chars.slice(0, 30).join('') : t;
+  if (chars.length <= 30) return t;
+  const head = chars.slice(0, 30).join(''), comma = Math.max(head.lastIndexOf('，'), head.lastIndexOf('；'));
+  return comma >= 10 ? head.slice(0, comma) : head;
 }
 
 /** 改事的标题 */
@@ -490,4 +504,4 @@ function leadOpenedNote(workId, projectName) {
   return `（这个需求已经开成事 ${workId}，项目「${projectName}」。直接用这件事，不要再 work_start；标题不合适就 work_rename。）`;
 }
 
-module.exports = { scopes, seedId, addSeed, localDirs, leadOpenedNote, workUsage, approvalRef, pieceStatus, doubts, sentOn, pendingSubmitText, importWorkbench, KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, rename, autoTitle, interventions, interventionStats, summary, projectList };
+module.exports = { scopes, seedId, addSeed, localDirs, leadOpenedNote, workUsage, approvalRef, pieceStatus, doubts, readyOn, sentOn, pendingSubmitText, importWorkbench, KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, rename, autoTitle, interventions, interventionStats, summary, projectList };

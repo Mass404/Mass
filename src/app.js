@@ -887,7 +887,17 @@ function openGroups(open, row) {
 function needsYou(w) {
   const ev = w.events || [], subs = ev.filter(e => e.kind === '提交' && e.ref?.hash && !e.ref?.action), mine = ev.filter(e => e.who === '你' && e.ref && 'approved' in e.ref);
   const unreviewed = subs.length && (!mine.length || (mine[mine.length - 1].at || '') < (subs[subs.length - 1].at || ''));
-  return inbox.some(r => needsMe(r) && r.status === 'ask' && r.work?.id === w.id) ? '有提问' : unreviewed ? '稿件待审' : w.waiting && w.waiting !== '你' ? '' : w.waiting === '你' || inbox.some(r => needsMe(r) && r.work?.id === w.id) ? '等你看' : '';
+  return inbox.some(r => needsMe(r) && r.status === 'ask' && r.work?.id === w.id) ? '有提问' : unreviewed ? '稿件待审' : w.sends?.unsure.length ? `${w.sends.unsure.join('、')} 发没发？` : w.sends?.ready.length ? `${w.sends.ready.join('、')} 等你点发布` : w.waiting && w.waiting !== '你' ? '' : w.waiting === '你' || inbox.some(r => needsMe(r) && r.work?.id === w.id) ? '等你看' : '';
+}
+
+// 这件事现在谁在做（12-23）：在做的写多久了，派了没接的、没人做的都写明，不再只写「等 谁」
+const ON = { running: '在做', rest: '额度用完，恢复了接着做', ask: '停下来问你了', queued: '还没接' };
+const onText = x => `${esc(x.name)} ${x.off ? (x.state === 'queued' ? '还没接，那台没开' : '做到一半，那台没开') : ON[x.state]}`;
+function onHtml(w) {
+  const x = w.on?.list[0];
+  if (x) return `<span class="pw-on s-${x.off ? 'off' : x.state}"${w.on.list.length > 1 ? ` title="${w.on.list.map(onText).join('、')}"` : ''}>${onText(x)}${w.on.list.length > 1 ? ` 等 ${w.on.list.length} 人` : ''}${since(x.at)}</span>`;
+  if (w.on?.idle) return `<span class="pw-on s-none">该 ${esc(w.waiting.split('@')[0])} 做，现在没在做</span>`;
+  return w.waiting ? `<span class="pw-wait">等 ${esc(nameOf(w.waiting))}</span>` : '';
 }
 
 // 一间办公室一屏（12-22 改版）：左边是事，等你的在最上；右边是人；底下一行放做完的、参与的人、记忆、用量，点了换掉左边那块
@@ -896,7 +906,7 @@ function projectHtml(p) {
   const open = projData.filter(w => w.status !== 'done').sort(byLast), done = projData.filter(w => w.status === 'done').sort(byLast);
   const row = w => {
     const why = w.status !== 'done' && needsYou(w);
-    return `<div class="pw-row${why ? ' need' : ''}" data-act="p-work" data-work="${esc(w.id)}"><span class="pw-title">${esc(w.title)}</span>${why ? `<span class="pw-why">${why}</span>` : w.waiting ? `<span class="pw-wait">等 ${esc(nameOf(w.waiting))}</span>` : ''}<span class="run-time">${when(lastAt(w))}</span></div>`;
+    return `<div class="pw-row${why ? ' need' : ''}" data-act="p-work" data-work="${esc(w.id)}"><span class="pw-title">${esc(w.title)}</span>${w.status !== 'done' && w.sends?.posted.length ? `<span class="pw-sent">已发 ${esc(w.sends.posted.join('、'))}</span>` : ''}${why ? `<span class="pw-why">${why}</span>` : w.status !== 'done' ? onHtml(w) : ''}<span class="run-time">${when(lastAt(w))}</span></div>`;
   };
   const mine = open.filter(needsYou), who = people(projData);
   const ppl = () => who.map(x => {
@@ -957,6 +967,9 @@ $('#project').addEventListener('input', e => {
 const EV_REF = e => [e.ref?.commit ? `提交 ${String(e.ref.commit).slice(0, 8)}` : '', e.ref?.version ? `版本 ${e.ref.version}` : '', e.ref?.files ? `${[].concat(e.ref.files).join('、')}` : ''].filter(Boolean).join(' · ');
 
 // 这件事上等你的：提问（带选项就点，没有就写一句）、交回的结果。在项目房间里处理，不去大堂
+// 发到哪了：填好等你点的、没法确认的，一个平台一行，点了就记下（稿件页的「没法确认」由 desk.js 画）
+const SEND_ASK = { ready: ['填好了，等你点发布', [['1', '发了']]], unsure: ['发没发？', [['1', '发了'], ['0', '没发']]] };
+const sendRows = (w, kinds, cls) => (w.status === 'done' ? [] : kinds).flatMap(k => (w.sends?.[k] || []).map(p => `<div class="send-row ${k}"><b>${esc(p)} ${SEND_ASK[k][0]}</b>${SEND_ASK[k][1].map(([v, t]) => `<button type="button" class="${cls}" data-act="pc-sure" data-platform="${esc(p)}" data-sent="${v}">${t}</button>`).join('')}</div>`)).join('');
 function waitsHtml(w) {
   const mine = inbox.filter(r => needsMe(r) && r.work?.id === w.id);
   if (!mine.length) return '';
@@ -1007,8 +1020,8 @@ function workHtml(p, w, piece) {
   }).join('');
   return `<div class="proj-title"><button class="link-quiet" data-act="p-back">‹ ${esc(p.name)}</button></div>
     ${proj.titleEditing ? `<input class="work-title work-title-input" value="${esc(w.title)}" autocomplete="off" aria-label="标题">` : `<h1 class="work-title" data-act="p-title">${esc(w.title)}</h1>`}
-    <div class="work-meta">${avatar(w.by, 'xs')}<span>${esc(nameOf(w.by))} 提出</span>${total ? `<span>${esc(total)}</span>` : ''}<span>${w.status === 'done' ? '已完成' : w.waiting ? `进行中 · 等 ${esc(nameOf(w.waiting))}` : '进行中'}</span><span>你 ${w.interventions || 0} 次</span></div>
-    ${waitsHtml(w)}${proj.raw ? '<div class="pc-acts"><button class="button primary" data-act="p-raw">回审稿桌</button></div>' : piece && !piece.piece && w.status !== 'done' ? `<section class="piece"><div class="pc-acts"><input class="pc-note pc-topic" placeholder="要写成稿子的话：想写什么、一定要讲到什么" autocomplete="off" aria-label="想写什么"><button class="button primary" data-act="pc-start">起大纲</button></div></section>` : ''}
+    <div class="work-meta">${avatar(w.by, 'xs')}<span>${esc(nameOf(w.by))} 提出</span>${total ? `<span>${esc(total)}</span>` : ''}<span>${w.status === 'done' ? '已完成' : onHtml(w) ? `进行中 · ${onHtml(w)}` : '进行中'}</span><span>你 ${w.interventions || 0} 次</span></div>
+    ${waitsHtml(w)}${sendRows(w, ['ready', 'unsure'], 'button primary')}${proj.raw ? '<div class="pc-acts"><button class="button primary" data-act="p-raw">回审稿桌</button></div>' : piece && !piece.piece && w.status !== 'done' ? `<section class="piece"><div class="pc-acts"><input class="pc-note pc-topic" placeholder="要写成稿子的话：想写什么、一定要讲到什么" autocomplete="off" aria-label="想写什么"><button class="button primary" data-act="pc-start">起大纲</button></div></section>` : ''}
     <div class="ev-list">${ev}</div>
     ${w.status === 'done' ? '' : doingHtml(w.id)}
     <form class="pw-note" data-work="${esc(w.id)}">${w.status === 'done' ? '' : tellOptions(p, w)}<input autocomplete="off" placeholder="${w.status === 'done' ? '' : '补一句'}" aria-label="补一句"><button class="link-quiet" type="button" data-act="${w.status === 'done' ? 'p-reopen' : 'p-finish'}">${w.status === 'done' ? '重开' : '完成'}</button>${w.status === 'done' ? '' : window.MassPosts?.giveHtml(p.id) || ''}</form>`;

@@ -41,7 +41,8 @@ function expand(dataDir, raw, doing) {
   };
 }
 
-function list(dataDir) {
+const list = dataDir => fs.memo(`bots|${dataDir}`, () => readBots(dataDir)).map(b => ({ ...b }));
+function readBots(dataDir) {
   const root = botsDir(dataDir);
   if (!fs.existsSync(root)) return [];
   return fs.readdirSync(root, { withFileTypes: true })

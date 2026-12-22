@@ -197,8 +197,12 @@ async function todoTests() {
   P.done(data, 'p1', done, {});
   P.log(data, 'p1', yours, { who: '老克', kind: '交回', text: 'x' }, { waiting: '你' });
   P.log(data, 'p1', far, { who: '剪辑', kind: '备注', text: 'x' }, { waiting: '剪辑' });
+  { const x = (await A.ipc('works:all', 'p1')).find(y => y.id === far).on; ok('写着等剪辑、可是剪辑手上没这件活：标出来没人在做', x.idle && !x.list.length, JSON.stringify(x)); }
   P.log(data, 'p1', name, { who: '老克', kind: '备注', text: 'x' }, { waiting: '老克' });
   setRuns('write', [{ id: 'm1', status: 'running', title: 'x', work: { project: 'p1', id: mine } }, { id: 'm2', status: 'ask', title: 'x', work: { project: 'p1', id: ask } }]);
+  { const all = await A.ipc('works:all', 'p1'), st = id => all.find(y => y.id === id).on.list[0]?.state; ok('本机：在做、停下来问，分得开', st(mine) === 'running' && st(ask) === 'ask', JSON.stringify([st(mine), st(ask)])); }
+  setRuns('write', [{ id: 'm1', status: 'running', title: 'x', off: Date.now() + 3600e3, work: { project: 'p1', id: mine } }, { id: 'm2', status: 'ask', title: 'x', work: { project: 'p1', id: ask } }]);
+  ok('免费额度用完在等恢复：不写成在做', (await A.ipc('works:all', 'p1')).find(y => y.id === mine).on.list[0].state === 'rest');
   const ids = await todoIds();
   ok('右栏有没人做的', ids.includes(free));
   ok('等你的也在', ids.includes(yours));
@@ -347,6 +351,9 @@ async function remoteTests() {
   ok('别台：事里一条「派活」，等的是 剪辑@ZimaPC', events(w).filter(e => e.kind === '派活' && e.who === '你' && e.ref.job === r.id).length === 1 && workOf(w).waiting === '剪辑@ZimaPC');
   let c = await card('剪辑');
   ok('别台离线且排着：证上不在线，翻面第一行是排队 + 撤回', c.state === 'offline' && c.recent[0].kind === 'wait' && c.recent[0].job === r.id && c.recent[0].action === 'withdraw', JSON.stringify(c));
+  const on = async id => (await A.ipc('works:all', 'p1')).find(x => x.id === id).on;
+  let o = await on(w);
+  ok('别台离线且排着：人那一行和事那一行都写「还没接，那台没开」', c.doing.length === 1 && c.doing[0].state === 'queued' && c.doing[0].off && c.doing[0].title === '剪一条预告' && o.list[0].name === '剪辑' && o.list[0].state === 'queued' && o.list[0].off && !o.idle, JSON.stringify([c.doing, o]));
   ok('别台离线且排着：「现在」页也有这张、也能撤回', A.nowData().away.some(j => j.id === r.id && j.action === 'withdraw'));
   ok('别台离线且排着：事不在右栏', !(await todoIds()).includes(w));
   let n = events(w).length;
@@ -372,7 +379,12 @@ async function remoteTests() {
   })();
   ok('别台：那台发给 bot 的话不说「同事你」', promptText(job, 'out', true).startsWith('用户把这件事派给你：剪一条预告'));
   ok('别台：外部 agent 派的那句话不变', promptText({ ...job, via: 'x', from: { ...job.from, name: 'x' } }, 'out', true).startsWith('同事「x」从另一台电脑请你帮忙：'));
+  const began = Date.now() - 180e3;
+  farState(r.id, { state: 'running', runId: began.toString(36) + 'abcd', beat: true });
+  c = await card('剪辑'); o = await on(w);
+  ok('那台在做：写在做哪件、从那台开跑的时刻算', c.doing[0].state === 'running' && !c.doing[0].off && c.doing[0].at === began && c.doing[0].work === w && o.list[0].state === 'running', JSON.stringify([c.doing, o]));
   farState(r.id, { state: 'running', runId: 'x1', beat: true });
+  ok('运行编号看不出时刻：从派活的时候算', (await on(w)).list[0].at === Date.parse(job.createdAt));
   c = await card('剪辑');
   ok('那台在跑：干活中，翻面上是「停」', c.state === 'working' && c.recent[0].kind === 'run' && c.recent[0].action === 'stop', JSON.stringify(c));
 

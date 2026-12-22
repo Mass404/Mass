@@ -122,7 +122,8 @@ function reshapePro(dataDir) {
 }
 
 /** 全部岗位，带项目名和房间。项目删了的不列；两台同时给一个 bot 安排了两个岗，只认后安排的 */
-function list(dataDir) {
+const list = dataDir => fs.memo(`posts|${dataDir}`, () => readPosts(dataDir)).map(p => ({ ...p }));
+function readPosts(dataDir) {
   const all = read(dataDir);
   if (!all.length) return [];
   const ps = projects.projects(dataDir), last = new Map();

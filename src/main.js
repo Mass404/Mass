@@ -2029,8 +2029,8 @@ handle('projects:remove', id => { projects.removeProject(dataDir(), id); return 
 handle('works:list', projectId => projects.works(dataDir(), projectId).map(projects.summary));
 // 取一件事的详情；事件里的运行在本机找得到的，带上 bot 编号（界面据此展开过程）
 // 一件事给界面看的全貌。runOf：运行编号 → bot 编号（一次列好，不每条事件都去翻全部 bot 的运行记录）
-function workDetail(w, runOf) {
-  return { ...w, interventions: projects.interventions(w), usage: projects.workUsage(w.events), events: w.events.map(e => {
+function workDetail(w, runOf, on = team.takers()) {
+  return { ...w, on: on(w), sends: { posted: projects.sentOn(w), ready: projects.readyOn(w), unsure: projects.doubts(w) }, interventions: projects.interventions(w), usage: projects.workUsage(w.events), events: w.events.map(e => {
     if (e.kind === '派活' && jobs.okJobId(e.ref?.job)) {
       const action = jobQueue.actionOf(e.ref.job), trace = jobQueue.trace(e.ref.job).length > 0;
       return action || trace ? { ...e, ...(action ? { action } : {}), ...(trace ? { trace } : {}) } : e;
@@ -2057,7 +2057,7 @@ handle('works:room', room => {
   return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
 });
 // 打开房间：一次取回这个项目的全部事（原来一件一件取，每件又把整个项目重读一遍）
-handle('works:all', projectId => { const runOf = runIndex(); return projects.works(dataDir(), projectId).map(w => workDetail(w, runOf)); });
+handle('works:all', projectId => { const runOf = runIndex(), on = team.takers(); return projects.works(dataDir(), projectId).map(w => workDetail(w, runOf, on)); });
 handle('works:rename', (projectId, workId, title) => projects.rename(dataDir(), projectId, workId, title));
 handle('works:start', (projectId, input) => projects.start(dataDir(), projectId, input || {}));
 handle('works:log', (projectId, workId, event) => projects.log(dataDir(), projectId, workId, event || {}));
@@ -2230,8 +2230,8 @@ handle('pieces:toEditor', (projectId, workId) => {
 });
 /** 没法确认发没发的那处，用户看过以后说一声 */
 handle('pieces:sure', (projectId, workId, platform, sent) => {
-  const w = edWork(projectId, workId), p = String(platform || '');
-  if (!projects.doubts(w).includes(p)) return false;
+  const f = projects.find(dataDir(), String(workId)), w = f.work, p = String(platform || '');
+  if (f.project.id !== projectId || ![...projects.doubts(w), ...projects.readyOn(w)].includes(p)) return false;
   projects.log(dataDir(), projectId, w.id, { who: '你', kind: '动手', text: sent ? `${p} 发出去了，链接还没记` : `${p} 没发出去，可以重新填`, ref: { platform: p, [sent ? 'sent' : 'notSent']: true } });
   return true;
 });
@@ -2734,6 +2734,7 @@ function runView(bot, run) {
   const v = { id: run.id, bot: bot.name, title: run.title, status: run.status, startedAt: run.startedAt, updatedAt: run.updatedAt };
   if (run.status === 'ask') Object.assign(v, { question: run.question, options: run.options, needsUser: !!run.access });
   else if (run.status === 'done' || run.status === 'failed' || run.status === 'remote') v.text = run.text;
+  if (run.status === 'running' && run.off > Date.now()) v.note = `免费额度用完了，在等恢复，大约 ${clock(run.off)} 接着做`;
   if (run.usage) v.usage = run.usage;
   if (run.children?.length) v.children = run.children.map(c => {
     const kid = childRun(c);
@@ -2754,7 +2755,8 @@ function attachWork({ project, work, task, bot, who, title }) {
   if (interns.isIntern(bot)) return bot.post ? { project: bot.post.project, id: projects.start(d, bot.post.project, { title: projects.autoTitle(title) || title, by: who, text: task }).id } : null;   // 实习生的活记在自己办公室
   if (work) { const f = projects.find(d, String(work)); return { project: f.project.id, id: f.work.id }; }
   const pro = posts.isPro(bot.post?.room), own = bot.post && !pro && projects.getProject(d, bot.post.project);   // 上了岗、没说哪个项目：开发岗就是自己的项目
-  const p = project ? projects.getProject(d, project) : own && ['dev', 'mass'].includes(bot.post.room) ? own : projects.match(d, { text: task, dir: bot.workdir !== bot.dir ? bot.workdir : '' }) || own;
+  let p = project ? projects.getProject(d, project) : own && ['dev', 'mass'].includes(bot.post.room) ? own : projects.match(d, { text: task, dir: bot.workdir !== bot.dir ? bot.workdir : '' }) || own;
+  if (!project && p && own && bot.post.room === 'publishing' && posts.roomOf(p).room === 'editorial') p = own;   // 发行岗的活别混进编辑部的稿件
   if (!p && pro) throw new Error(`「${bot.name}」是${posts.label(bot.post)}，哪个项目的活都接，但要写明是哪个：带上 project 或 work`);
   if (!p) return null;
   needRepo(bot, p.id);
