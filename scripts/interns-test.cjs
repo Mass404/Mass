@@ -74,6 +74,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mass-interns-'));
     'https://a.com/loop': { status: 302, location: '/loop', body: Buffer.alloc(0) },
     'https://a.com/gbk': { status: 200, type: 'text/html; charset=gbk', body: Buffer.from([0xc4, 0xe3, 0xba, 0xc3]) },
     'https://a.com/long': { status: 200, type: 'text/plain', body: Buffer.from('字'.repeat(50000)) },
+    'https://a.com/js': { status: 200, type: 'text/html', body: Buffer.from(`<html><title>X</title><script>${'x'.repeat(3000)}</script><div id="r"></div></html>`) },
     'https://a.com/pic': { status: 200, type: 'image/png', body: Buffer.alloc(10) }, 'https://a.com/404': { status: 404, type: 'text/html', body: Buffer.alloc(0) },
   };
   const asked = [], read = web.make({ get: async u => { asked.push(u); return pages[u]; }, lookup: pub });
@@ -84,6 +85,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mass-interns-'));
   ok('GBK 网页不乱码', (await read({ url: 'https://a.com/gbk' })).includes('你好'));
   const p3 = await read({ url: 'https://a.com/long', page: 3 });
   ok('长网页分页', /第 3 页，共 3 页/.test(p3) && (p3.match(/字/g) || []).length === 2000, (p3.match(/字/g) || []).length);
+  ok('要跑脚本才有内容的页：明说看不到，不当成没东西', /跑脚本/.test(await errOfA(() => read({ url: 'https://a.com/js' }))));
   ok('图片、出错的页说清楚', /不是网页/.test(await errOfA(() => read({ url: 'https://a.com/pic' }))) && /404/.test(await errOfA(() => read({ url: 'https://a.com/404' }))));
 
   // ---- 真开一段会话，看发给谷歌的是什么

@@ -30,6 +30,9 @@ const kb = require('./kb');
 const posts = require('./posts');   // 岗位归项目，bot 来上岗
 const interns = require('./interns');   // 免费档的模型：实习生
 const sidenote = require('./sidenote');
+// Node 自带的 fetch 不认 Windows 的系统代理，直连谷歌会超时（12-22 实习生第一件活就断在这）。发给 Gemini 的走 Electron 的 net，它认；别家照旧
+const nodeFetch = globalThis.fetch;
+globalThis.fetch = (input, init) => (/^https:\/\/generativelanguage\.googleapis\.com\//.test(String(input?.url || input)) ? require('electron').net.fetch(input, { ...init, credentials: 'omit' }) : nodeFetch(input, init));
 const workops = require('./workops');
 const minimax = require('./minimax');
 const minimaxApi = minimax.make({ key: () => readKey('minimax'), fetch: (u, o) => require('electron').net.fetch(u, o) });
