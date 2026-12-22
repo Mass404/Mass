@@ -28,7 +28,7 @@ function pieceOf(w) {
   const stage = !last ? '' : links.length ? '已发布' : st.approved ? '已通过' : rejected ? '打回了' : '待你审';
   // 用户自己改过标题、句子的那版记在「你」名下，打回时还是找写稿的人
   const writer = [...subs].reverse().find(e => e.who !== '你')?.who || '';
-  return { text: last?.text || '', by: last?.who || '', writer, hash: last?.ref.hash || '', version: subs.length, at: last?.at || '', approved: st.approved, stage, links, cleaned };
+  return { text: last?.text || '', by: last?.who || '', writer, hash: last?.ref.hash || '', version: subs.length, at: last?.at || '', approved: st.approved, stage, links, unsure: st.unsure, cleaned };
 }
 
 // ---------------------------------------------------------------- 审稿桌（12-21 用户定）：换标题、按大纲改稿
@@ -148,7 +148,7 @@ const mediaDir = (localDir, workId) => path.join(localDir, 'editorial-media', St
 
 /** 还有哪几处没标已发布。要发哪些看主笔的「平台标题：」、英文稿，和日历上排了没办的 */
 function unsent(w, planned = []) {
-  const ev = w.events || [], sent = new Set(ev.filter(e => e.kind === '动手' && e.ref?.url && e.ref?.platform).map(e => String(e.ref.platform)));
+  const ev = w.events || [], sent = new Set(projects.sentOn(w));
   const titles = [...ev].reverse().find(e => e.kind === '备注' && /^平台标题[：:]/.test(e.text || ''));
   const want = (titles ? titles.text.split('\n').slice(1) : []).map(l => /^\s*(.{1,14}?)\s*[|｜]/.exec(l)?.[1]).filter(Boolean);
   if (ev.some(e => /^英文稿/.test(e.text || ''))) want.push('X 英文版');

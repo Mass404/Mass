@@ -13,6 +13,7 @@ const boundary = require('./boundary');
 const calendar = require('./calendar');
 const steamkeys = require('./steamkeys');
 const contacts = require('./contacts');
+const toolbox = require('./toolbox');
 const repos = require('./repos');
 const { deeds } = require('./deeds');
 const sync = require('./sync');
@@ -743,6 +744,7 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
       return { reason: `${hit.path} 不在你能用的文件夹里（${b.roots.join('、')}）。不要想办法绕过。如果确实需要，跟用户说清楚要用哪个文件夹、为什么；用户可以在你的设置里加上。同事交来的活就用手头的东西做完，在回复里写明哪些没法核实。` };
     },
     calendar: a => calAct(a, bot().name, true),
+    ...(interns.isFree(bot().model) ? {} : { toolbox: a => boxAct(a, bot().name) }),
     // 激活码、别人的联系方式不给免费档看：免费档的内容会被拿去改进产品
     ...((has('send-keys') || has('outreach')) && !interns.isFree(bot().model) ? { release: { ...(has('send-keys') ? { keys: a => relAct(steamkeys, a, bot().name) } : {}), contacts: a => relAct(contacts, a, bot().name) } } : {}),
     scheduleAdd: input => { const s = store.addSchedule(bot(), input); notifyChanged(botId); return scheduleView(s); },
@@ -1054,7 +1056,7 @@ function internSetup(bot, { run = null, imageDir = '' } = {}) {
   };
   const mm = (draw || voice) && minimax.forBot(minimaxApi, { cwd: folder, guard: files });   // 存到哪、参考图从哪来，也只能是自己的文件夹
   return {
-    folder, web: readWeb,
+    folder, web: interns.webBudget(readWeb),
     ...(mm ? { minimax: { ...(voice ? { voices: mm.voices, speech: mm.speech } : {}), ...(draw ? { image: mm.image } : {}) } } : {}),
     system: interns.systemText({ name: bot.name, folder, title: run?.title || '', mode: run ? 'run' : 'chat', draw, voice }),
     guard: (tool, input) => {
@@ -1240,12 +1242,16 @@ async function execRun(bot, run, prompt, { fresh }) {
     run.sessionFile = session.sessionFile;
     store.saveRun(bot, run);
     await delegation.prompt(entry, session, cast.prompt);
+    // 看最后一条，不看更早的：查的时候说过「我先搜一下」不算结果
+    const last = () => session.messages.findLast?.(m => m.role === 'assistant'), blank = () => intern && !entry.stopped && !last()?.errorMessage && !textOf(last()?.content).trim();
+    if (blank()) await delegation.prompt(entry, session, interns.EMPTY);   // 查完了没写：再叫一次
     const error = session.messages.findLast?.(m => m.role === 'assistant')?.errorMessage;
     if (entry.stopped) Object.assign(run, { status: 'failed', text: '被停下了' });
     else if (asked && jobRun) Object.assign(run, jobAsked());
     else if (asked) Object.assign(run, { status: 'ask', question: asked.question, options: asked.options, access: asked.access || null });
     // 说到一半模型报错的也算没做完（以前有半截话就记成做完了）
     else if (error) { broke = error; const half = lastAssistantText(session.messages); Object.assign(run, { status: 'failed', text: half ? `没做完，模型断了：${error}\n\n断之前说到：${half}` : error }); }
+    else if (blank()) Object.assign(run, { status: 'failed', text: interns.NOTHING });
     else Object.assign(run, { status: 'done', text: lastAssistantText(session.messages), question: null, options: [] });
   } catch (error) {
     if (!asked) broke = error.message || String(error);
@@ -2219,7 +2225,15 @@ handle('pieces:toEditor', (projectId, workId) => {
     `图片、视频放在这个本机目录：${edMedia(w.id)}（不进仓库，用户点了做完就自动清掉，要留的写进交回）。`,
     `每个平台在 Mass 的浏览器里只填好内容、选好标签和封面，停在发布按钮前，告诉用户去点。发布按钮只由用户点。`,
     `先看每个平台是不是已经发了：正式页打得开、内容对得上，就自己标已发布（work_log 记 kind=动手，ref 带 platform 和 url），不再填第二份，也不用等用户吩咐。`,
-  ].join('\n'), `加工并填好发布页：${w.title}`.slice(0, 40));
+    piece.unsure.length ? `这几处上次没法确认发没发：${piece.unsure.join('、')}。先别碰，找得到正式页就标已发布，找不到就等用户说。` : '',
+  ].filter(Boolean).join('\n'), `加工并填好发布页：${w.title}`.slice(0, 40));
+});
+/** 没法确认发没发的那处，用户看过以后说一声 */
+handle('pieces:sure', (projectId, workId, platform, sent) => {
+  const w = edWork(projectId, workId), p = String(platform || '');
+  if (!projects.doubts(w).includes(p)) return false;
+  projects.log(dataDir(), projectId, w.id, { who: '你', kind: '动手', text: sent ? `${p} 发出去了，链接还没记` : `${p} 没发出去，可以重新填`, ref: { platform: p, [sent ? 'sent' : 'notSent']: true } });
+  return true;
 });
 /** 点「这件事做完了」之前看一眼：还有哪几处没发 */
 handle('works:left', workId => {
@@ -2440,6 +2454,32 @@ handle('release', (op, a) => {
   return r;
 });
 
+// ---------------------------------------------------------------- 工具房的架子：工具箱、插件（src/toolbox.js）
+const boxFetch = (u, o) => require('electron').net.fetch(u, o), boxChanged = () => send('', { type: 'toolbox' });
+const boxAct = async (a, who) => { const r = await toolbox.act(dataDir(), a || {}, { who, device: device().id, fetch: boxFetch }); if (['add', 'edit'].includes(a?.action)) boxChanged(); return r; };
+const boxOps = {
+  view: () => ({
+    items: toolbox.read(dataDir()).map(i => ({ ...i, stale: toolbox.staleOf(i.repo), github: !!toolbox.githubOf(i.url) })), statuses: toolbox.STATUSES, kinds: toolbox.KINDS, groups: toolbox.GROUPS, uses: toolbox.USES,
+    plugins: toolbox.plugins(dataDir()).map(p => ({ ...toolbox.placed(p, device().id), others: Object.keys(p.at || {}).filter(id => id !== device().id).map(id => place.latestPerName(dataDir()).find(d => d.id === id)?.name || '另一台') })),
+  }),
+  save: async a => { if (a.id) return { id: toolbox.edit(dataDir(), a.id, a).id }; const r = await toolbox.addFilled(dataDir(), a, { by: '你', fetch: boxFetch }); return { id: r.item.id, existed: r.existed, note: r.note }; },
+  refresh: async a => { const i = toolbox.get(dataDir(), a.id); toolbox.edit(dataDir(), a.id, {}, { repo: await toolbox.fetchRepo(i.url, boxFetch) }); },
+  remove: a => toolbox.remove(dataDir(), a.id),
+  pick: async () => { const r = await dialog.showOpenDialog(win, { title: '选插件的文件夹', properties: ['openDirectory'] }); return r.canceled || !r.filePaths[0] ? null : toolbox.plugFrom(r.filePaths[0]); },
+  plugin: a => ({ id: toolbox.savePlugin(dataDir(), a, device().id).id }), 'drop-plugin': a => toolbox.dropPlugin(dataDir(), a.id),
+  open: async a => {
+    const { shell } = require('electron');
+    if (a.plugin) { const p = toolbox.placed(toolbox.plugins(dataDir()).find(x => x.id === a.plugin) || {}, device().id); if (!p.here) throw new Error('这台电脑上没有这个文件夹'); const e = await shell.openPath(p.path); if (e) throw new Error(e); return; }
+    const u = toolbox.get(dataDir(), a.id).url; if (/^https?:\/\//i.test(u)) await shell.openExternal(u);
+  },
+};
+handle('toolbox', async (op, a) => {
+  if (!Object.hasOwn(boxOps, op)) throw new Error('没有这个操作');
+  const r = await boxOps[op](a || {});
+  if (!['view', 'pick', 'open'].includes(op)) boxChanged();
+  return r;
+});
+
 /** 到点弹一条通知；提醒过的记在本机 */
 function ringCalendar() {
   const f = path.join(app.getPath('userData'), 'calendar-told.json'), told = new Set(readJson(f, []));
@@ -2647,6 +2687,7 @@ function stepText(name, a = {}) {
   if (n === 'schedule_list') return '看了定时列表';
   if (n === 'calendar') return a.action === 'add' ? `排进日历：${clip(a.title)}` : a.action === 'edit' ? '改了日历' : a.action === 'remove' ? '删了日历上一条' : '看了日历';
   if (n === 'steam_keys') return a.action === 'give' ? `取了激活码：给 ${clip(a.to)}` : a.action === 'mark' ? '记了激活码的情况' : a.action === 'back' ? '退回了激活码' : '看了激活码库存';
+  if (n === 'toolbox') return a.action === 'add' ? `工具箱记了：${clip(a.name || a.url)}` : a.action === 'edit' ? '改了工具箱' : a.action === 'get' ? '看了工具房的一样东西' : `翻了工具房：${clip(a.q)}`;
   if (n === 'contacts') return a.action === 'add' ? `加了联系人：${clip(a.name)}` : a.action === 'log' ? '记了一次联系' : a.action === 'edit' ? '改了联系人' : '看了联系人';
   if (n === 'work_start') return `开了事：${clip(a.title)}`;
   if (n === 'work_log') return `记了${a.kind || '一条'}：${clip(a.text)}`;
@@ -2880,6 +2921,7 @@ const mcpApi = {
   colab: a => colabAct(a),
   steamKeys: ({ who, ...a }) => relAct(steamkeys, a, String(who || '').trim().replace(/^你$/, '') || '外部 agent'),
   contacts: ({ who, ...a }) => relAct(contacts, a, String(who || '').trim().replace(/^你$/, '') || '外部 agent'),
+  toolbox: ({ who, ...a }) => boxAct(a, String(who || '').trim().replace(/^你$/, '') || '外部 agent'),
   calendar: ({ who, ...a }) => calAct(a, String(who || '').trim().replace(/^你$/, '') || '外部 agent', false),
   list: ({ bot: name, n }) => {
     const out = [];
@@ -3060,7 +3102,7 @@ handle('codex:refresh', () => { registerDevice(); return codexFeature(); });
 // Claude Code：用这台电脑装好的那份（Claude 桌面版自带的也算），不打进 Mass。没登录就开 claude auth login。
 function claudeFeature() {
   const s = engine?.claudeState?.() || {};
-  return { installed: !!s.exe, loggedIn: !!s.loggedIn, ready: !!s.ready, login: loginView('claude') };
+  return { installed: !!s.exe, loggedIn: !!s.loggedIn, ready: !!s.ready, login: loginView('claude'), old: devices().some(d => (d.claude || '').localeCompare(engine?.claudeVersion?.() || d.claude || '', undefined, { numeric: true }) > 0) };   // old：别台装的更新，这台认不出新型号
 }
 handle('claude:login', () => startLogin('claude'));
 // 没装：开一个看得见的 PowerShell 跑 Anthropic 官方的安装脚本（装到 ~/.local/bin），装完回到 Mass 会自动认出来

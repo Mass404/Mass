@@ -26,8 +26,8 @@ function make(dataDir) {
     },
     log: ({ work, who, kind, text, ref: r }) => {
       const f = projects.find(d(), String(work));
-      // 放行和指纹只由 Mass 自己记，谁报的都不认
-      if (r && typeof r === 'object') { r = { ...r }; delete r.approved; delete r.approvedAll; delete r.hash; }
+      // 放行、指纹、用户说的发没发，只由 Mass 自己记，谁报的都不认
+      if (r && typeof r === 'object') { r = { ...r }; delete r.approved; delete r.approvedAll; delete r.hash; delete r.sent; delete r.notSent; }
       return { id: projects.log(d(), f.project.id, f.work.id, { who, kind, text, ref: r }).id };
     },
     done: ({ work, who, text }) => {
@@ -56,7 +56,7 @@ function make(dataDir) {
       }
       return out;
     },
-    /** 稿件 / 互动的放行状态：{ approved, hash, posted, items } */
+    /** 稿件 / 互动的放行状态：{ approved, hash, posted, unsure, items } */
     pieceStatus: ({ work }) => projects.pieceStatus(projects.find(d(), String(work)).work),
     work: ({ id }) => {
       const f = projects.find(d(), String(id));

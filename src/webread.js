@@ -2,7 +2,7 @@
 const dns = require('dns').promises;
 const netmod = require('net');
 
-const MAX_BYTES = 3e6, PAGE = 24000, HOPS = 5;
+const MAX_BYTES = 3e6, PAGE = 12000, HOPS = 5;
 
 function privateIp(ip) {
   const v = ip.replace(/^\[|\]$/g, '').toLowerCase(), m = /^(?:::ffff:)?(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(v);

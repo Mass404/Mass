@@ -99,9 +99,10 @@
         : '';
     return `<div class="dk-stage"><em data-stage="${esc(c.stage)}">${esc(c.stage)}</em><span>第 ${c.version} 版 · ${esc(nameOf(c.by))} · ${chars} 字</span></div>
       ${waitsHtml(ctx.w)}${links ? `<div class="dk-links">已发：${links}</div>` : ''}
-      ${n ? `<div class="dk-box"><b>批注 ${n} 处</b>${btn('notes-go', '按批注改', 'go big', off)}${btn('notes-x', '全去掉', '', off)}</div>` : `<p class="dk-hint">点正文里的一段，写要怎么改，或者自己动手改。</p>${act}`}
+      ${(c.unsure || []).map(p => `<div class="dk-row dk-unsure"><b title="填到一半断了，看不出发出去没有。先去${esc(p)}看一眼">${esc(p)} 发没发？</b>${[['1', '发了'], ['0', '没发']].map(([v, t]) => `<button type="button" class="dk-btn" data-act="pc-sure" data-platform="${esc(p)}" data-sent="${v}"${off}>${t}</button>`).join('')}</div>`).join('')}
+      ${(c.unsure || []).length ? '<p class="dk-hint">填到一半断了，看不出发出去没有。先去看一眼，点了再往下。</p>' : `${n ? `<div class="dk-box"><b>批注 ${n} 处</b>${btn('notes-go', '按批注改', 'go big', off)}${btn('notes-x', '全去掉', '', off)}</div>` : `<p class="dk-hint">点正文里的一段，写要怎么改，或者自己动手改。</p>${act}`}
       ${c.stage === '打回了' ? '<p class="dk-hint">等主笔改好再交一版</p>' : ''}
-      <div class="dk-box"><textarea class="pc-note" data-f="reject" rows="3" placeholder="整篇的意见，要重新查资料的也写这里" aria-label="打回意见">${esc(st.reject || '')}</textarea><button type="button" class="dk-btn" data-act="pc-no"${off}>打回给主笔重写</button></div>
+      <div class="dk-box"><textarea class="pc-note" data-f="reject" rows="3" placeholder="整篇的意见，要重新查资料的也写这里" aria-label="打回意见">${esc(st.reject || '')}</textarea><button type="button" class="dk-btn" data-act="pc-no"${off}>打回给主笔重写</button></div>`}
       ${c.archive?.error ? `<p class="dk-hint bad">文稿仓库没存上：${esc(c.archive.error)}</p>` : ''}`;
   }
   function titleHtml() {

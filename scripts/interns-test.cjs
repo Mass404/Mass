@@ -11,6 +11,11 @@ const errOfA = p => Promise.resolve().then(p).then(() => '', e => e.message);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mass-interns-'));
 
 (async () => {
+  // ---- 看网页有总量
+  { let n = 0; const web = interns.webBudget(async () => { n++; return 'x'.repeat(60); }, 100);
+    const a = await web({}), b = await web({}), c = await errOfA(() => web({}));
+    ok('网页看够了：最后一页说一声，再要就不给，叫它写结果', !/写出来/.test(a) && /写出来/.test(b) && /写结果/.test(c) && n === 2);
+    ok('每段对话各算各的', (await interns.webBudget(async () => 'y', 100)({})) === 'y'); }
   // ---- 岗位
   const dir = path.join(tmp, 'data'); fs.mkdirSync(dir);
   posts.ensure(dir);
@@ -83,8 +88,8 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mass-interns-'));
   ok('转跳到本机：拦住，没去请求', /内网/.test(await errOfA(() => read({ url: 'https://a.com/go' }))) && !asked.some(u => u.includes('127.0.0.1')));
   ok('正常转跳照走，死循环会停', (await read({ url: 'https://a.com/ok' })).includes('大标题') && /一直在转跳/.test(await errOfA(() => read({ url: 'https://a.com/loop' }))));
   ok('GBK 网页不乱码', (await read({ url: 'https://a.com/gbk' })).includes('你好'));
-  const p3 = await read({ url: 'https://a.com/long', page: 3 });
-  ok('长网页分页', /第 3 页，共 3 页/.test(p3) && (p3.match(/字/g) || []).length === 2000, (p3.match(/字/g) || []).length);
+  const p3 = await read({ url: 'https://a.com/long', page: 5 });
+  ok('长网页分页', /第 5 页，共 5 页/.test(p3) && (p3.match(/字/g) || []).length === 2000, (p3.match(/字/g) || []).length);
   ok('要跑脚本才有内容的页：明说看不到，不当成没东西', /跑脚本/.test(await errOfA(() => read({ url: 'https://a.com/js' }))));
   ok('图片、出错的页说清楚', /不是网页/.test(await errOfA(() => read({ url: 'https://a.com/pic' }))) && /404/.test(await errOfA(() => read({ url: 'https://a.com/404' }))));
 

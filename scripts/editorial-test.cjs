@@ -31,6 +31,21 @@ ok('有链接：已发布', ed.pieceOf(get()).stage === '已发布' && ed.pieceO
 { const e = { kind: '动手', who: '编辑', text: '改链接', ref: { platform: '小黑盒', url: 'https://www.xiaoheihe.cn/x/2' } }, was = get();
   const l = ed.pieceOf({ ...was, events: [...was.events, e] }).links;
   ok('同一平台再记一次：换成新链接，不多一条', l.length === 1 && l[0].url.endsWith('/x/2')); }
+{ const w3 = projects.start(data, p.id, { title: '断在半路', by: '用户' }), now = () => projects.find(data, w3.id).work, ops = S('workops').make(data);
+  projects.log(data, p.id, w3.id, { who: '主笔', kind: '提交', text: '正文' });
+  const un = () => ed.pieceOf(now()).unsure.join();
+  ops.log({ work: w3.id, who: '编辑', kind: '动手', text: 'X 没法确认', ref: { platform: 'X', unsure: true } });
+  ok('没法确认：标出来，不算发了', un() === 'X' && !projects.pieceStatus(now()).posted.length && !ed.pieceOf(now()).links.length);
+  ops.log({ work: w3.id, who: '编辑', kind: '动手', text: '没发', ref: { platform: 'X', notSent: true } });
+  ok('用户说的发没发，别人报的不认', un() === 'X');
+  ops.log({ work: w3.id, who: '编辑', kind: '动手', text: 'X 已发布', ref: { platform: 'X', url: 'https://x.com/a/status/1' } });
+  ok('找到正式页就不用再问', un() === '');
+  ops.log({ work: w3.id, who: '编辑', kind: '动手', text: '小红书没法确认', ref: { platform: '小红书', unsure: true } });
+  projects.log(data, p.id, w3.id, { who: '你', kind: '动手', text: '小红书发了', ref: { platform: '小红书', sent: true } });
+  ok('用户说发了：算发了，没链接也不再催', un() === '' && projects.pieceStatus(now()).posted.join() === 'X,小红书' && ed.unsent(now(), ['小红书']).length === 0);
+  ops.log({ work: w3.id, who: '编辑', kind: '动手', text: '小黑盒没法确认', ref: { platform: '小黑盒', unsure: true } });
+  projects.log(data, p.id, w3.id, { who: '你', kind: '动手', text: '小黑盒没发', ref: { platform: '小黑盒', notSent: true } });
+  ok('用户说没发：放开，可以重填', un() === '' && ed.unsent(now(), ['小黑盒']).join() === '小黑盒'); }
 const md = ed.render(get());
 ok('存档：标题、状态、链接、正文都在', md.startsWith('# 黑话#02') && md.includes('已发布') && md.includes('小黑盒：https://www.xiaoheihe.cn/x/1') && md.includes('第二版正文') && !md.includes('第一版正文'));
 ok('文件名用开事日期和编号', ed.fileOf(get()) === `稿件/${get().createdAt.slice(0, 10)}-${w.id}.md`);

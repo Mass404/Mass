@@ -271,6 +271,23 @@ function approvalRef(work, answer) {
   return ok ? { approved: subs[subs.length - 1].ref.hash, approvedAll: [...new Set(subs.map(e => e.ref.hash))] } : { approved: '' };
 }
 
+/**
+ * 没法确认发没发的平台：填到一半断了、页面卡住，看不出到底发出去没有。标着的时候谁都不许再填第二份，
+ * 直到拿出正式页链接，或者用户说了发没发（ref.sent / ref.notSent 只有 Mass 按用户点的按钮记，workops 里别人报的会去掉）。
+ */
+function doubts(w) {
+  const open = new Set();
+  for (const e of w.events || []) {
+    const p = e.ref?.platform && String(e.ref.platform);
+    if (!p) continue;
+    if (e.ref.unsure && !e.ref.url) open.add(p);
+    else if ((e.kind === '动手' && e.ref.url) || e.ref.sent || e.ref.notSent) open.delete(p);
+  }
+  return [...open];
+}
+/** 发出去了的平台：有正式页链接，或者用户说发了 */
+const sentOn = w => [...new Set((w.events || []).filter(e => e.kind === '动手' && e.ref?.platform && (e.ref.url || e.ref.sent)).map(e => String(e.ref.platform)))];
+
 /** 稿件放行状态：最后一条提交的指纹 == 最近一次用户回答记下的 approved 才算放行；items 是每条提交各自的状态（互动批量用） */
 function pieceStatus(w) {
   const subs = submits(w);
@@ -278,11 +295,11 @@ function pieceStatus(w) {
   const mine = (w.events || []).filter(e => e.who === '你' && e.ref && 'approved' in e.ref);
   const last = mine[mine.length - 1]?.ref;
   const all = new Set(last?.approvedAll || []);
-  const posted = [...new Set((w.events || []).filter(e => e.kind === '动手' && e.ref?.url && e.ref?.platform).map(e => String(e.ref.platform)))];
   return {
     approved: !!hash && !!last && last.approved === hash,
     hash,
-    posted,
+    posted: sentOn(w),
+    unsure: doubts(w),
     items: subs.filter(e => e.ref.action).map(e => ({ id: e.id, platform: e.ref.platform || '', action: e.ref.action, approved: !!last?.approved && all.has(e.ref.hash) })),
   };
 }
@@ -473,4 +490,4 @@ function leadOpenedNote(workId, projectName) {
   return `（这个需求已经开成事 ${workId}，项目「${projectName}」。直接用这件事，不要再 work_start；标题不合适就 work_rename。）`;
 }
 
-module.exports = { scopes, seedId, addSeed, localDirs, leadOpenedNote, workUsage, approvalRef, pieceStatus, pendingSubmitText, importWorkbench, KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, rename, autoTitle, interventions, interventionStats, summary, projectList };
+module.exports = { scopes, seedId, addSeed, localDirs, leadOpenedNote, workUsage, approvalRef, pieceStatus, doubts, sentOn, pendingSubmitText, importWorkbench, KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, rename, autoTitle, interventions, interventionStats, summary, projectList };

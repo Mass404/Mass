@@ -301,6 +301,7 @@ function showView(v) {
   $('#cal').hidden = v !== 'cal';
   $('#rel').hidden = v !== 'rel';
   $('#git').hidden = v !== 'git';
+  $('#box').hidden = v !== 'box';
   $('#cal-link').classList.toggle('active', v === 'cal');
   $('#brain').hidden = v !== 'brain';
   $('#project').hidden = v !== 'project';
@@ -1101,6 +1102,7 @@ $('#project').addEventListener('click', async e => {
       await loadProjects(); return;
     }
     if (act === 'pc-edit') { const who = await call(window.mass.pieceToEditor(p.id, proj.work)); toast(`交给${who}了，填好会叫你去点发布`); await loadProjects(); return; }
+    if (act === 'pc-sure') { await call(window.mass.pieceSure(p.id, proj.work, b.dataset.platform, b.dataset.sent === '1')); await loadProjects(); return; }
     if (act === 'pc-open') { e.preventDefault(); window.mass.openPieceLink(b.getAttribute('href')); return; }
     if (act === 'p-finish') {
       const id = proj.work, { piece, left } = await call(window.mass.workLeft(id)), doing = [...new Set(doingOn(id).map(d => d.bot))];
@@ -1748,6 +1750,7 @@ function closeSettings() {
   else if (v === 'cal') $('#cal-link').click();
   else if (v === 'rel') window.MassRelease.open('keys');
   else if (v === 'git') window.MassGit.open();
+  else if (v === 'box') window.MassBox.open();
   else if (v === 'project' && proj.id) openProject(proj.id, proj.work);
   else $('#inbox-link').click();
 }
@@ -2276,10 +2279,10 @@ function showFeatures(f) {
   $('#f-codex-act').textContent = !cx.installed ? '安装' : '登录';
   $('#f-codex-act').dataset.act = !cx.installed ? 'install' : 'login';
   const cc = f.claude || {};
-  $('#f-claude-state').textContent = !cc.installed ? '没装' : !cc.loggedIn ? '没登录' : '可以用';
-  $('#f-claude-act').hidden = cc.installed && cc.loggedIn;
-  $('#f-claude-act').textContent = !cc.installed ? '安装' : '登录';
-  $('#f-claude-act').dataset.act = !cc.installed ? 'install' : 'login';
+  $('#f-claude-state').textContent = !cc.installed ? '没装' : !cc.loggedIn ? '没登录' : cc.old ? '旧了，没有最新型号' : '可以用';
+  $('#f-claude-act').hidden = cc.installed && cc.loggedIn && !cc.old;
+  $('#f-claude-act').textContent = !cc.installed ? '安装' : !cc.loggedIn ? '登录' : '更新';
+  $('#f-claude-act').dataset.act = !cc.installed || cc.loggedIn ? 'install' : 'login';
   const ag = f.agy || {};
   $('#f-agy-state').textContent = !ag.installed ? '没装' : !ag.loggedIn ? '没登录' : `${ag.models} 个模型`;
   $('#f-agy-act').hidden = ag.installed && ag.loggedIn;

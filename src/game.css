@@ -771,6 +771,7 @@ body.g-on #main .hr-foot .button.danger:not(.primary) { color: #a3271d; }
 .hr-pop-mod:has(button:nth-child(11)) { display: grid; grid-template-columns: 1fr 1fr; align-content: start; }
 .hr-pop-mod:has(button:nth-child(25)) { grid-template-columns: 1fr 1fr 1fr; }
 .hr-pop button { height: 32px; padding: 0 12px; border: 0; background: none; font: inherit; color: #3b2a2a; text-align: left; white-space: nowrap; cursor: pointer; }
+.hr-pop-old { padding: 6px 12px 4px; color: #a8620a; white-space: nowrap; }
 .hr-pop button:hover { background: #ffe7b0; } .hr-pop button.on { background: #ffe08a; }
 .hr-effort-tag { margin-left: 8px; padding: 0 6px; font-style: normal; color: #7a4a12; background: #ffe7b0; box-shadow: inset 0 0 0 1px #b98a5a; }
 
@@ -899,6 +900,7 @@ body.g-on #main #project .desk .dk-btn:hover:not(:disabled) { background: #ffe08
 body.g-on #main #project .desk .dk-btn.go { background: #4f9e5c; color: #fffaee; box-shadow: inset 0 0 0 2px #2e2019, inset 0 -4px 0 #357343; }
 body.g-on #main #project .desk .dk-btn.go:hover:not(:disabled) { background: #5fae5c; }
 body.g-on #main #project .desk .dk-btn.big { width: 100%; min-height: 42px; } body.g-on #main #project .desk .dk-btn.x { min-height: 24px; padding: 0 8px; box-shadow: none; background: none; }
+.dk-unsure { gap: 6px; } .dk-unsure b { flex: 1; min-width: 0; color: #b3372b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .desk .dk-btn:disabled { opacity: .45; cursor: default; }
 .dk-side { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; }
 .dk-tabs { flex: none; display: flex; border-bottom: 2px solid #3b2a2a; } .desk .dk-tabs button { flex: 1; padding: 8px 0; text-align: center; position: relative; }

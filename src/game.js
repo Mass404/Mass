@@ -1119,7 +1119,10 @@
   // 工具房：一块开关板。一件工具一行，四列对齐：图标 | 名字 | 现在的状态和它自己的小设置（横着排） | 开关。
   // 内容少的工具只占一行高，不再给每件工具一张大卡片。
   // 原来的输入框、开关原样搬进卡片（app.js 按 id 认它们，事件都还在），不另做一套。
+  const boxCount = k => { const n = window.MassBox?.count(k); return n == null ? '' : `${n} 样`; };
   const TOOLS = [
+    { name: '工具箱', icon: 'i_book', live: () => boxCount('items'), act: ['打开', () => window.MassBox.open('items')] },
+    { name: '插件', icon: 'i_wrench', live: () => boxCount('plugins'), act: ['打开', () => window.MassBox.open('plugins')] },
     // 内容少的两个并一行（半宽）；浏览器、截图东西多，各占一整行（wide）
     { name: '真实天气', icon: 'i_calendar', sw: '#f-weather', live: () => WX ? `${WX.city} · ${wxName()} ${Math.round(WX.temp)}°` : '跟着本机时钟' },
     { name: '不息屏', icon: 'i_energy', sw: '#f-awake' },
@@ -1513,6 +1516,7 @@
       return !!r;
     },
     home: () => leave(),
+    tools: () => settingsAt('功能'),   // 从工具箱、插件页回工具房
     addRoom: defineRoom,
     weather: loadWeather,   // 新功能登记一间房：见上面「房间登记表」
   };
