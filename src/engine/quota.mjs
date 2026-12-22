@@ -77,10 +77,11 @@ export const askClaude = (exe, ids = {}) => talk(exe, ['-p', '--input-format', '
   { type: 'control_request', request_id: 'init', request: { subtype: 'initialize' } }, (m, say) => {
     const r = m.type === 'control_response' ? m.response : null;
     if (!r) return null;
-    if (r.subtype === 'error') throw new Error(r.error || 'Claude Code 没回答');
+    if (r.subtype === 'error') throw Object.assign(new Error(r.error || 'Claude Code 没回答'), { ids });
     if (r.request_id === 'init') ids = claudeIds(r.response?.models);
     if (r.request_id === 'init') say({ type: 'control_request', request_id: 'usage', request: { subtype: 'get_usage' } });
-    return r.request_id === 'usage' ? { ...fromClaude(r.response), ids } : null;
+    if (r.request_id !== 'usage') return null;
+    try { return { ...fromClaude(r.response), ids }; } catch (e) { throw Object.assign(e, { ids }); }   // 额度没说，哪个版本照样留下
   });
 
 export async function askOpenCode(key, fetch = globalThis.fetch) {

@@ -1,6 +1,7 @@
 // 本机派活接口：一个 MCP 服务（Streamable HTTP，直接回 JSON），只听 127.0.0.1，要带口令。
 // Claude Code 之类的 agent 用它给 bot 派活、看进度、回 bot 的问题、停下。活就是收件箱里的一次运行，用户在 Mass 里也看得到。
 const http = require('http');
+const CAL = require('./calendar').TOOL;
 
 const PROTOCOL = '2025-06-18';
 
@@ -40,7 +41,7 @@ const TOOLS = [
   },
   {
     name: 'task_reply',
-    description: '回答 bot 在活里问的问题（status 为 ask 时），它接着做。要它用别的文件夹这类权限问题只能用户在 Mass 收件箱里点，这里不能代答。',
+    description: '回答 bot 在活里问的问题（status 为 ask 时），它接着做。活还在跑或在排队时也能用：当插话，在它下一步之前送到，不用停掉重派。要它用别的文件夹这类权限问题只能用户在 Mass 收件箱里点，这里不能代答。',
     inputSchema: {
       type: 'object',
       properties: { id: { type: 'string' }, answer: { type: 'string' } },
@@ -97,6 +98,7 @@ const TOOLS = [
     description: '看一件事的全貌：标题、状态、等谁，以及全部事件（谁、什么时候、做了什么、交回的用量）。',
     inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
   },
+  { ...CAL, inputSchema: { ...CAL.inputSchema, properties: { ...CAL.inputSchema.properties, who: { type: 'string', description: '你是谁，比如 Claude Code' } } } },
   {
     name: 'recall',
     description: '搜 Mass 的大脑（所有 bot 和 agent 共用的长期记忆：约定、规范、经验，只有用户验收过的「现行」才搜得到）。动手做不熟的事之前先搜一下。返回 [{ id, title, body, kind, scope, status }]。',
@@ -133,6 +135,7 @@ function start({ port, token, api, onError }) {
     work_done: a => api.workDone(a),
     works: a => api.works(a),
     work: a => api.work(a),
+    calendar: a => api.calendar(a),
     recall: a => api.recall(a),
     brain_propose: a => api.brainPropose(a),
     tasks: a => api.list({ bot: a.bot, n: Math.max(1, Math.min(50, Number(a.n) || 10)) }),

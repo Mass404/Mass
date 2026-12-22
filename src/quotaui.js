@@ -6,8 +6,10 @@ window.MassQuota = (() => {
   const tone = left => (left > 50 ? 'ok' : left > 20 ? 'mid' : 'low');
   function back(iso) {   // 几时恢复：今天只写钟点，别的写几号
     if (!iso) return '';
-    const d = new Date(iso), hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-    return d.toDateString() === new Date().toDateString() ? `今天 ${hm} 恢复` : `${d.getMonth() + 1}/${d.getDate()} ${hm} 恢复`;
+    // 照所在地的钟点，和顶栏、日历一样；还没查到所在地就用电脑的时区
+    const off = window.MassGame?.offset?.() ?? -new Date().getTimezoneOffset() * 60, at = t => new Date(t + off * 1000).toISOString();
+    const d = at(Date.parse(iso)), hm = d.slice(11, 16);
+    return d.slice(0, 10) === at(Date.now()).slice(0, 10) ? `今天 ${hm} 恢复` : `${+d.slice(5, 7)}/${+d.slice(8, 10)} ${hm} 恢复`;
   }
   const tip = q => (q?.tiers?.length ? `${q.service || ''} 还剩\n${q.tiers.map(t => `${t.label} ${t.left}%${t.resetsAt ? `，${back(t.resetsAt)}` : ''}`).join('\n')}` : '');
   /** 最紧的那一档，写明是哪档 */

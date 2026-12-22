@@ -11,7 +11,7 @@ const fileEngine = file => { const m = /_(codex|claude)_[0-9a-f]+\.jsonl$/.exec(
 export async function init(opts) {
   codex.setExe(opts.codexExe);
   claude.setExe(claude.find());
-  claude.checkAuth().catch(() => {});
+  claude.checkAuth().catch(() => {}).then(() => claude.rescan()).catch(() => {});
   return pi.init(opts);
 }
 
@@ -26,7 +26,9 @@ export const readMessages = pi.readMessages;   // 别的引擎的会话记录也
 export const setCodexExe = codex.setExe;
 export const codexState = () => ({ exe: codex.exe(), loggedIn: codex.loggedIn(), ready: codex.ready(), models: codex.models() });
 export const claudeState = () => ({ exe: claude.exe(), loggedIn: claude.loggedIn(), ready: claude.ready(), models: claude.models() });
-export async function refreshClaude() { claude.setExe(claude.find()); await claude.checkAuth(); return claudeState(); }
+export const rescanClaude = claude.rescan;
+export const claudeVersion = claude.version;
+export async function refreshClaude() { if (!claude.exe()) claude.setExe(claude.find()); await claude.rescan(); await claude.checkAuth(); return claudeState(); }
 
 /** 这台电脑能查的几家额度各怎么查；没装、没登录、没 key 的不列 */
 export const quotaAsks = ({ ocgoKey, cmdcodeKey, fetch }) => ({

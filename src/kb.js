@@ -3,7 +3,7 @@
 //   做某件活的做法和坑写在装备 gear/<id>/GEAR.md 的「## 坑」节里，不另开页。
 //   页头 keys：说到这些词就带这页；rooms：这些房间的 bot 每次都带。
 //   页里分节（## 规矩 / ## 做法 / ## 坑 / ## 事实 …），一行一条；规矩节只有用户改。
-const fs = require('fs');
+const fs = require('./fsturn');
 const path = require('path');
 
 const KINDS = ['平台', '工具', '项目', '口味', '岗位', '资料'];
@@ -29,7 +29,7 @@ function read(file) {
   const { meta, body } = parse(text);
   const kind = meta.kind || path.basename(path.dirname(file));
   const name = meta.name || path.basename(file, '.md');
-  return { file, kind, name, keys: [...new Set([name, ...meta.keys])], rooms: meta.rooms, body: body.trim(), text };
+  return { file, kind, name, keys: [...new Set([name, ...meta.keys])], project: meta.project || '', rooms: meta.rooms, body: body.trim(), text };
 }
 
 /** 所有知识页（不含收件箱） */
@@ -51,6 +51,13 @@ function match(d, text, pages = list(d)) {
 /** 这个房间每次都带的页 */
 const forRoom = (d, room, pages = list(d)) => (room ? pages.filter(p => p.rooms.includes(room)) : []);
 
+/** 项目卡：短的全文；长的带上开工要看的几节，其余给路径 */
+const CARD = ['代码', '规矩', '上线前另查', '不做'];
+function card(p) {
+  if (p.body.length <= FULL_MAX) return view(p);
+  const parts = p.body.split(/^(?=##\s)/m).filter(s => CARD.includes((/^##\s*(.+)/.exec(s) || [])[1]?.trim()));
+  return `${view(p)}\n${parts.join('\n').trim()}`;
+}
 /** 给 bot 看的一页：短的全文，长的只给节目录和路径 */
 function view(p) {
   if (p.body.length <= FULL_MAX) return `### ${p.kind} · ${p.name}（${p.file}）\n${p.body}`;
@@ -135,4 +142,4 @@ function note(d, { text, where = '', section = '坑', by = '', said = '' }, gear
   return `记进${target.label}的「${section}」`;
 }
 
-module.exports = { KINDS, root, parse, list, match, forRoom, view, note, alike, addLine, sectionLines };
+module.exports = { KINDS, root, parse, list, match, forRoom, view, card, note, alike, addLine, sectionLines };

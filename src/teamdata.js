@@ -4,7 +4,7 @@
 //   绑在本机的 bot：这台的 runs.json（不同步）。今天 = 本机零点起、按运行的 updatedAt 算，和「现在」页页底的用量同一个口径。
 //   绑在别台的 bot：那台的 runs.json 这里没有，只看得到同步来的单（jobs/）——状态、最近几件和每张单的花费来自单；
 //   今天花了多少、做完几件算不全（它在那台上的定时、聊天都不在里面），所以不给。
-const fs = require('fs');
+const fs = require('./fsturn');
 const path = require('path');
 const jobs = require('./jobs');
 const projects = require('./projects');
@@ -88,7 +88,7 @@ function make({ dataDir, store, place, canRun, active, chatting, jobQueue, syncO
     let deny = '';
     if (active.has(bot.id)) deny = `「${bot.name}」正在跑别的活，等它做完`;
     else if (!canRun(bot)) deny = `这台电脑跑不了 ${String(bot.model).split('/').slice(1).join('/') || bot.model}`;
-    return { state, today, recent, chat, deny, standIn: runs.find(r => going(r) && r.standIn)?.standIn?.model || '' };
+    return { state, today, recent, chat, deny, at: runs.find(r => r.status === 'running')?.work?.project || '', standIn: runs.find(r => going(r) && r.standIn)?.standIn?.model || '' };
   }
 
   function remote(bot, all, reg) {
@@ -107,7 +107,7 @@ function make({ dataDir, store, place, canRun, active, chatting, jobQueue, syncO
       const action = !x.final && x.j.from.device === me ? jobQueue.actionOf(x.j.id) : null;
       return { key: x.j.id, title: taskTitle(firstLineOf(x.j.task)), kind: JOB_KIND[x.status] || 'ok', cost: x.cost, ...(action ? { job: x.j.id, action } : {}) };
     });
-    return { state, today: null, recent, chat: false, deny: '' };
+    return { state, today: null, recent, chat: false, deny: '', at: state === 'working' ? mine.find(x => !x.final && x.status !== 'queued')?.j.work?.project || '' : '' };
   }
 
   /** open：「现在」页那份没做完的事（nowData().open），同一个来源 */

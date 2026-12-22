@@ -5,7 +5,7 @@
 //   result.md / steps.json / state.json 只有执行台写；state.json 最后写
 // 状态：(只有 job.json)=queued → claimed → running ⇄ ask → done | failed | stopped | lost。
 // 不碰 electron：同步、开跑、读运行记录由主进程传进来，测试直接 require。
-const fs = require('fs');
+const fs = require('./fsturn');
 const path = require('path');
 const crypto = require('crypto');
 const place = require('./place');
@@ -13,7 +13,7 @@ const projects = require('./projects');
 const { redact, make: redactor, detector } = require('./redact');
 
 const V = 1;      // job.json 的格式版本：比这个新的不领
-const CAP = 2;    // 登记在 devices/<id>.json 里的 jobs：1 = 会接活交回；2 = 还会读 ctl（停、问答）
+const CAP = 3;    // 登记在 devices/<id>.json 里的 jobs：1 = 会接活交回；2 = 还会读 ctl（停、问答）；3 = 还收插话
 const ABANDON_MS = 2 * 60 * 1000;   // 点了停这么久还没等到那台回话，就可以放弃等待
 const TIMES = {
   abandonMs: ABANDON_MS,
@@ -159,6 +159,7 @@ function ctlOf(dataDir, id) {
     if (!c || c.job !== id) continue;
     if (c.kind === 'stop') out.push({ kind: 'stop' });
     else if (c.kind === 'answer' && Number.isInteger(c.ask) && c.ask > 0 && typeof c.text === 'string' && c.text.trim() && c.text.length <= ANSWER_MAX) out.push({ kind: 'answer', ask: c.ask, text: c.text, allowFolder: c.allowFolder === true });
+    else if (c.kind === 'say' && typeof c.text === 'string' && c.text.trim() && c.text.length <= ANSWER_MAX) out.push({ kind: 'say', id: name.slice(0, -5), text: c.text, who: typeof c.who === 'string' ? c.who.slice(0, 40) : '' });
   }
   return out;
 }
@@ -287,6 +288,7 @@ function overlaps(a, b) {
  *   syncOn()、sync()（推上去才 resolve）、serialize(fn)（排进同步那条链，不和 add -A 交错）
  *   store、canRun(bot)、active（bot 编号 → 运行编号）、running（运行编号 → { bot }）
  *   execRun(bot, run, prompt, opts)、steps(bot, run)、firstLineOf(text)、usageLine(usage)
+ *   say(runId, { id, text, who })（给正在跑的这次运行插一句话）、
  *   resumeRun(bot, run, { text, allowFolder })（答了问题接着跑，返回 execRun 的 promise）、stopRun(runId)（停本机这次运行和它找的同事）、changed(botId)
  *   progress(bot, run)（这次运行到现在的全部步骤）、syncedAt()（上次同步成功的时刻，ms）、notify(title, body)、times（覆盖 TIMES 里的时长）
  */
@@ -317,7 +319,7 @@ function make(deps) {
   const seenAll = () => readObj(seenFile()) || {};
   function setSeen(id, v) {
     const all = seenAll();
-    all[id] = v;
+    all[id] = { ...(all[id]?.said ? { said: all[id].said } : {}), ...v };   // 送过的插话一直记着
     writeJson(seenFile(), all);
   }
 
@@ -369,13 +371,14 @@ function make(deps) {
       const num = v => (Number.isFinite(v) ? v : 0);
       const usage = u && typeof u === 'object' ? { engine: String(u.engine || ''), model: String(u.model || ''), input: num(u.input), output: num(u.output), cost: num(u.cost) } : undefined;
       const text = status === 'done' || CLOSED_TEXT[status] ? first : status === 'lost' || status === 'stopped' ? `没做完：${first}` : `出错：${first}`;
+      const missed = saysOf(job.id).filter(s => !s.heard).map(s => `「${s.text.slice(0, 60)}」`).join('');   // 它收尾之后才到的插话：明说，不能悄悄丢
       const hadAsk = (work.events || []).some(e => String(e.id).startsWith(`${eventId}-ask-`));
       // 事上写的还是等这张单（或等那台上它找的同事交回给它）才改，别盖掉别人写的
       let waiting;
       if (work.status === 'done') waiting = '';
       // 还要叫醒派它的那个 bot 的，接下来等的是那个 bot
       else if ([waitLabel(d, job), job.to.name].includes(work.waiting) || (hadAsk && work.waiting === '你')) waiting = waitingFor(d, deps.me(), job.work.id) || (willWake(job) ? job.from.name : '你');
-      projects.log(d, job.work.project, job.work.id, { id: eventId, who: job.to.name, kind: '交回', text, ref: { job: job.id, bot: job.to.name }, status: status === 'done' ? 'done' : 'failed', usage }, waiting === undefined ? {} : { waiting });
+      projects.log(d, job.work.project, job.work.id, { id: eventId, who: job.to.name, kind: '交回', text: missed ? `${text}（插话没赶上：${missed}）` : text, ref: { job: job.id, bot: job.to.name }, status: status === 'done' ? 'done' : 'failed', usage }, waiting === undefined ? {} : { waiting });
       kick();
       // 你自己派的没有运行等着它：和本机的活跑完一样弹一下，收件箱里多一条
       if (byUser(job) && FINAL.has(status)) {
@@ -594,6 +597,26 @@ function make(deps) {
     kick();
   }
 
+  const heardOf = id => { try { const v = JSON.parse(readFile(path.join(jobDir(dir(), id), 'heard.json'))); return Array.isArray(v) ? v : []; } catch { return []; } };
+  /** 插过的话和那台收到没有 */
+  const saysOf = id => { const got = heardOf(id); return ctlOf(dir(), id).filter(c => c.kind === 'say').map(c => ({ text: c.text, who: c.who, heard: got.includes(c.id) })); };
+  /** 给派出去的活补一句话：在跑的下一步之前送到，还没开跑的跟着任务一起给 */
+  function say(id, text, who) {
+    const job = mineJob(id), d = dir(), t = String(text || '').trim();
+    if (!job) throw new Error(`没有这张这台派出去的单：${id}`);
+    if (isFinal(d, job.id)) throw new Error(`这件活已经结束了（${statusOf(d, job.id)}），插不了话，要改就重新派`);
+    if (cancelled(d, job.id)) throw new Error('这件活已经点了停');
+    const ask = askOf(readState(d, job.id));
+    if (ask && !answerFor(d, job.id, ask.n)) throw new Error('它停下来在等回答，直接回答那一问');
+    if (!t) throw new Error('话是空的');
+    if (t.length > ANSWER_MAX) throw new Error('话太长了');
+    if (targetCap(job) < 3) throw new Error(`${deviceName(d, job.to.device)} 上的 Mass 还收不了插话，先把那台更新到最新版`);
+    addCtl(d, job.id, { kind: 'say', text: t, who: String(who || '用户').slice(0, 40) });
+    try { projects.log(d, job.work.project, job.work.id, { who: who || '你', kind: '备注', text: `插话：${t}`, ref: { job: job.id, bot: job.to.name } }, { waiting: waitLabel(d, job) }); }
+    catch (e) { console.error('记事件失败', e.message); }
+    kick();
+  }
+
   // ---- 发起台：等和叫醒。派出的从 job.json 推；送过的记在 run.jobsGot、送到一半记在 run.delivery，都在只属于本机的 runs.json
   const sentFrom = () => { const me = deps.me(); return list(dir()).filter(j => !j.unknown && j.from.device === me && j.from.run); };
   /** 这次运行派出去、结果还没投递给它的单 */
@@ -801,11 +824,13 @@ function make(deps) {
     const d = dir(), job = read(d, String(id));
     if (!job || job.unknown) return null;
     const status = statusOf(d, job.id), s = readState(d, job.id);
-    const v = { id: job.id, bot: job.to.name, device: deviceName(d, job.to.device), title: firstLineOf(job.task).slice(0, 30), status, startedAt: job.createdAt, work: job.work.id };
+    const v = { id: job.id, bot: job.to.name, device: deviceName(d, job.to.device), title: firstLineOf(job.task).slice(0, 30), status, startedAt: job.createdAt, work: job.work.id, from: job.from.name };
     if (s?.at) v.updatedAt = s.at;
     const ask = !isFinal(d, job.id) && askOf(s);
     if (ask) Object.assign(v, { question: ask.question, options: ask.options, needsUser: !!ask.access });
     if (!isFinal(d, job.id) && stopAt(job.id)) v.stopping = true;
+    const says = saysOf(job.id);
+    if (says.length) v.says = says;
     if (isFinal(d, job.id)) { const text = closedText(d, job.id) || readResult(d, job.id); if (text) v.text = text; if (s?.usage) v.usage = s.usage; }
     return v;
   }
@@ -915,8 +940,26 @@ function make(deps) {
     if (written) kick();
   }
 
+  /** 发起台插的话里这台还没交给 bot 的 */
+  const newSays = job => { const said = seenAll()[job.id]?.said || []; return ctlOf(dir(), job.id).filter(c => c.kind === 'say' && !said.includes(c.id)).map(({ id, text, who }) => ({ id, text, who: who || job.from.name })); };
+  /** 交给 bot 了：本机记一笔不重送，也告诉发起台 */
+  function tookSays(job, says) {
+    if (!says.length) return;
+    const was = seenAll()[job.id] || {}, said = [...(was.said || []), ...says.map(s => s.id)];
+    setSeen(job.id, { ...was, said });
+    writeJson(path.join(jobDir(dir(), job.id), 'heard.json'), said);
+  }
+  async function passSays(job) {
+    const runId = seenAll()[job.id]?.runId, got = [];
+    if (runId) for (const s of newSays(job)) { try { await deps.say(runId, s); got.push(s); } catch { break; } }   // 刚好收尾：没送到就不记
+    tookSays(job, got);
+    if (got.length) kick();
+  }
+
   /** 答案到了（或用户就在这台上答了）：接着那次运行跑 */
   function resume(job, bot, run, ans) {
+    const says = newSays(job);
+    if (says.length) { run.says = [...(run.says || []), ...says]; tookSays(job, says); }
     setSeen(job.id, { runId: run.id, boot, phase: 'run' });
     inflight.add(job.id);
     let p;
@@ -951,7 +994,7 @@ function make(deps) {
     if (!bot.here) return { fail: `${bot.name} 改绑到 ${bot.deviceName}，没跑` };
     if (bot.paused) return { fail: `${bot.name} 停用了，没跑。换个人，或者让用户在人事部给它复工` };
     if (!deps.canRun(bot)) return { fail: `那台电脑跑不了 ${bot.name} 用的模型 ${bot.model}，没跑。在那台上登录或填 key，或者给它换个模型再派` };
-    if (deps.active.has(bot.id)) return null;
+    if (deps.active.has(bot.id) || deps.repoBusy?.(bot, job.work?.project)) return null;   // 同一个项目的代码，一台上一次只让一个程序动
     for (const e of deps.running.values()) if (e.bot?.workdir && overlaps(e.bot.workdir, bot.workdir)) return null;
     return { bot };
   }
@@ -966,6 +1009,8 @@ function make(deps) {
       startedAt: new Date().toISOString(), sessionFile: null, seen: true,
     };
     setSeen(job.id, { runId, boot, phase: 'run' });
+    const says = newSays(job);   // 还没开跑就补的话：跟着任务一起给
+    if (says.length) { run.says = says; tookSays(job, says); }
     inflight.add(job.id);
     track(job, runId, deps.execRun(bot, run, promptFor(job, outDir(job.id), canAsk(job.id)), { fresh: true }));   // execRun 一进去就同步占住 bot、存运行记录
   }
@@ -994,6 +1039,7 @@ function make(deps) {
     const d = dir();
     // 停和撤回要排在「正在跑」「已是终态」两个早退之前：撤回写的 closed.json 到的时候这台可能刚开跑
     if (!job.unknown && cancelled(d, job.id) && await halt(job)) return;
+    if (inflight.has(job.id) && !job.unknown) await passSays(job);
     if (inflight.has(job.id) || FINAL.has(readState(d, job.id)?.state) || (job.unknown && isFinal(d, job.id))) return;
     if (job.unknown) {
       if (synced) await finish(job, 'failed', `这张单是更新版本的 Mass 派的（v${job.v}），这台还不认识，没跑。先把这台的 Mass 更新了再派`);
@@ -1114,7 +1160,7 @@ function make(deps) {
   return {
     dispatch, dispatchFromBot, view, poll, hasOpen,
     pump, settle, withReply, recover, holdInterrupted, stopWaiting, runAccess,
-    owes, stopJob, abandon, actionOf, openJobs, questions, userResults, seeResult, answer, stopOwed, answerHere, stopHere, canAsk, trace, times,
+    owes, stopJob, abandon, actionOf, openJobs, questions, userResults, seeResult, answer, say, stopOwed, answerHere, stopHere, canAsk, trace, times,
     waitingFor: workId => waitingFor(dir(), deps.me(), workId),
     idle: () => !inflight.size,
   };

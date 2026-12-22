@@ -71,7 +71,7 @@ function killTree(child) {
 class CodexSession {
   constructor(bot, { mode, sessionFile, system, hooks, model }) {
     this.bot = bot; this.mode = mode; this.system = system; this.hooks = hooks; this.model = model;
-    this.listeners = new Set(); this.queue = []; this.isStreaming = false; this.child = null; this.turnNo = 0;
+    this.listeners = new Set(); this.queue = []; this.steers = []; this.isStreaming = false; this.child = null; this.turnNo = 0;
     this.messages = []; this.threadId = null;
     this.usage = { input: 0, output: 0, cacheRead: 0, cost: 0 };   // 这个会话对象跑过的累计；input 不含缓存命中的
     this.asked = false;
@@ -111,7 +111,7 @@ class CodexSession {
       let next = text;
       while (next != null && !this.aborted && !this.asked) {
         await this.turn(next);
-        next = this.queue.shift();
+        next = this.steers.length ? this.steers.splice(0).join('\n\n') : this.queue.shift();
       }
     } finally {
       this.isStreaming = false;
@@ -120,10 +120,12 @@ class CodexSession {
   }
 
   async followUp(text) { this.queue.push(text); }
+  /** 干活中途插话：手上这一步做完就掐断这一轮，带着这句话接着同一段会话跑 */
+  async steer(text) { this.steers.push(text); }
   getSteeringMessages() { return []; }
   getFollowUpMessages() { return [...this.queue]; }
 
-  async abort() { this.aborted = true; this.queue = []; killTree(this.child); }
+  async abort() { this.aborted = true; this.queue = []; this.steers = []; killTree(this.child); }
 
   dispose() { this.reg?.dispose(); if (this.isStreaming) this.abort(); }
 
@@ -158,7 +160,8 @@ class CodexSession {
     const child = spawn(exePath, args, { cwd: this.bot.workdir, windowsHide: true, env: secretenv.clean(process.env) });
     this.child = child;
     child.stdin.end(input);
-    let buf = '', err = '', failed = null;
+    let buf = '', err = '', failed = null, cut = false;
+    const busy = new Set();   // 还没回结果的工具
     const id = itemId => `${turn}:${itemId}`;
     const onEvent = e => {
       if (e.type === 'thread.started' && !this.threadId) { this.threadId = e.thread_id; writeLine(this.sessionFile, { type: 'codex', threadId: e.thread_id }); }
@@ -174,6 +177,7 @@ class CodexSession {
         const it = e.item || {};
         const call = toolCall(it);
         if (call && e.type === 'item.started') {
+          busy.add(it.id);
           this.push({ role: 'assistant', content: [{ type: 'toolCall', id: id(it.id), name: call.name, arguments: call.args }], timestamp: Date.now() });
           this.emit({ type: 'tool_execution_start', toolCallId: id(it.id), toolName: call.name, args: call.args });
         } else if (call && e.type === 'item.completed') {
@@ -184,7 +188,9 @@ class CodexSession {
           const result = [{ type: 'text', text: call.result(it) }];
           this.push({ role: 'toolResult', toolCallId: id(it.id), toolName: call.name, content: result, isError, timestamp: Date.now() });
           this.emit({ type: 'tool_execution_end', toolCallId: id(it.id), isError, result: { content: result } });
+          busy.delete(it.id);
           if (this.asked) killTree(child);   // 问了用户：这一轮到此为止
+          else if (this.steers.length && !busy.size && !cut) { cut = true; killTree(child); }   // 有人插话：没有做到一半的工具才掐
         } else if (it.type === 'agent_message' && e.type === 'item.completed' && it.text) {
           const message = { role: 'assistant', content: [{ type: 'text', text: it.text }], timestamp: Date.now() };
           this.push(message);
@@ -206,7 +212,7 @@ class CodexSession {
     child.stderr.on('data', d => { err = (err + d).slice(-4000); });
     const code = await new Promise(r => { child.on('close', r); child.on('error', e => { failed = e.message; r(-1); }); });
     this.child = null;
-    if (this.aborted || this.asked) return;
+    if (this.aborted || this.asked || cut) return;
     if (!failed && code !== 0) failed = err.split('\n').filter(l => l.trim() && !/refresh available models|Reading additional input/.test(l)).slice(-3).join('\n') || `Codex 退出码 ${code}`;
     if (failed) this.push({ role: 'assistant', content: [], stopReason: 'error', errorMessage: failed, timestamp: Date.now() });
   }

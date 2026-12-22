@@ -1,6 +1,6 @@
 // 管事的操作：MCP 派活接口（外部 agent）和 bot 自己的工具（主管等）共用一份实现。
 // 外部 agent 自己报名字（who 参数），bot 的名字由 forBot 固定填上，bot 不能冒充别人。
-const fs = require('fs');
+const fs = require('./fsturn');
 const path = require('path');
 const projects = require('./projects');
 

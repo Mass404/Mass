@@ -104,7 +104,7 @@ function renderBots() {
       ${avatar(b.name)}<span class="bot-name"><span class="bot-nm">${esc(b.name)}</span>${nowInfo.busy[b.id] ? `<span class="bot-doing">${esc(runTask({ title: nowInfo.busy[b.id] }, 16))}</span>` : ''}</span>
     </button>`).join('');
   $('#empty').innerHTML = bots.length ? '' : '<button id="empty-new" class="button primary">新建 bot</button>';
-  $('#empty').hidden = !!current || view === 'inbox' || view === 'team' || view === 'brain' || view === 'project' || view === 'hr';
+  $('#empty').hidden = !!current || view === 'inbox' || view === 'team' || view === 'brain' || view === 'project' || view === 'hr' || view === 'cal';
   renderProjects();
 }
 
@@ -274,6 +274,8 @@ function showView(v) {
   $('#team-link').classList.toggle('active', v === 'team');
   $('#hr').hidden = v !== 'hr';
   $('#hr-link').classList.toggle('active', v === 'hr');
+  $('#cal').hidden = v !== 'cal';
+  $('#cal-link').classList.toggle('active', v === 'cal');
   $('#brain').hidden = v !== 'brain';
   $('#project').hidden = v !== 'project';
   $('#settings').hidden = v !== 'settings';
@@ -443,7 +445,8 @@ function runBody(r) {
 
 // 派到别台的活能点的操作：撤回 / 停（点了等那台回话时按不动）/ 放弃等待
 const JOB_ACTS = { withdraw: '撤回', stop: '停', stopping: '停', abandon: '放弃等待' };
-const jobAct = (id, action) => (JOB_ACTS[action] ? `<button class="link-quiet" data-act="job-act" data-job="${esc(id)}" data-action="${esc(action)}" ${action === 'stopping' ? 'disabled' : ''}>${JOB_ACTS[action]}</button>` : '');
+const sayAct = id => `<button class="link-quiet" data-act="say" data-id="${esc(id)}">插话</button>`;
+const jobAct = (id, action) => (JOB_ACTS[action] ? `<button class="link-quiet" data-act="job-act" data-job="${esc(id)}" data-action="${esc(action)}" ${action === 'stopping' ? 'disabled' : ''}>${JOB_ACTS[action]}</button>${['stop', 'withdraw'].includes(action) ? sayAct(id) : ''}` : '');
 async function doJobAct(btn) {
   btn.disabled = true;
   try { await call(window.mass.jobAct(btn.dataset.job, btn.dataset.action)); }
@@ -453,7 +456,7 @@ async function doJobAct(btn) {
 // 本机跑着、或在等另一台交回的运行能点「停」（和 task_stop 同一条路）。点过的按不动，直到它不再是这两种状态
 const stopSent = new Set();
 const stoppable = r => r.status === 'running' || r.status === 'remote';
-const runAct = id => `<button class="link-quiet" data-act="run-stop" data-id="${esc(id)}" ${stopSent.has(id) ? 'disabled' : ''}>停</button>`;
+const runAct = id => `<button class="link-quiet" data-act="run-stop" data-id="${esc(id)}" ${stopSent.has(id) ? 'disabled' : ''}>停</button>${stopSent.has(id) ? '' : sayAct(id)}`;
 async function doRunStop(btn) {
   const id = btn.dataset.id;
   if (stopSent.has(id)) return;
@@ -642,6 +645,29 @@ window.MassAsks = {
   },
 };
 
+// 干活中途补一句话：哪一页的「插话」都走这里
+let sayTo = '';
+document.addEventListener('click', e => {
+  const btn = e.target.closest?.('[data-act="say"]');
+  if (!btn) return;
+  e.stopPropagation(); e.preventDefault();
+  sayTo = btn.dataset.id;
+  $('#say-dialog').showModal();
+  $('#say-text').focus();
+}, true);
+$('#say-cancel').onclick = () => $('#say-dialog').close();
+$('#say-text').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#say-form').requestSubmit(); } });
+$('#say-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const text = $('#say-text').value.trim();
+  if (!text) return;
+  try { await call(window.mass.sayTask(sayTo, text)); }
+  catch (error) { toast(error.message); return; }   // 没送成：写的字留着
+  $('#say-text').value = '';
+  $('#say-dialog').close();
+  toast('送过去了');
+});
+
 async function replyRun(run, answer) {
   if (!answer.trim()) return;
   try { await call(window.mass.reply(run.dataset.bot, run.dataset.run, answer.trim())); }
@@ -779,6 +805,8 @@ async function renderProject() {
   const draft = box.querySelector('.pw-note input')?.value || '';
   const id = p.id;
   const mem = proj.mem;
+  const pro = p.pro ? await call(window.mass.roomWorks(p.room)) : null;
+  proj.room = pro;
   [projData, projMem] = await Promise.all([fetchProjData(p), call(window.mass.projectMemory(p.id, mem ? { kind: mem.kind, q: mem.q } : {})), window.MassPosts?.load()]);
   if (view !== 'project' || proj.id !== id || proj.mem !== mem) return;
   const typing = document.activeElement?.id === 'proj-mem-q' ? document.activeElement : null, typed = typing?.value;
@@ -844,7 +872,9 @@ function projectHtml(p) {
   const now = () => `<h3>${p.room === 'editorial' ? '稿件' : '进行中'}<button class="link-quiet h3-add" data-act="p-add">＋ ${p.room === 'editorial' ? '新开一篇' : '新开一件'}</button></h3>${proj.adding ? '<input class="new-work" autocomplete="off" aria-label="新事">' : ''}
     ${mine.map(row).join('')}${openGroups(open.filter(w => !mine.includes(w)), row)}${open.length || proj.adding ? '' : '<p class="muted">没有进行中的事</p>'}
     ${p.room === 'legacy' ? `<h3>接管的项目</h3>${maint.map(x => `<div class="pw-row" data-act="p-goto" data-id="${esc(x.id)}"><span class="pw-title">${esc(x.name)}</span>${x.open ? `<span class="pw-wait">${x.open} 件没做完</span>` : ''}</div>`).join('') || '<p class="muted">还没有。项目「改」里选「不再开发新内容」就交过来了。</p>'}` : ''}`;
-  const main = proj.editing ? projectEditHtml(p) : proj.tab === 'done' ? back(`做完的 ${done.length}`) + done.map(row).join('') : proj.tab === 'people' ? back(`参与的人 ${who.length}`) + ppl() : now();
+  // 专业办公室：不放自己的事，列这间的人手上没做完的，点开到那个项目里看
+  const craft = () => `<h3>手上的活</h3>${(proj.room || []).map(w => `<div class="pw-row" data-act="p-goto" data-id="${esc(w.project)}" data-work="${esc(w.id)}"><span class="pw-title">${esc(w.title)}</span><span class="pw-wait">${esc(w.projectName)}</span></div>`).join('') || '<p class="muted">手上没有活。派活在项目的事里点「派给…」，或者跟主管说。</p>'}`;
+  const main = p.pro && !proj.tab ? craft() : proj.editing ? projectEditHtml(p) : proj.tab === 'done' ? back(`做完的 ${done.length}`) + done.map(row).join('') : proj.tab === 'people' ? back(`参与的人 ${who.length}`) + ppl() : now();
   const total = usageText(who.reduce((a, x) => ({ input: a.input + x.input, output: a.output + x.output, cost: a.cost + x.cost }), { input: 0, output: 0, cost: 0 }));
   const memN = MEM_KINDS.reduce((n, k) => n + (projMem.counts[k] || 0), 0);
   // 「改」「新项目」在窗口标题栏上（game.js），点的就是这里藏着的两个
@@ -964,7 +994,7 @@ $('#project').addEventListener('click', async e => {
   const p = projects.find(x => x.id === proj.id);
   try {
     if (act === 'p-new') return $('#new-project').click();
-    if (act === 'p-goto') return openProject(b.dataset.id);
+    if (act === 'p-goto') { const to = projects.find(x => x.id === b.dataset.id); if (b.dataset.work && to) window.MassGame?.go(to.room, to.id); return openProject(b.dataset.id, b.dataset.work || null); }
     if (act === 'p-edit') { projScopes = await call(window.mass.projectScopes()); proj.editing = true; return renderProject(); }
     if (act === 'p-cancel') { proj.editing = false; proj.confirmDel = false; return renderProject(); }
     if (act === 'p-del') {
@@ -1593,10 +1623,20 @@ $('#s-devices').addEventListener('keydown', e => {
   if (e.target.id === 's-note' && e.key === 'Enter') { e.preventDefault(); $('#s-note-add').click(); }
 });
 
+/** 每个 key 框标上填没填过，机房照它写「没填 key / 填 key / 换 key」。只改标记，不动正在输的字 */
+function keyMarks(state) {
+  for (const el of document.querySelectorAll('.s-key')) {
+    const has = !!state.keys?.[el.dataset.provider];
+    el.placeholder = has ? '贴新的 key，回车' : '贴上 key，回车';
+    el.dataset.has = has ? '1' : '';
+  }
+}
+
 async function openSettings() {
   const state = appState = await call(window.mass.state());
   renderDevices(state);
-  for (const el of document.querySelectorAll('.s-key')) { el.value = ''; const has = !!state.keys?.[el.dataset.provider]; el.placeholder = has ? '贴新的 key，回车' : '贴上 key，回车'; el.dataset.has = has ? '1' : ''; el.classList.remove('show'); }
+  for (const el of document.querySelectorAll('.s-key')) { el.value = ''; el.classList.remove('show'); }
+  keyMarks(state);
   $('#s-data').value = state.dataDir;
   $('#s-sync').value = shownRemote = state.syncRemote;
   $('#s-vault').value = '';
@@ -1617,6 +1657,7 @@ function closeSettings() {
   else if (v === 'brain') $('#brain-link').click();
   else if (v === 'team') $('#team-link').click();
   else if (v === 'hr') $('#hr-link').click();
+  else if (v === 'cal') $('#cal-link').click();
   else if (v === 'project' && proj.id) openProject(proj.id, proj.work);
   else $('#inbox-link').click();
 }
@@ -1664,7 +1705,7 @@ function showAccount(state) {
 
 async function refreshAccount() {
   appState = await call(window.mass.state());
-  if (view === 'settings') showAccount(appState);
+  if (view === 'settings') { showAccount(appState); keyMarks(appState); }
   maybePromptVault(appState);
 }
 
@@ -1751,14 +1792,13 @@ async function saveSettings(which) {
   const pass = which === 's-vault' && !vaultChange ? $('#s-vault').value : '';
   const box = which.startsWith('s-key-') ? $('#' + which) : null, key = box?.value.trim();
   if (key) {
-    await call(window.mass.setKey(box.dataset.provider, key));
-    if (current) selectBot(current);
+    const r = await window.mass.setKey(box.dataset.provider, key);   // 试连没过也算存了，页面照样要跟着变
     box.value = '';
-    box.placeholder = 'key 已存，贴新的换';
-    appState = await call(window.mass.state());
+    box.classList.remove('show');
+    await refreshAccount();
     renderDevices(appState);
-    toast('key 已保存');
-    refreshAccount();
+    if (current) selectBot(current);
+    toast(r.ok ? 'key 已保存' : r.error);
   }
   if (pass) {
     $('#s-vault').value = '';   // 用完即弃，错了重新输

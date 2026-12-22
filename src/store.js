@@ -1,6 +1,6 @@
 // bot 的存放：数据目录/bots/<编号>/ 下 bot.json（名字、职责、模型、工作目录）、MEMORY.md（记忆）、sessions/（对话）。
 // 数据目录以后整个进 GitHub，换设备拉下来就是同一批 bot。
-const fs = require('fs');
+const fs = require('./fsturn');
 const path = require('path');
 const crypto = require('crypto');
 const place = require('./place');
@@ -12,12 +12,12 @@ const DEFAULT_MODEL = 'ocgo/deepseek-v4.1-flash';
 function botsDir(dataDir) { return path.join(dataDir, 'bots'); }
 
 // workdir / allow / roots 是这台电脑上的；device / deviceName / here 是这个 bot 绑在哪台（见 place.js）
-function expand(dataDir, raw) {
+function expand(dataDir, raw, doing) {
   const dir = path.join(botsDir(dataDir), raw.id);
   const at = place.of(dataDir, raw.id);
   const local = place.paths(dataDir, raw, place.me());
   const workdir = local.workdir || dir;
-  const profile = gear.describe(dataDir, raw);   // 职业、装备、边界、说话；duty 换成一行（职业；补充），手写的那段在 note
+  const profile = gear.describe(dataDir, raw, doing);   // 职业、装备、边界、说话；duty 换成一行（职业；补充），手写的那段在 note
   return {
     ...raw,
     note: profile.note,
@@ -48,10 +48,11 @@ function list(dataDir) {
     .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
 }
 
-function get(dataDir, id) {
+/** at：专业办公室的人这次做哪个项目（见 gear.describe） */
+function get(dataDir, id, at) {
   const file = path.join(botsDir(dataDir), id, 'bot.json');
   if (!/^[a-z0-9-]+$/.test(id) || !fs.existsSync(file)) throw new Error(`没有这个 bot：${id}`);
-  return expand(dataDir, JSON.parse(fs.readFileSync(file, 'utf8')));
+  return expand(dataDir, JSON.parse(fs.readFileSync(file, 'utf8')), at);
 }
 
 // here = 这个 bot 存完是绑在本机的。绑在别台的，路径是那台的，这里既不查也不存

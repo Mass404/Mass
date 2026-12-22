@@ -1,32 +1,41 @@
 // 岗位：归项目，不归 bot。一个岗位带职业、装备、边界和补充，bot 来上岗就用岗位的这一套；一个 bot 只上一个岗。
 // 数据目录/posts.json：[{ id, project, name, job, gearAdd[], gearOff[], limits[], note, bot?, since?, createdAt }]，按 id 三方合并。
 // 没人在岗就没有 bot 这个键（不写空串）：两台各自种出同一条时，合并不会把已经安排的人冲掉。
-// 房间：Mass 开发室、编辑部（厂牌）、发行部各对着一个固定项目，其余项目一个一间办公室。
-const fs = require('fs');
+// 房间：专业办公室（程序、美术、策划、测试）、编辑部（厂牌）、发行部有岗位；Mass 和其余项目一个一间项目室，放事和资料，不设固定座位。
+const fs = require('./fsturn');
 const path = require('path');
 const crypto = require('crypto');
 const projects = require('./projects');
 
 const FIXED = [
-  { room: 'mass', name: 'Mass', scope: 'mass', title: 'Mass 开发室' },
+  { room: 'mass', name: 'Mass', scope: 'mass', title: 'Mass' },
   { room: 'editorial', name: '厂牌', scope: '宣发', title: '编辑部' },
   { room: 'publishing', name: '发行部', scope: null, title: '发行部' },
   // 老项目维护（12-21 用户）：不再开发新内容的项目（项目上标 maint）交给这间，由这里的全栈开发接
   { room: 'legacy', name: '老项目维护', scope: null, title: '老项目维护' },
+  // 专业办公室（12-22 用户）：人按专业坐，哪个项目的活都接，一次只做一个；事、规矩、记忆留在项目那边。scope 是这门手艺自己的经验
+  { room: 'code', name: '程序室', scope: '程序', title: '程序室', pro: true },
+  { room: 'art', name: '美术室', scope: '美术', title: '美术室', pro: true },
+  { room: 'plan', name: '策划室', scope: '策划', title: '策划室', pro: true },
+  { room: 'test', name: '测试室', scope: '测试', title: '测试室', pro: true },
 ];
+const PRO = new Set(FIXED.filter(f => f.pro).map(f => f.room));
+const isPro = room => PRO.has(room);
+/** 替所有项目干活的房间：专业办公室、编辑部、发行部 */
+const isShared = room => PRO.has(room) || room === 'editorial' || room === 'publishing';
 const DEV = { room: 'dev', title: '项目办公室' };
 
 const OUT = ['ask-first', 'no-password'];   // 对外的岗位默认带上：发布先问、不碰密码
 const SEED = [
-  { room: 'mass', key: 'coder', name: '程序', job: 'coder' },
-  { room: 'mass', key: 'artist', name: '界面美术', job: 'artist' },
+  { room: 'code', key: 'lead', name: '主程', job: 'coder', limits: ['no-password'], note: '大功能、难的 bug、发版。发版前要有测试室的检查结果。' },
+  { room: 'code', key: 'coder', name: '程序', job: 'coder', limits: ['no-password'], note: '小改动、修 bug、老项目维护（老项目只修不加新内容）。' },
+  { room: 'art', key: 'artist', name: '美术', job: 'artist', limits: ['no-password'], note: '界面、图标、封面、模型、材质。一轮只改用户点名的那一处。' },
+  { room: 'plan', key: 'designer', name: '策划', job: 'designer', limits: ['no-password'], note: '出方案、写设定、拆待办。只提建议，用户拍板；卖点和定位不自己定。' },
+  { room: 'test', key: 'tester', name: '测试', job: 'tester', limits: ['no-password'], note: '找 bug、写清怎么复现、上线前照清单检查。只找不修；程序修完的由它复查。' },
   { room: 'editorial', key: 'writer', name: '主笔', job: 'writer', limits: ['no-password'], note: '用户的代笔，以用户的名义写文稿。只写、只研究怎么写好；配图和发布不归它。' },
   { room: 'editorial', key: 'editor', name: '编辑', job: 'editor', limits: ['no-publish', 'no-password'], note: '配图、加链接和平台组件、做小红书贴图版，把内容填进发布页（发布由用户点），看数据和评论、找选题。' },
   { room: 'editorial', key: 'video', name: '视频', job: 'video', limits: ['no-publish', 'no-password'], note: '只做视频，专门精进做视频；发布交给编辑。' },
-  { room: 'publishing', key: 'store', name: '商店维护', gearAdd: ['edit-store-page', 'store-copy', 'store-shot'], limits: OUT, note: '维护所有在售游戏的商店页。' },
-  { room: 'publishing', key: 'data', name: '数据', gearAdd: ['week-stats', 'research'], limits: OUT, note: '看所有在售游戏的销量、评价和流量。' },
-  { room: 'legacy', key: 'fullstack', name: '全栈开发', job: 'coder', note: '维护不再开发新内容的老项目：修 bug、兼容、小改动、发补丁，前后端都管。不加新内容。' },
-  { room: 'publishing', key: 'release', name: '发行', job: 'publisher', limits: OUT, note: '传包、写更新日志、发激活码。' },
+  { room: 'publishing', key: 'release', name: '发行', job: 'publisher', gearAdd: ['store-shot', 'week-stats', 'research'], limits: OUT, note: '所有在售游戏的传包、商店页、更新公告、激活码，看销量、评价和流量。' },
 ];
 
 const file = dataDir => path.join(dataDir, 'posts.json');
@@ -43,9 +52,10 @@ function roomOf(p) {
 }
 
 /** 启动时：缺的固定项目补上；第一次把固定房间的岗位摆好，之后以文件为准（删掉的不再冒出来） */
-function ensure(dataDir) {
-  for (const f of FIXED) if (!projects.projects(dataDir).some(p => roomOf(p) === f)) projects.addSeed(dataDir, { name: f.name, dirs: [], scope: f.scope });
-  if (fs.existsSync(file(dataDir))) { reshapeEditorial(dataDir); reshape1221(dataDir); return; }
+function ensure(dataDir, { ready = true } = {}) {
+  const old = read(dataDir), wait = old.length && !ready && !old.some(p => p.id === 'code-lead');   // 有别的电脑还是旧版：先不换，旧版不认识新房间
+  for (const f of FIXED) if (!(f.pro && wait)) if (!projects.projects(dataDir).some(p => roomOf(p) === f)) projects.addSeed(dataDir, { name: f.name, dirs: [], scope: f.scope });
+  if (fs.existsSync(file(dataDir))) { reshapeEditorial(dataDir); if (!wait) reshapePro(dataDir); return; }
   const all = projects.projects(dataDir);
   const of = room => projects.seedId(FIXED.find(f => f.room === room).name);
   write(dataDir, SEED.map(({ room, key, ...s }) => ({
@@ -68,15 +78,27 @@ function reshapeEditorial(dataDir) {
   write(dataDir, out);
 }
 
-// 12-21 用户：Mass 开发室只留程序、界面美术两个岗（测试岗没人时去掉）；新加老项目维护的全栈开发岗。各一次
-function reshape1221(dataDir) {
+// 人按专业坐（12-22 用户定）：Mass 的程序去程序室当主程，项目里那个开发岗的人去当程序，美术去美术室；
+// 发行部三个岗并成一个。没人的旧岗去掉，有人的跟着走，记忆在 bot 自己身上不动。有了 code-lead 就是换过了，只换一次
+function reshapePro(dataDir) {
   const all = read(dataDir);
-  let out = all.filter(p => !(p.id === 'mass-tester' && !p.bot));
-  if (!out.some(p => p.id === 'legacy-fullstack')) {
-    const proj = projects.projects(dataDir).find(p => roomOf(p).room === 'legacy'), s = SEED.find(x => x.key === 'fullstack');
-    if (proj) out = [...out, { id: 'legacy-fullstack', project: proj.id, name: s.name, job: s.job, gearAdd: [], gearOff: [], limits: [], note: s.note, createdAt: '2026-12-21T00:00:00.000Z' }];
-  }
-  if (out.length !== all.length || out.some((p, i) => p !== all[i])) write(dataDir, out);
+  if (all.some(p => p.id === 'code-lead')) return;
+  const ps = projects.projects(dataDir), roomAt = p => { const x = ps.find(y => idsOf(y).includes(p.project)); return x ? roomOf(x).room : ''; };
+  const at = '2026-12-22T00:00:00.000Z', gone = new Set(), taken = new Set();
+  const make = s => ({ id: `${s.room}-${s.key}`, project: ps.find(p => roomOf(p).room === s.room).id, name: s.name, job: s.job, gearAdd: s.gearAdd || [], gearOff: [], limits: s.limits || [], note: s.note, createdAt: at });
+  const move = (to, from) => { if (!from) return; gone.add(from.id); if (!from.bot || taken.has(from.bot)) return; to.bot = from.bot; to.since = from.since; taken.add(from.bot); };
+  const fresh = SEED.filter(s => PRO.has(s.room)).map(make), get = id => fresh.find(p => p.id === id);
+  const inRoom = (rooms, job) => all.filter(p => rooms.includes(roomAt(p)) && p.job === job);
+  move(get('code-lead'), all.find(p => p.id === 'mass-coder'));
+  move(get('code-coder'), [...inRoom(['legacy'], 'coder'), ...inRoom(['dev'], 'coder')].find(p => p.bot && !taken.has(p.bot)));
+  move(get('art-artist'), all.find(p => p.id === 'mass-artist') || null);
+  move(get('test-tester'), all.find(p => p.id === 'mass-tester') || null);
+  for (const p of all) if (p.id === 'legacy-fullstack' && !p.bot) gone.add(p.id);
+  // 发行部：三个岗一个都没人才并；有人的先留着，由用户自己挪
+  const pub = all.filter(p => ['publishing-store', 'publishing-data', 'publishing-release'].includes(p.id));
+  const merge = pub.length && !pub.some(p => p.bot);
+  if (merge) for (const p of pub) gone.add(p.id);
+  write(dataDir, [...all.filter(p => !gone.has(p.id)), ...fresh, ...(merge ? [make(SEED.find(s => s.room === 'publishing'))] : [])]);
 }
 
 /** 全部岗位，带项目名和房间。项目删了的不列；两台同时给一个 bot 安排了两个岗，只认后安排的 */
@@ -95,7 +117,7 @@ function list(dataDir) {
 
 const of = (dataDir, botId) => list(dataDir).find(p => p.bot === botId) || null;
 /** 给人看的叫法：「SOL 程序」；固定房间用房间名：「编辑部 主笔」 */
-const label = p => `${p.room === 'editorial' || p.room === 'publishing' || p.room === 'legacy' ? p.roomTitle : p.projectName} ${p.name}`;
+const label = p => `${isShared(p.room) || p.room === 'legacy' ? p.roomTitle : p.projectName} ${p.name}`;
 
 const ids = v => [...new Set((Array.isArray(v) ? v : []).map(x => String(x).trim()).filter(x => /^[a-z0-9-]+$/.test(x)))];
 function save(dataDir, input) {
@@ -132,14 +154,16 @@ function remove(dataDir, postId) { write(dataDir, read(dataDir).filter(p => p.id
 /** 这个 bot 为什么不接这个项目的活；能接就是空串。编辑部、发行部替所有游戏干活，不拦；没上岗的也不拦 */
 function refuse(dataDir, bot, projectId) {
   const post = bot.post;
-  if (!post || !projectId || post.room === 'editorial' || post.room === 'publishing') return '';
-  const proj = projects.projects(dataDir).find(p => idsOf(p).includes(projectId));
+  const proj = projectId && projects.projects(dataDir).find(p => idsOf(p).includes(projectId));
+  if (proj && isPro(roomOf(proj).room)) return `${roomOf(proj).title}不是项目，写明这件活是哪个项目的`;
+  if (!post || !projectId || isShared(post.room)) return '';
   if (!proj || proj.id === post.project) return '';
   if (post.room === 'legacy' && proj.maint) return '';   // 老项目维护接标了 maint 的项目
   const there = list(dataDir).filter(p => p.project === proj.id && p.name === post.name);
   const who = there.find(p => p.bot);
+  if (!who) return `「${bot.name}」是 ${label(post)}，不接 ${proj.name} 的活。派给程序室、美术室、策划室、测试室的人，哪个项目的都接`;
   const name = who && require('./store').list(dataDir).find(b => b.id === who.bot)?.name;
   return `「${bot.name}」是 ${label(post)}，不接 ${proj.name} 的活。${name ? `${proj.name} 的${post.name}是「${name}」` : `${proj.name} 的${post.name}现在缺人，要用户在人事部安排`}`;
 }
 
-module.exports = { FIXED, DEV, ensure, list, of, label, roomOf, save, assign, leave, remove, refuse };
+module.exports = { FIXED, DEV, isPro, isShared, ensure, list, of, label, roomOf, save, assign, leave, remove, refuse };

@@ -28,11 +28,12 @@ addBot('ke', '老克', ME, { 将来的字段: 1 });
 addBot('write', '写手');
 addBot('far', '剪辑', FAR);
 
-const prompts = [];
+const prompts = [], opened = [];
 let hold = null;
 const fakeEngine = {
   runnableModels: () => ['ocgo/x', 'ocgo/y'], knownModels: () => ['ocgo/x', 'ocgo/y'], modelEfforts: () => ({ 'ocgo/y': ['low', 'high'] }), readMessages: () => [], ask: async () => '{}',
   open: async (bot, opts) => {
+    opened.push(bot);
     const s = { isStreaming: false, sessionFile: opts.sessionFile || path.join(userData, `s${++n}.jsonl`), messages: [], usage: { input: 1, output: 1, cost: 0 },
       prompt: async text => { s.isStreaming = true; prompts.push(bot.name); fs.appendFileSync(s.sessionFile, JSON.stringify({ type: 'message', message: { role: 'user', content: [{ type: 'text', text }] } }) + '\n'); if (hold) await hold; s.isStreaming = false; s.messages.push({ role: 'assistant', content: [{ type: 'text', text: '做完了' }] }); },
       abort() {}, dispose() {}, subscribe: () => () => {} };
@@ -47,7 +48,7 @@ const electron = {
   BrowserWindow: {}, dialog: {}, Tray: {}, Menu: {}, nativeImage: {}, powerSaveBlocker: {},
 };
 const req = Module.createRequire(MAIN), mod = { exports: {} };
-vm.compileFunction(fs.readFileSync(MAIN, 'utf8') + '\n;module.exports = { setEngine: e => { engine = e; }, store, place, active, mcpApi, tick, colleaguesText, chain: () => syncChain };',
+vm.compileFunction(fs.readFileSync(MAIN, 'utf8') + '\n;module.exports = { setEngine: e => { engine = e; }, store, place, active, mcpApi, tick, colleaguesText, needHand, openChat, delegation, chain: () => syncChain };',
   ['require', 'module', 'exports', '__filename', '__dirname', 'process', 'console'], { filename: MAIN })(
   id => (id === 'electron' ? electron : req(id)), mod, mod.exports, MAIN, SRC, { env: { MASS_DEV_NOTIFY: '1' }, argv: [], platform: process.platform, pid: process.pid }, { log() {}, error() {} });
 const A = mod.exports;
@@ -127,16 +128,34 @@ async function main() {
 
   // ---- 岗位
   require('../src/posts').ensure(data);   // 真的是启动时摆的
+  ok('启动就摆好固定房间的岗位', ['code', 'art', 'plan', 'test', 'editorial', 'publishing'].every(r => require('../src/posts').list(data).some(p => p.room === r)));
+  await ipc('posts:save', { project: 'Mass', name: '程序', job: 'coder' });   // 项目自己加的岗：只做这个项目
   const list = await ipc('posts:list'), mass = list.find(p => p.label === 'Mass 程序');
-  ok('启动就摆好固定房间的岗位', !!mass && list.some(p => p.room === 'editorial') && list.some(p => p.room === 'publishing'));
   await ipc('posts:assign', mass.id, 'ke');
   ok('安排上岗：花名册和楼里都认', (await ipc('bots:list')).find(b => b.id === 'ke').post.label === 'Mass 程序' && (await seat('ke')).post === mass.id);
   ok('主管不上项目的岗', /主管/.test(await errOf(() => ipc('posts:assign', mass.id, 'lead'))));
   const sol = await ipc('projects:save', { name: 'SOL', dirs: [] });
-  ok('别的项目的活派不给他', /Mass 程序.*缺人/.test(await errOf(async () => A.mcpApi.send({ bot: '老克', task: '改点东西', project: 'SOL', from: '测试' }))));
+  ok('别的项目的活派不给他', /Mass 程序.*不接 SOL.*程序室/.test(await errOf(async () => A.mcpApi.send({ bot: '老克', task: '改点东西', project: 'SOL', from: '测试' }))));
   ok('主管看得到缺人的岗位', /缺人的岗位.*编辑部 主笔/.test(A.colleaguesText('lead')) && !/缺人的岗位/.test(A.colleaguesText('ke')));
   await ipc('posts:assign', mass.id, '');
   ok('下岗', !(await ipc('bots:list')).find(b => b.id === 'ke').post);
+
+  // ---- 程序室：哪个项目都接，但要写明是哪个；同一份代码一次一个人
+  addBot('p1', '小主', ME); addBot('p2', '小程', ME);
+  const one = fs.mkdtempSync(path.join(root, 'sol-')), solo = await ipc('projects:save', { id: sol.id, name: 'SOL', dirs: [one] }), other = await ipc('projects:save', { name: '另一个', dirs: [] });
+  await ipc('posts:assign', 'code-lead', 'p1'); await ipc('posts:assign', 'code-coder', 'p2');
+  ok('主管派活没说项目：退回去问', /写明是哪个/.test(await errOf(async () => A.mcpApi.send({ bot: '小主', task: '改一下', from: '测试' }))));
+  ok('同事派活没挂事：退回去问', /写明是哪个项目/.test(await errOf(async () => A.needHand(bot('p1'), ''))));
+  let go; hold = new Promise(res => { go = res; }); opened.length = 0;
+  await A.mcpApi.send({ bot: '小主', task: '改一下', project: 'SOL', from: '测试' });
+  await new Promise(res => setTimeout(res, 50));
+  ok('干活时带上项目的文件夹', opened[0]?.roots.includes(one) && opened[0].post.atName === 'SOL', JSON.stringify(opened[0]?.roots));
+  ok('同一个项目：第二个程序要等', /小主.*正在改/.test(await errOf(async () => A.mcpApi.send({ bot: '小程', task: '也改一下', project: 'SOL', from: '测试' }))) && /正在改/.test(await errOf(async () => A.needHand(bot('p2'), solo.id))));
+  ok('别的项目照接', !(await errOf(async () => A.needHand(bot('p2'), other.id))));
+  go(); hold = null; await new Promise(res => setTimeout(res, 50));
+  await A.openChat('p2', false, 'SOL 怎么测'); await A.openChat('p2', false, '另一个怎么测');
+  ok('聊天换了项目：换成那个项目的，前一个的文件夹收回', opened.at(-2).roots.includes(one) && opened.at(-1).post.atName === '另一个' && !opened.at(-1).roots.includes(one));
+  await ipc('posts:assign', 'code-lead', ''); await ipc('posts:assign', 'code-coder', '');
 
   // ---- 页面
   const html = fs.readFileSync(path.join(SRC, 'index.html'), 'utf8'), js = fs.readFileSync(path.join(SRC, 'hr.js'), 'utf8');

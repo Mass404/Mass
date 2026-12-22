@@ -2,6 +2,7 @@
 //   项目办公室、Mass 开发室：范围（scope）是这个项目的；项目没选范围就用项目名当范围
 //   编辑部：范围是「宣发」的，加上别处标了宣发类标签的
 //   发行部：哪个游戏的都算，按标签认（商店、Steamworks、发版、激活码…）
+//   专业办公室：这门手艺自己的（范围是 程序 / 美术 / 策划 / 测试）；干活时加上手上那个项目的，别的项目的一概不带
 //   通用、本机：哪间都看得到，单独一栏
 // 上岗的 bot 也按这个读：先看自己办公室的，要翻整个图书馆得自己说。
 const brain = require('./brain');
@@ -47,14 +48,16 @@ function forPost(dataDir, post) {
   if (!post) return null;
   const all = projects.projects(dataDir), p = all.find(x => x.id === post.project);
   if (!p) return null;
-  const mine = own(p);
-  const others = new Set(all.filter(x => x !== p && !['mass', 'workbench'].includes(x.scope)).map(scopeOf));
+  const pro = posts.isPro(posts.roomOf(p).room), at = pro && post.at ? all.find(x => x.id === post.at) : null;
+  const craft = own(p), ofAt = at && own(at), mine = at ? e => craft(e) || ofAt(e) : craft;
+  const others = new Set(all.filter(x => x !== p && x !== at && !['mass', 'workbench'].includes(x.scope)).map(scopeOf));
   return {
-    name: posts.roomOf(p) === posts.DEV ? p.name : posts.roomOf(p).title,
-    scope: scopeOf(p),
+    name: at ? at.name : posts.roomOf(p) === posts.DEV ? p.name : posts.roomOf(p).title,
+    scope: scopeOf(at || p),
+    only: !!at,   // 手上有项目：别的项目的不自动带
     own: mine,
     /** 自己的、通用的，和这次说到的那个项目的 */
-    sees: scopes => e => mine(e) || common(e) || scopes.includes(e.scope),
+    sees: scopes => e => mine(e) || common(e) || (!at && scopes.includes(e.scope)),
     /** 约定每次都带：别的项目专有的不带 */
     keeps: e => !!e.pinned || mine(e) || !others.has(e.scope),
   };

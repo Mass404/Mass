@@ -2,7 +2,7 @@
 const { app, BrowserWindow, ipcMain, dialog, safeStorage, Notification, Tray, Menu, nativeImage, powerSaveBlocker } = require('electron');
 const crypto = require('crypto');
 const os = require('os');
-const fs = require('fs');
+const fs = require('./fsturn');
 const path = require('path');
 const { pathToFileURL } = require('url');
 // 程序、数据、本机文件放进同一个根目录（见 home.js）；要在单实例锁之前定好 userData
@@ -10,6 +10,7 @@ const HOME = require('./home').setup(app);
 const store = require('./store');
 const place = require('./place');
 const boundary = require('./boundary');
+const calendar = require('./calendar');
 const sync = require('./sync');
 const brain = require('./brain');
 const checkup = require('./checkup');
@@ -65,7 +66,7 @@ function saveSettings(s) {
 function settings() {
   const s = readJson(settingsPath(), {});
   if (!s.dataDir) { s.dataDir = process.env.MASS_DATA_DIR || defaultDataDir(); saveSettings(s); }
-  fs.mkdirSync(s.dataDir, { recursive: true });
+  if (!fs.existsSync(s.dataDir)) fs.mkdirSync(s.dataDir, { recursive: true });
   return s;
 }
 
@@ -234,6 +235,15 @@ let gitVer = '';   // 查到过就不再查；没装 git 的每次登记再看�
 // 每 10 分钟问一次，跑完一件活、打开机房或人事部时也问（离上次不到 1 分钟就不问）。随设备登记同步，另一台的 bot 看那台的数。
 const quotas = {};   // { codex: { tiers, credits?, at, error? } }：问不到时留着上次的数，只记下为什么
 let quotaBusy = null, quotaAt = 0;
+// Claude Code 更新了就换新的，不用重启 Mass。一天看两次（12-22 用户定）；正用着的那版被更新删掉了就提前看，最多十分钟一次
+let claudeSeen = Date.now();   // 启动时引擎自己找过一次
+function freshClaude(now = Date.now()) {
+  const exe = engine?.claudeState?.().exe, past = now - claudeSeen;
+  if (!engine?.rescanClaude || past < 10 * 60e3 || (past < 12 * 3600e3 && (!exe || fs.existsSync(exe)))) return;
+  claudeSeen = now;
+  engine.rescanClaude().catch(() => {});
+}
+
 function refreshQuota(minMs = 60e3) {
   if (quotaBusy) return quotaBusy;
   if (!engine?.quotaAsks || Date.now() - quotaAt < minMs) return Promise.resolve(false);
@@ -243,7 +253,7 @@ function refreshQuota(minMs = 60e3) {
   const before = JSON.stringify(quotas);
   quotaBusy = Promise.all(Object.entries(asks).map(async ([k, ask]) => {
     try { quotas[k] = { ...await ask(), at: new Date().toISOString() }; }
-    catch (e) { quotas[k] = { ...quotas[k], error: redact(e.message || String(e)) }; }
+    catch (e) { quotas[k] = { ...quotas[k], ...(Object.keys(e.ids || {}).length ? { ids: e.ids } : {}), error: redact(e.message || String(e)) }; }
   })).then(() => { quotaBusy = null; if (JSON.stringify(quotas) !== before) notifyChanged(''); return true; });
   return quotaBusy;
 }
@@ -292,7 +302,7 @@ function registerDevice() {
   const dir = path.join(dataDir(), 'devices');
   fs.mkdirSync(dir, { recursive: true });
   gitVer = gitVer || sync.gitVersion();
-  fs.writeFileSync(path.join(dir, `${d.id}.json`), JSON.stringify({ id: d.id, name: d.name, app: app.getVersion(), jobs: jobs.CAP, git: gitVer, models: engine.runnableModels(), tools: d.tools || {}, notes: d.notes || [], health: healthOf(), quota: Object.fromEntries(Object.entries(quotas).filter(([, q]) => q.tiers).map(([k, { error, ...q }]) => [k, q])), lastSeen: new Date().toISOString(), ...(linkServer?.port ? { lan: { ips: process.env.MASS_LINK_IPS ? process.env.MASS_LINK_IPS.split(',') : link.lanAddresses(), port: linkServer.port, key: linkKey() } } : {}) }, null, 2));
+  fs.writeFileSync(path.join(dir, `${d.id}.json`), JSON.stringify({ id: d.id, name: d.name, app: app.getVersion(), jobs: jobs.CAP, claude: engine.claudeVersion?.() || '', tz: -new Date().getTimezoneOffset() * 60, git: gitVer, models: engine.runnableModels(), tools: d.tools || {}, notes: d.notes || [], health: healthOf(), quota: Object.fromEntries(Object.entries(quotas).filter(([, q]) => q.tiers || q.ids).map(([k, { error, ...q }]) => [k, q])), lastSeen: new Date().toISOString(), ...(linkServer?.port ? { lan: { ips: process.env.MASS_LINK_IPS ? process.env.MASS_LINK_IPS.split(',') : link.lanAddresses(), port: linkServer.port, key: linkKey() } } : {}) }, null, 2));
 }
 
 // 这台电脑上装了什么：在 bot 跑命令的那个 shell 里真跑一下 --version，跑得通才算有（Windows 的 python3 占位程序跑不通）
@@ -340,8 +350,16 @@ function withLinks(entries, skip = new Set()) {
 const KB_ROOMS = new Set(['editorial']);
 const kbOn = bot => KB_ROOMS.has(bot.post?.room);
 const keepsOf = bot => roomMem.forPost(dataDir(), bot.post)?.keeps || (() => true);
+/** 专业办公室的人开工先看的项目卡：知识页「项目」里和项目同名的那页 */
+function cardText(bot) {
+  const at = bot.post.at && projects.projects(dataDir()).find(p => p.id === bot.post.at);
+  if (!at) return '';
+  const card = kb.list(dataDir()).find(p => p.kind === '项目' && (p.project === at.name || p.name === at.name || p.keys.includes(at.name) || (at.scope && p.keys.includes(at.scope))));
+  return `## 项目卡\n${card ? kb.card(card) : `「${at.name}」还没有项目卡。代码在哪、怎么跑、怎么测弄清以后，在交回里写一份，由用户点头后存。`}`;
+}
 /** 试点房间的 bot 开头带的：约定全文、这个房间每次都带的页、所有页的目录、怎么记 */
 function kbText(bot) {
+  if (posts.isPro(bot.post?.room)) return cardText(bot);
   if (!kbOn(bot)) return '';
   const d = dataDir(), pages = kb.list(d), room = bot.post.room, label = require('./posts').label(bot.post);
   // 自己房间的、通用的、本机的带全文；别处的（Mass、工作台怎么做）只带标题，要细节 recall 编号
@@ -476,6 +494,24 @@ function needPost(bot, projectId) {
   const why = posts.refuse(dataDir(), bot, projectId);
   if (why) throw new Error(why);
 }
+/** 同一个项目的代码，一台电脑上一次只让程序室的一个人动。返回正在动的那个人 */
+function repoBusy(bot, projectId) {
+  if (bot.post?.room !== 'code' || !projectId) return '';
+  for (const e of running.values()) if (e.bot.id !== bot.id && e.bot.post?.room === 'code' && e.run.work?.project === projectId) return e.bot.name;
+  return '';
+}
+function needRepo(bot, projectId) {
+  const who = repoBusy(bot, projectId);
+  if (who) throw new Error(`「${who}」正在改这个项目的代码，等它做完再派给「${bot.name}」`);
+}
+/** 同事之间派活：专业办公室的人必须知道是哪个项目，同一份代码不能两个人一起动 */
+function needHand(bot, projectId) {
+  needPost(bot, projectId);
+  if (posts.isPro(bot.post?.room) && !projectId) throw new Error(`「${bot.name}」是${posts.label(bot.post)}，要写明是哪个项目的活：先用 work_start 在那个项目里开一件事，再把 work 带上`);
+  if (place.of(dataDir(), bot.id).here) needRepo(bot, projectId);
+}
+/** 这次运行里的 bot：专业办公室的人带上手上那个项目 */
+const atRun = (bot, run) => (posts.isPro(bot.post?.room) && run?.work ? store.get(dataDir(), bot.id, run.work.project) : bot);
 function needRun(bot) {
   needWorking(bot);
   place.needHere(dataDir(), bot);
@@ -564,13 +600,13 @@ function fmtTime(d) {
   return `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-// 主管派活要知道哪里缺人：岗位按项目分，不能拿别的项目的人顶
+// 主管派活要知道谁管什么、哪里缺人
 function vacancies(botId) {
   if (!store.list(dataDir()).find(b => b.id === botId)?.lead) return '';
   const all = posts.list(dataDir());
   if (!all.length) return '';
   const empty = all.filter(p => !p.bot).map(posts.label);
-  return `\n\n岗位按项目分：先看这件活是哪个项目、该哪个岗位做，再派给在岗的人，不要拿别的项目的人顶。${empty.length ? `现在缺人的岗位：${empty.join('、')}。要用到缺人的岗位就告诉用户，请他在人事部安排。` : ''}`;
+  return `\n\n人按专业坐：代码找程序室，图和模型找美术室，方案找策划室，找 bug 和上线前检查找测试室，给读者、玩家看的字都找主笔，发帖找编辑，上架找发行部。派活一定写明是哪个项目（挂在那个项目的事上）。发版前先让测试室照清单检查，有不过或没测的列给用户定。${empty.length ? `现在缺人的岗位：${empty.join('、')}。要用到缺人的岗位就告诉用户，请他在人事部安排。` : ''}`;
 }
 function colleaguesText(botId) {
   return store.list(dataDir()).filter(b => b.id !== botId && !b.paused).map(b => `- ${b.name}：${b.duty || '（没写职责）'}`).join('\n') + vacancies(botId);
@@ -588,7 +624,8 @@ function usageLine(u) {
 // imageDir：聊天里这个 bot 放附图的目录，只给 read 这一个工具（命令行也不给）
 const READ_TOOLS = new Set(['read', 'grep', 'find', 'ls', 'bash', 'powershell']);
 function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
-  const bot = () => store.get(dataDir(), botId);
+  const gate = boundary.askGate();
+  const bot = () => store.get(dataDir(), botId, by.run ? by.run.work?.project : by.at);
   const has = id => bot().profile.gear.some(g => g.id === id), voice = has('make-voice'), draw = has('minimax-image');
   const mm = (voice || draw) && minimax.forBot(minimaxApi, { cwd: bot().workdir, guard: (t, i) => hooks.guard(t, i) });
   const hooks = {
@@ -609,7 +646,7 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
       const d = dataDir(), room = all ? null : roomMem.forPost(d, bot().post);
       let found = brain.search(d, query, { n: 8, where: room && room.sees(roomMem.scopesIn(d, String(query))) }), note = '';
       if (room && found.length) note = `\n（只搜了「${room.name}」自己的和通用的；要翻整个图书馆，all 填 true）`;
-      else if (room) { found = brain.search(d, query, { n: 8 }); if (found.length) note = `\n（「${room.name}」没有相关的，这些是图书馆里别处的）`; }
+      else if (room && !room.only) { found = brain.search(d, query, { n: 8 }); if (found.length) note = `\n（「${room.name}」没有相关的，这些是图书馆里别处的）`; }
       brain.logUse(d, device().id, bot().name, 'recall', found.map(r => r.e.id));
       return found.length ? withLinks(found.map(r => r.e)) + note : '';
     },
@@ -638,7 +675,7 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
         const inScope = room ? room.sees(scopes) : e => !scopes.length || scopes.includes(e.scope) || ['通用', '本机', 'mass'].includes(e.scope);
         const exp = brain.search(d, topic, { n: 4, minHits: 2, exclude: shown, maxDf: 0.12, where: e => e.kind !== '约定' && inScope(e) }).filter(r => r.score >= 12);
         for (const r of exp) shown.add(r.e.id);
-        const rules = scopes.length || room ? brain.search(d, topic, { n: 5, minHits: 2, exclude: shown, where: e => e.kind === '规范' && (scopes.includes(e.scope) || !!room?.own(e)) }) : [];
+        const rules = scopes.length || room ? brain.search(d, topic, { n: 5, minHits: 2, exclude: shown, where: e => e.kind === '规范' && inScope(e) && (scopes.includes(e.scope) || !!room?.own(e)) }) : [];
         for (const r of rules) shown.add(r.e.id);
         const found = [...rules, ...exp];
         brain.logUse(d, device().id, bot().name, 'auto', found.map(r => r.e.id));
@@ -656,11 +693,15 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
       if (imageDir && toolName === 'read') extra.push(imageDir);
       const hit = boundary.check(toolName, input, { cwd: b.workdir, roots: [...b.roots, ...extra], ownOutputs: READ_TOOLS.has(toolName) });
       if (!hit) return null;
-      if (onAsk && onAsk(folderAsk(b.name, hit), ['允许这个文件夹', '不允许'], hit.folder) !== false) {   // 定时 / 同事的活：没人在看，问题进收件箱，这一轮停下
+      const step = onAsk ? gate(hit) : '';
+      if (step === 'missing') return { reason: `${hit.path} 不在你能用的文件夹里，而且这台电脑上没有 ${hit.folder}，多半是路径写错了。你能用的是：${[...b.roots, ...(access?.roots || [])].join('、')}。改对了接着做，不用问用户。` };
+      if (step === 'first') return { reason: `${hit.path} 不在你能用的文件夹里（能用的是：${[...b.roots, ...(access?.roots || [])].join('、')}）。先换个做法，用你自己的文件夹把活做完，不要想办法绕过。真的非用 ${hit.folder} 不可，就再碰它一次：那时会停下来请用户批准。` };
+      if (step === 'ask' && onAsk(folderAsk(b.name, hit), ['允许这个文件夹', '不允许'], hit.folder) !== false) {   // 定时 / 同事的活：没人在看，问题进收件箱，这一轮停下
         return { reason: '这个路径不在你能用的文件夹里，已请用户批准。这一轮先停下。', terminate: true };
       }
       return { reason: `${hit.path} 不在你能用的文件夹里（${b.roots.join('、')}）。不要想办法绕过。如果确实需要，跟用户说清楚要用哪个文件夹、为什么；用户可以在你的设置里加上。同事交来的活就用手头的东西做完，在回复里写明哪些没法核实。` };
     },
+    calendar: a => calAct(a, bot().name, true),
     scheduleAdd: input => { const s = store.addSchedule(bot(), input); notifyChanged(botId); return scheduleView(s); },
     scheduleList: () => store.schedules(bot()).map(scheduleView),
     scheduleRemove: id => { store.removeSchedule(bot(), id); notifyChanged(botId); },
@@ -944,10 +985,19 @@ function threadReply(botId, chat, text = '') {
   linkPush({ type: 'typing', botId, name: device().name, text: '' });
 }
 
-async function openChat(botId, fresh) {
-  const old = chats.get(botId);
+async function openChat(botId, fresh, said = '') {
+  let old = chats.get(botId), carry = null;
+  // 专业办公室的人：聊到哪个项目就带上那个项目的资料和文件夹；换了项目，同一段对话按新项目重新打开
+  let at = old?.at || [];
+  if (said && posts.isPro(store.get(dataDir(), botId).post?.room)) {
+    const p = projects.match(dataDir(), { text: said });
+    if (p && at[0] !== p.id && !old?.session.isStreaming) {
+      at = [p.id];
+      if (old && !fresh && Date.now() - old.lastAt <= IDLE_MS) { carry = old.session.sessionFile; closeChat(botId); old = null; }
+    }
+  }
   if (old && !fresh && (Date.now() - old.lastAt <= IDLE_MS || old.session.isStreaming)) return old;   // 正在跑的这一段不换，再久也等它说完
-  const bot = store.get(dataDir(), botId);
+  const bot = store.get(dataDir(), botId, at);
   place.needHere(dataDir(), bot);
   if (old) {
     const oldFile = old.session.sessionFile;
@@ -956,16 +1006,16 @@ async function openChat(botId, fresh) {
     if (!fresh) send(botId, { type: 'chatReset' });   // 闲太久自动换段
   }
   // 接着最近一段，除非它已经收尾了或者闲太久
-  let sessionFile = null;
-  if (!fresh && !old) {
+  let sessionFile = carry && fs.existsSync(carry) ? carry : null;
+  if (!fresh && !old && !sessionFile) {
     const latest = chatFiles(bot)[0];
     if (latest && !isWrapped(bot, latest.file) && Date.now() - latest.mtime <= IDLE_MS) sessionFile = latest.file;
   }
-  const owner = delegation.owner();
+  const owner = Object.assign(delegation.owner(), { at });
   const imageDir = attach.dirFor(imagesRoot(), botId);
   fs.mkdirSync(imageDir, { recursive: true });   // Claude Code 的 --add-dir 要它已经在
   const session = await engine.open({ ...standing(bot), readRoots: [imageDir], imageDir, kbText: kbText(bot) }, { agentDir: agentDir(), fresh: !sessionFile, sessionFile, recent: store.recentText(bot), colleagues: colleaguesText(botId), machine: machineText(), pinned: pinnedText(bot), hooks: hooksFor(botId, owner, undefined, 0, null, imageDir) });
-  const chat = { session, owner, unsubscribe: null, lastAt: Date.now() };
+  const chat = { session, owner, at, unsubscribe: null, lastAt: Date.now() };
   chat.unsubscribe = session.subscribe(e => {
     if (e.type === 'message_update' && e.assistantMessageEvent.type === 'text_delta') { send(botId, { type: 'delta', text: e.assistantMessageEvent.delta }); if (everywhere(botId)) linkTyping(botId, chat, e.assistantMessageEvent.delta); }
     else if (e.type === 'tool_execution_start') send(botId, { type: 'tool', id: e.toolCallId, name: e.toolName, args: briefArgs(e.args) });
@@ -985,13 +1035,14 @@ const jobs = require('./jobs');
 const jobQueue = jobs.make({
   dataDir, stateDir: () => app.getPath('userData'), me: () => device().id,
   syncOn, sync: runSync, serialize: inSyncChain,
-  store, canRun, active, running: { values: () => running.values(), has: id => running.has(id) }, execRun, firstLineOf, usageLine,
+  store, canRun, active, repoBusy: (bot, project) => repoBusy(bot, project), running: { values: () => running.values(), has: id => running.has(id) }, execRun, firstLineOf, usageLine,
   steps: (bot, run) => traceRun(bot, run).steps.slice(0, 120),
   progress: (bot, run) => traceRun(bot, run).steps,
   syncedAt: () => Date.parse(syncState.at) || 0,
   notify: (title, body) => notifyUser(title, body),
   times: jobTimes(),
   resumeRun,
+  say: (id, s) => delegation.say(id, s),
   stopRun: id => { const entry = running.get(id); if (entry) delegation.stop(entry).catch(e => console.error('停另一台派来的活出错', id, e.message)); },
   changed: botId => notifyChanged(botId),
 });
@@ -1014,7 +1065,7 @@ function notifyUser(title, body) {
   note.show();
 }
 const pumpJobs = () => { try { jobQueue.pump(); } catch (e) { console.error('叫醒等另一台的运行出错', e.message); } };
-const delegation = require('./delegation').make({ store, dataDir, active, needWorking, needPost, needRun, execRun, workRef: id => workOps.ref(id), logWork, firstLineOf, usageLine, dispatchRemote: a => jobQueue.dispatchFromBot(a) });
+const delegation = require('./delegation').make({ store, dataDir, active, needWorking, needPost: needHand, needRun, execRun, workRef: id => workOps.ref(id), logWork, firstLineOf, usageLine, dispatchRemote: a => jobQueue.dispatchFromBot(a) });
 const { running, live } = delegation;
 const pollJobs = () => jobQueue.poll().catch(e => console.error('处理跨设备的单出错', e.message));
 const notes = new Set();
@@ -1039,6 +1090,7 @@ function castFor(bot, run, prompt, fresh) {
 }
 
 async function execRun(bot, run, prompt, { fresh }) {
+  bot = atRun(bot, run);
   active.set(bot.id, run.id);
   const entry = delegation.begin(bot, run);
   const usageBefore = { ...(run.usage || {}) };
@@ -1085,6 +1137,7 @@ async function execRun(bot, run, prompt, { fresh }) {
           } catch { /* 附不上就照原样问 */ }
         }
         asked = { question: q, options, access };
+        delegation.asking(entry);
       }, run.depth || 0, access),
     });
     run.sessionFile = session.sessionFile;
@@ -1264,6 +1317,7 @@ async function claimAndRun(botId, scheduleId, waiting) {
 }
 function tick() {
   const now = new Date();
+  freshClaude();
   if (now - lastRegister > 10 * 60 * 1000) { lastRegister = +now; refreshQuota().catch(() => {}).then(registerDevice).catch(e => console.error('登记设备失败', e.message)); }
   sweepChats(+now);
   sweepUpkeep(+now);
@@ -1743,6 +1797,18 @@ handle('bots:patch', (ids, change) => {
 });
 // 岗位：项目页和人事部用同一份
 handle('posts:list', () => posts.list(dataDir()).map(p => ({ ...p, label: posts.label(p), gear: gear.equippedIds(dataDir(), { jobs: p.job ? [p.job] : [], gearAdd: p.gearAdd, gearOff: p.gearOff }).length })));
+const PRO_SINCE = '0.1.97';   // 从这版起认识专业办公室
+/** 两周内开过的别的电脑都到这版了才换岗位：旧版不认识新房间，会把活拒掉 */
+function proReady() {
+  const num = v => String(v || '0').split('.').map(Number), old = v => { const a = num(v), b = num(PRO_SINCE); for (let i = 0; i < 3; i++) if ((a[i] || 0) !== b[i]) return (a[i] || 0) < b[i]; return false; };
+  return !place.latestPerName(dataDir()).some(d => d.id !== device().id && Date.now() - Date.parse(d.lastSeen || 0) < 14 * 864e5 && old(d.app));
+}
+/** 摆岗位。别的电脑更新完，同步过来下一次就换 */
+function setPosts() {
+  const had = posts.list(dataDir()).some(p => p.id === 'code-lead');
+  posts.ensure(dataDir(), { ready: proReady() });
+  if (!had && chats && posts.list(dataDir()).some(p => p.id === 'code-lead')) refreshBots();
+}
 const refreshBots = () => { for (const [id, c] of chats) if (!c.session.isStreaming) closeChat(id); notifyChanged(''); };   // 岗位的话写在会话开头：没在干活的关掉，下次说话按新的来
 handle('posts:save', p => { const r = posts.save(dataDir(), p || {}); refreshBots(); return r; });
 handle('posts:remove', id => { posts.remove(dataDir(), String(id)); refreshBots(); return true; });
@@ -1798,7 +1864,7 @@ handle('chat:send', async (id, text, images, docs) => {
   }
   if (filesCount) for (const x of docs) docPaths.push(attach.docOf(imagesRoot(), id, x).path);
   if (imagePaths.length || docPaths.length) prompt = attach.compose(said, imagePaths, docPaths);
-  const chat = await openChat(id, false);
+  const chat = await openChat(id, false, said);
   const { session } = chat;
   chat.lastAt = Date.now();
   prompt = threadTake(id, prompt, said, shots, filesCount);   // 「每台电脑」的 bot：别台的对话包在前面，这句记进同步那份
@@ -1846,6 +1912,13 @@ handle('works:get', (projectId, workId) => {
   const w = projects.works(dataDir(), projectId).find(x => x.id === workId);
   if (!w) throw new Error('没有这件事');
   return workDetail(w, runIndex());
+});
+// 专业办公室：这间的人手上没做完的事，跨项目
+handle('works:room', room => {
+  const names = new Set(posts.list(dataDir()).filter(p => p.room === room && p.bot).map(p => { try { return store.get(dataDir(), p.bot).name; } catch { return ''; } }).filter(Boolean));
+  const out = [];
+  if (names.size) for (const p of projects.projects(dataDir())) for (const w of projects.works(dataDir(), p.id)) if (w.status !== 'done' && w.events.some(e => names.has(e.who) || names.has(e.ref?.bot))) out.push({ project: p.id, projectName: p.name, id: w.id, title: w.title, at: w.updatedAt });
+  return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
 });
 // 打开房间：一次取回这个项目的全部事（原来一件一件取，每件又把整个项目重读一遍）
 handle('works:all', projectId => { const runOf = runIndex(); return projects.works(dataDir(), projectId).map(w => workDetail(w, runOf)); });
@@ -2140,6 +2213,47 @@ async function weatherNow() {
 }
 handle('weather:get', weatherNow);
 
+// ---------------------------------------------------------------- 日历（src/calendar.js）
+// 时间按所在地算，和顶栏的钟一样；还没取到天气时用上次记下的，从没取到过就用电脑的
+const tzFile = () => path.join(app.getPath('userData'), 'place-offset.json');
+function placeOffset() {
+  const saved = readJson(tzFile(), null);
+  if (weatherCache.value) {
+    if (saved?.offset !== weatherCache.value.offset) fs.writeFileSync(tzFile(), JSON.stringify({ offset: weatherCache.value.offset }));
+    return weatherCache.value.offset;
+  }
+  return featureOn('weather') && Number.isFinite(saved?.offset) ? saved.offset : -new Date().getTimezoneOffset() * 60;
+}
+/** 只告诉日历页：发 changed 会让收件箱、项目、团队全重取一遍，要等两秒 */
+const calChanged = () => send('', { type: 'calendar' });
+/** 从没取到过所在地的时区：先等一下，不然钟点会按电脑的时区存错 */
+const zoneReady = async () => { if (!weatherCache.value && !Number.isFinite(readJson(tzFile(), {}).offset)) await weatherNow().catch(() => null); };
+const calAct = async (a, who, isBot) => { await zoneReady(); const r = calendar.act(dataDir(), a || {}, { who, offset: placeOffset(), bot: isBot }); if ((a?.action || 'list') !== 'list') calChanged(); return r; };
+handle('calendar:get', async (from, to) => {
+  await zoneReady();
+  const mine = -new Date().getTimezoneOffset() * 60, tzOf = id => { const t = readJson(path.join(dataDir(), 'devices', `${id}.json`), {}).tz; return Number.isFinite(t) ? t : mine; };
+  const bots = store.list(dataDir()).filter(b => !b.paused).map(b => ({ name: b.name, tz: b.device && b.device !== '*' ? tzOf(b.device) : mine, schedules: store.schedules(b) }));
+  const offset = placeOffset();
+  return { ...calendar.view(dataDir(), { from, to, offset, bots }), zone: calendar.zone(offset), kinds: calendar.KINDS };
+});
+handle('calendar:save', async input => {
+  await zoneReady();
+  const r = calendar.save(dataDir(), input || {}, { who: '你', offset: placeOffset() }), e = r.entry;
+  // 改了期：那件事里也留一笔，接手的 bot 翻事就能看到
+  if (r.moved && e.work) try { projects.log(dataDir(), e.project, e.work, { who: '日历', kind: '备注', text: `用户在日历上把「${e.title}」从 ${[r.was.date, r.was.time].filter(Boolean).join(' ')} 改到 ${[e.date, e.time].filter(Boolean).join(' ')}（${calendar.zone(placeOffset())}）` }); } catch { /* 事删了：日历照改 */ }
+  calChanged();
+  return e.id;
+});
+handle('calendar:remove', id => { calendar.remove(dataDir(), id); calChanged(); return true; });
+/** 到点弹一条通知；提醒过的记在本机 */
+function ringCalendar() {
+  const f = path.join(app.getPath('userData'), 'calendar-told.json'), told = new Set(readJson(f, []));
+  const list = calendar.ringing(dataDir(), { offset: placeOffset(), told });
+  if (!list.length) return;
+  for (const e of list) { told.add(`${e.id}@${e.at}`); notifyUser(`${e.time} 到点了`, [e.title, e.platform, e.projectName].filter(Boolean).join(' · ')); }
+  fs.writeFileSync(f, JSON.stringify([...told].slice(-300)));
+}
+
 handle('team:get', () => ({ ...team.view(nowData().open), modelIds: modelIds(), quota: Object.fromEntries(store.list(dataDir()).map(b => [b.id, quotaOf(b)])), posts: posts.list(dataDir()).map(p => ({ id: p.id, project: p.project, projectName: p.projectName, room: p.room, name: p.name, bot: p.bot })) }));
 // 把一件没人在做的事拖给一个 bot。检查和开跑之间没有 await：连着拖两次，第二次查到的已经是「有人在做」
 handle('team:assign', (botId, workId) => {
@@ -2327,6 +2441,7 @@ function stepText(name, a = {}) {
   if (n === 'schedule_add') return `加了定时：${clip(a.name)}`;
   if (n === 'schedule_remove') return '删了一个定时';
   if (n === 'schedule_list') return '看了定时列表';
+  if (n === 'calendar') return a.action === 'add' ? `排进日历：${clip(a.title)}` : a.action === 'edit' ? '改了日历' : a.action === 'remove' ? '删了日历上一条' : '看了日历';
   if (n === 'work_start') return `开了事：${clip(a.title)}`;
   if (n === 'work_log') return `记了${a.kind || '一条'}：${clip(a.text)}`;
   if (n === 'work_done') return `标了完成：${clip(a.text)}`;
@@ -2341,6 +2456,7 @@ function traceRun(bot, run, level = 0) {
   const clean = redactMod.make();
   let task = '';
   for (const m of engine.readMessages(run.sessionFile)) {
+    if (m.role === 'user' && task) for (const [, who, said] of textOf(m.content).matchAll(/（插话 [a-z0-9]+）(.{1,40}?)在你干活的时候补了一句。[^\n]*\n([^\n]*)/g)) steps.push({ who, text: `插话：${clip(said)}` });
     if (m.role === 'user' && !task) { task = firstLineOf(textOf(m.content).replace(/^同事「[^」]*」请你帮忙：\s*/, '')); continue; }
     if (m.role !== 'assistant') continue;
     for (const c of m.content || []) {
@@ -2389,9 +2505,11 @@ function runView(bot, run) {
 function attachWork({ project, work, task, bot, who, title }) {
   const d = dataDir();
   if (work) { const f = projects.find(d, String(work)); return { project: f.project.id, id: f.work.id }; }
-  const own = bot.post && projects.getProject(d, bot.post.project);   // 上了岗、没说哪个项目：开发岗就是自己的项目
+  const pro = posts.isPro(bot.post?.room), own = bot.post && !pro && projects.getProject(d, bot.post.project);   // 上了岗、没说哪个项目：开发岗就是自己的项目
   const p = project ? projects.getProject(d, project) : own && ['dev', 'mass'].includes(bot.post.room) ? own : projects.match(d, { text: task, dir: bot.workdir !== bot.dir ? bot.workdir : '' }) || own;
+  if (!p && pro) throw new Error(`「${bot.name}」是${posts.label(bot.post)}，哪个项目的活都接，但要写明是哪个：带上 project 或 work`);
   if (!p) return null;
+  needRepo(bot, p.id);
   return { project: p.id, id: projects.start(d, p.id, { title: projects.autoTitle(title) || title, by: who, text: task }).id };
 }
 
@@ -2432,6 +2550,23 @@ async function stopTask(id) {
 }
 handle('task:stop', id => stopTask(String(id)));
 
+/** 给正在跑的活补一句话（运行编号或单号）。界面上的「插话」和 MCP 的 task_reply 都走这里；who 空着 = 用户自己 */
+async function sayTask(id, text, who) {
+  if (jobQueue.view(id)) {
+    jobQueue.say(String(id), text, who);
+    notifyChanged('');
+    setImmediate(pollJobs);
+    return { id: String(id), status: 'said', note: '写进那张单了，那台在 bot 下一步之前送到；task_status 的 says 里能看到收到没有' };
+  }
+  const { bot, run } = findRun(id);
+  if (run.status !== 'running') throw new Error(`这件活没在跑（${run.status}），插不了话`);
+  const s = await delegation.say(run.id, { text, who });
+  if (run.work) logWork(run.work, { who: who || '你', kind: '备注', text: `插话：${s.text}`, ref: { run: run.id, bot: bot.name } }, bot.name);
+  notifyChanged(bot.id);
+  return { id: run.id, status: 'said', note: '在它下一步之前送到' };
+}
+handle('task:say', (id, text) => sayTask(String(id), String(text || ''), ''));
+
 /**
  * 把一件活派给一个 bot：MCP 的 task_send 和「团队」页拖事共用这一段。
  * via 给了 = 外部 agent 派的（问题由它答）；不给 = 用户亲自派的，问题和结果都算用户的待处理。
@@ -2453,6 +2588,7 @@ function dispatchTask(bot, { task, who, via, first, title, workFor }) {
   if (active.has(bot.id)) throw new Error(`「${bot.name}」正在跑别的活，等它做完${via ? '（tasks 能看到）' : ''}`);
   const run = { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), ...(via ? { via } : {}), scheduleId: null, title, startedAt: new Date().toISOString(), sessionFile: null, seen: false };
   const at = workFor();
+  if (at) needRepo(bot, at.project);
   if (at) { run.work = at; logWork(at, { who, kind: '派活', text: first, ref: { run: run.id, bot: bot.name } }, bot.name); }
   execRun(bot, run, promptFor(at), { fresh: true }).catch(e => console.error('派活失败', e.message));
   return { id: run.id, bot: bot.name, status: 'running', work: run.work?.id };
@@ -2494,6 +2630,7 @@ const mcpApi = {
   reply: (id, answer) => {
     const job = jobQueue.view(id);
     if (job) {
+      if (['queued', 'claimed', 'running'].includes(job.status)) return sayTask(job.id, String(answer || ''), job.from || '派活的人');
       if (job.status !== 'ask') throw new Error(`这件活不在等回答（${job.status}）`);
       if (job.needsUser || String(answer || '').trim() === '允许这个文件夹') throw new Error('这是要用别的文件夹的权限问题，只能用户在 Mass 收件箱里点');
       jobQueue.answer(job.id, String(answer || ''));
@@ -2501,6 +2638,7 @@ const mcpApi = {
       return { id: job.id, status: 'ask' };
     }
     const { bot, run } = findRun(id);
+    if (run.status === 'running') return sayTask(run.id, String(answer || ''), run.via || '派活的人');
     if (run.status !== 'ask') throw new Error(`这件活不在等回答（${run.status}）`);
     if (run.access) throw new Error('这是要用别的文件夹的权限问题，只能用户在 Mass 收件箱里点');
     replyRun(bot.id, run.id, String(answer || ''));
@@ -2528,6 +2666,7 @@ const mcpApi = {
   works: a => workOps.works(a),
   workRename: a => workOps.rename(a),
   work: a => workOps.work(a),
+  calendar: ({ who, ...a }) => calAct(a, String(who || '').trim().replace(/^你$/, '') || '外部 agent', false),
   list: ({ bot: name, n }) => {
     const out = [];
     for (const bot of store.list(dataDir())) {
@@ -3125,7 +3264,7 @@ app.whenReady().then(async () => {
   // Windows 通知要；开发版用另一个身份，点它的通知不会被当成正式版
   app.setAppUserModelId(app.isPackaged ? 'com.mass404.mass' : 'com.mass404.mass.dev');
   place.setup({ id: device().id, name: device().name, sync: () => !!syncTarget() });
-  try { posts.ensure(dataDir()); } catch (e) { console.error('岗位没摆好', e.message); }
+  try { setPosts(); setInterval(() => { try { setPosts(); } catch (e) { console.error('岗位没摆好', e.message); } }, 10 * 60 * 1000).unref?.(); } catch (e) { console.error('岗位没摆好', e.message); }
   try { gear.ensure(dataDir()); } catch (e) { console.error('装备文件没写成', e.message); }   // 职业和装备：缺的补上，已有的不动
   dropSavedPass();
   engine = await import(pathToFileURL(path.join(__dirname, 'engine', 'index.mjs')).href);
@@ -3152,6 +3291,7 @@ app.whenReady().then(async () => {
   }
   setTimeout(tick, 5000);
   setInterval(tick, 30000);
+  setInterval(() => { try { ringCalendar(); } catch (e) { console.error('日历提醒出错', e.message); } }, 30000);
   setInterval(() => { if (jobQueue.hasOpen()) pollJobs(); }, 15000);   // 有没结束的跨设备的单才勤看
 });
 

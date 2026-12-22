@@ -172,6 +172,12 @@ const ran = [];      // { device, bot, prompt, roots, readRoots, sessionFile }
 let sessionN = 0;
 let openFails = null;   // 设成 bot 名：这个 bot 的 engine.open 一律失败
 let opens = 0;
+// 申请文件夹的测试用的地方不真建，当它存在（不存在的文件夹不会去问用户）
+const realExists = fs.existsSync;
+fs.existsSync = p => (/mass-jobs-test-no-such/.test(String(p)) && !/no-folder/.test(String(p))) || realExists(p);
+/** 头一次碰只拦下、让它换做法；过一会儿又碰同一处才停下问 */
+async function insist(hooks, tool, input) { const one = hooks.guard(tool, input); await sleep(1100); return { one, two: hooks.guard(tool, input) }; }
+const steered = [];   // 干活中途送进会话的话
 
 function fakeEngine(dev) {
   return {
@@ -185,7 +191,13 @@ function fakeEngine(dev) {
       const aborted = new Promise(r => { abort = () => r('被掐了'); });
       const session = {
         sessionFile: opts.sessionFile || path.join(dev.userData, `session-${++sessionN}.jsonl`), messages: [], usage: { input: 100, output: 20, cost: 0.5 },
+        isStreaming: false,
+        steer: async text => { steered.push({ device: dev.name, bot: bot.name, text }); session.messages.push({ role: 'user', content: [{ type: 'text', text }] }); },
         prompt: async text => {
+          session.isStreaming = true;
+          try { await session.turn(text); } finally { session.isStreaming = false; }
+        },
+        turn: async text => {
           // 和三个真引擎一样：用户消息先落进会话记录，再「调模型」
           fs.appendFileSync(session.sessionFile, JSON.stringify({ type: 'message', message: { role: 'user', content: [{ type: 'text', text }] } }) + '\n');
           ran.push({ device: dev.name, bot: bot.name, model: bot.model, prompt: text, roots: bot.roots, readRoots: bot.readRoots, sessionFile: session.sessionFile });
@@ -310,7 +322,7 @@ async function makeTemplate() {
 
 async function dispatchTests() {
   // ---- 6e：一张单都没有时照旧
-  ok('登记表里有 jobs: 2', read(path.join(DA.data, 'devices', 'bbbb2222.json')).jobs === 2);
+  ok('登记表里有 jobs: 3', read(path.join(DA.data, 'devices', 'bbbb2222.json')).jobs === 3);
   const at0 = B.syncState.at;
   await sleep(30);
   await B.poll();
@@ -403,7 +415,7 @@ async function doneTests() {
   ok('task_send 到别台：派完通知界面刷新', toWin.some(e => e.type === 'changed'), JSON.stringify(toWin));
   ok('task_send 到别台：立刻返回，单在本机', A.jobs.statusOf(DA.data, id) === 'queued');
   ok('task_status 查得到单号：queued', (await A.mcpApi.status(id, 0)).status === 'queued');
-  ok('task_reply 单号：没在问就拒绝', /不在等回答（queued）/.test(await errOf(async () => A.mcpApi.reply(id, 'x'))));
+  ok('task_reply 单号：没在问时是插话，空话不收', /话是空的/.test(await errOf(async () => A.mcpApi.reply(id, ' '))));
   ok('等那台时 waiting 是 bot@设备', waiting() === '远程@Laptop', waiting());
   ok('有没结束的单：发起台定时器要干活', A.jobQueue.hasOpen());
   let midState = null;
@@ -601,11 +613,13 @@ async function askTests() {
 
   // ---- 6a：申请文件夹
   const outside = path.join(path.parse(os.homedir()).root, 'mass-jobs-test-no-such', 'outside-folder');   // 临时目录本来就放行，要挑它外面的；不用真建
-  let guarded = null;
-  script['远程'] = async ({ hooks }) => { guarded = hooks.guard('read', { path: path.join(outside, 'a.txt') }); return '停了'; };
+  let guarded = null, soft = null, typo = null;
+  script['远程'] = async ({ hooks }) => { typo = hooks.guard('read', { path: path.join(outside, '..', 'no-folder', 'a.txt') }); ({ one: soft, two: guarded } = await insist(hooks, 'read', { path: path.join(outside, 'a.txt') })); return '停了'; };
   id = await sent();
   await B.work();
-  ok('6a 申请文件夹：这一轮被停下', guarded?.terminate === true, JSON.stringify(guarded));
+  ok('路径写错（没有这个文件夹）：拦下但不停、不问', !!typo && !typo.terminate && /写错/.test(typo.reason), JSON.stringify(typo));
+  ok('头一次碰别的文件夹：拦下但不停，让它换做法', !!soft && !soft.terminate && /换个做法/.test(soft.reason), JSON.stringify(soft));
+  ok('6a 申请文件夹：又碰同一处，这一轮被停下', guarded?.terminate === true, JSON.stringify(guarded));
   ok('6a 申请文件夹：终态 failed，路径写在 result 里', stateB(id)?.state === 'failed' && resultB(id).includes('申请文件夹权限') && resultB(id).includes('outside-folder'));
   far = B.store.runs(B.store.get(DB.data, 'far')).find(r => r.job === id);
   ok('6a 申请文件夹：没有挂在那台等点', far.status === 'failed' && !far.access);
@@ -1576,7 +1590,7 @@ async function askTrust() {
   script['远程'] = async ({ hooks, prompt }) => {
     if (prompt.includes('用户没有允许用')) { again = hooks.guard('read', { path: path.join(evil, 'b.txt') }); return '绕开做完'; }
     if (prompt.startsWith('用户允许了')) return '读到了';
-    hooks.guard('read', { path: path.join(outside, 'a.txt') }); return '停了';
+    await insist(hooks, 'read', { path: path.join(outside, 'a.txt') }); return '停了';
   };
   const allowed = () => B.store.get(DB.data, 'far').allow || [];
   let id = await sent();
@@ -1640,6 +1654,87 @@ async function askTrust() {
   id = await sent();
   await B.work();
   ok('单里的同事问用户：不挂 ask，告诉接单的 bot 自己问', fromKid.includes('同事想问的') && fromKid.includes('由你自己用 ask_user 问') && stateB(id)?.state === 'done', fromKid);
+}
+
+/** 干活中途插话 */
+async function sayFlow() {
+  const heard = async id => (await A.mcpApi.status(id, 0)).says?.map(s => s.heard).join();
+  // ---- 跑着的：在它下一步之前送到
+  let free;
+  script['远程'] = () => new Promise(r => { free = r; });
+  let id = await send();
+  let base = runsOf('Laptop', '远程');
+  await startOnB(id);
+  await A.sync();
+  const back = await A.mcpApi.reply(id, '标题别用问句');
+  ok('跑着的：task_reply 当插话收下', back.status === 'said', JSON.stringify(back));
+  ok('跑着的：事里记了一笔', events().some(e => e.kind === '备注' && e.text === '插话：标题别用问句' && e.ref?.job === id));
+  ok('跑着的：还没送到时看得出来', await heard(id) === 'false');
+  await A.sync(); await B.sync(); await B.poll();
+  ok('跑着的：送进了正在跑的会话，没有另开一轮', steered.length === 1 && steered[0].text.includes('标题别用问句') && steered[0].text.includes('Claude Code') && runsOf('Laptop', '远程') === base + 1, JSON.stringify(steered));
+  await B.poll();
+  ok('跑着的：同一句不送第二遍', steered.length === 1);
+  await B.sync(); await A.sync();
+  ok('跑着的：发起台看得到收到了', await heard(id) === 'true');
+  free('改好了');
+  await B.work();
+  ok('跑着的：做完照常交回，不再多跑一轮', stateB(id)?.state === 'done' && runsOf('Laptop', '远程') === base + 1);
+  await A.sync(); await A.poll();
+  ok('做完了：插不了', /已经结束了/.test(await errOf(() => A.ipc('task:say', id, '再改改'))));
+
+  // ---- 那台已经做完、这台还没看到时插的话：明说没赶上
+  script['远程'] = () => new Promise(r => { free = r; });
+  id = await send();
+  await startOnB(id);
+  await A.sync();
+  free('做完了');
+  await B.work();
+  await A.ipc('task:say', id, '等等，换个标题');
+  await A.sync(); await A.poll();
+  ok('没赶上的：交回那条里明说', backOf(id).length === 1 && /插话没赶上：「等等，换个标题」/.test(backOf(id)[0].text), JSON.stringify(backOf(id)));
+
+  // ---- 还没开跑的：跟着任务一起给
+  script['远程'] = async () => '做完了';
+  id = await send();
+  base = runsOf('Laptop', '远程');
+  await A.ipc('task:say', id, '封面用新的');
+  await A.sync(); await B.sync(); await B.work();
+  const p = ran.findLast(r => r.device === 'Laptop').prompt;
+  ok('还没开跑的：和任务一起给，只跑一轮', p.includes('读一下 README') && p.includes('封面用新的') && runsOf('Laptop', '远程') === base + 1, p);
+  await A.sync(); await A.poll();
+
+  // ---- 停在问题上：插话不收，去回答；答之前已经插进来的跟着答案给
+  script['远程'] = async ({ hooks, prompt }) => { if (prompt.startsWith('用户回复')) return '接着做完了'; hooks.ask('发不发？', ['发']); return '问了'; };
+  id = await send();
+  await runToA(id);
+  ok('停在问题上：插话不收', /直接回答/.test(await errOf(() => A.ipc('task:say', id, '等等'))));
+  A.jobs.addCtl(DA.data, id, { kind: 'say', text: '发之前先存草稿', who: '用户' });
+  await reply(id, 1, '发');
+  await runToA(id);
+  ok('停在问题上：先到的插话跟着答案一起给', ran.findLast(r => r.device === 'Laptop').prompt.includes('发之前先存草稿') && stateB(id)?.state === 'done', JSON.stringify(stateB(id)));
+
+  // ---- 那台版本旧
+  script['远程'] = () => new Promise(r => { free = r; });
+  id = await send();
+  await startOnB(id);
+  await A.sync();
+  const reg = path.join(DA.data, 'devices', 'bbbb2222.json'), saved = fs.readFileSync(reg, 'utf8');
+  json(reg, { ...JSON.parse(saved), jobs: 2 });
+  ok('那台版本旧：明说收不了，不写进单里', /收不了插话/.test(await errOf(() => A.ipc('task:say', id, '喂'))) && !A.jobs.ctlOf(DA.data, id).length);
+  fs.writeFileSync(reg, saved);
+  free('好了'); await B.work(); await A.sync(); await A.poll();
+
+  // ---- 这台上自己跑的
+  let again = 0;
+  script['近处'] = ({ prompt }) => { again++; return again === 1 ? new Promise(r => { free = r; }) : Promise.resolve('收到：' + (prompt.includes('别碰存档') ? '不碰' : '没看到')); };
+  A.startRun(A.store.get(DA.data, 'near'), { id: 'say1', what: '本机的活', work: W.id });
+  await until(() => again === 1, '本机跑起来');
+  const mine = A.store.runs(A.store.get(DA.data, 'near')).at(-1), n = steered.length;
+  await A.ipc('task:say', mine.id, '别碰存档');
+  ok('本机的活：直接送进会话', steered.length === n + 1 && steered.at(-1).text.includes('别碰存档'));
+  free('好');
+  await until(() => !A.active.size, '本机跑完');
+  ok('本机的活：送到了就不重复', again === 1 && !A.store.getRun(A.store.get(DA.data, 'near'), mine.id).says);
 }
 
 async function askStops() {
@@ -2288,7 +2383,7 @@ const PARTS = {
   wakeOnce, wakeAsk, wakeErrors, wakeAgain, wakeOpenFails, wakeCrash, wakeRest, wakeSessions,
   fileTests, fileLimitTests, fileReadTests,
   stopQueued, stopRace, stopRunning, stopAbandon, stopLead,
-  askFlow, askEarly, askTrust, askStops, askRestart,
+  askFlow, askEarly, askTrust, askStops, askRestart, sayFlow,
   resumeFar, resumeNear, standInTests,
   waitRemind, progressBeat, beatClaimed, silentTests, jobRunRules,
 };

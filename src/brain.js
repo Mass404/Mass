@@ -2,7 +2,7 @@
 // 条目：{ id, kind: 教训|规则|决定|操作要点, scope, status: 现行|待验收|已废弃, title, body, tags[], evidence[],
 //         pinned（常驻：每次都带上）, supersededBy, reason, source, createdAt, updatedAt, verifiedAt }
 // 只有「现行」的会被搜到、带给 bot；bot 交上来的是「待验收」，用户在收件箱里通过才算数。
-const fs = require('fs');
+const fs = require('./fsturn');
 const path = require('path');
 const crypto = require('crypto');
 

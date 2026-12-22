@@ -1,4 +1,5 @@
 import http from 'node:http';
+import calendar from '../calendar.js';
 
 // 外部引擎（Codex、Claude Code）用的 Mass 工具：一个只听本机的 MCP 服务，每段会话一个随机地址。
 export const sessions = new Map();   // 随机令牌 → { tools: Map(name → { def, call }) }
@@ -83,6 +84,9 @@ export function workTools(w) {
 }
 
 // 体检资料库：只有身上带着这件装备的 bot 才有（hooks.checkup）
+/** 日历：看和改排期（hooks.calendar），pi 和 Claude / Codex 共用 */
+export const calendarTools = run => (run ? [{ def: calendar.TOOL, call: a => run(a || {}) }] : []);
+
 export function checkupTools(run, maint = {}) {
   const extra = [
     ...(maint.system ? [{ def: { name: 'system_check', description: '底层排查：列出每台电脑的 GitHub 登录、同步、key、额度、Mass 版本，挑出有问题的。只读，不改任何东西。', inputSchema: obj({}) }, call: async () => maint.system() }] : []),
@@ -129,6 +133,7 @@ export function massTools(hooks, mode, onAsk) {
       // 模型偶尔把正文写在 message / prompt 里（MCP 不按 schema 拦），没有 task 时认这两个；都没有由 delegate 报「task 不能空」
       call: a => hooks.askBot(a.bot, a.task === undefined ? a.message ?? a.prompt : a.task, a.work) },
     ...workTools(hooks.work),
+    ...calendarTools(hooks.calendar),
     ...checkupTools(hooks.checkup, hooks.maint),
     ...minimaxTools(hooks.minimax),
   ];

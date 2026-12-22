@@ -2,7 +2,7 @@
 // 数据目录/bots/<bot>/place.json：{ device, name }。不放 bot.json：那里的未知字段一编辑就被抹掉。
 // 数据目录/bots/<bot>/at/<设备>.json：{ workdir, allow }。
 // 没有 place.json 的是老 bot，属于 Mass-PC；bot.json 里老的 workdir / allow（和项目的老 dirs）是 Mass-PC 上的路径。
-const fs = require('fs');
+const fs = require('./fsturn');
 const path = require('path');
 
 const LEGACY_NAME = 'Mass-PC';

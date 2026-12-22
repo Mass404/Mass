@@ -32,7 +32,7 @@ function next(bot, using, { runnable, efforts }) {
 
 const calls = messages => messages.flatMap(m => (m.role === 'assistant' && Array.isArray(m.content) ? m.content.filter(c => c.type === 'toolCall') : []));
 // 往外发、收不回的：点网页、传包、推代码、发请求。只看网页不算
-const OUT = /agent-browser[^\n]*\b(click|dblclick|fill|type|press|keyboard|upload|check|select|drag|eval)\b|\bplace\.mjs["']?\s+(place|clear)|\bgit\b[^\n|&;]*\bpush\b|\bgh\s+(release|pr|issue)\b|\bnpm\s+(run\s+release|publish)\b|steamcmd|steampipe|\bcurl\b[^\n]*(-X\s*(POST|PUT|DELETE|PATCH)|--data|\s-d\s|\s-F\s)|Send-MailMessage/i;
+const OUT = /agent-browser[^\n]*\b(click|dblclick|fill|type|press|keyboard|upload|check|select|drag|eval)\b|\bplace\.mjs["']?\s+(fill|place|clear)|\bgit\b[^\n|&;]*\bpush\b|\bgh\s+(release|pr|issue)\b|\bnpm\s+(run\s+release|publish)\b|steamcmd|steampipe|\bcurl\b[^\n]*(-X\s*(POST|PUT|DELETE|PATCH)|--data|\s-d\s|\s-F\s)|Send-MailMessage/i;
 const sending = messages => calls(messages).some(c => OUT.test(Object.values(c.arguments || {}).filter(v => typeof v === 'string').join('\n')));
 
 /** 交给接手那个模型的话。prompt 是原来要做的事，一个字不删（交回的结果也在里面） */

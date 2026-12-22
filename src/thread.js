@@ -5,7 +5,7 @@
 // 每台只往自己那个文件追加，同步永远不冲突。
 // 在这台说话时，把别台上它还没看到的那几句包成一段放在用户的话前面交给它（wrap），
 // 显示时再拆回来（unwrap），聊天框里按原来的先后显示、标是哪台。
-const fs = require('fs');
+const fs = require('./fsturn');
 const path = require('path');
 
 const MAX_TEXT = 4000;        // 一句最多记这么长

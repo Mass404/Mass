@@ -25,7 +25,7 @@ const allowed = (p, roots) => [...roots, os.tmpdir()].some(r => inside(p, path.r
 
 // 命令里像路径的片段：盘符路径、/d/ 这种、~、带 .. 的相对路径
 const PATH_TOKENS = [
-  /(?<![\w/])[a-zA-Z]:[\\/][^\s'"`|;&<>()]*/g,
+  /(?<![\w/])(?<!\\(?=[dDsSwW]:\\+[dDsSwW](?!\w)))[a-zA-Z]:[\\/][^\s'"`|;&<>()]*/g,   // \d\d:\d\d 是找时间的正则，不是 D 盘（12-22 编辑卡在这）
   /(?<=^|[\s'"`=])\/[a-zA-Z](?=\/|$|["'`;|&]|\s+(?![\w"'`\\/:.~-]))[^\s'"`|;&<>()]*/g,   // /d/x 这种；只认独立的词，正则里的 /g 不算；后面跟着参数的 /c /d 是 cmd 开关（cmd /c dir、cd /d D:\\x），不算盘（12-18）
   /(?<![\w/\\])~(?=$|[\s\\/'"`;|&)])(?:[\\/][^\s'"`|;&<>()]*)?/g,   // ~ 只在独立词开头算用户目录；a~b、~x 不算
   /(?<![\w/.])(?:\.\.[\\/])+[^\s'"`|;&<>()]*/g,     // ../x（[...s] 这种展开语法不算）
@@ -123,4 +123,21 @@ function check(toolName, input, { cwd, roots, ownOutputs = false }) {
   return null;
 }
 
-module.exports = { check, toNative, commandPaths };
+/**
+ * 没人看着的活碰到边界时要不要停下来问用户。越界的一律照拦，这里只定停不停：
+ *   missing 文件夹根本不存在（写错了、误认的）→ 不问，告诉 bot 改；
+ *   first   有这个文件夹，头一次碰 → 先不问，让它换做法；
+ *   ask     换不了、又来碰同一处 → 停下问用户。
+ * 一次运行一份。同一口气里并着发的几次算一次（gapMs）：它还没看到第一次的回话
+ */
+function askGate({ exists = fs.existsSync, now = Date.now, gapMs = 1000 } = {}) {
+  const first = new Map();
+  return hit => {
+    if (!exists(hit.folder)) return 'missing';
+    const key = path.resolve(hit.folder).toLowerCase(), at = first.get(key);
+    if (at === undefined) { first.set(key, now()); return 'first'; }
+    return now() - at < gapMs ? 'first' : 'ask';
+  };
+}
+
+module.exports = { check, toNative, commandPaths, askGate };

@@ -7,6 +7,7 @@ for name in sys.argv[1:]:
     a = np.asarray(Image.open(f'art_drafts/rooms/{name}.png').convert('RGB')).astype(int)
     r, g, b = a[..., 0], a[..., 1], a[..., 2]
     m = ~(((r > 200) & (g < 80) & (b > 200)) | ((r > 140) & (b > 140) & (g < r - 60) & (g < b - 60)))
+    m = np.maximum.accumulate(m, 1) & np.maximum.accumulate(m[:, ::-1], 1)[:, ::-1]   # 只抠房间外面的底，屋里的紫色东西不动
     ys, xs = np.nonzero(m)
     a = a[ys.min():ys.max() + 1, xs.min():xs.max() + 1]; m = m[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
     im = Image.fromarray(np.where(m[..., None], a, 59).astype(np.uint8))

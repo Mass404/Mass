@@ -13,13 +13,11 @@ import secretenv from '../secretenv.js';
 let exePath = '';
 let auth = { loggedIn: false, checked: 0 };
 
-/** 找 Claude Code：PATH 上的 claude、~/.local/bin、Claude 桌面版自带的（取最新版本） */
-export function find() {
+/** 这台上的几份 Claude Code：PATH 上的、~/.local/bin 的、Claude 桌面版自带的（取最新的一份） */
+function places() {
   const home = os.homedir();
   const onPath = (process.env.PATH || '').split(';').map(d => path.join(d, 'claude.exe')).find(p => { try { return fs.statSync(p).isFile(); } catch { return false; } });
-  if (onPath) return onPath;
   const local = path.join(home, '.local', 'bin', 'claude.exe');
-  if (fs.existsSync(local)) return local;
   // Claude 桌面版自带的：它是 MSIX 包，%APPDATA%\Claude 只是它自己看得到的虚拟路径，
   // 真实位置在 %LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Roaming\Claude\claude-code（别的程序要从这里找）
   const localApp = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
@@ -46,10 +44,28 @@ export function find() {
       }
     }
   }
-  return best?.p || '';
+  return [...new Set([onPath, fs.existsSync(local) ? local : '', best?.p].filter(Boolean))];
 }
+/** 启动时先随手拿一份用着，马上再由 rescan 换成最新的 */
+export const find = () => places()[0] || '';
+const versionOf = exe => new Promise(resolve => {
+  try { execFile(exe, ['--version'], { windowsHide: true, timeout: 30000, env: secretenv.clean(process.env) }, (_e, out) => resolve(/\d+\.\d+\.\d+/.exec(String(out))?.[0] || '')); }
+  catch { resolve(''); }   // 还没下完、跑不起来
+});
 
 export function setExe(p) { exePath = p || ''; auth = { loggedIn: false, checked: 0 }; }
+let ver = '';
+/** 几份都问一遍版本，换到最新的那份（自己装的可能一直是旧的，桌面版自带的会自己更新）；没有更新的就不动 */
+export async function rescan(ask = versionOf) {
+  const list = await Promise.all(places().map(async p => ({ p, v: await ask(p) })));
+  const best = list.filter(x => x.v).sort((a, b) => b.v.localeCompare(a.v, undefined, { numeric: true }) || (b.p === exePath) - (a.p === exePath))[0];
+  if (!best) return false;
+  const moved = best.p !== exePath;
+  exePath = best.p; ver = best.v;
+  if (moved || !auth.loggedIn) await checkAuth();   // 登录是几份共用的，换过去照样登着
+  return moved;
+}
+export const version = () => ver;
 export const exe = () => exePath;
 export const loggedIn = () => auth.loggedIn;
 export const ready = () => !!exePath && auth.loggedIn;
@@ -104,7 +120,7 @@ const textOf = c => (typeof c === 'string' ? c : Array.isArray(c) ? c.map(x => x
 class ClaudeSession {
   constructor(bot, { mode, sessionFile, system, hooks, model }) {
     this.bot = bot; this.mode = mode; this.system = system; this.hooks = hooks; this.model = model;
-    this.listeners = new Set(); this.queue = []; this.isStreaming = false; this.child = null;
+    this.listeners = new Set(); this.queue = []; this.steers = []; this.isStreaming = false; this.child = null;
     this.usage = { input: 0, output: 0, cacheRead: 0, cost: 0 };   // 这个会话对象跑过的累计；input 不含缓存命中的
     this.messages = []; this.sessionId = null; this.started = false; this.asked = false;
     if (sessionFile && fs.existsSync(sessionFile)) {
@@ -144,7 +160,7 @@ class ClaudeSession {
       let next = text;
       while (next != null && !this.aborted && !this.asked) {
         await this.turn(next);
-        next = this.queue.shift();
+        next = this.steers.length ? this.steers.splice(0).join('\n\n') : this.queue.shift();
       }
     } finally {
       this.isStreaming = false;
@@ -153,9 +169,11 @@ class ClaudeSession {
   }
 
   async followUp(text) { this.queue.push(text); }
+  /** 干活中途插话：手上这一步做完就掐断这一轮，带着这句话接着同一段会话跑 */
+  async steer(text) { this.steers.push(text); }
   getSteeringMessages() { return []; }
   getFollowUpMessages() { return [...this.queue]; }
-  async abort() { this.aborted = true; this.queue = []; killTree(this.child); }
+  async abort() { this.aborted = true; this.queue = []; this.steers = []; killTree(this.child); }
   dispose() { this.reg?.dispose(); if (this.isStreaming) this.abort(); }
 
   args() {
@@ -181,7 +199,8 @@ class ClaudeSession {
     child.stdin.end(input);
     if (!this.started) { this.started = true; writeLine(this.sessionFile, { type: 'claude', sessionId: this.sessionId }); }
     let buf = '', err = '', failed = null;
-    const names = new Map();
+    const names = new Map(), busy = new Set();   // busy：还没回结果的工具
+    let cut = false;
     // 问人时进程被掐掉，收不到 result：先按每条 assistant 消息自带的 usage 累计（同一条消息只算最新一次），拿到 result 就以 result 为准
     const seen = new Map();
     const onEvent = e => {
@@ -194,7 +213,7 @@ class ClaudeSession {
             this.emit({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: c.text } });
           } else if (c.type === 'tool_use') {
             const name = String(c.name).replace(/^mcp__mass__/, '');
-            names.set(c.id, name);
+            names.set(c.id, name); busy.add(c.id);
             content.push({ type: 'toolCall', id: c.id, name, arguments: c.input || {} });
             this.emit({ type: 'tool_execution_start', toolCallId: c.id, toolName: name, args: c.input || {} });
           }
@@ -210,7 +229,9 @@ class ClaudeSession {
           const result = [{ type: 'text', text: textOf(c.content).slice(-4000) }];
           this.push({ role: 'toolResult', toolCallId: c.tool_use_id, toolName: names.get(c.tool_use_id) || '', content: result, isError: !!c.is_error, timestamp: Date.now() });
           this.emit({ type: 'tool_execution_end', toolCallId: c.tool_use_id, isError: !!c.is_error, result: { content: result } });
+          busy.delete(c.tool_use_id);
           if (this.asked) killTree(child);   // 问了用户 / 要用户批准：这一轮到此为止
+          else if (this.steers.length && !busy.size && !cut) { cut = true; killTree(child); }   // 有人插话：没有做到一半的工具才掐
         }
       } else if (e.type === 'result') {
         seen.clear();
@@ -240,7 +261,7 @@ class ClaudeSession {
       this.usage.cacheRead += u.cache_read_input_tokens || 0;
       this.usage.output += u.output_tokens || 0;
     }
-    if (this.aborted || this.asked) return;
+    if (this.aborted || this.asked || cut) return;
     if (!failed && code !== 0) failed = err.trim().split('\n').slice(-3).join('\n') || `Claude Code 退出码 ${code}`;
     if (failed) this.push({ role: 'assistant', content: [], stopReason: 'error', errorMessage: failed, timestamp: Date.now() });
   }

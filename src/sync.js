@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFile, execFileSync } = require('child_process');
+const { clear } = require('./fsturn');
 
 const IGNORE = ['bots/*/sessions/', 'bots/*/runs/', 'bots/*/runs.json', '*.tmp', '*.theirs-*', ''].join('\n');
 
@@ -13,6 +14,7 @@ function git(dir, args, { allowFail = false, input, env, binary = false } = {}) 
   return new Promise((resolve, reject) => {
     const opts = { cwd: dir, windowsHide: true, timeout: 120000, maxBuffer: (binary ? 512 : 32) * 1024 * 1024, encoding: binary ? 'buffer' : 'utf8', env: env ? { ...process.env, ...env } : process.env };
     const child = execFile('git', ['-c', 'core.quotepath=false', ...args], opts, (error, stdout, stderr) => {
+      clear();   // git 改了数据目录里的文件
       // 超时被杀时 error.code 是 null，不能当成退出码 1（merge-tree 的 1 是「有冲突」）
       const r = { code: error ? (error.code ?? -1) : 0, out: binary ? stdout : String(stdout), err: String(stderr) };
       if (error && !allowFail) reject(new Error((r.err || (binary ? '' : r.out) || error.message).trim().split('\n').slice(-3).join(' ')));

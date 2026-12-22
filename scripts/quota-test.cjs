@@ -42,6 +42,25 @@ const errOf = async fn => { try { await fn(); return ''; } catch (e) { return e.
   ok('Command Code 问了四个接口，用 org 查', asked.sort().join() === '/v1/billing/credits,/v1/billing/subscriptions,/v1/usage/summary,/v1/whoami' && q.tiers[0].used === 50);
   const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.html'), 'utf8'), js = fs.readFileSync(path.join(__dirname, '..', 'src', 'quotaui.js'), 'utf8');
   ok('页面载入了额度，机房四家都有位置', html.includes('quotaui.js') && ['ocgo', 'cmdcode', 'codex', 'claude'].every(k => html.includes(`data-quota="${k}"`)) && !/style\s*=/.test(js));
+  // 几时恢复：照所在地的钟点，不照电脑的时区
+  const page = off => { const w = { MassGame: { offset: () => off } }; require('vm').runInNewContext(js, { window: w, document: { querySelector: () => null, querySelectorAll: () => [] }, MutationObserver: class { observe() {} }, setInterval() {}, $: () => null, esc: s => s, call: null }); return w.MassQuota.full({ tiers: [{ key: 'week', label: '每周', left: 50, resetsAt: '2026-01-05T18:52:00Z' }] }); };
+  ok('恢复时间照所在地算', page(28800).includes('1/6 02:52恢复') && page(-28800).includes('1/5 10:52恢复'), page(28800));
+
+  // 几份 Claude Code：用最新的；更新了就换；没下完、跑不起来的不用
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mass-cc-')), exe = path.join(process.env.SystemRoot, 'System32', 'where.exe');
+  const put = (...p) => { const f = path.join(root, ...p, 'claude.exe'); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.copyFileSync(exe, f); return f; };
+  Object.assign(process.env, { LOCALAPPDATA: root, APPDATA: root, USERPROFILE: root, HOME: root, PATH: '' });
+  const C = await import(pathToFileURL(path.join(__dirname, '..', 'src', 'engine', 'claude.mjs')).href);
+  const desk = v => put('Claude-Data', 'claude_x', 'claude-code', v, 'h'), vers = new Map();
+  const own = put('.local', 'bin'); vers.set(own, '2.1.99'); vers.set(desk('2.1.98'), '2.1.98');
+  const ask = async p => vers.get(p) || '';
+  C.setExe(C.find());
+  ok('Claude Code：自己装的最新就用它，不乱换', !await C.rescan(ask) && C.exe() === own && C.version() === '2.1.99');
+  const d = desk('2.1.354');
+  ok('桌面版新的还没下完跑不起来：先用旧的', !await C.rescan(ask) && C.exe() === own);
+  vers.set(d, '2.1.354');
+  ok('桌面版更新了，换到它，不被自己装的旧版挡住', await C.rescan(ask) && C.exe() === d && C.version() === '2.1.354');
+  fs.rmSync(root, { recursive: true, force: true });
   console.log(fail ? `${fail} 项没过` : '全部通过');
   process.exit(fail ? 1 : 0);
 })();

@@ -3,7 +3,7 @@
 // 文稿另存一份到 GitHub 的私有仓库 MassEditorial：只放文字（正文、状态、各平台链接），不放图片和视频。
 // 仓库是从事里生成的存档：每次先对齐远端，再把这些稿件重写一遍，有变化才提交、推送。所以两台谁推都一样，不会冲突。
 // 图片、视频在本机的素材目录（本机数据/editorial-media/<事>），发完由用户点「清理」删掉。
-const fs = require('fs');
+const fs = require('./fsturn');
 const path = require('path');
 const { execFile } = require('child_process');
 const projects = require('./projects');

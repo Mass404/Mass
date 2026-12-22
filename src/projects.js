@@ -4,7 +4,7 @@
 // 数据目录/works/<项目编号>.json：[{ id, title, status: open|done, createdAt, updatedAt, by, waiting, events }]。
 // 事件：{ id, at, who, kind, text, ref? }；交回事件另带 status 和 usage，运行记录只在本机，换电脑也要看得到。
 // 每条都有 id，同步时按 id 三方合并。
-const fs = require('fs');
+const fs = require('./fsturn');
 const path = require('path');
 const crypto = require('crypto');
 const brain = require('./brain');
@@ -185,7 +185,8 @@ const norm = p =>String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLower
 
 /** 一段话 / 一个工作目录属于哪个项目：目录在项目目录里，或话里提到项目目录、项目名。目录只认存在的。 */
 function match(dataDir, { text = '', dir = '' } = {}) {
-  const t = norm(text), d = norm(dir), all = projects(dataDir);
+  const { isPro, roomOf } = require('./posts');
+  const t = norm(text), d = norm(dir), all = projects(dataDir).filter(p => !isPro(roomOf(p).room));   // 专业办公室不是项目，事不挂在它们名下
   const live = p => localDirs(dataDir, p).filter(x => fs.existsSync(x)).map(norm);
   // 目录比名字准：先看所有项目的目录，再看名字（路径里碰巧带着别的项目名不算）
   const byDir = all.find(p => live(p).some(x => (d && (d === x || d.startsWith(x + '/'))) || (t && t.includes(x))));
@@ -464,7 +465,7 @@ function summary(w) {
 
 function projectList(dataDir) {
   const { roomOf } = require('./posts');
-  return projects(dataDir).map(p => ({ ...p, room: roomOf(p).room, roomTitle: roomOf(p).title, places: placesOf(dataDir, p), open: works(dataDir, p.id).filter(w => w.status !== 'done').length }));
+  return projects(dataDir).map(p => ({ ...p, room: roomOf(p).room, roomTitle: roomOf(p).title, pro: !!roomOf(p).pro, places: placesOf(dataDir, p), open: works(dataDir, p.id).filter(w => w.status !== 'done').length }));
 }
 
 /** 给主管的提示尾巴：这个需求已经替它开成事了，别再 work_start（lead:ask 和 MCP task_send 共用） */
