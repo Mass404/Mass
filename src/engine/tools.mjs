@@ -93,6 +93,19 @@ export function checkupTools(run, maint = {}) {
     call: async a => json(await run(a || {})) }];
 }
 
+// MiniMax 配音、出图：带着对应装备的 bot 才有（hooks.minimax），按次花钱
+export function minimaxTools(m) {
+  if (!m) return [];
+  const t = (name, description, inputSchema, call) => ({ def: { name, description, inputSchema }, call: a => call(a || {}) });
+  return [
+    ...(m.speech ? [
+      t('minimax_voices', '查 MiniMax 能用的音色（不花钱）。find 用空格隔开几个词，都对上才列。', obj({ find: str('按名字、编号、说明筛，如「中文 女」；不填列前 60 个') }), m.voices),
+      t('minimax_speech', '用 MiniMax 把字念成声音，存成文件。按字数计费，字定稿了再念；一次一段，最多一万字。停顿写 <#0.5#>（秒）。', obj({ text: str('要念的字'), voice: str('音色编号（minimax_voices 能查）'), file: str('存到哪，.mp3 / .wav / .flac；不能是已有的文件'), speed: { type: 'number', description: '语速 0.5～2，默认 1' }, emotion: { type: 'string', enum: ['happy', 'sad', 'angry', 'fearful', 'disgusted', 'surprised', 'calm', 'fluent', 'whisper'], description: '不填就按内容来' }, language: str('如 Chinese、English；默认自动'), fast: { type: 'boolean', description: '填 true 用便宜的快速版' } }, ['text', 'voice', 'file']), m.speech)] : []),
+    ...(m.image ? [
+      t('minimax_image', '用 MiniMax 出一张图，存成文件。按张计费，一次一张，看过再决定要不要下一张；没回来不要重试（那边可能已经画完并计费）。给了 refs 就在这些图的基础上改。', obj({ prompt: str('画面描述'), file: str('存到哪，.png / .jpg / .webp；不能是已有的文件'), refs: { type: 'array', items: { type: 'string' }, description: '参考图路径，最多 16 张；描述里用「图1」「图2」指' }, ratio: str('宽高比，如 16:9、3:4、1:1；默认自动'), area: { type: 'string', enum: ['1K', '2K', '4K'], description: '默认 2K' }, fast: { type: 'boolean', description: '填 true 用极速版，更贵' } }, ['prompt', 'file']), m.image)] : []),
+  ];
+}
+
 export function massTools(hooks, mode, onAsk) {
   const tools = [
     { def: { name: 'schedule_add', description: '给自己加一个定时任务：到点时你会在没人看着的情况下执行 what。用户说「每天/每周…帮我…」时用。',
@@ -117,6 +130,7 @@ export function massTools(hooks, mode, onAsk) {
       call: a => hooks.askBot(a.bot, a.task === undefined ? a.message ?? a.prompt : a.task, a.work) },
     ...workTools(hooks.work),
     ...checkupTools(hooks.checkup, hooks.maint),
+    ...minimaxTools(hooks.minimax),
   ];
   if (mode === 'run') tools.push({
     def: { name: 'ask_user', description: '需要用户拍板或补充信息时用：问题放进用户的收件箱，这一轮随即结束；用户回复后你会带着回复接着做。不要为小事问。', inputSchema: obj({ question: str('要用户决定的事，带上做决定需要的信息'), options: { type: 'array', items: { type: 'string' }, description: '建议的回答，2-4 个' } }, ['question']) },

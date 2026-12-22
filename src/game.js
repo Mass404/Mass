@@ -984,26 +984,31 @@
   }
   // ================================================================ 楼顶夜空：等你点头的事（12-21 用户：利用上面的空间，有要我确认的就直接弹）
   // 楼顶上面那片天就是消息栏：一条一张小卡，点选项就答，也能写一句；房间窗口开着时不弹（那时你在别的事里）
+  // 点过的马上收走，旧数据刷回来也不再画；没变的条不重画（重画会把入场动画再放一遍，看着就是闪，还会清掉正在打的字）
+  const askKey = r => `${r.id}@${r.updatedAt || ''}`, askSent = new Set(), askShown = new Set();
   let skyKey = '', skyH = 0;   // skyH：确认条占的高度，楼往下让出这么多
   function settle() { if (L) { cam.y = clampY(cam.y, cam.s); if (cam.from) cam.ty = clampY(cam.ty, cam.ts); } labelKey = ''; soon?.(); }
   function placeSky() {
-    const asks = window.MassAsks?.list() || [];
+    const asks = (window.MassAsks?.list() || []).filter(r => !askSent.has(askKey(r)));
     const top = HUD_H + 6;
-    const key = `${roomMode ? 'room' : ''}|${innerWidth}|${asks.map(r => r.id).join()}`;
+    const key = `${roomMode ? 'room' : ''}|${innerWidth}|${asks.map(askKey).join()}`;
     if (key === skyKey) return;
     skyKey = key;
     if (roomMode || !asks.length) { askBar.innerHTML = ''; askBar.hidden = true; if (skyH) { skyH = 0; settle(); } return; }
     const MAX = 3, shown = asks.slice(0, MAX), more = asks.length - shown.length;
     askBar.hidden = false;
+    const typed = new Map([...askBar.querySelectorAll('.g-ask')].map(c => [c.dataset.key, { v: c.querySelector('.g-ask-in').value, on: c.contains(document.activeElement) }]));
     askBar.style.setProperty('top', `${top}px`);
     // 一条一行：谁 · 哪个项目 · 问什么（长的看详情）· 选项 · 写一句
-    askBar.innerHTML = shown.map(r => `<article class="g-ask" data-id="${esc(r.id)}">
+    askBar.innerHTML = shown.map(r => `<article class="g-ask${askShown.has(askKey(r)) ? '' : ' new'}" data-id="${esc(r.id)}" data-key="${esc(askKey(r))}">
         <span class="g-ask-who">${esc(r.botName || '')}${r.work?.projectName ? `<small>${esc(r.work.projectName)}</small>` : ''}</span>
         <span class="g-ask-q" title="${esc(r.question || '')}">${esc(r.question || r.title || '')}</span>
         ${(r.options || []).map(o => `<button class="g-ask-opt" data-a="ans" data-v="${esc(o)}">${esc(o)}</button>`).join('')}
         <input class="g-ask-in" placeholder="${r.options?.length ? '或写一句' : '写一句回答'}" autocomplete="off" aria-label="回答"><button class="g-ask-send" data-a="ans">答</button>
         <button class="g-ask-open" data-a="open" title="看这件事的来龙去脉">详情</button>
       </article>`).join('') + (more ? `<button class="g-ask-more" data-a="lobby">还有 ${more} 条，去大堂看</button>` : '');
+    askShown.clear(); for (const r of shown) askShown.add(askKey(r));
+    for (const c of askBar.querySelectorAll('.g-ask')) { const t = typed.get(c.dataset.key), i = c.querySelector('.g-ask-in'); if (t) { i.value = t.v; if (t.on) i.focus(); } }
     const h = askBar.offsetHeight + 10;
     if (h !== skyH) { skyH = h; settle(); }
   }
@@ -1073,6 +1078,7 @@
     { name: 'Command Code', icon: 'i_key', sw: ['#s-key-cmdcode'], more: ['#q-cmdcode'], key: true },
     { name: 'Codex', icon: 'i_server', state: '#f-codex-state', sw: ['#f-codex-act'], more: ['#f-codex-code-row', '#q-codex'] },
     { name: 'Claude Code', icon: 'i_server', state: '#f-claude-state', sw: ['#f-claude-act'], more: ['#f-claude-code-row', '#q-claude'] },
+    { name: 'MiniMax', icon: 'i_key', sw: ['#s-key-minimax'], more: ['#s-minimax-use'], key: true },   // 不是 bot 的模型：配音、出图用
     { name: '模型列表', icon: 'i_book', more: ['#s-models'], wide: true },   // 亮着的才出现在 bot 设置的模型下拉里
   ];
   // 金库：数据放哪、跟 GitHub 同步、钥匙口令。「高级」折叠去掉，同步仓库直接摆出来
@@ -1340,11 +1346,12 @@
       if (b.dataset.a === 'open') return window.MassAsks.open(id);
       const v = b.dataset.v || card.querySelector('.g-ask-in').value;
       if (!v.trim()) { card.querySelector('.g-ask-in').focus(); return; }
-      card.classList.add('sent'); skyKey = '';
-      await window.MassAsks.answer(id, v);
+      const k = card.dataset.key;
+      askSent.add(k); placeSky();
+      if (await window.MassAsks.answer(id, v) === false) { askSent.delete(k); placeSky(); }   // 没答进去：放回来
     });
     askBar.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('.g-ask-in')) e.target.closest('.g-ask').querySelector('.g-ask-send').click(); });
-    window.addEventListener('mass-asks', () => { skyKey = ''; placeSky(); });
+    window.addEventListener('mass-asks', () => placeSky());
     hud = document.createElement('header'); hud.id = 'g-hud';
     const bar = document.createElement('div'); bar.id = 'g-bar';
     bar.innerHTML = '<span class="g-bar-title"></span><button class="g-close" title="返回大楼（Esc）" aria-label="返回大楼">×</button>';

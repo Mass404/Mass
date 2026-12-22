@@ -631,9 +631,11 @@ window.MassAsks = {
   list: () => inbox.filter(r => r.status === 'ask' && needsMe(r)).sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')),
   async answer(id, answer) {
     const r = inbox.find(x => x.id === id);
-    if (!r || !String(answer || '').trim()) return;
-    try { await call(window.mass.reply(r.botId, r.id, String(answer).trim())); } catch (error) { toast(error.message); }
+    if (!r || !String(answer || '').trim()) return false;
+    let ok = true;
+    try { await call(window.mass.reply(r.botId, r.id, String(answer).trim())); } catch (error) { ok = false; toast(error.message); }
     await loadInbox();
+    return ok;
   },
   open(id) {   // 去看来龙去脉：属于项目的进那件事，其它的进大堂
     const r = inbox.find(x => x.id === id), p = r?.work?.project && findProject(r.work.project);
@@ -1718,7 +1720,7 @@ $('#s-sync-now').addEventListener('click', async () => {
   showSyncState(r.ok ? r.value : { error: r.error }, !!(state.syncRemote || state.github.repo));
 });
 
-for (const id of ['s-key-ocgo', 's-key-cmdcode', 's-sync', 's-vault']) {
+for (const id of ['s-key-ocgo', 's-key-cmdcode', 's-key-minimax', 's-sync', 's-vault']) {
   $('#' + id).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
   $('#' + id).addEventListener('change', () => saveSettings(id));
 }

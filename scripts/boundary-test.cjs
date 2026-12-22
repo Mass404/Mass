@@ -40,6 +40,16 @@ const cases = [
   ['bash', { command: 'cat > p.cjs <<\'EOF\'\nconst s = "C:\\\\Users\\\\secrets"; t.replace(/~\\/[^\\s]+\\$\\.test/, "")\n// 约 ~ 左右\nEOF\nnode p.cjs' }, null],
   ['bash', { command: 'cat > p.cjs <<\'EOF\'\nx = "~/a/b";\nEOF' }, null],
   ['bash', { command: 'echo a~b' }, null],
+  // 先 cd 再用 ../：从 cd 到的地方算
+  ['bash', { command: 'cd "D:/Notes/a" && ls ../img' }, null],
+  ['bash', { command: 'cd "D:/Notes/a/b" && cp ../x.png "../../img/y.png"' }, null],
+  ['bash', { command: 'cd D:/Notes/a && cd b && ls ../../img' }, null],
+  ['bash', { command: 'cd "D:/Notes/a" && ls ../../Secret' }, 'D:\\Secret'],
+  ['bash', { command: 'cd "D:/Secret/a" && ls ../b' }, 'D:\\Secret\\a'],
+  ['bash', { command: 'ls ../img; cd D:/Notes/a' }, require('path').resolve(cwd, '../img')],
+  ['bash', { command: '(cd D:/Notes/a); ls ../img' }, require('path').resolve(cwd, '../img')],
+  ['bash', { command: 'cd "$X" && ls ../img' }, require('path').resolve(cwd, '../img')],
+  ['powershell', { command: 'Set-Location "D:/Notes/a"; ls ../img' }, null],
   // 仍要拦
   ['bash', { command: 'cat ~' }, require('os').homedir()],
   ['bash', { command: 'cat > p.cjs <<\'EOF\'\nfs.readFileSync("D:/Secret/a.txt")\nEOF' }, 'D:\\Secret'],
@@ -54,5 +64,21 @@ for (const [tool, input, want] of cases) {
   const ok = input.command?.includes('~/.ssh') ? !!r : got === want;
   if (!ok) fail++;
   console.log(ok ? 'ok  ' : 'FAIL', tool, JSON.stringify(input).slice(0, 60), '→', got);
+}
+// Claude Code 存下来的长返回：自己的能读，别的一概照拦
+{
+  const os = require('os'), path = require('path');
+  const wd = 'D:\\Program Files (x86)\\Mass\\data\\bots\\b1', pj = path.join(os.homedir(), '.claude', 'projects');
+  const c = (tool, p, own = true) => !!check(tool, tool === 'bash' ? { command: `cat "${p}"` } : { path: p }, { cwd: wd, roots: [wd], ownOutputs: own });
+  const mine = path.join(pj, 'D--Program-Files--x86-Mass-data-bots-b1', 's1');
+  for (const [name, got, want] of [
+    ['自己的长返回', c('read', path.join(mine, 'tool-results', 't.txt')), false],
+    ['命令里读', c('bash', path.join(mine, 'tool-results', 't.txt')), false],
+    ['写进去照拦', c('write', path.join(mine, 'tool-results', 't.txt'), false), true],
+    ['聊天记录照拦', c('read', path.join(pj, 'D--Program-Files--x86-Mass-data-bots-b1', 's1.jsonl')), true],
+    ['绕出去照拦', c('read', mine + '\\tool-results\\..\\..\\s1.jsonl'), true],
+    ['别的 bot 照拦', c('read', path.join(pj, 'D--Program-Files--x86-Mass-data-bots-b12', 's1', 'tool-results', 't.txt')), true],
+    ['.claude 设置照拦', c('read', path.join(os.homedir(), '.claude', 'settings.json')), true],
+  ]) { if (got !== want) fail++; console.log(got === want ? 'ok  ' : 'FAIL', name); }
 }
 console.log(fail ? `${fail} failed` : 'all passed');

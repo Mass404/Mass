@@ -72,6 +72,15 @@ function upgrade(dataDir) {
     const f = fileOf(dataDir, 'weekly-checkup');
     if (fs.readFileSync(f, 'utf8').includes('（还没写。')) fs.writeFileSync(f, gearMd(seed.GEAR.find(g => g.id === 'weekly-checkup')));
   } catch {}
+  // MiniMax 的两件（12-22）：装备文件还没有 = 第一次，给对应职业带上；用户以后卸掉的不会再加回来
+  for (const [gear, jobIds] of [['make-voice', ['video', 'sfx']], ['minimax-image', ['artist']]]) {
+    if (fs.existsSync(fileOf(dataDir, gear))) continue;
+    try {
+      const jobs = JSON.parse(fs.readFileSync(jf, 'utf8'));
+      for (const j of jobs) if (jobIds.includes(j.id) && !(j.gear || []).includes(gear)) j.gear = [...(j.gear || []), gear];
+      fs.writeFileSync(jf, JSON.stringify(jobs, null, 2) + '\n');
+    } catch {}
+  }
   for (const [id, mark] of Object.entries(seed.REWRITTEN || {})) {
     const f = fileOf(dataDir, id);
     try { if (fs.readFileSync(f, 'utf8').includes(mark)) fs.writeFileSync(f, gearMd(seed.GEAR.find(g => g.id === id))); } catch {}

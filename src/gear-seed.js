@@ -51,6 +51,8 @@ const GEAR = [
     steps: ['从工作台美术待办出发，经 art_run 让 Codex 出图。', '一轮只改用户点名的那一处，不叠加别的改动。', '返工是同一条待办的下一轮，不新建待办。'] },
   { id: 'edit-image', name: '改一张图的一处', group: '美术', in: '现有图 + 要改哪', out: '新一版', done: '别的地方不变', steps: [] },
   { id: 'make-icon', name: '做一张图标', group: '美术', in: '用途 + 尺寸', out: '各尺寸图标', done: '小尺寸也认得出', steps: [] },
+  { id: 'minimax-image', name: '用 MiniMax 出图', group: '美术', in: '画面描述，可带参考图', out: '一张图', done: '自己打开看过，和要求对得上', tools: ['minimax_image'],
+    steps: ['按张花钱：描述写全再出，一次一张，看过再决定要不要下一张。', '改图就把原图放进 refs，写清只改哪一处、别的不变。', '没回来或超时不要重试，先告诉用户。', '不能当文章配图：文章里只用真图。', '人物、名画开口这类对外发的，要注明 AI 生成。'] },
   { id: 'line-color', name: '线稿上色', group: '美术', in: '线稿', out: '骨色层 + 换色效果', done: '照 linefill 流程，换色不糊边', tools: ['工作台 linefill 插件'], steps: [] },
   { id: 'store-shot', name: '截一张商店 / 活动图', group: '美术', in: '游戏 + 场景', out: '一张干净截图', done: '不叠字', steps: ['Steam 活动封面、形象图都是干净截图，不叠任何字。'] },
   // 写稿
@@ -73,6 +75,8 @@ const GEAR = [
       '用户点头的，在 Mass 的浏览器里用网页版邮箱 / 站内私信逐封填好（收件人、主题、正文），停在发送前，发送按钮由用户亲手点（和发帖一样）；照页里的节奏一批批来，结果拿不准先查已发送，绝不重填重发。',
       '每批发完回写台账（发了几封、失败几封、剩几封），回复按「主动上门 / 自动回复 / 无回复」记。'] },
   { id: 'reply-comments', name: '回一批评论', group: '宣发', in: '评论列表', out: '回复草稿', done: '用户确认后再发', steps: [] },
+  { id: 'make-voice', name: '配一段音', group: '宣发', in: '定稿的旁白 + 要什么声音', out: '一个音频文件', done: '整段听过或核对过时长，没有念错、漏念', tools: ['minimax_voices', 'minimax_speech'],
+    steps: ['先用 minimax_voices 找音色；拿不准就用一句话试两三个，让用户挑。', '按字数花钱：旁白定稿了再念，一句一个文件，好剪也好重念。', '多音字、英文名、数字先改成好念的写法，单独试一句。', '交回：文件、每段几秒、用了哪个音色、计费多少字符。'] },
   { id: 'promo-video', name: '剪一条宣传片', group: '宣发', in: '素材 + 时长', out: '一个视频文件', done: '开头 3 秒有钩子，字幕对', steps: [] },
   // 编辑部（12-20 用户定）：主笔只写文稿，编辑加工、填发布页、跟数据，发布按钮由用户亲手点
   { id: 'dress-article', name: '加工一篇文章', group: '宣发', in: '用户审过的文稿', out: '各平台版本：图、链接、平台组件', done: '文字没动，图和组件齐', tools: ['Mass 的浏览器'],
@@ -118,17 +122,17 @@ const JOBS = [
   { id: 'coder', name: '程序', gear: ['fix-bug', 'small-feature', 'run-tests', 'release', 'set-value-export', 'take-task'] },
   { id: 'assistant', name: '助理', gear: ['install-software', 'share-folder', 'autostart', 'free-disk', 'send-email'] },
   { id: '3d', name: '3D', gear: ['make-model', 'rig-model', 'apply-motion', 'render-shot', 'model-to-sprites', 'model-into-game'] },
-  { id: 'artist', name: '美术', gear: ['draw-image', 'edit-image', 'make-icon', 'line-color', 'store-shot'] },
+  { id: 'artist', name: '美术', gear: ['draw-image', 'minimax-image', 'edit-image', 'make-icon', 'line-color', 'store-shot'] },
   { id: 'writer', name: '写稿', gear: ['column-article', 'devlog', 'store-copy', 'short-post', 'video-script', 'review-draft', 'translate'] },
   { id: 'promo', name: '宣发', gear: ['short-post', 'week-schedule', 'publish-xiaoheihe', 'publish-xiaohongshu', 'publish-x', 'publish-wechat', 'publish-douyin', 'publish-bilibili', 'publish-youtube', 'publish-tiktok', 'reddit-comment', 'week-stats', 'reply-comments', 'promo-video'] },
   { id: 'editor', name: '编辑', gear: ['dress-article', 'publish-xiaoheihe', 'publish-wechat', 'publish-x', 'publish-xiaohongshu', 'publish-douyin', 'publish-bilibili', 'publish-youtube', 'publish-tiktok', 'week-stats', 'reply-comments', 'outreach', 'research'] },
-  { id: 'video', name: '视频', gear: ['video-script', 'promo-video'] },
+  { id: 'video', name: '视频', gear: ['video-script', 'make-voice', 'promo-video'] },
   { id: 'publisher', name: '发行', gear: ['edit-store-page', 'upload-build', 'patch-notes', 'send-keys'] },
   { id: 'librarian', name: '资料员', gear: ['research', 'compare-options', 'find-library'] },
   { id: 'archivist', name: '资料库管理员', gear: ['weekly-checkup'] },
   { id: 'designer', name: '策划', gear: ['set-value-export', 'compare-options'] },
   { id: 'story', name: '剧本', gear: [] },
-  { id: 'sfx', name: '音效', gear: [] },
+  { id: 'sfx', name: '音效', gear: ['make-voice'] },
   { id: 'composer', name: '作曲', gear: [] },
 ];
 

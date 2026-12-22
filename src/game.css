@@ -898,9 +898,9 @@ body.g-on #project .proj-title .proj-act { opacity: 1; visibility: visible; }
 #g-sky { position: fixed; left: 50%; transform: translateX(-50%); width: min(1100px, calc(100vw - 40px)); z-index: 3; display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
 #g-sky[hidden] { display: none; }
 .g-ask { display: flex; align-items: center; gap: 8px; height: 36px; box-sizing: border-box; padding: 0 6px 0 10px; background: #fff3d6; color: #3b2a2a;
-  box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 -3px 0 #e0c89a, 0 0 0 2px #e39a1d, 3px 3px 0 2px rgb(0 0 0 / .35); animation: g-ask-in .25s steps(3) both; }
+  box-shadow: inset 0 0 0 2px #3b2a2a, inset 0 -3px 0 #e0c89a, 0 0 0 2px #e39a1d, 3px 3px 0 2px rgb(0 0 0 / .35); }
+.g-ask.new { animation: g-ask-in .25s steps(3) both; }
 @keyframes g-ask-in { from { transform: translateY(-10px); opacity: 0; } }
-.g-ask.sent { opacity: .45; pointer-events: none; }
 .g-ask-who { color: #b04a3a; white-space: nowrap; flex: none; }
 .g-ask-who small { color: #8a6a50; margin-left: 6px; }
 .g-ask-q { flex: 1 1 auto; min-width: 8em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -921,7 +921,7 @@ body.g-on #g-sky * { font-size: var(--fs, 12px) !important; line-height: 1.5 !im
 .tool-card.key-card { row-gap: 4px; }   /* 第一行：图标 名字 …… key 框；第二行：额度横排 */
 .tool-card.key-card .tool-sw { grid-column: 3 / -1; grid-row: 1; }
 .tool-card.key-card .tool-mid { grid-column: 2 / -1; grid-row: 2; }
-.tool-card.key-card .tool-mid:not(:has(.q-lines, .q-err)) { display: none; }
+.tool-card.key-card .tool-mid:not(:has(.q-lines, .q-err, #s-minimax-use)) { display: none; }
 .tool-card.key-card .tool-mid .q-lines { gap: 4px 14px; }
 .tool-card.key-card .tool-sw .s-key { width: 12em !important; }
 .tool-card.key-card .tool-mid, .tool-card.key-card .tool-more, .tool-card.key-card [data-quota] { width: 100%; align-items: stretch; }

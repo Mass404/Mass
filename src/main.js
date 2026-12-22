@@ -26,6 +26,8 @@ const roomMem = require('./roommem');
 const kb = require('./kb');
 const posts = require('./posts');   // 岗位归项目，bot 来上岗
 const workops = require('./workops');
+const minimax = require('./minimax');
+const minimaxApi = minimax.make({ key: () => readKey('minimax'), fetch: (u, o) => require('electron').net.fetch(u, o) });
 const workOps = workops.make(() => dataDir());
 const workForBot = (name, onStart) => workops.forBot(workOps, name, onStart);
 const { blockReason, appendLog } = require('./autoinstall');
@@ -98,7 +100,8 @@ redactMod.setSource(() => {
 // 12-21 用户：每台输一次口令就够了，之后两边自动同步。所以口令用系统加密记在本机（vault-pass.json，和 key 一样只在这台、不同步）：
 //   这台改了 key → 马上加密写进 secrets.json；同步拉下来别台改过的 → 自动解出来换上。口令在别台换过、解不开了，就忘掉、等重新输。
 // settings.vaultStale：key 是在这台改的、仓库里的密文还是旧的。下次输口令时是「写上去」，没有这个标记时是「拿下来」。
-const PROVIDERS = ['ocgo', 'cmdcode'];   // 和 engine/providers.mjs 里的对得上
+const MODEL_KEYS = ['ocgo', 'cmdcode'];   // 和 engine/providers.mjs 里的对得上
+const PROVIDERS = [...MODEL_KEYS, 'minimax'];   // 要存 key 的；minimax 不是 bot 的模型，是配音、出图的工具
 
 function savedKey(provider) {   // 只看本机存的，不看环境变量（开发时的环境变量 key 不往仓库写）
   const saved = readJson(keysPath(), {})[provider];
@@ -156,7 +159,7 @@ function openVault(pass) {
 function importKeys(keys) {
   let n = 0;
   for (const p of PROVIDERS) if (keys[p] && keys[p] !== savedKey(p)) { saveKey(p, keys[p]); n++; }
-  if (n) { for (const p of PROVIDERS) engine?.setKey(p, readKey(p)); registerDevice(); }
+  if (n) { for (const p of MODEL_KEYS) engine?.setKey(p, readKey(p)); registerDevice(); }
   return n;
 }
 
@@ -578,7 +581,10 @@ function usageLine(u) {
 const READ_TOOLS = new Set(['read', 'grep', 'find', 'ls', 'bash', 'powershell']);
 function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
   const bot = () => store.get(dataDir(), botId);
-  return {
+  const has = id => bot().profile.gear.some(g => g.id === id), voice = has('make-voice'), draw = has('minimax-image');
+  const mm = (voice || draw) && minimax.forBot(minimaxApi, { cwd: bot().workdir, guard: (t, i) => hooks.guard(t, i) });
+  const hooks = {
+    ...(mm ? { minimax: { ...(voice ? { voices: mm.voices, speech: mm.speech } : {}), ...(draw ? { image: mm.image } : {}) } } : {}),
     askBot: (name, task, work) => delegation.delegate(bot(), name, task, depth, by, work),
     // 管事的工具：who 固定是这个 bot；开了新事而这次运行还没挂事，就挂上去
     work: workForBot(bot().name, ref => {
@@ -640,7 +646,7 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
       const b = bot();
       const extra = access ? [...access.roots, ...(READ_TOOLS.has(toolName) ? access.readRoots : [])] : [];
       if (imageDir && toolName === 'read') extra.push(imageDir);
-      const hit = boundary.check(toolName, input, { cwd: b.workdir, roots: [...b.roots, ...extra] });
+      const hit = boundary.check(toolName, input, { cwd: b.workdir, roots: [...b.roots, ...extra], ownOutputs: READ_TOOLS.has(toolName) });
       if (!hit) return null;
       if (onAsk && onAsk(folderAsk(b.name, hit), ['允许这个文件夹', '不允许'], hit.folder) !== false) {   // 定时 / 同事的活：没人在看，问题进收件箱，这一轮停下
         return { reason: '这个路径不在你能用的文件夹里，已请用户批准。这一轮先停下。', terminate: true };
@@ -652,6 +658,7 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
     scheduleRemove: id => { store.removeSchedule(bot(), id); notifyChanged(botId); },
     ask: onAsk || (() => { throw new Error('聊天里直接问用户就行'); }),
   };
+  return hooks;
 }
 
 // 越界请求是程序出的固定问题：谁、要哪个文件夹、允许了意味着什么，一两行说清（12-18 用户：原来那句看不懂、点错了）。
@@ -1291,7 +1298,7 @@ const modelPrefsPath = () => path.join(dataDir(), 'models.json');
 function hiddenModels(all = engine.knownModels()) {
   const { hidden = {}, shown = {} } = readJson(modelPrefsPath(), {});
   const first = engine.firstModels && new Set(engine.firstModels());
-  return all.filter(m => hidden[m] || (first && !shown[m] && !first.has(m) && PROVIDERS.includes(m.split('/')[0])));
+  return all.filter(m => hidden[m] || (first && !shown[m] && !first.has(m) && MODEL_KEYS.includes(m.split('/')[0])));
 }
 const shownModels = list => { const off = new Set(hiddenModels(list)); return list.filter(m => !off.has(m)); };   // 给 bot 看的：藏着的不说，不然一台就是上百个
 const allModels = () => [...new Set([...engine.knownModels(), ...devices().flatMap(d => d.models || [])])];
@@ -1306,7 +1313,7 @@ handle('models:setHidden', (model, hide) => {
 });
 
 handle('app:state', () => ({
-  version: app.getVersion(), dataDir: dataDir(), hasKey: PROVIDERS.some(p => readKey(p)), keys: Object.fromEntries(PROVIDERS.map(p => [p, !!readKey(p)])),
+  version: app.getVersion(), dataDir: dataDir(), hasKey: MODEL_KEYS.some(p => readKey(p)), keys: Object.fromEntries(PROVIDERS.map(p => [p, !!readKey(p)])),
   device: device(), modelIds: modelIds(), models: allModels(), runnable: engine.runnableModels(), hiddenModels: hiddenModels(allModels()), outside: engine.outsideModels?.() || [], efforts: engine.modelEfforts?.() || {}, devices: devices(),
   syncRemote: settings().syncRemote || '', sync: syncState, github: githubView(),
   update: { ...update }, packaged: app.isPackaged,
@@ -1437,11 +1444,13 @@ handle('settings:setSync', async remote => {
   return syncState;
 });
 handle('sync:now', async () => { await runSync(); return syncState; });
-handle('settings:setKey', (provider, key) => {
+handle('settings:setKey', async (provider, key) => {
   if (!PROVIDERS.includes(provider)) throw new Error('没有这个模型服务');
   setOwnKey(provider, String(key || '').trim());
-  engine.setKey(provider, readKey(provider));
+  if (MODEL_KEYS.includes(provider)) engine.setKey(provider, readKey(provider));
   registerDevice(); tick();
+  // 只查音色列表，不花钱：填错了当场知道
+  if (provider === 'minimax' && readKey(provider)) try { await minimaxApi.voices(); } catch (e) { throw new Error(`key 存了，但试连没过：${e.message}`); }
   return true;
 });
 handle('settings:setVault', pass => { const r = setVaultPass(pass); runSync().catch(() => {}); return r; });
@@ -1836,16 +1845,15 @@ handle('pieces:reject', (projectId, workId, note) => {
 });
 // ---- 审稿桌：换标题、改大纲。当场问一次模型，不占用 bot；在写的时候别处点进来也看得到
 const edBusy = new Map();   // 事 → 正在做什么
-/** 用这个岗位的模型；这台跑不了它（比如没登录）就用主管的 */
-function edBot(...postIds) {
-  const all = posts.list(dataDir()), run = engine.runnableModels();
-  for (const id of postIds) {
-    const bot = store.list(dataDir()).find(b => b.id === all.find(p => p.id === id)?.bot);
-    if (bot && run.includes(bot.model)) return bot;
-  }
-  const lead = store.list(dataDir()).find(b => b.lead && run.includes(b.model));
-  if (!lead) throw new Error('这台电脑跑不了主笔、编辑和主管的模型，去机房填 key');
-  return lead;
+/** 文字都归主笔、都用 Gemini（12-22 用户：它文案水平最好）。这台跑不了主笔那个模型就换别家的 Gemini，不拿别的模型顶 */
+function edBot() {
+  const post = posts.list(dataDir()).find(p => p.id === 'editorial-writer'), bot = store.list(dataDir()).find(b => b.id === post?.bot);
+  if (!bot) throw new Error('主笔岗还没人，在人事部安排一个');
+  const run = engine.runnableModels();
+  if (run.includes(bot.model)) return bot;
+  const other = ['cmdcode/google/gemini-helium', 'ocgo/gemini-4-argon'].find(m => run.includes(m));
+  if (!other) throw new Error('这台电脑跑不了 Gemini，去机房填 key');
+  return { ...bot, model: other, effort: '' };
 }
 async function edAsk(workId, doing, bot, prompt, then) {
   if (edBusy.has(workId)) throw new Error(`${edBusy.get(workId)}，等它做完`);
@@ -1872,7 +1880,7 @@ const edNow = (projectId, workId, hash) => {
 };
 handle('pieces:titles', (projectId, workId, hint, given) => {
   const { w, now } = edNow(projectId, workId), used = [...new Set([...editorial.versionsOf(w).map(v => editorial.split(v.text).title), ...(Array.isArray(given) ? given.map(String) : [])])].filter(Boolean).slice(-30);
-  return edAsk(w.id, '正在想标题', edBot('editorial-editor', 'editorial-writer'), editorial.titlesPrompt(now.text, { hint: String(hint || '').trim().slice(0, 300), used }), a => {
+  return edAsk(w.id, '正在想标题', edBot(), editorial.titlesPrompt(now.text, { hint: String(hint || '').trim().slice(0, 300), used }), a => {
     const out = editorial.parseTitles(a, used);
     if (!out.length) throw new Error('这次没想出新的，再点一次');
     return out;
@@ -1895,7 +1903,7 @@ handle('pieces:rewrite', (projectId, workId, cards, hash, why) => {
   if (!p.changed) throw new Error('大纲没有改动');
   const say = String(why || '').trim().slice(0, 60) || '按大纲改';
   if (!p.needAI) return edSubmit(projectId, w.id, '你', editorial.applyPlan(p, ''), say);
-  const bot = edBot('editorial-writer');
+  const bot = edBot();
   return edAsk(w.id, '正在改稿', bot, editorial.rewritePrompt(p), a => {
     const text = editorial.applyPlan(p, a);
     edNow(projectId, w.id, now.hash);   // 改的这会儿别处又交了一版：不盖掉它
@@ -1911,10 +1919,10 @@ handle('pieces:outline', (projectId, workId, topic) => {
   const f = projects.find(dataDir(), String(workId)), t = String(topic || '').trim();
   if (f.project.id !== projectId || editorial.isPiece(f.work)) throw new Error('这件事已经有稿子了，在大纲那页改');
   if (!t) throw new Error('写一句想写什么');
-  return edAsk(f.work.id, '正在起大纲', edBot('editorial-writer'), editorial.outlinePrompt(`${f.work.title}\n${t}`), a => {
+  return edAsk(f.work.id, '正在起大纲', edBot(), editorial.outlinePrompt(`${f.work.title}\n${t}`), a => {
     const outline = editorial.parseOutline(a);
     if (!outline.length) throw new Error('大纲没起成，再点一次');
-    projects.log(dataDir(), projectId, f.work.id, { who: edBot('editorial-writer').name, kind: '备注', text: `大纲：${t}`, ref: { outline } });
+    projects.log(dataDir(), projectId, f.work.id, { who: edBot().name, kind: '备注', text: `大纲：${t}`, ref: { outline } });
     return true;
   });
 });
@@ -3019,7 +3027,7 @@ app.whenReady().then(async () => {
   try { gear.ensure(dataDir()); } catch (e) { console.error('装备文件没写成', e.message); }   // 职业和装备：缺的补上，已有的不动
   dropSavedPass();
   engine = await import(pathToFileURL(path.join(__dirname, 'engine', 'index.mjs')).href);
-  await engine.init({ agentDir: agentDir(), keys: Object.fromEntries(PROVIDERS.map(p => [p, readKey(p)])), codexExe: codexExe() });
+  await engine.init({ agentDir: agentDir(), keys: Object.fromEntries(MODEL_KEYS.map(p => [p, readKey(p)])), codexExe: codexExe() });
   registerDevice();
   startLink();
   const freshModels = () => engine.refreshModels({ fetch: (url, o) => require('electron').net.fetch(url, o) }).then(changed => { if (changed) { registerDevice(); updateFeatures(); tick(); } }).catch(e => console.error('换模型列表失败', e.message));

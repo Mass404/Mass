@@ -67,6 +67,25 @@ function commandPaths(command) {
   return [...found].filter(p => !REGEXY.test(p));
 }
 
+// 命令里先 cd 到别处，后面的 ../x 是从那里算的（12-22 编辑在素材文件夹里用 ../img，被当成 bots/img）。
+// 返回这个相对路径在命令里每次出现时的起点，每个都在允许范围里才放行；子 shell、pushd、||、cd - 这些说不准的，工作文件夹也算一个
+const CD = /(?:^|[\n;&|(]|\bthen\b|\bdo\b)\s*(?:cd|Set-Location)[ \t]+(?:\/d[ \t]+|--[ \t]+|-(?:Literal)?Path[ \t]+)?(?:"([^"\n]+)"|'([^'\n]+)'|([^\s;&|()<>"']+))/gi;
+function relBases(command, raw, cwd) {
+  const s = splitHeredocs(command), moves = [];
+  let at = cwd, sure = !/[()]|\|\||\b(?:pushd|popd|Push-Location|Pop-Location)\b|\bcd\s*(?:$|[;&|\n])/i.test(s);
+  for (const m of s.matchAll(CD)) {
+    const to = m[1] ?? m[2] ?? m[3];
+    if (/[$`%*]/.test(to) || to === '-') { sure = false; continue; }   // 变量拼的路径算不出来
+    at = toNative(to, at); moves.push({ end: m.index + m[0].length, at });
+  }
+  const bases = new Set(sure ? [] : [cwd]);
+  for (let i = s.indexOf(raw); i >= 0; i = s.indexOf(raw, i + 1)) {
+    if (/[\w/\\.]/.test(s[i - 1] || '') || (raw === '..' && /[/\\]/.test(s[i + 2] || ''))) continue;   // 是别的路径里的一截
+    bases.add(moves.filter(m => m.end <= i).pop()?.at || cwd);
+  }
+  return bases.size ? [...bases] : [cwd];
+}
+
 // 盘符不存在（Z:\不存在\x）：不可能真访问到，不拦。只对命令里的路径用，文件工具照旧拦。
 function driveMissing(p) {
   if (process.platform !== 'win32') return false;
@@ -75,8 +94,16 @@ function driveMissing(p) {
   try { return !fs.existsSync(m[1] + ':\\'); } catch { return false; }
 }
 
+// Claude Code 把太长的工具返回存成文件，让 bot 自己去读：~/.claude/projects/<工作文件夹>/<会话>/tool-results/。
+// 是它自己刚拿到的东西，读不算越界；同一个 .claude 里的聊天记录、设置、别的 bot 的照拦（12-22 编辑卡在这）
+const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-');
+function ownOutput(p, workdir) {
+  const rel = path.relative(path.join(os.homedir(), '.claude', 'projects'), p).split(path.sep);
+  return rel.length >= 3 && rel[0] !== '..' && rel[2] === 'tool-results' && slug(rel[0]) === slug(workdir);
+}
+
 /** 检查一次工具调用。没问题返回 null；越界返回 { path, folder }（folder = 要放行就放行哪个文件夹） */
-function check(toolName, input, { cwd, roots }) {
+function check(toolName, input, { cwd, roots, ownOutputs = false }) {
   const candidates = [];
   if (FILE_TOOLS[toolName]) {
     const p = input?.[FILE_TOOLS[toolName]];
@@ -84,9 +111,10 @@ function check(toolName, input, { cwd, roots }) {
   } else if (toolName === 'bash' || toolName === 'powershell') {
     candidates.push(...commandPaths(input?.command));
   } else return null;
-  for (const raw of candidates) {
-    const p = toNative(raw, cwd);
+  for (const raw of candidates) for (const base of !FILE_TOOLS[toolName] && raw.startsWith('..') ? relBases(input.command, raw, cwd) : [cwd]) {
+    const p = toNative(raw, base);
     if (allowed(p, roots)) continue;
+    if (ownOutputs && ownOutput(p, cwd)) continue;
     if (!FILE_TOOLS[toolName] && driveMissing(p)) continue;
     let isFile;
     try { isFile = fs.statSync(p).isFile(); } catch { isFile = /\.[A-Za-z0-9]{1,8}$/.test(path.basename(p)) && toolName !== 'ls' && toolName !== 'find'; }
