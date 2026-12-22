@@ -299,6 +299,8 @@ function showView(v) {
   $('#hr').hidden = v !== 'hr';
   $('#hr-link').classList.toggle('active', v === 'hr');
   $('#cal').hidden = v !== 'cal';
+  $('#rel').hidden = v !== 'rel';
+  $('#git').hidden = v !== 'git';
   $('#cal-link').classList.toggle('active', v === 'cal');
   $('#brain').hidden = v !== 'brain';
   $('#project').hidden = v !== 'project';
@@ -914,7 +916,7 @@ function projectHtml(p) {
   return `<div class="pj" data-room="${esc(p.room)}"><div class="proj-title"><button data-act="p-edit">改</button><button data-act="p-new">＋ 新项目</button></div>
     <div class="pj-main">${main}</div>
     <aside class="pj-side">${window.MassPosts?.html(p.id) || ''}</aside>
-    <footer class="pj-foot">${done.length ? `<button class="link-quiet" data-act="p-tab" data-tab="done">做完的 ${done.length}</button>` : ''}${who.length ? `<button class="link-quiet" data-act="p-tab" data-tab="people">参与的人 ${who.length}</button>` : ''}${memN ? `<button class="link-quiet" data-act="p-mem" data-kind="${MEM_KINDS.find(k => projMem.counts[k])}">记忆 ${memN}</button>` : ''}${total ? `<span>${total}</span>` : ''}</footer></div>`;
+    <footer class="pj-foot">${p.room === 'publishing' ? '<button class="link-quiet" data-act="p-rel" data-tab="keys">激活码</button><button class="link-quiet" data-act="p-rel" data-tab="contacts">联系人</button>' : p.room === 'code' ? '<button class="link-quiet" data-act="p-git">代码仓库</button>' : ''}${done.length ? `<button class="link-quiet" data-act="p-tab" data-tab="done">做完的 ${done.length}</button>` : ''}${who.length ? `<button class="link-quiet" data-act="p-tab" data-tab="people">参与的人 ${who.length}</button>` : ''}${memN ? `<button class="link-quiet" data-act="p-mem" data-kind="${MEM_KINDS.find(k => projMem.counts[k])}">记忆 ${memN}</button>` : ''}${total ? `<span>${total}</span>` : ''}</footer></div>`;
 }
 
 // 办公室的背景，game.js 按它画
@@ -1061,6 +1063,8 @@ $('#project').addEventListener('click', async e => {
       $('#inbox-link').click();
       return;
     }
+    if (act === 'p-git') return window.MassGit.open();
+    if (act === 'p-rel') return window.MassRelease.open(b.dataset.tab);
     if (act === 'p-tab') { proj.tab = b.dataset.tab; proj.editing = false; return renderProject(); }
     if (act === 'p-mem') { proj.mem = { kind: b.dataset.kind, q: proj.mem?.q || '', open: null }; return renderProject(); }
     if (act === 'p-mem-back') { proj.mem = null; return renderProject(); }
@@ -1742,6 +1746,8 @@ function closeSettings() {
   else if (v === 'team') $('#team-link').click();
   else if (v === 'hr') $('#hr-link').click();
   else if (v === 'cal') $('#cal-link').click();
+  else if (v === 'rel') window.MassRelease.open('keys');
+  else if (v === 'git') window.MassGit.open();
   else if (v === 'project' && proj.id) openProject(proj.id, proj.work);
   else $('#inbox-link').click();
 }

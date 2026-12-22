@@ -73,13 +73,13 @@ const GEAR = [
   { id: 'week-schedule', name: '排一周发布', group: '宣发', in: '一周的稿', out: '日历上一条一条的发布时间', done: '公众号不跨午夜、最后一轮 23:59 前；每条都在日历上，挂着那件事', tools: ['calendar'], steps: ['先 calendar list 看那几天已经排了什么，用户排的和改过的不动，同一天同一平台不挤两条。', '一个平台一条：kind 发布，带 work 和 platform（写法和已发布记录一样：小红书、X、X 英文版……），发出去后会自动标成已办。', '时间为什么这么定，写在 note 里，一句话；没有自己账号的数据就写明是估的。'] },
   { id: 'week-stats', name: '看一周数据', group: '宣发', in: '平台账号', out: '一页数字 + 一句结论', done: '数据和评论看完，选题建议交给用户', tools: ['Mass 的浏览器'], steps: ['发出去的每一篇都看：浏览、互动、收藏、粉丝变化，还有评论里大家在说什么、问什么。', '数据记进那篇的事（work_log）。', '值得写的点子记成选题建议，交给用户定。'] },
   // 12-21 用户：外联加一件装备（规矩、节奏、渠道在知识页「外联发信」）
-  { id: 'outreach', name: '做一轮外联', group: '宣发', in: '游戏 + 要找谁（媒体 / 达人 / 发行）', out: '外联名单和每封信的草稿；用户点头的填好在发送前', done: '发出的记进台账，回复分好档', tools: ['Mass 的浏览器'],
+  { id: 'outreach', name: '做一轮外联', group: '宣发', in: '游戏 + 要找谁（媒体 / 达人 / 发行）', out: '外联名单和每封信的草稿；用户点头的填好在发送前', done: '发出的记进发行部的联系人，回复分好档', tools: ['Mass 的浏览器', 'contacts', 'steam_keys'],
     steps: ['先读知识页「外联发信」（规矩、渠道、发信节奏、坑）和这个游戏的项目档案（卖点、链接、key 怎么给）。',
       '找对象：只采公开信息，按页里的优先级挑；每个写清在哪找到、邮箱置信度（高 / 中 / 未核实），认不准本人就不列。',
-      '按收件地址查台账去重，发过的跳过。',
+      '用 contacts 的 check 按收件地址去重，发过的跳过；新找到的人用 add 加进去。',
       '每封按页里的格式写草稿，专属那句照对方内容手写；名单和草稿一起交用户过目。',
       '用户点头的，在 Mass 的浏览器里用网页版邮箱 / 站内私信逐封填好（收件人、主题、正文），停在发送前，发送按钮由用户亲手点（和发帖一样）；照页里的节奏一批批来，结果拿不准先查已发送，绝不重填重发。',
-      '每批发完回写台账（发了几封、失败几封、剩几封），回复按「主动上门 / 自动回复 / 无回复」记。'] },
+      '每批发完给每个人用 contacts 的 log 记一条；退信的把状态改成「退信」；对方回了也记，写明是主动上门还是自动回复。'] },
   { id: 'reply-comments', name: '回一批评论', group: '宣发', in: '评论列表', out: '回复草稿', done: '用户确认后再发', steps: [] },
   { id: 'make-voice', name: '配一段音', group: '宣发', in: '定稿的旁白 + 要什么声音', out: '一个音频文件', done: '整段听过或核对过时长，没有念错、漏念', tools: ['minimax_voices', 'minimax_speech'],
     steps: ['先用 minimax_voices 找音色；拿不准就用一句话试两三个，让用户挑。', '按字数花钱：旁白定稿了再念，一句一个文件，好剪也好重念。', '多音字、英文名、数字先改成好念的写法，单独试一句。', '交回：文件、每段几秒、用了哪个音色、计费多少字符。'] },
@@ -112,7 +112,8 @@ const GEAR = [
   { id: 'upload-build', name: '传一版到Steam', group: '发行', in: '构建好的游戏 + 分支', out: 'Steam 上的新 build', done: '核对 build 号', tools: ['steampipe'],
     steps: ['steampipe 在终端标签里跑（要用户的 Steam 登录）。', '上传完在 Steamworks 核对 build 号和分支。'] },
   { id: 'patch-notes', name: '发一条更新公告', group: '发行', in: '更新内容', out: '公告草稿 + 配图', done: '配图不叠字，用户点头再发', steps: [] },
-  { id: 'send-keys', name: '发一批激活码', group: '发行', in: '给谁 + 多少', out: '发出的码 + 记录', done: '工作台 keys 里标了去向', tools: ['工作台'], steps: [] },
+  { id: 'send-keys', name: '发一批激活码', group: '发行', in: '给谁 + 多少', out: '发出的码 + 记录', done: '每个码在发行部的激活码里都记了给谁', tools: ['steam_keys', 'contacts'],
+    steps: ['先用 steam_keys 的 list 看库存，再看这个人是不是拿过。', '一人一个，用 give 取，取的时候就记成给了他；要成批给平台的，请用户在发行部的「激活码」里点「发码」。', '把码写进要发给对方的消息，停在发送前，发送由用户点。没发出去的用 back 退回。', '对方激活了、出了内容，用 mark 记；要跟进的在 list 最后。'] },
   // 资料员
   { id: 'research', name: '查一个问题', group: '资料员', in: '问题', out: '答案 + 出处', done: '查不到就按规则估，标「推测」',
     steps: ['先搜真实数据，给出处。', '查不到就按写明的规则估一个，标「推测」，不写「不知道」。'] },
@@ -168,4 +169,5 @@ module.exports.RETITLED = { 'edit-store-page': ['改一次商店页', '改一次
 
 // 装备步骤整篇换过的：数据目录里的文件还带着这句旧话（没被人改过）就照种子重写一次
 module.exports.REWRITTEN = Object.fromEntries(['publish-xiaoheihe', 'publish-xiaohongshu', 'publish-x', 'publish-wechat', 'publish-douyin', 'publish-bilibili', 'publish-youtube', 'publish-tiktok'].map(id => [id, '只在用户的 Chrome 里发'])
+  .concat([['send-keys', '工作台 keys 里标了去向'], ['outreach', '按收件地址查台账去重']])
   .concat([['week-stats', 'tools: 工作台, 用户的 Chrome']]));

@@ -189,7 +189,7 @@ body.g-on dialog .gp-chip[aria-pressed="true"] { background: #f6dc9a !important;
 #g-hud .g-cal b { padding: 0 6px; font-weight: 400; color: #3b2a2a; background: #f6dc9a; }
 #g-hud .g-cal b.late { color: #fffaee; background: #c2392c; }
 #g-hud .g-acts { display: flex; align-items: center; gap: 10px; }
-body.g-on.g-room #main > #cal:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 27%); column-gap: 28px; height: 100%; padding: 14px 24px 16px; box-sizing: border-box; }
+body.g-on.g-room #main > :is(#cal, #rel, #git):not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 27%); column-gap: 28px; height: 100%; padding: 14px 24px 16px; box-sizing: border-box; }
 .cal-main, .cal-side { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .cal-head { flex: none; display: flex; align-items: center; gap: 12px; height: 40px; }
 .cal-head h2 { margin: 0; min-width: 7em; text-align: center; color: var(--ink); font-weight: 400; }
@@ -230,6 +230,20 @@ body.g-on #main .cal-form :is(input, textarea) { width: 100%; box-sizing: border
 .cal-form .cal-note { flex: 1; min-height: 72px; } .cal-note textarea { flex: 1; min-height: 0; resize: none; }
 .cal-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .cal-form menu { display: flex; align-items: center; gap: 12px; margin: 0; padding: 0; } .cal-form .error { margin: 0; min-height: 0; } .cal-form .error:empty { display: none; }
+
+/* ---- 发行部：激活码、联系人（版式跟日历一样：左边一栏，右边选中的） */
+.rel-tabs { display: flex; gap: 6px; } #rel-s { margin-left: auto; } #rel-q { width: 200px; }
+.cal-main > footer { flex: none; display: flex; align-items: center; min-height: 44px; }
+body.g-on #main .rel-row { grid-template-columns: 12px minmax(0, 1fr) auto; width: 100%; margin: 0; padding: 0 8px 0 4px; border: 0; border-bottom: 1px solid var(--rule); background: none; box-shadow: none; text-align: left; color: var(--ink); }
+body.g-on #main button.rel-row { cursor: pointer; } body.g-on #main button.rel-row:hover { background: #fff8e4; } body.g-on #main .rel-row.on { background: var(--pick); }
+.rel-n { color: var(--dim); white-space: nowrap; } .rel-n b { font-weight: 400; color: var(--ink); } .rel-n[data-s="已回复"], .rel-n[data-s="合作中"] { color: #3c7a3a; } .rel-n[data-s="退信"], .rel-n[data-s="拒绝"] { color: var(--bad); }
+.rel-dot { width: 10px; height: 10px; background: #c9b48c; } .rel-dot[data-c="蓝"] { background: #4b83c4; } .rel-dot[data-c="黄"] { background: #e8b32c; } .rel-dot[data-c="红"] { background: #c2392c; }
+.rel-facts { flex: none; } .rel-facts p { margin: 0 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .rel-facts .rel-memo { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.rel-way { display: grid; grid-template-columns: 4em minmax(0, 1fr); } .rel-way span { color: var(--dim); } .rel-way b { font-weight: 400; overflow: hidden; text-overflow: ellipsis; user-select: text; }
+.rel-facts .rel-code { padding: 8px 12px; background: #fff8e4; border: 1px solid var(--rule); user-select: text; }
+.cal-side footer { gap: 12px; } .cal-form [hidden] { display: none !important; } .cal-form .rel-check { flex-direction: row; align-items: center; gap: 8px; } body.g-on #main .rel-check input { width: auto; } .rel-pick { margin-top: 48px; }
+.rel-n em { font-style: normal; } .rel-n em.bad { color: var(--bad); } body.g-on #main #git .rel-row input { width: auto; margin: 0; }
+body.g-on #main .git-msg { flex: none; width: 100%; box-sizing: border-box; margin: 8px 0 0; } .git-auto { flex: none; display: flex; align-items: center; gap: 8px; min-height: 40px; color: var(--dim); } .git-both { margin: 0 0 6px; } .git-under { flex: none; display: flex; align-items: center; min-height: 32px; } .git-drop { margin-left: auto; } #git input[type=checkbox], #rel input[type=checkbox] { accent-color: #5c4334; } :is(#git, #rel) footer > *, .git-under > * { white-space: nowrap; } .git-side { flex: none; display: flex; gap: 8px; margin-bottom: 8px; }
 
 /* ---------------------------------------------------------------- 主管室：左边是主管做的事，右边是对话 */
 #deeds { position: relative; flex: 1.35; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 16px 22px 12px; border-right: 1px solid var(--rule); overflow: hidden; }

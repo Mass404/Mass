@@ -1,5 +1,7 @@
 import http from 'node:http';
 import calendar from '../calendar.js';
+import steamkeys from '../steamkeys.js';
+import contacts from '../contacts.js';
 
 // 外部引擎（Codex、Claude Code）用的 Mass 工具：一个只听本机的 MCP 服务，每段会话一个随机地址。
 export const sessions = new Map();   // 随机令牌 → { tools: Map(name → { def, call }), hook? }
@@ -87,6 +89,8 @@ export function workTools(w) {
 
 // 体检资料库：只有身上带着这件装备的 bot 才有（hooks.checkup）
 /** 日历：看和改排期（hooks.calendar），pi 和 Claude / Codex 共用 */
+/** 发行部的激活码、联系人：带着「发一批激活码」「做一轮外联」的 bot 才有（hooks.release） */
+export const releaseTools = r => [...(r?.keys ? [{ def: steamkeys.TOOL, call: async a => json(await r.keys(a || {})) }] : []), ...(r?.contacts ? [{ def: contacts.TOOL, call: async a => json(await r.contacts(a || {})) }] : [])];
 export const calendarTools = run => (run ? [{ def: calendar.TOOL, call: a => run(a || {}) }] : []);
 
 export function checkupTools(run, maint = {}) {
@@ -136,6 +140,7 @@ export function massTools(hooks, mode, onAsk) {
       call: a => hooks.askBot(a.bot, a.task === undefined ? a.message ?? a.prompt : a.task, a.work) },
     ...workTools(hooks.work),
     ...calendarTools(hooks.calendar),
+    ...releaseTools(hooks.release),
     ...checkupTools(hooks.checkup, hooks.maint),
     ...minimaxTools(hooks.minimax),
   ];

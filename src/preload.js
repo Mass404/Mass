@@ -90,6 +90,8 @@ contextBridge.exposeInMainWorld('mass', {
   calendar: (from, to) => ipcRenderer.invoke('calendar:get', from, to),
   saveCalendar: entry => ipcRenderer.invoke('calendar:save', entry),
   removeCalendar: id => ipcRenderer.invoke('calendar:remove', id),
+  repos: (op, a) => ipcRenderer.invoke('repos', op, a),
+  release: (op, a) => ipcRenderer.invoke('release', op, a),
   projects: () => ipcRenderer.invoke('projects:list'),
   saveProject: project => ipcRenderer.invoke('projects:save', project),
   removeProject: id => ipcRenderer.invoke('projects:remove', id),

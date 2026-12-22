@@ -2,6 +2,7 @@
 // Claude Code 之类的 agent 用它给 bot 派活、看进度、回 bot 的问题、停下。活就是收件箱里的一次运行，用户在 Mass 里也看得到。
 const http = require('http');
 const CAL = require('./calendar').TOOL;
+const RELEASE = [require('./steamkeys').TOOL, require('./contacts').TOOL];
 
 const PROTOCOL = '2025-06-18';
 
@@ -98,6 +99,7 @@ const TOOLS = [
     description: '看一件事的全貌：标题、状态、等谁，以及全部事件（谁、什么时候、做了什么、交回的用量）。',
     inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
   },
+  ...RELEASE.map(t => ({ ...t, inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties, who: { type: 'string', description: '你是谁，比如 Claude Code' } } } })),
   { ...CAL, inputSchema: { ...CAL.inputSchema, properties: { ...CAL.inputSchema.properties, who: { type: 'string', description: '你是谁，比如 Claude Code' } } } },
   {
     name: 'colab',
@@ -148,6 +150,8 @@ function start({ port, token, api, onError }) {
     works: a => api.works(a),
     work: a => api.work(a),
     calendar: a => api.calendar(a),
+    steam_keys: a => api.steamKeys(a),
+    contacts: a => api.contacts(a),
     colab: a => api.colab(a),
     recall: a => api.recall(a),
     brain_propose: a => api.brainPropose(a),

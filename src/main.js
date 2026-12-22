@@ -11,6 +11,9 @@ const store = require('./store');
 const place = require('./place');
 const boundary = require('./boundary');
 const calendar = require('./calendar');
+const steamkeys = require('./steamkeys');
+const contacts = require('./contacts');
+const repos = require('./repos');
 const { deeds } = require('./deeds');
 const sync = require('./sync');
 const brain = require('./brain');
@@ -740,6 +743,8 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
       return { reason: `${hit.path} 不在你能用的文件夹里（${b.roots.join('、')}）。不要想办法绕过。如果确实需要，跟用户说清楚要用哪个文件夹、为什么；用户可以在你的设置里加上。同事交来的活就用手头的东西做完，在回复里写明哪些没法核实。` };
     },
     calendar: a => calAct(a, bot().name, true),
+    // 激活码、别人的联系方式不给免费档看：免费档的内容会被拿去改进产品
+    ...((has('send-keys') || has('outreach')) && !interns.isFree(bot().model) ? { release: { ...(has('send-keys') ? { keys: a => relAct(steamkeys, a, bot().name) } : {}), contacts: a => relAct(contacts, a, bot().name) } } : {}),
     scheduleAdd: input => { const s = store.addSchedule(bot(), input); notifyChanged(botId); return scheduleView(s); },
     scheduleList: () => store.schedules(bot()).map(scheduleView),
     scheduleRemove: id => { store.removeSchedule(bot(), id); notifyChanged(botId); },
@@ -2383,6 +2388,58 @@ handle('calendar:save', async input => {
   return e.id;
 });
 handle('calendar:remove', id => { calendar.remove(dataDir(), id); calChanged(); return true; });
+// ---------------------------------------------------------------- 代码仓库（src/repos.js）：名单在本机设置 repos: [{ path, auto }]
+const repoList = () => (settings().repos || []).filter(r => r?.path);
+const repoOf = p => { const r = repoList().find(x => repos.same(x.path, String(p || ''))); if (!r) throw new Error('名单里没有这个仓库'); return r; };
+const repoAuto = repos.auto({ list: () => repoList().filter(r => r.auto).map(r => r.path), tell: (name, why) => notifyUser(`${name} 自动提交没成`, why), changed: () => send('', { type: 'repos' }) });
+// 一个仓库一次只跑一样；自动那边撞上 index.lock 会自己让开
+const gitTurns = new Map();
+const repoTurn = async (p, fn) => { const k = path.resolve(p).toLowerCase(), wait = gitTurns.get(k) || Promise.resolve(), run = wait.catch(() => {}).then(fn); gitTurns.set(k, run); try { return await run; } finally { if (gitTurns.get(k) === run) gitTurns.delete(k); } };
+const repoOps = {
+  list: async () => { const all = repoList(), out = []; for (let i = 0; i < all.length; i += 4) out.push(...await Promise.all(all.slice(i, i + 4).map(async r => ({ ...await repos.status(r.path), auto: !!r.auto, fail: r.auto ? repoAuto.error(r.path) : '' })))); return out; },
+  add: async () => {
+    const r = await dialog.showOpenDialog(win, { title: '选项目文件夹', properties: ['openDirectory'] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    // Mass 自己的数据目录有它自己的同步，不在这里管
+    const have = repoList(), found = (await repos.find(r.filePaths[0])).filter(p => !have.some(x => repos.same(x.path, p)) && !repos.same(p, dataDir()));
+    if (found.length) saveSettings({ ...settings(), repos: [...have, ...found.map(p => ({ path: p, auto: false }))] });
+    return found.length;
+  },
+  drop: a => { const r = repoOf(a.path); saveSettings({ ...settings(), repos: repoList().filter(x => x !== r && !repos.same(x.path, r.path)) }); },
+  auto: a => { const r = repoOf(a.path); saveSettings({ ...settings(), repos: repoList().map(x => (repos.same(x.path, r.path) ? { ...x, auto: !!a.on } : x)) }); },
+  fetch: async () => { const bad = []; await Promise.all(repoList().map(r => repoTurn(r.path, () => repos.peek(r.path)).catch(() => bad.push(path.basename(r.path))))); return bad; },
+  commit: a => { const r = repoOf(a.path); return repoTurn(r.path, async () => { const v = await repos.commit(r.path, { message: a.message, only: Array.isArray(a.only) ? a.only : null }); if (!v) throw new Error('没有要提交的'); return v.count; }); },
+  push: a => { const r = repoOf(a.path); return repoTurn(r.path, () => repos.push(r.path)); },
+  pull: a => { const r = repoOf(a.path); return repoTurn(r.path, () => repos.pull(r.path)); },
+  resolve: a => { const r = repoOf(a.path); return repoTurn(r.path, () => repos.resolve(r.path, a.side)); },
+};
+handle('repos', (op, a) => { if (!Object.hasOwn(repoOps, op)) throw new Error('没有这个操作'); return repoOps[op](a || {}); });
+
+// ---------------------------------------------------------------- 发行部：激活码（src/steamkeys.js）、联系人（src/contacts.js）
+/** 这台电脑排第几：第一台从库存头上取，第二台从尾巴取，没同步到一起时也不会发出同一个 */
+const relSide = () => Math.max(0, [...new Set([device().id, ...place.latestPerName(dataDir()).map(d => d.id)])].sort().indexOf(device().id));
+const relChanged = () => send('', { type: 'release' });
+const relAct = (m, a, who) => { const r = m.act(dataDir(), a || {}, { who, side: relSide() }); if (!['list', 'find', 'check', 'get'].includes(a?.action || 'list')) relChanged(); return r; };
+const relOps = {
+  view: () => ({ ...steamkeys.view(dataDir()), editions: steamkeys.EDITIONS, colors: steamkeys.COLORS, sources: steamkeys.SOURCES, contacts: contacts.read(dataDir()).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))), contactKinds: contacts.KINDS, statuses: contacts.STATUSES, today: calendar.local(Date.now(), placeOffset()).date }),
+  give: a => steamkeys.give(dataDir(), a, { who: '你', side: relSide() }).id,
+  import: a => steamkeys.add(dataDir(), a), mark: a => steamkeys.mark(dataDir(), a.code, a), back: a => steamkeys.back(dataDir(), a.id), codes: a => steamkeys.codesOf(dataDir(), a.id),
+  save: async a => {   // 导出的存成文本文件，一行一个
+    const g = steamkeys.view(dataDir()).gives.find(x => x.id === a.id), list = steamkeys.codesOf(dataDir(), a.id);
+    const r = await dialog.showSaveDialog(win, { title: '存激活码', defaultPath: path.join(app.getPath('desktop'), `${g.gameName} ${g.edition} ${g.to} ${list.length}个.txt`.replace(/[\\/:*?"<>|]/g, '_')), filters: [{ name: '文本', extensions: ['txt'] }] });
+    if (r.canceled || !r.filePath) return 0;
+    fs.writeFileSync(r.filePath, list.join('\r\n') + '\r\n');
+    return list.length;
+  },
+  contact: a => contacts.save(dataDir(), a).id, log: a => { contacts.log(dataDir(), a.id, a); }, 'del-contact': a => contacts.remove(dataDir(), a.id),
+};
+handle('release', (op, a) => {
+  if (!Object.hasOwn(relOps, op)) throw new Error('没有这个操作');
+  const r = relOps[op](a || {});
+  if (!['view', 'codes', 'save'].includes(op)) relChanged();
+  return r;
+});
+
 /** 到点弹一条通知；提醒过的记在本机 */
 function ringCalendar() {
   const f = path.join(app.getPath('userData'), 'calendar-told.json'), told = new Set(readJson(f, []));
@@ -2589,6 +2646,8 @@ function stepText(name, a = {}) {
   if (n === 'schedule_remove') return '删了一个定时';
   if (n === 'schedule_list') return '看了定时列表';
   if (n === 'calendar') return a.action === 'add' ? `排进日历：${clip(a.title)}` : a.action === 'edit' ? '改了日历' : a.action === 'remove' ? '删了日历上一条' : '看了日历';
+  if (n === 'steam_keys') return a.action === 'give' ? `取了激活码：给 ${clip(a.to)}` : a.action === 'mark' ? '记了激活码的情况' : a.action === 'back' ? '退回了激活码' : '看了激活码库存';
+  if (n === 'contacts') return a.action === 'add' ? `加了联系人：${clip(a.name)}` : a.action === 'log' ? '记了一次联系' : a.action === 'edit' ? '改了联系人' : '看了联系人';
   if (n === 'work_start') return `开了事：${clip(a.title)}`;
   if (n === 'work_log') return `记了${a.kind || '一条'}：${clip(a.text)}`;
   if (n === 'work_done') return `标了完成：${clip(a.text)}`;
@@ -2819,6 +2878,8 @@ const mcpApi = {
   workRename: a => workOps.rename(a),
   work: a => workOps.work(a),
   colab: a => colabAct(a),
+  steamKeys: ({ who, ...a }) => relAct(steamkeys, a, String(who || '').trim().replace(/^你$/, '') || '外部 agent'),
+  contacts: ({ who, ...a }) => relAct(contacts, a, String(who || '').trim().replace(/^你$/, '') || '外部 agent'),
   calendar: ({ who, ...a }) => calAct(a, String(who || '').trim().replace(/^你$/, '') || '外部 agent', false),
   list: ({ bot: name, n }) => {
     const out = [];
@@ -3519,6 +3580,7 @@ app.whenReady().then(async () => {
   const sweepSoon = () => { try { sweepMedia(); } catch (e) { console.error('素材没清掉', e.message); } };
   setTimeout(sweepSoon, 90e3); setInterval(sweepSoon, 5 * 60e3);
   setInterval(() => { try { ringCalendar(); } catch (e) { console.error('日历提醒出错', e.message); } }, 30000);
+  setInterval(() => repoAuto.tick().catch(e => console.error('自动提交出错', e.message)), 2 * 60e3);
   setInterval(() => { if (jobQueue.hasOpen()) pollJobs(); }, 15000);   // 有没结束的跨设备的单才勤看
 });
 
