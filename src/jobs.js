@@ -24,6 +24,7 @@ const TIMES = {
 };
 const PROGRESS_N = 5, PROGRESS_TEXT = 100;
 const ANSWER_MAX = 20000;
+const RESUME_WAIT_MS = 5 * 60e3;
 const FINAL = new Set(['done', 'failed', 'stopped', 'lost']);
 const CLOSED_TEXT = {
   withdrawn: '撤回了。如果撤回的时候那台刚好已经开跑，它可能改过一部分东西，重派前先让对方查现状。',
@@ -724,6 +725,9 @@ function make(deps) {
     }
   }
 
+  /** 这次运行派到别台的还没交回：重启后等交回再叫醒，不自己接着跑 */
+  const owes = (bot, run) => owedBy(bot, run).length > 0;
+
   /** interruptRuns 刚标成中断的运行：还欠着结果就改记 remote，等交回了照样叫醒 */
   function holdInterrupted(bot, run) {
     if (!owedBy(bot, run).length) return;
@@ -837,6 +841,7 @@ function make(deps) {
   function closeRun(job, run, text) {
     try {
       const bot = store.get(dir(), job.to.bot);
+      delete run.resume;
       Object.assign(run, { status: 'failed', text, question: null, options: [], access: null, seen: true, updatedAt: new Date().toISOString() });
       store.saveRun(bot, run);
       deps.changed(bot.id);
@@ -975,7 +980,7 @@ function make(deps) {
     const mine = seenAll()[job.id], runId = mine?.runId || s?.runId;
     if (inflight.has(job.id)) { if (runId) deps.stopRun(runId); return true; }   // 在跑：停掉，收尾时写 stopped
     const run = runId ? runOf(job, runId) : null;
-    if (run?.status === 'ask') {
+    if (run?.status === 'ask' || run?.resume?.pending) {
       closeRun(job, run, '被停下了');
       await finish(job, 'stopped', STOPPED_TEXT, { runId, run });
       return true;
@@ -1018,6 +1023,13 @@ function make(deps) {
     const run = runId ? runOf(job, runId) : null;
     if (run && (run.status === 'done' || run.status === 'failed') && !run.interrupted) return finishRun(job, run);
     if (run?.status === 'running' && deps.active.get(job.to.bot) === runId) return;
+    // 重启打断的、能接着做的：bot 空出来就从断的地方接上。刚开机时模型可能还没认出来，先等几分钟再当跑不了
+    if (run?.status === 'running' && run.resume?.pending) {
+      const r = ready(job);
+      if (!r || (r.fail && Date.now() - run.resume.at < RESUME_WAIT_MS)) return;
+      if (r.fail) { closeRun(job, run, r.fail); return finish(job, 'failed', `Mass 重启打断了，没能接着做：${r.fail}`, { runId, run }); }
+      return resume(job, r.bot, run, { restart: true });
+    }
     // 停在问题上，重启过也一样：等答案。答案只认这一问的；bot 或目录忙就留到下一轮
     if (run?.status === 'ask') {
       if (s?.state !== 'ask' || s.ask?.n !== run.jobAsk) return publishAsk(job, run);
@@ -1102,7 +1114,7 @@ function make(deps) {
   return {
     dispatch, dispatchFromBot, view, poll, hasOpen,
     pump, settle, withReply, recover, holdInterrupted, stopWaiting, runAccess,
-    stopJob, abandon, actionOf, openJobs, questions, userResults, seeResult, answer, stopOwed, answerHere, stopHere, canAsk, trace, times,
+    owes, stopJob, abandon, actionOf, openJobs, questions, userResults, seeResult, answer, stopOwed, answerHere, stopHere, canAsk, trace, times,
     waitingFor: workId => waitingFor(dir(), deps.me(), workId),
     idle: () => !inflight.size,
   };

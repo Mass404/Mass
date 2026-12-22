@@ -314,11 +314,18 @@ function getRun(bot, id) {
 
 // Mass 启动时调用：这时不可能还有真在跑的运行，status 仍是 running 的都是上次退出（更新、重启、崩溃）留下的，改成 failed。
 // 运行记了 device 且不是本机的，可能是别的电脑正在跑（runs.json 会同步），不动。返回被改的运行。
-function interruptRuns(bot, deviceId) {
+// canResume(run) 说能接着做的：不算失败，仍是 running，挂上 resume.pending 等主进程接着跑（12-22 用户：每次重启或退出打断了要能恢复）。
+// 刚接上没几分钟又断的算连着断，n 往上加；跑得久了再断从头数
+const RESUME_FRESH_MS = 10 * 60e3;
+function interruptRuns(bot, deviceId, canResume = () => false) {
   const list = runs(bot);
   const hit = [];
   for (const r of list) {
     if (r.status !== 'running' || (r.device && r.device !== deviceId)) continue;
+    const was = r.resume, now = Date.now();
+    const n = was?.pending ? was.n : was && now - was.at < RESUME_FRESH_MS ? was.n + 1 : 1;
+    if (canResume(r, n)) { Object.assign(r, { interrupted: true, resume: { pending: true, n, at: now } }); hit.push(r); continue; }
+    delete r.resume;
     Object.assign(r, { status: 'failed', interrupted: true, text: 'Mass 重启，这件活被打断了', updatedAt: new Date().toISOString(), seen: !!(r.via || r.from) });   // 别人派的活由派活的去收
     hit.push(r);
   }

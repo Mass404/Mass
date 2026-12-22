@@ -1030,6 +1030,8 @@ async function execRun(bot, run, prompt, { fresh }) {
     ? { status: 'ask', question: asked.question, options: asked.options, access: asked.access || null, jobAsk: (run.jobAsk || 0) + 1 }
     : { status: 'failed', text: jobs.askText(asked, bot.name, !!run.jobRoot && jobQueue.canAsk(run.jobRoot)) });
   run.status = 'running';
+  if (run.resume) run.resume = { n: run.resume.n, at: Date.now() };   // 接上了
+  delete run.interrupted;
   run.device = device().id;   // 重启时只中断本机留下的 running
   run.updatedAt = new Date().toISOString();
   store.saveRun(bot, run);
@@ -1083,6 +1085,8 @@ async function execRun(bot, run, prompt, { fresh }) {
     active.delete(bot.id);
     refreshQuota().catch(() => {});
   }
+  // Mass 正在退出：会话是跟着掐掉的，不是出错。盘上留着 running，下次打开接着做
+  if (leaving && !entry.stopped) return new Promise(() => {});
   // 派到别台的活：记下结果送到没有；还欠着结果、又没在问你的，这一轮记成 remote 等着被叫醒
   let unsent = false;
   try { ({ unsent } = jobQueue.settle(bot, run, entry.stopped)); } catch (e) { console.error('记跨设备投递出错', run.id, e.message); }
@@ -1220,6 +1224,7 @@ function tick() {
   sweepUpkeep(+now);
   if (Date.now() - lastSync > 60 * 1000) runSync().then(pollJobs, () => {});   // 刚拉下来的可能就有派给这台的
   pollJobs();   // 一张单都没有时什么也不做
+  pumpResume();
   for (const bot of store.list(dataDir())) {
     if (bot.paused || active.has(bot.id)) continue;
     const mode = place.scheduleMode(dataDir(), bot.id, !!syncTarget());
@@ -1949,7 +1954,7 @@ handle('pieces:toEditor', (projectId, workId) => {
     `先调 brand 看 writing 里「加工和发布」那一节和 rules，再照「加工一篇文章」配图、加链接和平台组件，个人号长文结尾放作者卡片。`,
     `图片、视频放在这个本机目录：${edMedia(w.id)}（不进仓库，发完用户会清理）。`,
     `每个平台在 Mass 的浏览器里只填好内容、选好标签和封面，停在发布按钮前，告诉用户去点。发布按钮只由用户点。`,
-    `用户发完一个平台，用 work_log 记 kind=动手，text 写哪个平台发了，ref 带 platform 和 url。`,
+    `先看每个平台是不是已经发了：正式页打得开、内容对得上，就自己标已发布（work_log 记 kind=动手，ref 带 platform 和 url），不再填第二份，也不用等用户吩咐。`,
   ].join('\n'), `加工并填好发布页：${w.title}`.slice(0, 40));
 });
 handle('pieces:clean', (projectId, workId) => {
@@ -2114,9 +2119,47 @@ handle('inbox:seen', (id, runId) => {
 });
 handle('inbox:reply', (id, runId, answer) => replyRun(id, runId, answer));
 
+const RESUME_TEXT = `Mass 重启过，你这件活做到一半被打断了，现在接着做。要求和前面一样。
+
+先看清现状再动手：
+- 写到一半的文件、停在半路的网页，先读一遍，看做到哪一步了。已经做好的不要重做。
+- 发送、提交、发布、派活、付款、删除这类做过就收不回的，先查上次有没有生效；没生效才做，查不清就问，不要再做一次。
+- 打断时正在跑的命令、正在等的同事，结果都没有了，还需要就重新来。`;
+
+/** 重启时打断的这次能不能接着做。同事转来的不接：派活的那一方会重新找；连着断三次的不再接，免得一开机就崩 */
+const RESUME_DAYS = 7;
+function canResume(bot, run, n) {
+  if (!run.sessionFile || run.delivery || n > 3 || jobQueue.owes(bot, run) || (!run.job && (run.from || run.jobRoot || run.parent))) return false;
+  try {
+    if (Date.now() - fs.statSync(run.sessionFile).mtimeMs > RESUME_DAYS * 86400e3) return false;
+    return engine.readMessages(run.sessionFile).some(m => m.role === 'assistant');   // 还没开口就断的，没有可接的对话
+  } catch { return false; }
+}
+
+/** 把重启打断的活接着跑：每个 bot 一次一件。另一台派来的由 jobs.js 接（要回写那张单） */
+function pumpResume() {
+  for (const bot of store.list(dataDir())) {
+    if (active.has(bot.id)) continue;
+    const run = store.runs(bot).find(r => r.status === 'running' && r.resume?.pending && !r.job && r.device === device().id);
+    if (!run) continue;
+    const why = !bot.here ? `${bot.name} 改绑到别的电脑了` : bot.paused ? `${bot.name} 停用了` : !canRun(bot) ? `这台电脑跑不了 ${bot.model}` : '';
+    if (why && Date.now() - run.resume.at < 5 * 60e3) continue;   // 刚开机，模型可能还没认出来
+    if (why) { dropResume(bot, run, `Mass 重启打断了，没能接着做：${why}`); continue; }
+    resumeRun(bot, run, { restart: true }).catch(e => console.error('接着做出错', run.id, e.message));
+  }
+}
+function dropResume(bot, run, text) {
+  delete run.resume;
+  Object.assign(run, { status: 'failed', text, seen: !!run.via, updatedAt: new Date().toISOString() });
+  store.saveRun(bot, run);
+  reportWork(bot, run, run.usage);
+  notifyChanged(bot.id);
+}
+
 /** 答了问题之后接着那次运行跑。越界请求要放行的路径只取本机这条运行记录里那次申请的 access */
-function resumeRun(bot, run, { text, allowFolder }) {
+function resumeRun(bot, run, { text, allowFolder, restart }) {
   if (!run.sessionFile) throw new Error('这次运行没有记录，接不上');
+  if (restart) return execRun(store.get(dataDir(), bot.id), run, RESUME_TEXT, { fresh: false });
   let prompt = `用户回复：${text}`;
   if (run.access) {
     if (allowFolder) { store.allowFolder(dataDir(), bot.id, run.access); prompt = `用户允许了，${run.access} 已经加进你能用的文件夹，接着做。`; }
@@ -2315,7 +2358,11 @@ async function stopTask(id) {
   }
   const { bot, run } = findRun(id);
   const entry = running.get(run.id);   // 会话还在打开、没进 live 的也停得到
-  if (!entry && run.status === 'ask' && run.job) {   // 另一台派来的、停在问题上的
+  if (!entry && run.resume?.pending && !run.job) {   // 重启打断了、还没接上
+    dropResume(bot, run, '被停下了');
+    return { id: run.id, status: 'stopped' };
+  }
+  if (!entry && (run.status === 'ask' || run.resume?.pending) && run.job) {   // 另一台派来的、停在问题上的，或重启后还没接上的
     await jobQueue.stopHere(run);
     return { id: run.id, status: 'stopped' };
   }
@@ -2621,6 +2668,7 @@ const updateFeatures = () => { if (win && !win.isDestroyed()) win.webContents.se
 // 关窗口只是藏到托盘，定时照跑；托盘菜单里「退出」才真的退出。
 let tray = null;
 let quitting = false;
+let leaving = false;   // 真的在退出（点更新、关机、托盘退出）：在跑的活留着，重开后接着做
 let winShown = false;   // 这次启动后窗口露过面没有（自动装更新用）
 const startHidden = process.argv.includes('--hidden');   // 开机自启时带这个，不弹窗
 
@@ -3008,7 +3056,8 @@ function recoverRuns() {
   try { jobQueue.recover(); } catch (e) { console.error('查跨设备投递失败', e.message); }
   try {
     for (const bot of store.list(dataDir())) {
-      for (const run of store.interruptRuns(bot, device().id)) {
+      for (const run of store.interruptRuns(bot, device().id, (r, n) => canResume(bot, r, n))) {
+        if (run.resume?.pending) { store.addActivity(bot, 'run', `「${run.title}」被重启打断，接着做`); continue; }
         jobQueue.holdInterrupted(bot, run);
         reportWork(bot, run, run.status === 'remote' ? run.usage : undefined);   // remote：之前几段的用量都记过了
         store.addActivity(bot, 'run', `「${run.title}」出错：${run.text}`);
@@ -3054,7 +3103,8 @@ app.whenReady().then(async () => {
 });
 
 app.on('before-quit', () => {
-  quitting = true;
+  quitting = leaving = true;
+  for (const session of live.values()) { try { session.dispose(); } catch { /* 掐不掉就算了 */ } }   // 不掐的话命令行还在后台接着做，重开后就有两份
   stopScreenshot();
   deskflow?.shutdown();
   cancelCapture();

@@ -758,7 +758,9 @@ body.g-on .model-chips .model-chip { height: auto; overflow: hidden; text-overfl
 /* 机房：模型列表占满窗口剩下的地方，宽度也放开；图标和名字去掉，页签就是标题 */
 body.g-on.g-room #settings .settings-body:has(.set-group[data-group="引擎"].on) { flex: 1; min-height: 0; }
 body.g-on.g-room #settings .set-group[data-group="引擎"].on { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-body.g-on.g-room #settings .set-group[data-group="引擎"].on .tool-wall { flex: 1; min-height: 0; width: 100%; max-width: none; grid-template-rows: auto auto minmax(0, 1fr); align-content: stretch; }
+body.g-on.g-room #settings .set-group[data-group="引擎"].on .tool-wall { flex: 1; min-height: 0; width: 100%; max-width: none; grid-auto-rows: auto; align-content: stretch; }
+body.g-on.g-room #settings .set-group[data-group="引擎"].on .tool-wall { grid-template-rows: repeat(3, auto) minmax(0, 1fr); }   /* 三排六格各家，剩下的高度全给模型列表；再加第七家要改成四排 */
+.tool-wall .tool-card:has(#s-models) { grid-row: 4; }
 .tool-wall .tool-card:has(#s-models) { display: flex !important; align-items: stretch; min-height: 0 !important; padding: 12px 14px 0 !important; background: none; }
 .tool-card:has(#s-models) > :is(.tool-ico, .tool-name, .tool-sw) { display: none; }
 .tool-card:has(#s-models) :is(.tool-mid, .tool-more) { flex: 1; flex-wrap: nowrap !important; align-items: stretch; min-height: 0; }
@@ -921,9 +923,9 @@ body.g-on #g-sky * { font-size: var(--fs, 12px) !important; line-height: 1.5 !im
 .tool-card.key-card { row-gap: 4px; }   /* 第一行：图标 名字 …… key 框；第二行：额度横排 */
 .tool-card.key-card .tool-sw { grid-column: 3 / -1; grid-row: 1; }
 .tool-card.key-card .tool-mid { grid-column: 2 / -1; grid-row: 2; }
-.tool-card.key-card .tool-mid:not(:has(.q-lines, .q-err, #s-minimax-use)) { display: none; }
+.tool-card.key-card .tool-mid:not(:has(.q-lines, .q-err)) { display: none; }
 .tool-card.key-card .tool-mid .q-lines { gap: 4px 14px; }
-.tool-card.key-card .tool-sw .s-key { width: 12em !important; }
+.tool-card.key-card .tool-sw .s-key, .tool-card .tool-sw #s-key-minimax { width: 12em !important; height: 28px !important; }
 .tool-card.key-card .tool-mid, .tool-card.key-card .tool-more, .tool-card.key-card [data-quota] { width: 100%; align-items: stretch; }
 .tool-card.key-card .tool-mid .q-lines { width: 100%; flex-wrap: wrap; }
 .tool-card.key-card { align-content: start; }

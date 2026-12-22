@@ -93,11 +93,12 @@
     const links = c.links.map(l => `<a class="pc-link" href="${esc(l.url)}" data-act="pc-open">${esc(l.platform)}</a>`).join('');
     const chars = paras(c.text).join('').length;
     const act = c.stage === '待你审' && !n ? `<button type="button" class="dk-btn go big" data-act="pc-ok"${off}>通过</button>`
-      : c.stage === '已通过' && !n ? (c.editor ? `<button type="button" class="dk-btn go big" data-act="pc-edit"${off}>交给${esc(c.editor)}配图、填发布页</button>` : '<p class="dk-hint">编辑岗还没人，在人事部安排一个就能交过去</p>')
-        : c.stage === '已发布' && c.hasMedia ? '<button type="button" class="dk-btn big" data-act="pc-clean">都发完了：清掉本机的图片和视频</button>' : '';
+      : (c.stage === '已通过' || (c.stage === '已发布' && c.approved && !c.cleaned)) && !n ? (c.editor ? `<button type="button" class="dk-btn go big" data-act="pc-edit"${off}>${c.stage === '已发布' ? `让${esc(c.editor)}核对、发剩下的平台` : `交给${esc(c.editor)}配图、填发布页`}</button>` : '<p class="dk-hint">编辑岗还没人，在人事部安排一个就能交过去</p>')
+        : '';
+    const clean = c.stage === '已发布' && c.hasMedia && !n ? '<button type="button" class="dk-btn big" data-act="pc-clean">都发完了：清掉本机的图片和视频</button>' : '';
     return `<div class="dk-stage"><em data-stage="${esc(c.stage)}">${esc(c.stage)}</em><span>第 ${c.version} 版 · ${esc(nameOf(c.by))} · ${chars} 字</span></div>
-      ${waitsHtml(ctx.w)}${links ? `<div class="dk-links">${links}</div>` : ''}
-      ${n ? `<div class="dk-box"><b>批注 ${n} 处</b>${btn('notes-go', '按批注改', 'go big', off)}${btn('notes-x', '全去掉', '', off)}</div>` : `<p class="dk-hint">点正文里的一段，写要怎么改，或者自己动手改。</p>${act}`}
+      ${waitsHtml(ctx.w)}${links ? `<div class="dk-links">已发：${links}</div>` : ''}
+      ${n ? `<div class="dk-box"><b>批注 ${n} 处</b>${btn('notes-go', '按批注改', 'go big', off)}${btn('notes-x', '全去掉', '', off)}</div>` : `<p class="dk-hint">点正文里的一段，写要怎么改，或者自己动手改。</p>${act}${clean}`}
       ${c.stage === '打回了' ? '<p class="dk-hint">等主笔改好再交一版</p>' : ''}
       <div class="dk-box"><textarea class="pc-note" data-f="reject" rows="3" placeholder="整篇的意见，要重新查资料的也写这里" aria-label="打回意见">${esc(st.reject || '')}</textarea><button type="button" class="dk-btn" data-act="pc-no"${off}>打回给主笔重写</button></div>
       ${c.archive?.error ? `<p class="dk-hint bad">文稿仓库没存上：${esc(c.archive.error)}</p>` : ''}`;

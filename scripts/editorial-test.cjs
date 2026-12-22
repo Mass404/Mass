@@ -25,6 +25,9 @@ projects.log(data, p.id, w.id, { who: '你', kind: '答', text: '通过', ref: p
 ok('通过了', ed.pieceOf(get()).stage === '已通过' && ed.pieceOf(get()).approved);
 projects.log(data, p.id, w.id, { who: '编辑', kind: '动手', text: '小黑盒发了', ref: { platform: '小黑盒', url: 'https://www.xiaoheihe.cn/x/1' } });
 ok('有链接：已发布', ed.pieceOf(get()).stage === '已发布' && ed.pieceOf(get()).links[0].url.endsWith('/x/1'));
+{ const e = { kind: '动手', who: '编辑', text: '改链接', ref: { platform: '小黑盒', url: 'https://www.xiaoheihe.cn/x/2' } }, was = get();
+  const l = ed.pieceOf({ ...was, events: [...was.events, e] }).links;
+  ok('同一平台再记一次：换成新链接，不多一条', l.length === 1 && l[0].url.endsWith('/x/2')); }
 const md = ed.render(get());
 ok('存档：标题、状态、链接、正文都在', md.startsWith('# 黑话#02') && md.includes('已发布') && md.includes('小黑盒：https://www.xiaoheihe.cn/x/1') && md.includes('第二版正文') && !md.includes('第一版正文'));
 ok('文件名用开事日期和编号', ed.fileOf(get()) === `稿件/${get().createdAt.slice(0, 10)}-${w.id}.md`);

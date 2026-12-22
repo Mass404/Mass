@@ -19,7 +19,10 @@ function pieceOf(w) {
   const last = subs[subs.length - 1];
   const st = projects.pieceStatus(w);
   const links = [];
-  for (const e of w.events || []) if (e.kind === '动手' && e.ref?.url && e.ref?.platform && !links.some(l => l.platform === e.ref.platform)) links.push({ platform: String(e.ref.platform), url: String(e.ref.url) });
+  for (const e of w.events || []) if (e.kind === '动手' && e.ref?.url && e.ref?.platform) {   // 记错了再记一次就改过来
+    const platform = String(e.ref.platform), url = String(e.ref.url), had = links.find(l => l.platform === platform);
+    if (had) had.url = url; else links.push({ platform, url });
+  }
   const rejected = !st.approved && (w.events || []).slice((w.events || []).indexOf(last) + 1).some(e => e.who === '你' && e.kind === '返工');
   const cleaned = (w.events || []).some(e => e.who === '你' && e.ref?.cleaned);
   const stage = !last ? '' : links.length ? '已发布' : st.approved ? '已通过' : rejected ? '打回了' : '待你审';

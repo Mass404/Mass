@@ -386,7 +386,8 @@ const ENGINES = { ocgo: 'OpenCode Go', cmdcode: 'Command Code', codex: 'Codex', 
 const engineId = m => String(m || '').split('/')[0];
 // 服务自己的编号里还有厂名（deepseek/…），只留最后一段；Claude 的简称换成那台电脑上实际的版本（claude-opus-5.6），还没报上来就照写简称
 const modelShort = (m, dev) => {
-  const id = appState?.modelIds?.[dev && dev !== '*' ? dev : appState.device?.id]?.[m];
+  const all = appState?.modelIds || {};   // 这台没登录 Claude 就查不到，拿别台报的
+  const id = all[dev && dev !== '*' ? dev : appState?.device?.id]?.[m] || Object.values(all).find(x => x?.[m])?.[m];
   return id ? id.replace(/-\d{8}$/, '').replace(/-(\d+)-(\d+)$/, '-$1.$2') : String(m || '').split('/').slice(1).pop() || m;
 };
 const modelLabel = (m, dev) => (['codex', 'cmdcode'].includes(engineId(m)) ? `${ENGINES[engineId(m)]} · ` : '') + modelShort(m, dev);

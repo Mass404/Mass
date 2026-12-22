@@ -217,7 +217,7 @@ function boot(dev) {
   const req = Module.createRequire(MAIN);
   const mod = { exports: {} };
   const src = fs.readFileSync(MAIN, 'utf8') + `
-;module.exports = { setEngine: e => { engine = e; }, setWin: w => { win = w; }, store, place, projects, mcpApi, startRun, active, running, jobQueue, pollJobs, pumpJobs, recoverRuns, replyRun, sweepChats, runSync, registerDevice, inSyncChain, chain: () => syncChain, syncState, dataDir, inboxItems, pendingCount, nowData };`;
+;module.exports = { setEngine: e => { engine = e; }, setWin: w => { win = w; }, store, place, projects, mcpApi, startRun, active, running, jobQueue, pollJobs, pumpJobs, recoverRuns, pumpResume, stopTask, quit: () => { leaving = true; }, abortAll: () => { for (const x of live.values()) x.abort(); }, replyRun, sweepChats, runSync, registerDevice, inSyncChain, chain: () => syncChain, syncState, dataDir, inboxItems, pendingCount, nowData };`;
   const fakeProcess = { env: { MASS_DEV_SYNC: '1', ...dev.env }, argv: [], platform: process.platform, pid: process.pid };
   const quiet = { log() {}, error() {} };
   vm.compileFunction(src, ['require', 'module', 'exports', '__filename', '__dirname', 'process', 'console'], { filename: MAIN })(
@@ -2097,6 +2097,118 @@ function outsideTmp(fn) {
   try { return fn(); } finally { os.tmpdir = real; }
 }
 
+// ---------------------------------------------------------------- 重启、退出打断的活：重开后接着做
+const talks = file => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l).message).filter(Boolean);
+const speak = file => fs.appendFileSync(file, JSON.stringify({ type: 'message', message: { role: 'assistant', content: [{ type: 'text', text: '做到一半' }] } }) + '\n');
+/** 重启一台：和真的开机一样先清理中断的 */
+function reboot(dev, engine = {}) {
+  const m = boot(dev);
+  m.setEngine({ ...fakeEngine(dev), readMessages: talks, ...engine });
+  m.recoverRuns();
+  return m;
+}
+
+async function resumeFar() {
+  let hang = true;
+  script['远程'] = async ({ prompt, aborted }) => (hang ? aborted : prompt.includes('Mass 重启过') ? '接着做完了' : '从头做的');
+  const farRun = id => B.store.runs(B.store.get(DB.data, 'far')).find(x => x.job === id);
+  const start = async () => { const id = await sent(); const n = ran.length; await B.poll(); await until(() => ran.length > n && stateB(id)?.state === 'running', '跑起来'); await B.sync(); return id; };
+
+  let id = await start();
+  const file = farRun(id).sessionFile;
+  speak(file);
+  let before = runsOf('Laptop', '远程');
+  hang = false;
+  B = reboot(DB);
+  ok('重启后：还算在跑，不是失败', farRun(id).status === 'running' && farRun(id).resume?.pending);
+  await B.work();
+  ok('重启后自动接着做完，交回 done', stateB(id)?.state === 'done' && resultB(id).includes('接着做完了'), JSON.stringify(stateB(id)));
+  ok('接的是原来那段对话，只跑一次', runsOf('Laptop', '远程') === before + 1 && ran.at(-1).sessionFile === file);
+  ok('记录收干净', farRun(id).status === 'done' && !farRun(id).resume?.pending && !farRun(id).interrupted);
+
+  hang = true;
+  id = await start();
+  B = reboot(DB);
+  await B.work();
+  ok('还没开口就断的：没有可接的，照旧 lost', stateB(id)?.state === 'lost');
+
+  id = await start();
+  speak(farRun(id).sessionFile);
+  await A.jobQueue.stopJob(id);
+  await A.sync(); 
+  B = reboot(DB);
+  await B.sync();
+  before = runsOf('Laptop', '远程');
+  await B.work();
+  ok('断着的时候那边点了停：不接，落 stopped', stateB(id)?.state === 'stopped' && runsOf('Laptop', '远程') === before, JSON.stringify(stateB(id)));
+
+  id = await start();
+  speak(farRun(id).sessionFile);
+  B = reboot(DB, { runnableModels: () => [] });
+  await B.work();
+  ok('刚开机模型还没认出来：先等，不判失败', stateB(id)?.state === 'running' && farRun(id).resume?.pending);
+  const run = farRun(id); run.resume.at -= 6 * 60e3; B.store.saveRun(B.store.get(DB.data, 'far'), run);
+  await B.work();
+  ok('等久了还跑不了：说清为什么没接上', stateB(id)?.state === 'failed' && resultB(id).includes('没能接着做'), resultB(id));
+}
+
+async function resumeNear() {
+  const bot = () => A.store.get(DA.data, 'near'), run = id => A.store.getRun(bot(), id);
+  let hang = true;
+  script['近处'] = async ({ prompt, aborted }) => (hang ? aborted : prompt.includes('Mass 重启过') ? '接着做完了' : '从头做的');
+  const start = async () => { const n = ran.length; A.startRun(bot(), { what: '写一份东西', name: '活' }); await until(() => ran.length > n, '跑起来'); const r = A.store.runs(bot()).at(-1); return r; };
+  const idle = () => until(() => !A.active.size, '跑完');
+
+  // 正常退出：会话被掐掉，但这次运行不能记成失败
+  let r = await start();
+  speak(r.sessionFile);
+  A.quit();
+  hang = false;
+  A = reboot(DA);
+  ok('退出打断的：等着接，不进收件箱', run(r.id).resume?.pending && run(r.id).status === 'running');
+  A.pumpResume(); A.pumpResume();
+  await idle();
+  ok('接着做完，只接一次', run(r.id).status === 'done' && run(r.id).text === '接着做完了' && ran.filter(x => x.sessionFile === r.sessionFile).length === 2, JSON.stringify(run(r.id)));
+
+  // 掐会话的那一下不改盘上的记录
+  hang = true;
+  r = await start();
+  speak(r.sessionFile);
+  A.quit();
+  const live = [...A.running.keys()];
+  ok('退出前还在跑', live.includes(r.id));
+  A.abortAll();
+  await sleep(100);
+  ok('退出时掐掉：盘上仍是 running', run(r.id).status === 'running', run(r.id).status);
+
+  // 用户点停
+  A = reboot(DA);
+  await A.stopTask(r.id);
+  A.pumpResume();
+  ok('没接上之前点了停：不再接', run(r.id).status === 'failed' && !run(r.id).resume && !A.active.size);
+
+  // 连着断：接三次就不接了
+  r = await start();
+  speak(r.sessionFile);
+  for (let i = 1; i <= 3; i++) {
+    A = reboot(DA);
+    const n = ran.length;
+    A.pumpResume();
+    await until(() => ran.length > n, `第 ${i} 次接上`);
+    ok(`连着断第 ${i} 次：还接`, run(r.id).resume.n === i);
+  }
+  A = reboot(DA);
+  A.pumpResume();
+  ok('连着断第四次：不接了，记失败', run(r.id).status === 'failed' && run(r.id).interrupted && !A.active.size, JSON.stringify(run(r.id)));
+
+  // 接上后跑了很久又断：从头数
+  r = await start();
+  speak(r.sessionFile);
+  const old = run(r.id); old.resume = { n: 3, at: Date.now() - 60 * 60e3 }; A.store.saveRun(bot(), old);
+  A = reboot(DA);
+  ok('跑了很久才又断：重新数', run(r.id).resume?.pending && run(r.id).resume.n === 1);
+}
+
 // 顺序就是输出的顺序。几组之间不共享任何状态
 const PARTS = {
   dispatchTests, doneTests, pushTests, crashTests, claimTests, rollbackTests, askTests, badJobTests,
@@ -2104,6 +2216,7 @@ const PARTS = {
   fileTests, fileLimitTests, fileReadTests,
   stopQueued, stopRace, stopRunning, stopAbandon, stopLead,
   askFlow, askEarly, askTrust, askStops, askRestart,
+  resumeFar, resumeNear,
   waitRemind, progressBeat, beatClaimed, silentTests, jobRunRules,
 };
 
