@@ -261,6 +261,50 @@
     g.fillText(ch, x + w / 2, y + h / 2 + .6);
     g.restore();
   }
+  // 干活时头上冒的气泡（12-22 用户：像游戏发展国那样，程度跟着思考强度变）：图案看岗位，多少、大小、快慢看强度。
+  // 每一颗的位置只由时间和它是谁算出来，不存状态，切页面回来也接得上
+  const ORB = { coder: 'code', fullstack: 'code', artist: 'art', '3d': 'art', writer: 'write', editor: 'write', story: 'write', tester: 'test', store: 'sell', data: 'sell', release: 'sell', publisher: 'sell', promo: 'sell', video: 'sell' };
+  const HEAT = { minimal: 1, low: 1, medium: 2, high: 3, xhigh: 4, max: 4 };
+  const ORBS = [null, { n: 1, life: 2600, size: 7, up: 15, wide: 4 }, { n: 2, life: 2300, size: 8, up: 19, wide: 7 }, { n: 4, life: 2000, size: 9.5, up: 24, wide: 10 }, { n: 7, life: 1700, size: 11, up: 30, wide: 14 }];
+  const dice = (a, b) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
+  function orbs(g, b, cx, top, t, burst = 0) {
+    const heat = HEAT[b.effort] || 2, o = ORBS[heat], art = artOf(`orb_${ORB[b.job] || 'idea'}`), pop = artOf('orb_pop');
+    if (!art) return;
+    const seed = [...b.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 9973, 7);
+    const put1 = (x, y, s, a = 1, what = art) => { if (!what || s <= 0) return; g.globalAlpha = a; hd(g, what, x - s / 2, y - s / 2, s, s, 0, 0, what.width, what.height); g.globalAlpha = 1; };
+    if (still.matches) return put1(cx, top - 6, o.size);   // 系统设了少动画：放一颗不动的
+    for (let k = 0; k < o.n; k++) {
+      const at = t + seed * 37 + k * o.life / o.n, p = (at % o.life) / o.life, turn = Math.floor(at / o.life);
+      const r1 = dice(seed + k, turn), r2 = dice(turn, seed - k), s = o.size * (.85 + r2 * .3);
+      const x = cx + (r1 - .5) * 2 * o.wide * Math.min(1, p * 2.2) + Math.sin(p * 9 + r2 * 6) * 1.2, y = top + 3 - o.up * (1 - (1 - p) ** 2);
+      if (p > .9) { put1(x, y, s * (1 + (p - .9) * 6), (1 - p) * 10, pop); continue; }
+      const grow = p < .14 ? 1.25 * Math.sin(p / .14 * 1.9) : 1;   // 蹦出来时先鼓一下
+      put1(x, y, s * grow);
+    }
+    // 最高档：每隔一阵齐齐蹦一圈
+    if (heat === 4) burst = Math.max(burst, 1 - (t + seed * 91) % 5200 / 700);
+    if (burst > 0) for (let i = 0; i < 8; i++) { const q = 1 - burst, a = i / 8 * Math.PI * 2 + seed; put1(cx + Math.cos(a) * 20 * q ** .6, top - 6 + Math.sin(a) * 13 * q ** .6, o.size * .7 * (1 - q * .5), Math.min(1, burst * 2)); }
+  }
+  // 刚做完一件：从干活变成别的状态的那一下，齐齐蹦一圈
+  const wasOn = new Map();
+  function cheer(b, now) {
+    const w = wasOn.get(b.id) || { on: false, end: -1e9 };
+    if (w.on && b.state !== 'working') w.end = b.state === 'idle' ? now : -1e9;
+    w.on = b.state === 'working';
+    wasOn.set(b.id, w);
+    return Math.max(0, 1 - (now - w.end) / 900);
+  }
+  const fx = [];   // 房间都画完再画，不然升上去就被天花板切掉
+  const flushFx = g => { for (const draw of fx.splice(0)) draw(g); };
+  const working = (_g, b, cx, top, t) => { fx.push(g => drawWork(g, b, cx, top, t)); };
+  function drawWork(g, b, cx, top, t) {
+    const done = cheer(b, t);
+    if (b.state === 'working') orbs(g, b, cx, top, t);
+    else if (done > 0 && !still.matches) for (let i = 0; i < 10; i++) {
+      const art = artOf(`orb_${ORB[b.job] || 'idea'}`), q = 1 - done, a = i / 10 * Math.PI * 2, s = 9 * (1 - q * .4);
+      if (art) { g.globalAlpha = Math.min(1, done * 2); hd(g, art, cx + Math.cos(a) * 24 * q ** .6 - s / 2, top - 6 + Math.sin(a) * 16 * q ** .6 - s / 2, s, s, 0, 0, art.width, art.height); g.globalAlpha = 1; }
+    }
+  }
   function walls(g, x, y, w, h, c, c2, stripes = true) {
     rect(g, c, x, y, w, h);
     if (stripes) for (let i = x + 3; i < x + w; i += 8) rect(g, c2, i, y, 2, h - 4);
@@ -319,16 +363,12 @@
     }
     put(g, 'DESK_FRONT', x, y + 16);
     put(g, seated && st === 'working' ? `PC_FRONT_ON_${1 + f(t, 420) % 3}` : 'PC_FRONT_OFF', x + 28, y + 12);
-    if (seated && st === 'working') {   // 进度条一来一回：不知道做到几成
-      rect(g, C.edge, x + 5, y + 37, 18, 4); rect(g, '#5b4436', x + 6, y + 38, 16, 2);
-      const k = f(t, 140) % 20, p = k <= 10 ? k : 20 - k;
-      rect(g, '#5fbf6f', x + 6 + p, y + 38, 6, 2);
-    }
     if (seated && st === 'offline') {
       const k = still.matches ? -1 : f(t, 900) % 3;
       glyph(g, 'z', px + 12, y + 9 - (k === 0), '#8b7d6c'); glyph(g, 'z', px + 17, y + 4 - (k === 1), '#8b7d6c');
     }
     // 12-21 用户：有问题不用跑到前台，就在自己桌上冒问号 / 感叹号（问题本身弹到楼顶夜空）
+    if (seated && b) working(g, b, px + 8, y + 1, t);
     if (seated && st === 'waiting') bubble(g, px + 2, y - 12 + f(t, 900) % 2, '?', '#e39a1d');
     if (seated && st === 'error') bubble(g, px + 2, y - 12, '!', '#d63f31');
   }
@@ -536,16 +576,12 @@
       hd(g, chair, px + 8 - Math.round(chair.width / 2), d.line - 3 - chair.height);
       if (seated && b) sprite(g, b.face, st === 'working' ? 3 + f(t, 300) % 2 : st === 'idle' ? 5 + f(t, 1400) % 2 : 3, 0, px, ty + (st === 'offline' ? 4 : 0), false, 28);
       hd(g, desk, cx - Math.round(desk.width / 2), d.line + 1 - desk.height);
-      if (seated && st === 'working') {   // 进度条一来一回：不知道做到几成
-        rect(g, C.edge, cx - 10, d.line - 9, 20, 4); rect(g, '#5b4436', cx - 9, d.line - 8, 18, 2);
-        const k = f(t, 140) % 24, p = k <= 12 ? k : 24 - k;
-        rect(g, '#5fbf6f', cx - 9 + p, d.line - 8, 6, 2);
-      }
       if (seated && st === 'offline') {
         const k = still.matches ? -1 : f(t, 900) % 3;
         glyph(g, 'z', px + 14, ty + 2 - (k === 0), '#8b7d6c'); glyph(g, 'z', px + 19, ty - 3 - (k === 1), '#8b7d6c');
       }
     }
+    if (seated && b && desk && chair) working(g, b, cx + 6, d.line - 36, t);
     if (st === 'waiting' && seated) bubble(g, cx + 2, d.line - 46 + f(t, 900) % 2, '?', '#e39a1d');
     if (st === 'error' && seated) bubble(g, cx + 2, d.line - 46, '!', '#d63f31');
   }
@@ -729,7 +765,7 @@
       const line = lineOf(a.fl);
       if (a.mode === 'stand') {   // 在人事部等安排：面朝外站着；手上有活的头上冒个点点
         sprite(g, a.b.face, 0, 0, a.x - 8, line - 31);
-        if (a.b.state === 'working') bubble(g, a.x - 2, line - 45 + f(t, 500) % 2, '…', '#4f9e5c');
+        working(g, a.b, a.x, line - 32, t);
         continue;
       }
       if (a.mode === 'ride') { sprite(g, a.b.face, 1, 0, EX + 5, ey + 8, false, 32); continue; }
@@ -755,6 +791,7 @@
     // 房间之间的隔墙：每间房相邻处一道一样的细墙（左右两半之间也一样，不再是一根贯通的柱子）
     // 有底图的房间：上面的梁、下面的楼板照旧横穿过去；工作间没有梁，柱子顶天立地
     for (const r of L.rooms) if (r.x > IX0 + 1 && r.kind !== 'roof') { const beam = !!RK[r.kind]?.art || r.locked; sharedPost(g, r.x, beam ? r.y + 4 : r.y, beam ? r.h - 7 : r.h); }
+    flushFx(g);
     // 夜里窗户亮灯（剖面看不到窗户，用每层外墙边上的暖光表示有人）
     if (sk.lit) { g.globalAlpha = sk.lit * .5; for (const fl of L.floors) if (fl.kind !== 'roof') rect(g, sk.win, BX - 2, fl.y + 10, 2, fl.h - 20); g.globalAlpha = 1; }
     // 悬停的房间：一圈亮框
@@ -1099,6 +1136,14 @@
       card.innerHTML = `<img class="tool-ico" src="../assets/ui/${t.icon}.png" alt=""><b class="tool-name">${esc(t.name)}</b><div class="tool-mid"><div class="tool-state"></div><div class="tool-more"></div></div><div class="tool-sw"></div>`;
       const state = card.querySelector('.tool-state'), more = card.querySelector('.tool-more');
       for (const sel of [].concat(t.sw || [])) { const sw = $(sel); if (sw) card.querySelector('.tool-sw').append(sw); }
+      const key = card.querySelector('.s-key');
+      if (key) {   // key 一年填一次：平时只说有没有，点「换 key」才出输入框（12-22 改版）
+        const b = document.createElement('button'), no = document.createElement('span'); b.type = 'button'; b.className = 'link-quiet key-btn'; no.className = 'key-no'; no.textContent = '没填 key';
+        const sync = () => { b.textContent = key.classList.contains('show') ? '收起' : key.dataset.has ? '换 key' : '填 key'; no.hidden = !!key.dataset.has; };
+        b.addEventListener('click', () => { key.classList.toggle('show'); if (key.classList.contains('show')) key.focus(); });
+        new MutationObserver(sync).observe(key, { attributes: true, attributeFilter: ['class', 'data-has'] });
+        key.after(b); state.append(no); sync();
+      }
       if (t.state && $(t.state)) state.append($(t.state));
       if (t.live) { const sp = document.createElement('span'); sp.className = 'tool-live'; state.append(sp); t.liveEl = sp; }
       for (const sel of t.more || []) {
@@ -1145,7 +1190,8 @@
   // ================================================================ 窗口里的长列表：不滚动，按窗口高度分页，底下一条翻页
   const PAGES = [
     { box: '#inbox .now-wrap', item: ':scope > .now-row, :scope > .now-foot' },
-    { box: '#project .proj-body', item: ':scope > :not(.proj-title):not(.g-pager)' },
+    { box: '#project .pj-main', item: ':scope > :not(h3:first-child):not(.g-pager)', fixed: true },
+    { box: '#project .proj-body:not(:has(> .pj))', item: ':scope > :not(.proj-title):not(.g-pager)' },
     { box: '#hr .hr-list', item: ':scope > .hr-row', fixed: true },   // 花名册高度固定，底下还有一条操作栏
     { box: '#brain-list', item: ':scope > :not(.g-pager)' },
     { box: '#settings .set-group.on', item: ':scope > :not(h2):not(.g-pager)' },
@@ -1168,8 +1214,7 @@
       const pages = []; let top = null;
       for (const x of items) {
         const r = x.getBoundingClientRect();
-        // g-break：从这一项起另起一页（编辑部：等你处理的在第一页，别的从第二页起）
-        if (top === null || (pages[pages.length - 1].length && (r.bottom - top > limit || x.classList.contains('g-break')))) { pages.push([]); top = r.top; }
+        if (top === null || (pages[pages.length - 1].length && r.bottom - top > limit)) { pages.push([]); top = r.top; }
         pages[pages.length - 1].push(x);
       }
       if (pages.length < 2) continue;   // 一页放得下：不要「1 / 1」
@@ -1354,11 +1399,12 @@
     window.addEventListener('mass-asks', () => placeSky());
     hud = document.createElement('header'); hud.id = 'g-hud';
     const bar = document.createElement('div'); bar.id = 'g-bar';
-    bar.innerHTML = '<span class="g-bar-title"></span><button class="g-close" title="返回大楼（Esc）" aria-label="返回大楼">×</button>';
+    bar.innerHTML = '<span class="g-bar-title"></span><span class="g-bar-acts"><button data-p="p-edit">改</button><button data-p="p-new">＋ 新项目</button></span><button class="g-close" title="返回大楼（Esc）" aria-label="返回大楼">×</button>';
     titleEl = bar.firstChild;
     document.body.append(cv, labels, askBar, hud);
     $('#main').prepend(bar);
     bar.lastChild.addEventListener('click', leave);
+    bar.addEventListener('click', e => { const b = e.target.closest('[data-p]'); if (b) click($(`#project .proj-title [data-act="${b.dataset.p}"]`)); });
     hud.addEventListener('click', e => {
       const b = e.target.closest('[data-act], [data-go]');
       if (!b) return;

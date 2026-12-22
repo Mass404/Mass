@@ -88,7 +88,7 @@ function make({ dataDir, store, place, canRun, active, chatting, jobQueue, syncO
     let deny = '';
     if (active.has(bot.id)) deny = `「${bot.name}」正在跑别的活，等它做完`;
     else if (!canRun(bot)) deny = `这台电脑跑不了 ${String(bot.model).split('/').slice(1).join('/') || bot.model}`;
-    return { state, today, recent, chat, deny };
+    return { state, today, recent, chat, deny, standIn: runs.find(r => going(r) && r.standIn)?.standIn?.model || '' };
   }
 
   function remote(bot, all, reg) {
@@ -120,6 +120,7 @@ function make({ dataDir, store, place, canRun, active, chatting, jobQueue, syncO
     const cards = bots.map(b => ({
       id: b.id, name: b.name, duty: b.duty || '', model: b.model, lead: !!b.lead,
       device: b.deviceName || '', here: b.here, face: faces[b.id], post: b.post?.id || '',
+      fallback: b.fallback || '', effort: b.effort || '', job: b.post?.job || b.post?.id?.split('-').pop() || (b.jobs || [])[0] || '',
       ...(b.here ? local(b, isToday) : remote(b, all, reg)),
       ...(b.paused ? { state: 'paused', deny: `「${b.name}」停用了，在人事部复工了才接活` } : {}),
     }));

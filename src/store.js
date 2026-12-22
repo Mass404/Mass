@@ -112,7 +112,7 @@ function update(dataDir, id, input) {
   if (moved) place.checkTarget(dataDir, String(input.device));
   const here = moved ? [me, place.EVERYWHERE].includes(String(input.device)) : old.here;
   const fields = clean(input, here);
-  const raw = { id, ...fields, ...(was.paused ? { paused: true } : {}), createdAt: old.createdAt };   // 停用只在人事部改，编辑框存的时候照旧
+  const raw = { id, ...fields, ...(was.paused ? { paused: true } : {}), ...(was.fallback ? { fallback: was.fallback } : {}), createdAt: old.createdAt };   // 停用只在人事部改，编辑框存的时候照旧
   if (raw.paused && raw.lead) throw new Error('停用的 bot 不能当主管，先复工');
   const inBotJson = here && place.inBotJson(dataDir, id);
   if (!inBotJson) Object.assign(raw, { workdir: was.workdir || '', allow: was.allow || [] });
@@ -126,7 +126,7 @@ function update(dataDir, id, input) {
 }
 
 // 人事部：只改给了的那几项（换模型和思考强度、换电脑、停用 / 复工），别的一概不碰，所以绑在别台的也能改
-function patch(dataDir, id, { model, effort, device, paused } = {}) {
+function patch(dataDir, id, { model, effort, device, paused, fallback } = {}) {
   const old = get(dataDir, id);
   const file = path.join(old.dir, 'bot.json');
   const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -141,6 +141,7 @@ function patch(dataDir, id, { model, effort, device, paused } = {}) {
     raw.model = next;
   }
   if (effort !== undefined) { if (/^[a-z0-9-]+$/.test(effort)) raw.effort = effort; else delete raw.effort; }   // 空着 = 默认
+  if (fallback !== undefined) { if (fallback) raw.fallback = String(fallback); else delete raw.fallback; }   // 候补模型（standin.js）
   if (paused === true) raw.paused = true;
   if (paused === false && raw.paused) {
     delete raw.paused;

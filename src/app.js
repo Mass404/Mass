@@ -18,7 +18,6 @@ const RECENT_MS = 7 * 86400000;
 let listMode = false;          // 收件箱：false = 一张张卡片看要处理的；true = 全部列表
 let cardIndex = 0;
 let lastCard = '';             // 上次画的是哪张：同一张重画（后台刷新）不再播动效
-let cardDir = '';              // 下一张卡片从哪边进：next | prev | ''（第一次打开，只淡入）
 let appState = null;          // 版本、本机、模型、设备
 const running = new Set();   // 正在跑定时的 bot
 const busy = new Set();      // 正在干活的 bot
@@ -97,11 +96,6 @@ const runTask = (r, max = 120) => {
   return t.length > max ? t.slice(0, max) + '…' : t;
 };
 // 这件活拉了哪些同事：小头像，名字放在 title 里
-function kidsHtml(r) {
-  const seen = new Set();
-  const kids = (r.children || []).map(c => bots.find(b => b.id === c.bot)?.name || c.name || '').filter(n => n && n !== r.botName && !seen.has(n) && seen.add(n));
-  return kids.length ? `<span class="route-plus">＋</span>${kids.map(n => `<span title="${esc(n)}">${avatar(n, 'sm')}</span>`).join('')}` : '';
-}
 const arrowIco = () => `<span class="route-arrow">${ico('arrow')}</span>`;
 
 function renderBots() {
@@ -257,7 +251,7 @@ async function selectBot(id) {
   $('#bot-name').textContent = bot.name;
   $('#bot-avatar').outerHTML = avatar(bot.name).replace('class="avatar ', 'id="bot-avatar" class="avatar ');
   $('#bot-model').textContent = modelLabel(bot.model, bot.device);
-  $('#bot-note').textContent = bot.paused ? '停用了，在人事部复工了才接活' : !bot.here ? `在 ${bot.deviceName} 上` : appState.runnable.includes(bot.model) ? '' : `本机跑不了 ${modelLabel(bot.model)}`;
+  $('#bot-note').textContent = bot.paused ? '停用了，在人事部复工了才接活' : !bot.here ? `在 ${bot.deviceName} 上` : [bot.model, bot.fallback].some(m => appState.runnable.includes(m)) ? '' : `本机跑不了 ${modelLabel(bot.model)}`;
   $('#composer').hidden = !bot.here || bot.paused;
   renderAttach();
   renderRunStops();
@@ -498,53 +492,60 @@ function cardQueue() {
   return inbox.filter(lobbyNeeds).sort((a, b) => cardRank(a) - cardRank(b) || (b.updatedAt || '').localeCompare(a.updatedAt || ''));
 }
 
-// 大楼里的信件是一段 RPG 对话：左边说话人的大头像和名牌（只在游戏外壳里）
-function portraitHtml(r) {
-  const f = r.type === 'brain' ? null : pixFace(r.botName);
-  if (f === null) return '';
-  return `<div class="card-portrait"><img src="../assets/team/c/face_${f}.png" alt="" draggable="false"><span>${esc(r.botName)}</span></div>`;
-}
-
-function renderCard(queue) {
+// 大堂一屏（12-22 改版）：左边是等你的单子，右边是选中那件；「进行中」单独一页
+let lobbyTab = '', lobbyPer = 8;   // lobbyTab 空着：有等你的先看等你的
+function lobbyHtml() {
+  const all = cardQueue(), of = { ask: all.filter(r => r.type !== 'brain'), brain: all.filter(r => r.type === 'brain') };
+  const now = nowHtml(), tabs = [['ask', '等你', of.ask.length], ['brain', '记忆待你定', of.brain.length], ['now', '进行中', now ? nowInfo.open.length + nowInfo.loose.length : 0]].filter(t => t[2] || (t[0] === 'now' && now));
+  const tab = tabs.some(t => t[0] === lobbyTab) ? lobbyTab : tabs[0]?.[0] || 'now', queue = of[tab] || [];
+  const nav = `<nav class="lb-tabs">${tabs.map(([id, name, n]) => `<button class="tab${id === tab ? ' on' : ''}" data-act="lobby-tab" data-tab="${id}">${name} ${n || ''}</button>`).join('')}</nav>`;
+  if (!queue.length) return `<div class="lb solo">${nav}${now || '<p class="muted">没有要处理的，也没有在跑的</p>'}</div>`;
   cardIndex = Math.max(0, Math.min(cardIndex, queue.length - 1));
-  const r = queue[cardIndex];
-  const o = runOrigin(r);
-  const who = r.type === 'brain' ? `<span class="avatar brain big-ish">${ico('brain')}</span><div class="card-meta"><div class="card-who">${esc(r.botName)}</div><div class="card-title">${esc(r.title)}</div></div>` : `<div class="card-meta"><div class="route">${o ? `${o.av}<span class="route-name">${esc(o.name)}</span>${arrowIco()}` : ''}${avatar(r.botName, 'sm')}<span class="route-name">${esc(r.botName)}</span>${kidsHtml(r)}</div><div class="card-title">${esc(runTask(r))}</div>${r.work?.title ? `<button class="card-work" data-act="to-work" data-project="${esc(r.work.project)}" data-work="${esc(r.work.id)}">${esc(r.work.projectName)} · ${esc(r.work.title)}</button>` : ''}</div>`;
-  const ok = r.type !== 'brain' && r.status !== 'ask' ? '<button class="chip-btn primary" data-act="card-ok">知道了</button>' : '';
-  $('#inbox-list').innerHTML = `<div class="card-wrap">
-    <div class="card-nav">
-      <button class="icon" data-act="card-prev" aria-label="上一张" ${cardIndex ? '' : 'disabled'}>${ico('left')}</button>
-      <span class="card-pos">${cardIndex + 1} / ${queue.length}</span>
-      <button class="icon" data-act="card-next" aria-label="下一张" ${cardIndex < queue.length - 1 ? '' : 'disabled'}>${ico('right')}</button>
-      <button class="link-quiet card-all" data-act="list">全部</button>
-    </div>
-    <article class="run card open ${r.status} ${r.id === lastCard ? '' : `enter-${cardDir || 'fade'}`}" data-run="${esc(r.id)}" data-bot="${esc(r.botId)}">
-      ${portraitHtml(r)}
-      <header class="card-head">${who}<span class="run-time">${when(r.updatedAt || r.startedAt)}</span>${usageText(r.usage) ? `<span class="run-usage">${usageText(r.usage)}</span>` : ''}</header>
+  const r = queue[cardIndex], page = Math.floor(cardIndex / lobbyPer), pages = Math.ceil(queue.length / lobbyPer);
+  const name = x => (x.type === 'brain' ? firstLine(x.question || x.title) : runTask(x, 60));
+  const rows = queue.slice(page * lobbyPer, (page + 1) * lobbyPer).map((x, i) => `<button class="lb-row${x === r ? ' on' : ''}" data-act="card-pick" data-i="${page * lobbyPer + i}">${x.type === 'brain' ? '' : avatar(x.botName, 'sm')}<span class="lb-name">${esc(name(x))}</span><span class="run-time">${when(x.updatedAt || x.startedAt)}</span></button>`).join('');
+  const o = runOrigin(r), u = usageText(r.usage);
+  const sub = [r.type === 'brain' ? esc(r.title) : `${o ? `${esc(o.name)} → ` : ''}${esc(r.botName)}`, when(r.updatedAt || r.startedAt), u].filter(Boolean).join(' · ');
+  const work = r.work?.title ? `<button class="link-quiet" data-act="to-work" data-project="${esc(r.work.project)}" data-work="${esc(r.work.id)}">${esc(r.work.projectName)} · ${esc(r.work.title)}</button>` : '';
+  return `<div class="lb">${nav}<div class="lb-list"><div class="lb-rows">${rows}</div>${pages > 1 ? `<div class="g-pager"><button data-act="lobby-page" data-d="-1" aria-label="上一页" ${page ? '' : 'disabled'}>‹</button><span>${page + 1} / ${pages}</span><button data-act="lobby-page" data-d="1" aria-label="下一页" ${page < pages - 1 ? '' : 'disabled'}>›</button></div>` : ''}</div>
+    <article class="run card open ${r.status} ${r.id === lastCard ? '' : 'enter-fade'}" data-run="${esc(r.id)}" data-bot="${esc(r.botId)}">
+      <h1 class="card-title">${esc(r.type === 'brain' ? firstLine(r.question || r.title) : runTask(r))}</h1>
+      <div class="lb-sub">${sub}${work}</div>
       ${runBody(r)}
-      ${ok ? `<div class="card-actions">${ok}</div>` : ''}
-    </article>
-  </div>${nowHtml(true)}`;
-  cardDir = '';
-  lastCard = r.id;
+      ${r.type !== 'brain' && r.status !== 'ask' ? '<div class="card-actions"><button class="chip-btn primary" data-act="card-ok">知道了</button></div>' : ''}
+    </article></div>`;
+}
+function renderCard() {
+  const box = $('#inbox-list'), old = box.querySelector('.card .reply textarea'), was = lastCard, draft = old?.value, typing = old && document.activeElement === old;
+  box.innerHTML = lobbyHtml();
+  // 一页放几行看左边有多高
+  const list = box.querySelector('.lb-list'), one = box.querySelector('.lb-row');
+  if (list?.clientHeight && one) {
+    const per = Math.max(3, Math.floor((list.clientHeight - 48) / one.offsetHeight));
+    if (per !== lobbyPer) { lobbyPer = per; box.innerHTML = lobbyHtml(); }
+  }
+  const card = box.querySelector('.card'), t = card?.querySelector('.reply textarea');
+  lastCard = card?.dataset.run || '';
+  if (!card) return;
   fitCard();
   loadTraces();
-  const t = document.querySelector('.card .reply textarea');
-  if (r.status === 'ask' && t) t.focus();
+  if (t && draft && was === lastCard) t.value = draft;   // 同步来了重画：写了一半的回答留着
+  if (t && (typing || (was !== lastCard && card.classList.contains('ask')))) t.focus();
 }
 
-// 大堂的信在房间窗口里高度有限（125% 缩放、小窗口时尤其矮）：放不下就收紧——先藏回复框（点「完整记录」还能看全、能回），
-// 框始终完整、不出滚动条（12-18 Mass-PC 截图：卡片底下被切掉）
+// 正文放不下：滚轮能翻，底下也有「往下看」，到底了回开头；不画滚动条
 function fitCard() {
-  const c = document.querySelector('#inbox .run.card');
-  if (!c) return;
-  c.classList.remove('tight');
-  requestAnimationFrame(() => { if (c.isConnected && c.scrollHeight > c.clientHeight + 1) c.classList.add('tight'); });
+  const c = document.querySelector('#inbox .run.card'), t = c?.querySelector('.run-text');
+  if (!t) return;
+  c.classList.remove('tight'); c.querySelector('.card-down')?.remove();
+  if (t.scrollHeight <= t.clientHeight + 2) return;
+  c.classList.add('tight');
+  t.insertAdjacentHTML('afterend', '<button class="link-quiet card-down" data-act="card-down">往下看</button>');
 }
-window.addEventListener('resize', () => { clearTimeout(fitCard.t); fitCard.t = setTimeout(fitCard, 120); });
+window.addEventListener('resize', () => { clearTimeout(fitCard.t); fitCard.t = setTimeout(() => { if (view === 'inbox' && !listMode) renderCard(); }, 120); });
 
 // 「现在」页下半：进行中 / 今天做完的 / 页底用量（有等你的卡片时接在卡片下面）
-function nowHtml(withCard) {
+function nowHtml() {
   const { open, done, loose, stops = [], away = [], today } = nowInfo;
   const tag = w => `<span class="now-proj">${esc(w.projectName)}</span>`;
   const cutoff = new Date(Date.now() - RECENT_MS).toISOString();
@@ -576,18 +577,14 @@ function nowHtml(withCard) {
   const iv = nowInfo.intervene;
   const ivText = iv && (iv.week.works || iv.today.count) ? `<span>你介入 ${iv.today.count} 次</span>${iv.week.works ? `<span>近 7 天 ${iv.week.perWork.toFixed(1)} 次/件</span>` : ''}` : '';
   const foot = sum || processed || ivText ? `<div class="now-foot">${sum ? `<span>今天 ${sum}</span>` : ''}${ivText}${processed ? `<button class="link-quiet" data-act="processed">已处理 ${processed}</button>` : ''}</div>` : '';
-  const html = (openRows.length + looseRows.length + awayRows.length ? `<h3>进行中</h3>${[...openRows, ...looseRows, ...awayRows].join('')}` : '')
+  const html = (openRows.length + looseRows.length + awayRows.length ? [...openRows, ...looseRows, ...awayRows].join('') : '')
     + (doneRows.length ? `<h3>今天做完的</h3>${doneRows.join('')}` : '') + foot;
-  return html ? `<div class="now-wrap ${withCard ? '' : 'solo'}">${html}</div>` : '';
+  return html ? `<div class="now-wrap">${html}</div>` : '';
 }
 
 function renderInbox() {
   const queue = cardQueue();
-  if (!listMode) {
-    if (queue.length) renderCard(queue);
-    else $('#inbox-list').innerHTML = nowHtml(false);
-    return;
-  }
+  if (!listMode) return renderCard();
   const openLogs = new Set([...document.querySelectorAll('.run-log[open]')].map(x => x.closest('.run').dataset.run));
   const drafts = new Map([...document.querySelectorAll('.run textarea')].map(t => [t.closest('.run').dataset.run, t.value]));
   const shown = showAll ? inbox : inbox.filter(r => needsMe(r) || ['running', 'waiting', 'remote'].includes(r.status) || expanded.has(r.id));
@@ -647,7 +644,6 @@ window.MassAsks = {
 
 async function replyRun(run, answer) {
   if (!answer.trim()) return;
-  cardDir = 'next';
   try { await call(window.mass.reply(run.dataset.bot, run.dataset.run, answer.trim())); }
   catch (error) { toast(error.message); }
 }
@@ -658,9 +654,16 @@ $('#inbox-list').addEventListener('click', async e => {
   if (btn.dataset.act === 'job-act') { doJobAct(btn); return; }
   if (btn.dataset.act === 'run-stop') { doRunStop(btn); return; }
   if (btn.dataset.act === 'all') { showAll = !showAll; renderInbox(); return; }
-  if (btn.dataset.act === 'card-prev') { cardIndex--; cardDir = 'prev'; renderInbox(); return; }
-  if (btn.dataset.act === 'card-next') { cardIndex++; cardDir = 'next'; renderInbox(); return; }
-  if (btn.dataset.act === 'list') { listMode = true; renderInbox(); return; }
+  if (btn.dataset.act === 'card-down') {
+    const t = btn.closest('.card').querySelector('.run-text'), end = t.scrollTop + t.clientHeight >= t.scrollHeight - 2;
+    t.scrollTop = end ? 0 : t.scrollTop + t.clientHeight - 48;
+    btn.textContent = t.scrollTop + t.clientHeight >= t.scrollHeight - 2 ? '回到开头' : '往下看';
+    btn.closest('.card').classList.toggle('at-end', btn.textContent === '回到开头');
+    return;
+  }
+  if (btn.dataset.act === 'card-pick') { cardIndex = +btn.dataset.i; renderInbox(); return; }
+  if (btn.dataset.act === 'lobby-tab') { lobbyTab = btn.dataset.tab; cardIndex = 0; renderInbox(); return; }
+  if (btn.dataset.act === 'lobby-page') { cardIndex = (Math.floor(cardIndex / lobbyPer) + +btn.dataset.d) * lobbyPer; renderInbox(); return; }
   if (btn.dataset.act === 'processed') { listMode = true; showAll = true; renderInbox(); return; }
   if (btn.dataset.act === 'now-older') { olderOpen = !olderOpen; renderInbox(); return; }
   if (btn.dataset.act === 'now-work') { jumpToWork(btn.dataset.project, btn.dataset.work); return; }
@@ -670,7 +673,7 @@ $('#inbox-list').addEventListener('click', async e => {
     return;
   }
   if (btn.dataset.act === 'cards') { listMode = false; cardIndex = 0; renderInbox(); return; }
-  if (btn.dataset.act === 'card-ok') { cardDir = 'next'; const run = btn.closest('.run'); await call(window.mass.seen(run.dataset.bot, run.dataset.run)); loadInbox(); return; }
+  if (btn.dataset.act === 'card-ok') { const run = btn.closest('.run'); await call(window.mass.seen(run.dataset.bot, run.dataset.run)); loadInbox(); return; }
   if (btn.dataset.act === 'to-work') { jumpToWork(btn.dataset.project, btn.dataset.work); return; }
   if (btn.dataset.act === 'brain-group') { brainGroupOpen = !brainGroupOpen; renderInbox(); return; }
   const run = btn.closest('.run');
@@ -678,7 +681,7 @@ $('#inbox-list').addEventListener('click', async e => {
   if (['brain-ok', 'brain-no', 'brain-replace'].includes(btn.dataset.act)) {
     const id = run.dataset.run;
     const act = { 'brain-ok': () => window.mass.brainAccept(id), 'brain-no': () => window.mass.brainReject(id), 'brain-replace': () => window.mass.brainSupersede(id, btn.dataset.old) }[btn.dataset.act];
-    try { cardDir = 'next'; await call(act()); }
+    try { await call(act()); }
     catch (error) { toast(error.message); return; }
     expanded.delete(id);
     loadInbox();
@@ -716,7 +719,7 @@ $('#inbox-list').addEventListener('toggle', e => {
 // ---------------------------------------------------------------- 项目
 // 左栏列表、项目页（人 / 进行中 / 已完成 / 规范）、一件事的详情（时间线）
 let projects = [];
-let proj = { id: null, work: null, editing: false, doneOpen: false, mem: null, confirmDel: false };   // mem：开着记忆那一页时 { kind, q, open }
+let proj = { id: null, work: null, editing: false, tab: '', mem: null, confirmDel: false };   // mem：开着记忆那一页时 { kind, q, open }
 let projMem = { counts: {}, items: [] };
 let projData = null;           // 当前项目的事（带事件）
 let projScopes = [];
@@ -740,7 +743,7 @@ function renderProjects() {
 
 async function openProject(id, workId = null, editing = false) {
   current = null;
-  proj = { id: findProject(id)?.id || id, work: workId, editing, doneOpen: false, mem: null, confirmDel: false };
+  proj = { id: findProject(id)?.id || id, work: workId, editing, tab: '', mem: null, confirmDel: false };
   showView('project');
   renderBots();
   renderProjects();
@@ -791,7 +794,7 @@ async function renderProject() {
   }
   const html = work ? workHtml(p, work, piece) : mem ? memHtml(p) : projectHtml(p);
   // 还是同一屏就留着外框：翻到第几页记在它身上，重画不跳回第一页
-  const screen = JSON.stringify([id, work?.id, mem?.kind, mem?.q]), body = box.querySelector('.proj-body');
+  const screen = JSON.stringify([id, work?.id, mem?.kind, mem?.q, proj.tab]), body = box.querySelector('.proj-body');
   if (body && body.dataset.screen === screen) body.innerHTML = html;
   else { box.innerHTML = `<div class="proj-body">${html}</div>`; box.firstElementChild.dataset.screen = screen; }
   if (typing) { const q = $('#proj-mem-q'); q.value = typed; q.focus(); }   // 正在搜：重画不打断输入
@@ -823,24 +826,32 @@ function needsYou(w) {
   return inbox.some(r => needsMe(r) && r.status === 'ask' && r.work?.id === w.id) ? '有提问' : unreviewed ? '稿件待审' : w.waiting && w.waiting !== '你' ? '' : w.waiting === '你' || inbox.some(r => needsMe(r) && r.work?.id === w.id) ? '等你看' : '';
 }
 
+// 一间办公室一屏（12-22 改版）：左边是事，等你的在最上；右边是人；底下一行放做完的、参与的人、记忆、用量，点了换掉左边那块
 function projectHtml(p) {
-  const open = projData.filter(w => w.status !== 'done').sort((a, b) => lastAt(b).localeCompare(lastAt(a)));
-  const done = projData.filter(w => w.status === 'done').sort((a, b) => lastAt(b).localeCompare(lastAt(a)));
-  const row = w => `<div class="pw-row" data-act="p-work" data-work="${esc(w.id)}"><span class="pw-title">${esc(w.title)}</span>${w.waiting ? `<span class="pw-wait">等 ${avatar(w.waiting, 'xs')}${esc(nameOf(w.waiting))}</span>` : ''}<span class="run-time">${when(lastAt(w))}</span></div>`;
-  // 12-21 用户：要你处理的放第一页，别的从第二页起
-  const mine = open.filter(needsYou);
-  const ppl = people(projData).map(x => {
+  const byLast = (a, b) => lastAt(b).localeCompare(lastAt(a));
+  const open = projData.filter(w => w.status !== 'done').sort(byLast), done = projData.filter(w => w.status === 'done').sort(byLast);
+  const row = w => {
+    const why = w.status !== 'done' && needsYou(w);
+    return `<div class="pw-row${why ? ' need' : ''}" data-act="p-work" data-work="${esc(w.id)}"><span class="pw-title">${esc(w.title)}</span>${why ? `<span class="pw-why">${why}</span>` : w.waiting ? `<span class="pw-wait">等 ${esc(nameOf(w.waiting))}</span>` : ''}<span class="run-time">${when(lastAt(w))}</span></div>`;
+  };
+  const mine = open.filter(needsYou), who = people(projData);
+  const ppl = () => who.map(x => {
     const u = usageText({ input: x.input, output: x.output, cost: x.cost });
     return `<div class="pp-row">${avatar(x.who, 'sm')}<span class="pp-name">${esc(nameOf(x.who))}</span><span class="pp-n">${x.works.size} 件事</span>${u ? `<span class="run-usage">${u}</span>` : ''}</div>`;
   }).join('');
-  return `${proj.editing ? projectEditHtml(p) : `<div class="proj-title"><h1>${esc(p.room === 'dev' ? p.name : p.roomTitle)}</h1><button class="link-quiet proj-act" data-act="p-edit">改</button>${p.room === 'dev' ? '<button class="link-quiet proj-act" data-act="p-new">＋ 新项目</button>' : ''}</div>`}
-    ${mine.length ? `<h3>等你处理</h3>${mine.map(w => row(w).replace('class="pw-row"', 'class="pw-row need"').replace('<span class="pw-title">', `<span class="pw-why">${needsYou(w)}</span><span class="pw-title">`)).join('')}` : ''}
-    <h3${mine.length ? ' class="g-break"' : ''}>岗位</h3>${window.MassPosts?.html(p.id) || ''}
-    ${p.room === 'legacy' ? `<h3>接管的项目</h3>${projects.filter(x => x.maint).map(x => `<div class="pw-row" data-act="p-goto" data-id="${esc(x.id)}"><span class="pw-title">${esc(x.name)}</span>${x.open ? `<span class="count">${x.open} 件没做完</span>` : ''}</div>`).join('') || '<p class="muted small">还没有。项目「改」里选「不再开发新内容」就交过来了。</p>'}` : ''}
-    ${ppl ? `<h3>参与的人</h3>${ppl}` : ''}
-    <h3>进行中<button class="link-quiet h3-add" data-act="p-add" aria-label="新开一件事">＋</button></h3>${proj.adding ? '<input class="new-work" autocomplete="off" aria-label="新事">' : ''}${openGroups(open.filter(w => !mine.includes(w)), row)}
-    ${done.length ? `<h3><button class="link-quiet fold ${proj.doneOpen ? 'open' : ''}" data-act="p-done">已完成 ${done.length}</button></h3>${proj.doneOpen ? done.map(row).join('') : ''}` : ''}
-    <h3>记忆</h3><div class="mem-kinds">${memKinds()}</div>`;
+  const back = t => `<h3><button class="link-quiet" data-act="p-tab" data-tab="">‹ 返回</button>${t}</h3>`;
+  const maint = p.room === 'legacy' ? projects.filter(x => x.maint) : [];
+  const now = () => `<h3>${p.room === 'editorial' ? '稿件' : '进行中'}<button class="link-quiet h3-add" data-act="p-add">＋ ${p.room === 'editorial' ? '新开一篇' : '新开一件'}</button></h3>${proj.adding ? '<input class="new-work" autocomplete="off" aria-label="新事">' : ''}
+    ${mine.map(row).join('')}${openGroups(open.filter(w => !mine.includes(w)), row)}${open.length || proj.adding ? '' : '<p class="muted">没有进行中的事</p>'}
+    ${p.room === 'legacy' ? `<h3>接管的项目</h3>${maint.map(x => `<div class="pw-row" data-act="p-goto" data-id="${esc(x.id)}"><span class="pw-title">${esc(x.name)}</span>${x.open ? `<span class="pw-wait">${x.open} 件没做完</span>` : ''}</div>`).join('') || '<p class="muted">还没有。项目「改」里选「不再开发新内容」就交过来了。</p>'}` : ''}`;
+  const main = proj.editing ? projectEditHtml(p) : proj.tab === 'done' ? back(`做完的 ${done.length}`) + done.map(row).join('') : proj.tab === 'people' ? back(`参与的人 ${who.length}`) + ppl() : now();
+  const total = usageText(who.reduce((a, x) => ({ input: a.input + x.input, output: a.output + x.output, cost: a.cost + x.cost }), { input: 0, output: 0, cost: 0 }));
+  const memN = MEM_KINDS.reduce((n, k) => n + (projMem.counts[k] || 0), 0);
+  // 「改」「新项目」在窗口标题栏上（game.js），点的就是这里藏着的两个
+  return `<div class="pj" data-room="${esc(p.room)}"><div class="proj-title"><button data-act="p-edit">改</button><button data-act="p-new">＋ 新项目</button></div>
+    <div class="pj-main">${main}</div>
+    <aside class="pj-side">${window.MassPosts?.html(p.id) || ''}</aside>
+    <footer class="pj-foot">${done.length ? `<button class="link-quiet" data-act="p-tab" data-tab="done">做完的 ${done.length}</button>` : ''}${who.length ? `<button class="link-quiet" data-act="p-tab" data-tab="people">参与的人 ${who.length}</button>` : ''}${memN ? `<button class="link-quiet" data-act="p-mem" data-kind="${MEM_KINDS.find(k => projMem.counts[k])}">记忆 ${memN}</button>` : ''}${total ? `<span>${total}</span>` : ''}</footer></div>`;
 }
 
 // 办公室的背景，game.js 按它画
@@ -848,13 +859,14 @@ const LOOKS = [['dev', '白板'], ['dev4', '岛屿地图'], ['dev2', '星图'], 
 function projectEditHtml(p) {
   const places = p.places?.length ? p.places : [{ id: '', name: '', here: true, dirs: p.dirs || [] }];
   const box = d => `<textarea data-device="${esc(d.id)}" rows="${places.length > 1 ? 2 : 3}" spellcheck="false">${esc(d.dirs.join('\n'))}</textarea>`;
+  const f = (name, html) => `<div class="pe-row"><span>${name}</span>${html}</div>`;
   return `<form class="proj-edit" data-id="${esc(p.id)}">
-    <input name="name" value="${esc(p.name)}" autocomplete="off">
-    ${places.length > 1 ? places.map(d => `<label class="proj-dir"><span>${esc(deviceLabel(d, places))}</span>${box(d)}</label>`).join('') : box(places[0])}
-    <select name="scope"><option value="">无</option>${projScopes.map(s => `<option ${s === p.scope ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
-    ${p.room === 'dev' ? `<select name="maint" aria-label="开发状态"><option value="">还在开发新内容</option><option value="1" ${p.maint ? 'selected' : ''}>不再开发新内容：交给老项目维护</option></select>` : ''}
-    ${p.room === 'dev' ? `<select name="look" aria-label="办公室背景"><option value="">背景：自动</option>${LOOKS.map(([id, name]) => `<option value="${id}" ${id === p.look ? 'selected' : ''}>背景：${name}</option>`).join('')}</select>` : ''}
-    <div class="proj-acts"><button class="link-quiet" type="submit">保存</button><button class="link-quiet" type="button" data-act="p-cancel">取消</button><button class="link-quiet danger" type="button" data-act="p-del">${proj.confirmDel ? '再点一次删除' : '删除'}</button></div>
+    ${f('名字', `<input name="name" value="${esc(p.name)}" autocomplete="off">`)}
+    ${places.length > 1 ? places.map(d => f(`文件夹 ${esc(deviceLabel(d, places))}`, box(d))).join('') : f('文件夹', box(places[0]))}
+    ${f('记忆范围', `<select name="scope"><option value="">无</option>${projScopes.map(s => `<option ${s === p.scope ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>`)}
+    ${p.room === 'dev' ? f('状态', `<select name="maint"><option value="">还在开发新内容</option><option value="1" ${p.maint ? 'selected' : ''}>不再开发新内容：交给老项目维护</option></select>`) : ''}
+    ${p.room === 'dev' ? f('办公室背景', `<select name="look"><option value="">自动</option>${LOOKS.map(([id, name]) => `<option value="${id}" ${id === p.look ? 'selected' : ''}>${name}</option>`).join('')}</select>`) : ''}
+    <div class="proj-acts"><button class="button primary" type="submit">保存</button><button class="link-quiet" type="button" data-act="p-cancel">取消</button><button class="link-quiet danger" type="button" data-act="p-del">${proj.confirmDel ? '再点一次删除' : '删除项目'}</button></div>
   </form>`;
 }
 
@@ -958,12 +970,12 @@ $('#project').addEventListener('click', async e => {
     if (act === 'p-del') {
       if (!proj.confirmDel) { proj.confirmDel = true; return renderProject(); }
       await call(window.mass.removeProject(p.id));
-      proj = { id: null, work: null, editing: false, doneOpen: false, mem: null, confirmDel: false };
+      proj = { id: null, work: null, editing: false, tab: '', mem: null, confirmDel: false };
       await loadProjects();
       $('#inbox-link').click();
       return;
     }
-    if (act === 'p-done') { proj.doneOpen = !proj.doneOpen; return renderProject(); }
+    if (act === 'p-tab') { proj.tab = b.dataset.tab; proj.editing = false; return renderProject(); }
     if (act === 'p-mem') { proj.mem = { kind: b.dataset.kind, q: proj.mem?.q || '', open: null }; return renderProject(); }
     if (act === 'p-mem-back') { proj.mem = null; return renderProject(); }
     if (act === 'p-mem-open') { const id = b.closest('.mem-item').dataset.id; proj.mem.open = proj.mem.open === id ? null : id; return renderProject(); }
@@ -1584,7 +1596,7 @@ $('#s-devices').addEventListener('keydown', e => {
 async function openSettings() {
   const state = appState = await call(window.mass.state());
   renderDevices(state);
-  for (const el of document.querySelectorAll('.s-key')) { el.value = ''; el.placeholder = state.keys?.[el.dataset.provider] ? 'key 已存，贴新的换' : '贴上 key，回车'; }
+  for (const el of document.querySelectorAll('.s-key')) { el.value = ''; const has = !!state.keys?.[el.dataset.provider]; el.placeholder = has ? '贴新的 key，回车' : '贴上 key，回车'; el.dataset.has = has ? '1' : ''; el.classList.remove('show'); }
   $('#s-data').value = state.dataDir;
   $('#s-sync').value = shownRemote = state.syncRemote;
   $('#s-vault').value = '';
@@ -1775,7 +1787,7 @@ $('#new-bot').addEventListener('click', () => openBotDialog(null));
 $('#bot-name').addEventListener('click', async () => { await loadBots(); openBotDialog(bots.find(b => b.id === current)); });
 $('#open-settings').addEventListener('click', () => (view === 'settings' ? closeSettings() : openSettings()));
 for (const b of document.querySelectorAll('[data-panel]')) b.addEventListener('click', () => { panel = panel === b.dataset.panel ? null : b.dataset.panel; loadPanel(); });
-$('#inbox-link').addEventListener('click', () => { current = null; renderProjects(); expanded.clear(); showAll = false; listMode = false; cardIndex = 0; lastCard = ''; showView('inbox'); renderBots(); renderInbox(); });
+$('#inbox-link').addEventListener('click', () => { current = null; renderProjects(); expanded.clear(); showAll = false; listMode = false; cardIndex = 0; lobbyTab = ''; lastCard = ''; showView('inbox'); renderBots(); renderInbox(); });
 $('#new-chat').addEventListener('click', async () => {
   if (!current || busy.has(current)) return;
   const { messages } = await call(window.mass.open(current, true));
@@ -2028,7 +2040,7 @@ $('#brain-list').addEventListener('submit', e => e.preventDefault());
 
 // ---------------------------------------------------------------- 机房：模型列表。亮着 = bot 设置里能选。一家一页签，多了分页，能搜
 const MODEL_COLS = 4, MODEL_ROW = 34, MODEL_GAP = 6;
-const modelView = { engine: '', page: 0, q: '' };
+const modelView = { engine: '', page: 0, q: '', all: false };
 async function renderModels() {
   if (!$('#s-models')) return;
   appState = await call(window.mass.state());
@@ -2038,6 +2050,12 @@ function drawModels() {
   const box = $('#s-models'), st = appState, hidden = new Set(st.hiddenModels || []), v = modelView;
   const of = e => st.models.filter(m => engineId(m) === e);
   const engines = Object.keys(ENGINES).filter(e => of(e).length);
+  const lit = st.models.filter(m => !hidden.has(m));
+  if (!v.all) {
+    box.innerHTML = `<div class="mv-head"><span>在用的模型 ${lit.length}</span><button type="button" class="link-quiet" data-models="all">＋ 加模型</button></div>
+      ${engines.map(e => [e, lit.filter(m => engineId(m) === e)]).filter(x => x[1].length).map(([e, ms]) => `<div class="mv-row"><span>${ENGINES[e]}</span><div>${ms.map(m => `<i>${esc(modelShort(m))}</i>`).join('')}</div></div>`).join('')}`;
+    return;
+  }
   if (!engines.includes(v.engine)) v.engine = engines.find(e => of(e).some(m => st.runnable.includes(m))) || engines[0] || '';
   // 亮着的排前面，套餐外的排最后；翻页、点亮时不重排，免得点一下就跑了
   const key = `${v.engine} ${of(v.engine).length}`;
@@ -2058,7 +2076,7 @@ function drawModels() {
     return `<button type="button" class="model-chip${out ? ' outside' : ''}" data-model="${esc(m)}" aria-pressed="${!hidden.has(m)}"${out ? ' title="不在 GOAT 套餐里"' : ''}>${esc(modelShort(m))}</button>`;
   }).join('');
   const tools = search ? `<div class="model-tools"><input id="s-model-q" autocomplete="off" spellcheck="false" placeholder="搜模型" value="${esc(v.q)}">${pages < 2 ? '' : `<button type="button" class="link-quiet" data-page="-1" aria-label="上一页" ${v.page ? '' : 'disabled'}>‹</button><span>${v.page + 1} / ${pages}</span><button type="button" class="link-quiet" data-page="1" aria-label="下一页" ${v.page < pages - 1 ? '' : 'disabled'}>›</button>`}</div>` : '';
-  box.innerHTML = `<div class="model-tabs">${tabs}</div><div class="model-chips">${chips || '<span class="muted">没有这个模型</span>'}</div>${tools}`;
+  box.innerHTML = `<div class="model-tabs"><button type="button" class="link-quiet" data-models="">‹ 返回</button>${tabs}</div><div class="model-chips">${chips || '<span class="muted">没有这个模型</span>'}</div>${tools}`;
   box.querySelector('.model-chips').style.gridAutoRows = `${high}px`;   // CSP 不让写 style 属性
 }
 let modelBoxH = 0;
@@ -2076,6 +2094,8 @@ document.addEventListener('input', e => {
   const q = $('#s-model-q'); q.focus(); q.setSelectionRange(at, at);
 });
 document.addEventListener('click', async e => {
+  const all = e.target.closest?.('[data-models]');
+  if (all) { Object.assign(modelView, { all: !!all.dataset.models, page: 0, q: '', sorted: '' }); return drawModels(); }
   const tab = e.target.closest?.('.model-tab'), turn = e.target.closest?.('.model-tools [data-page]');
   if (tab) { Object.assign(modelView, { engine: tab.dataset.engine, page: 0, q: '' }); return drawModels(); }
   if (turn) { modelView.page += Number(turn.dataset.page); return drawModels(); }
@@ -2281,6 +2301,6 @@ async function refreshVersion() { appState = await call(window.mass.state()); sh
 
 document.addEventListener('keydown', e => {
   if (view !== 'inbox' || listMode || e.target?.matches?.('input, textarea') || document.querySelector('dialog[open]')) return;
-  if (e.key === 'ArrowLeft') document.querySelector('[data-act="card-prev"]:not([disabled])')?.click();
-  if (e.key === 'ArrowRight') document.querySelector('[data-act="card-next"]:not([disabled])')?.click();
+  const d = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[e.key];
+  if (d && document.querySelector('.lb-row')) { e.preventDefault(); cardIndex += d; renderInbox(); }
 });

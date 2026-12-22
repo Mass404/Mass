@@ -29,6 +29,9 @@
     if (!(appState.efforts?.[b.model] || []).length) return '<em class="hr-effort-tag none" title="这个模型没有强度可选">无强度</em>';
     return cell('effort', b.effort ? esc(EFFORT_TEXT[b.effort] || b.effort) : '默认', '换思考强度', `hr-effort-tag${b.effort ? '' : ' unset'}`);
   }
+  // 候补：主模型用不了时顶上，要选别家的；正顶着的标出来
+  const on = b => !!seats.get(b.id)?.standIn;
+  const fallbackCell = b => cell('fallback', b.fallback ? `${on(b) ? '候补中' : '候补'} ${esc(modelShort(b.fallback, b.device))}` : '选候补', b.fallback ? `主模型用不了时换它（${esc(b.fallback)}）` : '主模型用不了时谁顶上', `hr-fall${b.fallback ? '' : ' unset'}${on(b) ? ' on' : ''}`);
   // 点哪一格，就在那一格下面弹出能换的，点一下就换好
   const menu = page.appendChild(Object.assign(document.createElement('div'), { className: 'hr-pop', hidden: true }));
   function drawPop() {
@@ -40,11 +43,13 @@
     if (pop.kind === 'effort') html = opt('', '默认', !b.effort) + appState.efforts[b.model].map(v => opt(v, EFFORT_TEXT[v] || v, v === b.effort)).join('');
     if (pop.kind === 'device') { const devs = [{ id: '*', name: '每台电脑' }, ...appState.devices]; html = devs.map(d => opt(d.id, deviceLabel(d, devs), d.id === b.device)).join(''); }
     if (pop.kind === 'post') html = [...posts].sort((x, y) => !!x.bot - !!y.bot).map(p => opt(p.id, p.label + (p.bot && p.bot !== b.id ? `（换下 ${bots.find(x => x.id === p.bot)?.name || ''}）` : ''), p.bot === b.id)).join('') + (b.post ? opt('', '下岗', false) : '');
-    if (pop.kind === 'model') {
-      const hidden = new Set(appState.hiddenModels || []), can = appState.models.filter(m => !hidden.has(m) || m === b.model);
-      html = `<div class="hr-pop-eng">${Object.keys(ENGINES).filter(e => can.some(m => engineId(m) === e)).map(e => `<button type="button" data-eng="${e}"${e === pop.engine ? ' class="on"' : ''}>${esc(ENGINES[e])}</button>`).join('')}</div><div class="hr-pop-mod">${can.filter(m => engineId(m) === pop.engine).map(m => opt(m, modelShort(m, b.device), m === b.model)).join('')}</div>`;
+    if (pop.kind === 'model' || pop.kind === 'fallback') {
+      const back = pop.kind === 'fallback', cur = back ? b.fallback : b.model;
+      const hidden = new Set(appState.hiddenModels || []), can = appState.models.filter(m => (!hidden.has(m) || m === cur) && (!back || engineId(m) !== engineId(b.model)) && (!back || b.post?.id !== 'editorial-writer' || /gemini/i.test(m)));
+      if (!can.some(m => engineId(m) === pop.engine)) pop.engine = can.length ? engineId(can[0]) : '';
+      html = `<div class="hr-pop-eng">${Object.keys(ENGINES).filter(e => can.some(m => engineId(m) === e)).map(e => `<button type="button" data-eng="${e}"${e === pop.engine ? ' class="on"' : ''}>${esc(ENGINES[e])}</button>`).join('')}</div><div class="hr-pop-mod">${can.filter(m => engineId(m) === pop.engine).map(m => opt(m, modelShort(m, b.device), m === cur)).join('')}${back && cur ? opt('', '不要候补', false) : ''}${can.length ? '' : `<span>没有能选的，去机房点亮${b.post?.id === 'editorial-writer' ? '别家的 Gemini' : '别家的模型'}</span>`}</div>`;
     }
-    menu.className = `hr-pop k-${pop.kind}`;
+    menu.className = `hr-pop k-${pop.kind === 'fallback' ? 'model' : pop.kind}`;
     if (menu.dataset.html !== html) { menu.dataset.html = html; menu.innerHTML = html; }
     // 用 offset 算（窗口缩放时 getBoundingClientRect 对不上），放不下就往上弹
     let x = 0, y = 0; for (let n = at; n && n !== page; n = n.offsetParent) { x += n.offsetLeft; y += n.offsetTop; }
@@ -64,7 +69,7 @@
     if ((b[kind] || '') === v) return;
     const r = await call(window.mass.patchBots([id], { [kind]: v }));
     await load();
-    toast(r.failed[0] || `「${b.name}」换好了`);
+    toast(r.failed[0] || r.notes?.[0] || `「${b.name}」换好了`);
   }
   function draw() {
     for (const id of [...picked]) if (!bots.some(b => b.id === id)) picked.delete(id);
@@ -73,7 +78,7 @@
       <button type="button" class="hr-check" aria-pressed="${picked.has(b.id)}" aria-label="选 ${esc(b.name)}"></button>
       <img class="hr-face" src="../assets/team/c/face_${seats.get(b.id)?.face ?? 0}.png" alt="" draggable="false">
       <span><button type="button" class="hr-name" title="打开员工卡片">${esc(b.name)}</button></span>
-      ${b.lead || b.paused ? `<span>${jobsOf(b)}</span>` : cell('post', jobsOf(b), '换岗位')}<span class="hr-mod">${cell('model', esc(modelLabel(b.model, b.device)), `换模型（${esc(b.model)}）`)}${effortCell(b)}</span>${MassQuota.row(quota[b.id])}${cell('device', esc(b.deviceName || ''), '换电脑')}${stateOf(b)}</div>`).join('');
+      ${b.lead || b.paused ? `<span>${jobsOf(b)}</span>` : cell('post', jobsOf(b), '换岗位')}<span class="hr-mod">${cell('model', esc(modelLabel(b.model, b.device)), `换模型（${esc(b.model)}）`)}${effortCell(b)}${fallbackCell(b)}</span>${MassQuota.row(quota[b.id])}${cell('device', esc(b.deviceName || ''), '换电脑')}${stateOf(b)}</div>`).join('');
     if (list.dataset.html !== html) { list.dataset.html = html; list.innerHTML = html; MassQuota.paint(list); }
     drawPop();
     drawFoot();
@@ -88,7 +93,7 @@
     else if (mode === 'post') html = `<span>${esc(sel[0].name)} 去</span><select class="hr-post" aria-label="岗位"></select>${btn('save-post', '安排', 'primary')}${sel[0].post ? btn('off-post', '下岗') : ''}${btn('back', '取消', 'subtle')}`;
     else if (mode === 'leave') html = `<span>${esc(sel.map(b => b.name).join('、'))} 离职？记忆和对话一起进回收站</span>${btn('save-leave', '确定离职', 'danger')}${btn('back', '取消', 'subtle')}`;
     else if (sel.length) html = `<span>选了 ${sel.length} 个</span>${sel.length === 1 && !sel[0].lead && !sel[0].paused ? btn('post', '安排岗位') : ''}${btn('model', '模型 / 强度')}${btn('device', '换电脑')}${sel.length === 1 ? btn('copy', '复制') : ''}${sel.every(b => b.paused) ? btn('resume', '复工') : btn('pause', '停用')}${btn('leave', '离职', 'danger')}`;
-    else html = `<span class="muted">岗位、模型、强度、电脑点一下就能换；勾几个可以一起换</span><i class="hr-gap"></i>${btn('hire', '＋ 招人', 'primary')}`;
+    else html = `<span class="muted">岗位、模型、强度、候补、电脑点一下就能换；勾几个可以一起换</span><i class="hr-gap"></i>${btn('hire', '＋ 招人', 'primary')}`;
     if (foot.dataset.html === html) return;   // 没变就不重画：正选着模型，别的 bot 状态变了不能把下拉冲掉
     foot.dataset.html = html; foot.innerHTML = html;
     if (mode === 'model') {

@@ -35,7 +35,7 @@ const ctx = vm.createContext({
   console: { error() {}, log() {} },
   readJson: (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } },
   dataDir: () => tmp, agentDir: () => tmp, device: () => ({ id: 'd' }),
-  canRun: () => true, needRun() {}, notifyChanged() {}, send() {}, closeChat() {},
+  canRun: () => true, standing: b => b, needRun() {}, notifyChanged() {}, send() {}, closeChat() {},
   chats: new Map(), simplify: () => [],
   attach: require(path.join(path.dirname(mainFile), 'attach.js')), imagesRoot: () => path.join(tmp, 'chat-images'),
   place: { of: () => ({ here: true }) },

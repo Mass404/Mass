@@ -21,15 +21,15 @@
     list = ps; seats = new Map(t.bots.map(b => [b.id, b])); quota = t.quota || {};
     return list;
   }
-  /** 一个项目的岗位表：一张桌一张卡，缺人的是虚线空位 */
+  /** 一个项目的岗位表：在岗的一人一行，空岗并成一行，点名字安排人 */
   function html(projectId) {
-    const cards = list.filter(p => p.project === projectId).map(p => {
-      const b = seats.get(p.bot);
-      return `<button type="button" class="post-card${b ? '' : ' free'}" data-post="${esc(p.id)}" title="${esc(p.note || '')}">
-        ${b ? `<img src="../assets/team/c/face_${b.face ?? 0}.png" alt="" draggable="false">` : '<i class="post-seat">?</i>'}
-        <b>${esc(p.name)}</b><span>${b ? esc(b.name) : '缺人'}</span>${b ? `<em class="hr-state s-${b.state}" title="${esc(MassQuota.tip(quota[b.id]))}">${STATE[b.state] || ''}${b.state === 'paused' ? '' : MassQuota.tag(quota[b.id])}</em>` : '<em>点一下安排</em>'}</button>`;
+    const mine = list.filter(p => p.project === projectId), at = p => seats.get(p.bot);
+    const rows = mine.filter(at).map(p => {
+      const b = at(p);
+      return `<button type="button" class="post-row" data-post="${esc(p.id)}" title="${esc(p.note || '')}"><img src="../assets/team/c/face_${b.face ?? 0}.png" alt="" draggable="false"><span class="post-who">${esc(b.name)}<i>${esc(p.name)}</i></span><em class="hr-state s-${b.state}" title="${esc(MassQuota.tip(quota[b.id]))}">${STATE[b.state] || ''}${b.state === 'paused' ? '' : MassQuota.tag(quota[b.id])}</em></button>`;
     }).join('');
-    return `<div class="posts">${cards}<button type="button" class="post-card add" data-post=""><i class="post-seat">＋</i><b>加岗位</b></button></div>`;
+    const free = mine.filter(p => !at(p));
+    return `<h3>人<button type="button" class="link-quiet h3-add" data-post="">＋ 加岗位</button></h3>${rows}${free.length ? `<div class="post-free"><span>空着</span>${free.map(p => `<button type="button" class="link-quiet" data-post="${esc(p.id)}" title="点一下安排人">${esc(p.name)}</button>`).join('')}</div>` : ''}`;
   }
 
   function drawLimits() {

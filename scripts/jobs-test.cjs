@@ -188,8 +188,9 @@ function fakeEngine(dev) {
         prompt: async text => {
           // 和三个真引擎一样：用户消息先落进会话记录，再「调模型」
           fs.appendFileSync(session.sessionFile, JSON.stringify({ type: 'message', message: { role: 'user', content: [{ type: 'text', text }] } }) + '\n');
-          ran.push({ device: dev.name, bot: bot.name, prompt: text, roots: bot.roots, readRoots: bot.readRoots, sessionFile: session.sessionFile });
-          const said = await (script[bot.name] || (async () => '做完了'))({ bot, hooks: opts.hooks, prompt: text, aborted });
+          ran.push({ device: dev.name, bot: bot.name, model: bot.model, prompt: text, roots: bot.roots, readRoots: bot.readRoots, sessionFile: session.sessionFile });
+          const said = await (script[bot.name] || (async () => '做完了'))({ bot, hooks: opts.hooks, prompt: text, aborted, file: session.sessionFile });
+          if (said?.error) { session.messages.push(...(said.half ? [{ role: 'assistant', content: [{ type: 'text', text: said.half }] }] : []), { role: 'assistant', content: [], stopReason: 'error', errorMessage: said.error }); return; }
           session.messages.push({ role: 'assistant', content: [{ type: 'text', text: said || '' }] });
         },
         abort() { abort(); }, dispose() {}, subscribe: () => () => {},
@@ -2209,6 +2210,78 @@ async function resumeNear() {
   ok('跑了很久才又断：重新数', run(r.id).resume?.pending && run(r.id).resume.n === 1);
 }
 
+// ---------------------------------------------------------------- 候补模型：主模型断了换别家的接着做
+async function standInTests() {
+  const two = { runnableModels: () => ['ocgo/x', 'cmdcode/y'], knownModels: () => ['ocgo/x', 'ocgo/z', 'cmdcode/y'] };
+  const tool = (file, name, args) => fs.appendFileSync(file, JSON.stringify({ type: 'message', message: { role: 'assistant', content: [{ type: 'text', text: '改了一半' }, { type: 'toolCall', name, arguments: args }] } }) + '\n');
+  A = reboot(DA, two);
+  const bot = () => A.store.get(DA.data, 'near'), last = () => A.store.runs(bot()).at(-1);
+  const go = async (what = '写一份东西') => { const n = ran.length; A.startRun(bot(), { what, name: '活' }); await until(() => !A.active.size, '跑完'); return ran.slice(n); };
+  script['近处'] = async ({ bot }) => (bot.model === 'ocgo/x' ? { error: '429 额度用完了' } : '候补做完了');
+
+  let r = await go();
+  ok('没配候补：照旧失败', r.length === 1 && last().status === 'failed' && last().text.includes('429'));
+  let p = await A.ipc('bots:patch', ['near'], { fallback: 'ocgo/z' });
+  ok('候补不能和主模型同一家', /同一家/.test(p.failed[0]) && !bot().fallback);
+  p = await A.ipc('bots:patch', ['near'], { fallback: 'cmdcode/y' });
+  ok('配上候补', p.done === 1 && bot().fallback === 'cmdcode/y');
+
+  r = await go();
+  ok('一上来就断：候补拿原话从头做', r.map(x => x.model).join() === 'ocgo/x,cmdcode/y' && r[1].prompt === r[0].prompt, JSON.stringify(r.map(x => x.prompt)));
+  ok('交回写明是候补做的，用量记在它名下', last().status === 'done' && /候补做完了[\s\S]*429[\s\S]*候补 y 做的/.test(last().text) && last().usage.model === 'cmdcode/y' && last().usage.input === 200, JSON.stringify(last()));
+  script['近处'] = async () => '主模型好了';
+  r = await go();
+  ok('下一件先用主模型', r.length === 1 && r[0].model === 'ocgo/x' && !last().standIn && last().text === '主模型好了');
+
+  script['近处'] = async ({ bot, file }) => { if (bot.model !== 'ocgo/x') return '接着做完了'; tool(file, 'write', { path: 'a.md' }); return { error: '服务商挂了', half: '改了一半' }; };
+  r = await go();
+  ok('做到一半断：交代要求、做过的步骤，叫它先看现状', r.length === 2 && /写一份东西/.test(r[1].prompt) && /a\.md/.test(r[1].prompt) && /先看清现状/.test(r[1].prompt) && last().status === 'done');
+
+  script['近处'] = async ({ bot, file }) => { if (bot.model !== 'ocgo/x') return '候补填完了'; tool(file, 'bash', { command: 'agent-browser click @e3' }); return { error: '服务商挂了' }; };
+  r = await go();
+  ok('正在往外填时断：停下来问，不自动接', r.length === 1 && last().status === 'ask' && last().options.join() === '接着做,先停着', JSON.stringify(last()));
+  let n = ran.length;
+  A.replyRun('near', last().id, '接着做');
+  await until(() => ran.length > n && !A.active.size, '答完接着做');
+  ok('答了接着做：直接由候补接，不再问', ran.length === n + 1 && ran.at(-1).model === 'cmdcode/y' && /agent-browser/.test(ran.at(-1).prompt) && last().status === 'done' && !last().handoff, JSON.stringify(last()));
+
+  script['近处'] = async () => ({ error: '都挂了', half: '说到一半' });
+  r = await go();
+  ok('候补也不行：停在失败，写清原因，不来回换', r.length === 2 && last().status === 'failed' && /没做完，模型断了：都挂了/.test(last().text));
+
+  let asks = 0;
+  script['近处'] = async ({ bot, hooks, prompt }) => { if (bot.model === 'ocgo/x') return { error: '429' }; if (!asks++) { hooks.ask('选哪个', ['甲']); return ''; } return `听到${/甲/.test(prompt) ? '甲' : ''}`; };
+  await go();
+  ok('候补问了问题', last().status === 'ask' && last().question === '选哪个', JSON.stringify(last()));
+  const file = last().sessionFile; n = ran.length;
+  A.replyRun('near', last().id, '甲');
+  await until(() => ran.length > n && !A.active.size, '答完');
+  ok('答完还是同一个模型、同一段对话接着', ran.length === n + 1 && ran.at(-1).model === 'cmdcode/y' && ran.at(-1).sessionFile === file && last().text.startsWith('听到甲'));
+
+  script['近处'] = async () => '跑了';
+  A.setEngine({ ...fakeEngine(DA), readMessages: talks, ...two, runnableModels: () => ['cmdcode/y'] });
+  r = await go();
+  ok('这台跑不了主模型：直接用候补', r.length === 1 && r[0].model === 'cmdcode/y' && /跑不了/.test(last().text));
+  A.setEngine({ ...fakeEngine(DA), readMessages: talks, ...two });
+  p = await A.ipc('bots:patch', ['near'], { model: 'cmdcode/y' });
+  ok('主模型换到候补那家：候补去掉并说一声', p.done === 1 && !bot().fallback && /重选/.test(p.notes[0]));
+
+  // 另一台派来的
+  await B.ipc('bots:patch', ['far'], { fallback: 'cmdcode/y' }).catch(() => {});
+  B = reboot(DB, two);
+  await B.ipc('bots:patch', ['far'], { fallback: 'cmdcode/y' });
+  script['远程'] = async ({ bot }) => (bot.model === 'ocgo/x' ? { error: '429' } : '候补做的');
+  const id = await sent();
+  await B.work();
+  ok('另一台派来的也换：交回 done，写明候补', stateB(id)?.state === 'done' && /候补 y 做的/.test(resultB(id)), JSON.stringify(stateB(id)));
+
+  const S = require('../src/standin');
+  const call = c => [{ role: 'assistant', content: [{ type: 'toolCall', name: 'bash', arguments: { command: c } }] }];
+  ok('认得出往外发的', ['git push origin main', 'agent-browser fill @e1 "x"', 'npm run release', 'node "D:/a/place.mjs" place 图单.json x'].every(c => S.sending(call(c))));
+  ok('只看不算', ['agent-browser snapshot', 'git status', 'npm test', 'curl https://a.b/c', 'node place.mjs check 图单.json'].every(c => !S.sending(call(c))));
+  ok('主笔的候补只收 Gemini', !!S.refuse({ model: 'cmdcode/g', post: { id: 'editorial-writer' } }, 'ocgo/deepseek') && !S.refuse({ model: 'cmdcode/g', post: { id: 'editorial-writer' } }, 'ocgo/gemini-4-argon'));
+}
+
 // 顺序就是输出的顺序。几组之间不共享任何状态
 const PARTS = {
   dispatchTests, doneTests, pushTests, crashTests, claimTests, rollbackTests, askTests, badJobTests,
@@ -2216,7 +2289,7 @@ const PARTS = {
   fileTests, fileLimitTests, fileReadTests,
   stopQueued, stopRace, stopRunning, stopAbandon, stopLead,
   askFlow, askEarly, askTrust, askStops, askRestart,
-  resumeFar, resumeNear,
+  resumeFar, resumeNear, standInTests,
   waitRemind, progressBeat, beatClaimed, silentTests, jobRunRules,
 };
 

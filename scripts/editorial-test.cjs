@@ -23,6 +23,9 @@ projects.log(data, p.id, w.id, { who: '主笔', kind: '提交', text: '第二版
 ok('再交一版：又等你审，算第 2 版', ed.pieceOf(get()).stage === '待你审' && ed.pieceOf(get()).version === 2);
 projects.log(data, p.id, w.id, { who: '你', kind: '答', text: '通过', ref: projects.approvalRef(get(), '通过') });
 ok('通过了', ed.pieceOf(get()).stage === '已通过' && ed.pieceOf(get()).approved);
+{ const w2 = projects.start(data, p.id, { title: '长稿', by: '用户' }), long = '英文稿（X）：\n# T\n' + 'word '.repeat(2400) + 'END';
+  projects.log(data, p.id, w2.id, { who: '主笔', kind: '备注', text: long });
+  ok('英文稿记成备注：整篇留着，不截断', projects.find(data, w2.id).work.events.some(e => e.text === long)); }
 projects.log(data, p.id, w.id, { who: '编辑', kind: '动手', text: '小黑盒发了', ref: { platform: '小黑盒', url: 'https://www.xiaoheihe.cn/x/1' } });
 ok('有链接：已发布', ed.pieceOf(get()).stage === '已发布' && ed.pieceOf(get()).links[0].url.endsWith('/x/1'));
 { const e = { kind: '动手', who: '编辑', text: '改链接', ref: { platform: '小黑盒', url: 'https://www.xiaoheihe.cn/x/2' } }, was = get();

@@ -86,11 +86,10 @@
 :root[data-theme="pixel"] #main > #team { box-shadow: var(--frame); margin: 2px; }
 
 /* 小标题：深色名牌 */
-:root[data-theme="pixel"] :is(.now-wrap h3, .project h3, #brain-list h3, .settings h2, .memory h3) {
+:root[data-theme="pixel"] :is(.settings h2, .memory h3) {
   display: table; font-family: var(--pix); font-size: 13px; letter-spacing: .14em; color: #fffaee;
   background: var(--dark); padding: 3px 10px 2px; box-shadow: 2px 2px 0 var(--drop);
 }
-:root[data-theme="pixel"] .project h3 :is(.fold, .h3-add) { color: #fffaee; font-family: var(--pix); }
 :root[data-theme="pixel"] :is(.proj-title h1, .work-title, .settings-head h1, dialog h2, .chat-empty-name, .card-who, .title, .card-nav, .run-who, .now-proj, .pw-wait, .run-time, .now-who) { font-family: var(--pix); letter-spacing: .04em; }
 :root[data-theme="pixel"] :is(.proj-title h1, .settings-head h1) { font-size: 24px; }
 
@@ -105,10 +104,10 @@
 
 /* 卡片、对话框：名牌板，顶上一道颜色 */
 :root[data-theme="pixel"] :is(.run.card, dialog) {
-  background: var(--plate); box-shadow: var(--frame), inset 0 6px 0 var(--go);
+  background: var(--plate); box-shadow: var(--frame);
   padding-top: 26px;
 }
-:root[data-theme="pixel"] dialog { border: 0; outline: 2px solid var(--edge); box-shadow: 6px 6px 0 2px var(--drop), inset 0 6px 0 var(--go); }
+:root[data-theme="pixel"] dialog { border: 0; outline: 2px solid var(--edge); box-shadow: 6px 6px 0 2px var(--drop); }
 :root[data-theme="pixel"] dialog::backdrop { background: rgb(30 20 25 / .4); }
 :root[data-theme="pixel"] #bot-form menu { background: var(--plate); }
 :root[data-theme="pixel"] .run.card.ask { box-shadow: var(--frame), inset 0 6px 0 var(--gold); }

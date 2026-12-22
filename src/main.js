@@ -457,7 +457,15 @@ function devices() {
   return place.latestPerName(dataDir());
 }
 
-const canRun = bot => engine.runnableModels().includes(bot.model);
+const canRun = bot => { const can = engine.runnableModels(); return can.includes(bot.model) || (!!bot.fallback && can.includes(bot.fallback)); };
+/** 额度见底了没有（还有备用点数的不算）；见底返回哪一档 */
+function spentOf(bot) {
+  const q = quotaOf(bot);
+  return q?.tight && q.tight.left <= 0 && !q.credits ? `${q.service} ${q.tight.label}的额度用完了` : '';
+}
+const casting = () => ({ runnable: engine.runnableModels(), efforts: engine.modelEfforts?.() || {}, spent: spentOf });
+/** 聊天、整理记忆这类临时用一下的：主模型用不了就拿候补 */
+const standing = bot => standin.choose(bot, casting()).bot;
 const modelName = m => m.split('/').slice(1).join('/') || m;
 
 function needWorking(bot) {
@@ -727,7 +735,7 @@ async function wrapUp(bot, file, { run = null } = {}) {
     const lines = store.memoryLines(before);
     const known = new Map(brain.list(dataDir()).map(e => [e.id, e]));
     const shown = [...new Set(brain.idsIn(fs.readFileSync(file, 'utf8')))].filter(id => known.has(id));
-    const answer = await engine.ask(bot, {
+    const answer = await engine.ask(standing(bot), {
       agentDir: agentDir(),
       system: `你是「${bot.name}」，职责：${bot.duty || '（没写）'}。${run ? `一次活「${run.title}」刚做完` : '一段和用户的对话刚结束'}，原文过几天会删掉，只有记忆和一行流水会长期留下。`,
       prompt: `## 现在的记忆（编号）\n${lines.map((l, i) => `${i + 1}. ${l.replace(/^- /, '')}`).join('\n') || '（空）'}\n\n## 刚结束的${run ? '活' : '对话'}\n${transcript(messages, run ? '' : attach.dirFor(imagesRoot(), bot.id))}\n\n` +
@@ -806,7 +814,7 @@ async function runUpkeep(bot) {
   if (lines.length < 2) throw new Error('记忆太少，不用整理');
   upkeeping.add(bot.id);
   try {
-    const answer = await engine.ask(bot, {
+    const answer = await engine.ask(standing(bot), {
       agentDir: agentDir(),
       system: `你是「${bot.name}」，职责：${bot.duty || '（没写）'}。现在整理你自己的长期记忆。记忆每次都整段放进你的开头，所以要短、准、不重复。`,
       prompt: `## 现在的记忆\n${lines.join('\n')}\n\n## 最近做过的事\n${store.recentText(bot, 30) || '（没有）'}\n\n## 你的定时任务\n${store.schedules(bot).map(s => `- ${s.name || ''}（${store.describe(s)}）：${s.what}`).join('\n') || '（没有）'}\n\n` +
@@ -956,7 +964,7 @@ async function openChat(botId, fresh) {
   const owner = delegation.owner();
   const imageDir = attach.dirFor(imagesRoot(), botId);
   fs.mkdirSync(imageDir, { recursive: true });   // Claude Code 的 --add-dir 要它已经在
-  const session = await engine.open({ ...bot, readRoots: [imageDir], imageDir, kbText: kbText(bot) }, { agentDir: agentDir(), fresh: !sessionFile, sessionFile, recent: store.recentText(bot), colleagues: colleaguesText(botId), machine: machineText(), pinned: pinnedText(bot), hooks: hooksFor(botId, owner, undefined, 0, null, imageDir) });
+  const session = await engine.open({ ...standing(bot), readRoots: [imageDir], imageDir, kbText: kbText(bot) }, { agentDir: agentDir(), fresh: !sessionFile, sessionFile, recent: store.recentText(bot), colleagues: colleaguesText(botId), machine: machineText(), pinned: pinnedText(bot), hooks: hooksFor(botId, owner, undefined, 0, null, imageDir) });
   const chat = { session, owner, unsubscribe: null, lastAt: Date.now() };
   chat.unsubscribe = session.subscribe(e => {
     if (e.type === 'message_update' && e.assistantMessageEvent.type === 'text_delta') { send(botId, { type: 'delta', text: e.assistantMessageEvent.delta }); if (everywhere(botId)) linkTyping(botId, chat, e.assistantMessageEvent.delta); }
@@ -1019,6 +1027,17 @@ function lastAssistantText(messages) {
   return '';
 }
 
+/** 这一轮用哪个模型、怎么开。新活先试主模型；接着跑的沿用这段对话原来的模型，跑不了了才交接 */
+function castFor(bot, run, prompt, fresh) {
+  const env = casting(), pick = standin.choose(bot, env);
+  if (fresh || !run.sessionFile) { delete run.handoff; return { ...pick, fresh, prompt }; }
+  const was = run.model || run.usage?.model || bot.model, hand = run.handoff;
+  delete run.handoff;
+  if (!hand && (was === bot.model || env.runnable.includes(was))) return { bot: standin.as(bot, was, env.efforts), why: was === bot.model ? '' : run.standIn?.why || '', fresh, prompt };
+  const to = hand && env.runnable.includes(hand.model) ? standin.as(bot, hand.model, env.efforts) : pick.bot, why = hand?.why || '这台电脑跑不了';
+  return { bot: to, why: to.model === bot.model ? '' : why, fresh: true, prompt: standin.handover(engine.readMessages(run.sessionFile), { from: was, why, prompt, file: run.sessionFile }) };
+}
+
 async function execRun(bot, run, prompt, { fresh }) {
   active.set(bot.id, run.id);
   const entry = delegation.begin(bot, run);
@@ -1036,12 +1055,22 @@ async function execRun(bot, run, prompt, { fresh }) {
   run.updatedAt = new Date().toISOString();
   store.saveRun(bot, run);
   notifyChanged(bot.id);
-  let session = null;
+  let session = null, cast = castFor(bot, run, prompt, fresh);
+  // 主模型断了就换候补接着做，一次活里最多换一回
+  for (let swapped = false; ; swapped = true) {
+  let broke = '';   // 模型那头出的错（不是活没做好）
+  const using = cast.bot;
+  session = null;
+  run.model = using.model;
+  if (cast.why) run.standIn = { model: using.model, why: cast.why }; else delete run.standIn;
+  Object.assign(run, { status: 'running' });
+  store.saveRun(bot, run);
+  notifyChanged(bot.id);
   try {
     const access = jobQueue.runAccess(run);
-    const scoped = { ...(access.roots.length || access.readRoots.length ? { ...bot, roots: [...bot.roots, ...access.roots], readRoots: access.readRoots } : bot), kbText: kbText(bot) };
+    const scoped = { ...(access.roots.length || access.readRoots.length ? { ...using, roots: [...bot.roots, ...access.roots], readRoots: access.readRoots } : using), kbText: kbText(bot) };
     session = await engine.open(scoped, {
-      agentDir: agentDir(), mode: 'run', fresh, sessionFile: fresh ? null : run.sessionFile, task: run.title, recent: store.recentText(bot),
+      agentDir: agentDir(), mode: 'run', fresh: cast.fresh, sessionFile: cast.fresh ? null : run.sessionFile, task: run.title, recent: store.recentText(bot),
       colleagues: colleaguesText(bot.id),
       machine: machineText(), pinned: pinnedText(bot),
       hooks: hooksFor(bot.id, entry, (question, options, access) => {
@@ -1060,31 +1089,47 @@ async function execRun(bot, run, prompt, { fresh }) {
     });
     run.sessionFile = session.sessionFile;
     store.saveRun(bot, run);
-    await delegation.prompt(entry, session, prompt);
+    await delegation.prompt(entry, session, cast.prompt);
     const error = session.messages.findLast?.(m => m.role === 'assistant')?.errorMessage;
     if (entry.stopped) Object.assign(run, { status: 'failed', text: '被停下了' });
     else if (asked && jobRun) Object.assign(run, jobAsked());
     else if (asked) Object.assign(run, { status: 'ask', question: asked.question, options: asked.options, access: asked.access || null });
-    else if (error && !lastAssistantText(session.messages)) Object.assign(run, { status: 'failed', text: error });
+    // 说到一半模型报错的也算没做完（以前有半截话就记成做完了）
+    else if (error) { broke = error; const half = lastAssistantText(session.messages); Object.assign(run, { status: 'failed', text: half ? `没做完，模型断了：${error}\n\n断之前说到：${half}` : error }); }
     else Object.assign(run, { status: 'done', text: lastAssistantText(session.messages), question: null, options: [] });
   } catch (error) {
+    if (!asked) broke = error.message || String(error);
     Object.assign(run, !entry.stopped && asked && jobRun ? jobAsked() : { status: 'failed', text: entry.stopped ? '被停下了' : error.message || String(error) });
   } finally {
-    delegation.end(entry);
     if (session?.usage) {
       // 接着跑（回复后）累加；会话对象的 usage 只算这一段
       const was = run.usage || {}, u = session.usage;
-      const [head] = bot.model.split('/');
+      const [head] = using.model.split('/');
       run.usage = {
-        engine: head === 'codex' || head === 'claude' ? head : 'pi', model: bot.model,
+        engine: head === 'codex' || head === 'claude' ? head : 'pi', model: using.model,
         input: (was.input || 0) + (u.input || 0), output: (was.output || 0) + (u.output || 0),
         cacheRead: (was.cacheRead || 0) + (u.cacheRead || 0), cost: (was.cost || 0) + (u.cost || 0),
       };
     }
     session?.dispose();
-    active.delete(bot.id);
-    refreshQuota().catch(() => {});
   }
+  const other = broke && !swapped && !entry.stopped && !leaving && standin.next(bot, using.model, casting());
+  if (!other) break;
+  const said = run.sessionFile ? engine.readMessages(run.sessionFile) : [], why = broke.split('\n')[0];
+  // 正在往外填、往外发的时候断了：不自动接，免得发两遍。问一句，答了再由候补接（castFor 看 run.handoff）
+  if (standin.sending(said)) {
+    asked = { question: standin.askText(using.model, other.model, why), options: ['接着做', '先停着'] };
+    const ask = jobRun ? jobAsked() : { status: 'ask', question: asked.question, options: asked.options, access: null };
+    Object.assign(run, ask, ask.status === 'ask' ? { handoff: { model: other.model, why } } : {});
+    break;
+  }
+  store.addActivity(bot, 'run', `「${run.title}」${standin.short(using.model)} 断了，换 ${standin.short(other.model)} 接着做：${why}`);
+  cast = { bot: other, why: other.model === bot.model ? '' : why, fresh: true, prompt: standin.handover(said, { from: using.model, why, prompt: cast.prompt, file: run.sessionFile }) };
+  }
+  delegation.end(entry);
+  active.delete(bot.id);
+  refreshQuota().catch(() => {});
+  if (run.status === 'done' && run.standIn) run.text = `${run.text}\n\n${standin.doneNote(bot.model, run.standIn.model, run.standIn.why)}`;
   // Mass 正在退出：会话是跟着掐掉的，不是出错。盘上留着 running，下次打开接着做
   if (leaving && !entry.stopped) return new Promise(() => {});
   // 派到别台的活：记下结果送到没有；还欠着结果、又没在问你的，这一轮记成 remote 等着被叫醒
@@ -1294,7 +1339,7 @@ function publicBot(b) {
   const ids = new Set([b.device, place.me(), ...devices().map(d => d.id)].filter(id => id !== place.EVERYWHERE));
   const at = Object.fromEntries([...ids].map(id => [id, place.paths(dataDir(), raw, id || place.of(dataDir(), b.id).device)]));
   if (!b.device && !b.here) at[''] = { workdir: raw.workdir || '', allow: raw.allow || [] };   // 老 bot、又还不知道 Mass-PC 是哪台
-  return { id: b.id, name: b.name, duty: b.duty, note: b.note, jobs: raw.jobs || [], gearAdd: raw.gearAdd || [], gearOff: raw.gearOff || [], limits: raw.limits || [], talk: raw.talk || [], model: b.model, effort: raw.effort || '', workdir: b.workdir, ownDir: b.workdir === b.dir, allow: b.allow, lead: !!b.lead, paused: !!b.paused, post: b.post ? { id: b.post.id, project: b.post.project, name: b.post.name, room: b.post.room, label: posts.label(b.post) } : null, device: b.device, deviceName: b.deviceName, here: b.here, at };
+  return { id: b.id, name: b.name, duty: b.duty, note: b.note, jobs: raw.jobs || [], gearAdd: raw.gearAdd || [], gearOff: raw.gearOff || [], limits: raw.limits || [], talk: raw.talk || [], model: b.model, effort: raw.effort || '', fallback: raw.fallback || '', workdir: b.workdir, ownDir: b.workdir === b.dir, allow: b.allow, lead: !!b.lead, paused: !!b.paused, post: b.post ? { id: b.post.id, project: b.post.project, name: b.post.name, room: b.post.room, label: posts.label(b.post) } : null, device: b.device, deviceName: b.deviceName, here: b.here, at };
 }
 
 // 模型列表里藏哪些：记在数据目录 models.json 的 hidden（按模型名一个键，同步时逐个合并，两台一份）；只管 bot 设置里的下拉，不管能不能跑
@@ -1356,7 +1401,7 @@ let checking = false;
 const askWith = bot => (system, prompt) => {
   let timer;
   return Promise.race([
-    engine.ask(bot, { agentDir: agentDir(), system, prompt }),
+    engine.ask(standing(bot), { agentDir: agentDir(), system, prompt }),
     new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('模型 5 分钟没回')), 5 * 60 * 1000); }),
   ]).finally(() => clearTimeout(timer));
 };
@@ -1664,11 +1709,11 @@ function needIdle(bot, then) {
 }
 // 人事部：勾了几个人一起改（换模型 / 换电脑 / 停用 / 复工）。一个一个来，有人改不了不耽误别人；返回 { done, failed: [原因] }
 handle('bots:patch', (ids, change) => {
-  const { model, effort, device, paused } = change || {};
+  const { model, effort, device, paused, fallback } = change || {};
   const levels = m => engine.modelEfforts?.()[m] || [];
   if (model !== undefined && !engine.knownModels().includes(model)) throw new Error(`没有这个模型：${model}`);
   let done = 0;
-  const failed = [];
+  const failed = [], notes = [];
   for (const id of [...new Set(Array.isArray(ids) ? ids.map(String) : [])]) {
     try {
       const bot = store.get(dataDir(), id);
@@ -1677,17 +1722,24 @@ handle('bots:patch', (ids, change) => {
         if (store.runs(bot).some(r => r.status === 'ask' || r.status === 'remote')) throw new Error(`${bot.name} 还有事没收尾（等你回话，或等另一台交回），处理完再停用`);
       }
       if (device && device !== bot.device) needIdle(bot, '换电脑');
+      if (fallback) {
+        const why = standin.refuse({ ...bot, model: model ?? bot.model }, fallback, { known: engine.knownModels(), canSee: engine.canSee });
+        if (why) throw new Error(why);
+      }
       const at = levels(model ?? bot.model);
       if (effort && !at.includes(effort)) throw new Error(`${bot.name} 的模型没有「${effort}」这档思考强度`);
       // 只换了模型、没说强度：新模型没有原来那一档就回到默认
       const level = effort ?? (model !== undefined && bot.effort && !at.includes(bot.effort) ? '' : undefined);
-      store.patch(dataDir(), id, { model, effort: level, device, paused });
+      // 主模型换到了候补那一家：候补就没用了，去掉让他重选
+      const drop = fallback === undefined && model !== undefined && bot.fallback && standin.service(model) === standin.service(bot.fallback);
+      store.patch(dataDir(), id, { model, effort: level, device, paused, fallback: drop ? '' : fallback });
+      if (drop) notes.push(`${bot.name} 的候补和新模型是同一家，去掉了，重选一个`);
       if (chats.get(id) && !chats.get(id).session.isStreaming) closeChat(id);
       done++;
     } catch (error) { failed.push(error.message); }
   }
   notifyChanged('');
-  return { done, failed };
+  return { done, failed, notes };
 });
 // 岗位：项目页和人事部用同一份
 handle('posts:list', () => posts.list(dataDir()).map(p => ({ ...p, label: posts.label(p), gear: gear.equippedIds(dataDir(), { jobs: p.job ? [p.job] : [], gearAdd: p.gearAdd, gearOff: p.gearOff }).length })));
@@ -1806,6 +1858,7 @@ handle('projects:memory', (id, opts) => { const r = roomMem.browse(dataDir(), id
 handle('works:done', (projectId, workId, input) => projects.done(dataDir(), projectId, workId, input || {}));
 // ---------------------------------------------------------------- 编辑部稿件（src/editorial.js）
 // 稿件页：用户审稿（通过 / 打回）、交给编辑、发完清理本机素材。文稿另存到 GitHub 私有仓库 MassEditorial
+const standin = require('./standin');
 const editorial = require('./editorial');
 const edProject = () => projects.projects(dataDir()).find(p => posts.roomOf(p).room === 'editorial');
 const edMedia = workId => editorial.mediaDir(app.getPath('userData'), workId);
@@ -1856,7 +1909,7 @@ function edBot() {
   if (!bot) throw new Error('主笔岗还没人，在人事部安排一个');
   const run = engine.runnableModels();
   if (run.includes(bot.model)) return bot;
-  const other = ['cmdcode/google/gemini-helium', 'ocgo/gemini-4-argon'].find(m => run.includes(m));
+  const other = [bot.fallback, 'cmdcode/google/gemini-helium', 'ocgo/gemini-4-argon'].filter(x => /gemini/i.test(x || '')).find(m => run.includes(m));
   if (!other) throw new Error('这台电脑跑不了 Gemini，去机房填 key');
   return { ...bot, model: other, effort: '' };
 }
