@@ -617,6 +617,8 @@
   // 3 层（12-22 用户）：四间专业办公室，人按专业坐；手上有哪个项目的活，就坐到那个项目的房间里去
   defineRoom({ kind: 'pro1', order: 45, split: () => [{ kind: 'code' }, { kind: 'art' }] });
   defineRoom({ kind: 'pro2', order: 46, split: () => [{ kind: 'plan' }, { kind: 'test' }] });
+  // 实习生办公室（12-22 用户）：各家的免费档坐这间；右边空着给以后的
+  defineRoom({ kind: 'juniors', order: 52, split: () => [{ kind: 'intern' }, { kind: 'spare' }] });
   defineRoom({ kind: 'second', order: 50, split: () => [{ kind: 'mass' }, { kind: 'legacy' }] });
   defineRoom({ kind: 'press', order: 51, split: () => [{ kind: 'editorial' }, { kind: 'publishing' }] });
   defineRoom({ kind: 'ground2', beside: true, split: () => [{ kind: 'lead' }, { kind: 'hr' }] });
@@ -628,6 +630,7 @@
   pro('art', '美术室', ['#ecd5da', '#dfc2c9']);
   pro('plan', '策划室', ['#e4dcc0', '#d6cca9']);
   pro('test', '测试室', ['#cfe0d6', '#bbd1c4']);
+  pro('intern', '实习生办公室', ['#bfe0f2', '#aad0e6']);
   fixed('editorial', '编辑部', ['#ecd3bd', '#e0c3a9'], { art: 'editorial_half' });
   fixed('publishing', '发行部', ['#ecdca8', '#dfcd93'], { art: 'publishing_half' });
   // 老项目维护：不再开发新内容的项目（荒诞日常、网友……）不单占房间，都归这间，牌子上的数是它们加起来的
@@ -1123,6 +1126,7 @@
     { name: '派活接口', icon: 'i_key', sw: '#f-mcp', state: '#f-mcp-state', more: ['#f-mcp-copy'] },
     { name: '键鼠共享', icon: 'i_wrench', state: '#f-df-state', more: ['#f-df-more'], sw: ['#f-df-act', '#f-df'], row: '#f-df-row', wide: true },   // 设置多，占一整行排成一排（半宽时挤成两行乱糟糟）
     { name: '浏览器', icon: 'i_search', sw: '#f-browser', more: ['#f-browser-site', '#f-browser-login', '#f-headed-row'], wide: true },
+    { name: '云端机器', icon: 'i_server', sw: '#f-colab', state: '#f-colab-state', more: ['#f-colab-more'], wide: true },   // Colab：出图、训练
     { name: '截图', icon: 'i_note', sw: '#f-shot', state: '#f-shot-state', more: ['#f-shot-more', '#f-shot-chat'], wide: true },
   ];
   // 机房：三台引擎，一台一行；右边是它的动作按钮（安装 / 登录 / 退出），登录要的授权码出现在中间
@@ -1133,8 +1137,8 @@
     { name: 'Codex', icon: 'i_server', state: '#f-codex-state', sw: ['#f-codex-act'], more: ['#f-codex-code-row', '#q-codex'] },
     { name: 'Claude Code', icon: 'i_server', state: '#f-claude-state', sw: ['#f-claude-act'], more: ['#f-claude-code-row', '#q-claude'] },
     { name: 'Antigravity', icon: 'i_server', state: '#f-agy-state', sw: ['#f-agy-act'], more: ['#f-agy-code-row'] },
-    { name: 'Gemini API', icon: 'i_key', sw: ['#s-key-gemini'], more: ['#s-gemini-use'], key: true },
-    { name: 'MiniMax', icon: 'i_key', sw: ['#s-key-minimax'], more: ['#s-minimax-use', '#q-minimax'], key: true },   // 不是 bot 的模型：配音、出图用
+    { name: 'Gemini API · 免费', icon: 'i_key', sw: ['#s-key-gemini'], more: ['#s-gemini-use'], key: true },   // 免费档：只给实习生用
+    { name: 'MiniMax', icon: 'i_key', sw: ['#s-key-minimax'], more: ['#s-minimax-use', '#q-minimax'], key: true },   // 配音、出图谁都能用
     { name: '模型列表', icon: 'i_book', more: ['#s-models'], wide: true },   // 亮着的才出现在 bot 设置的模型下拉里
   ];
   // 金库：数据放哪、跟 GitHub 同步、钥匙口令。「高级」折叠去掉，同步仓库直接摆出来

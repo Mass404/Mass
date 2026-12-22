@@ -39,7 +39,7 @@ const costOf = u => (Number.isFinite(u?.cost) && u.cost > 0 ? u.cost : null);
 const RUN_KIND = { running: 'run', remote: 'run', ask: 'ask', waiting: 'wait', failed: 'bad', done: 'ok' };
 const JOB_KIND = { queued: 'wait', claimed: 'run', running: 'run', ask: 'ask', done: 'ok', failed: 'bad', lost: 'bad', stopped: 'bad', withdrawn: 'off', abandoned: 'off' };
 
-function make({ dataDir, store, place, canRun, active, chatting, jobQueue, syncOn, syncedAt, firstLineOf, facesFile, now = () => Date.now() }) {
+function make({ dataDir, store, place, canRun, active, chatting, jobQueue, syncOn, syncedAt, firstLineOf, facesFile, offDuty = () => '', now = () => Date.now() }) {
   const jobList = () => jobs.list(dataDir()).filter(j => !j.unknown);
   const open = j => !jobs.isFinal(dataDir(), j.id);
 
@@ -122,6 +122,7 @@ function make({ dataDir, store, place, canRun, active, chatting, jobQueue, syncO
       device: b.deviceName || '', here: b.here, face: faces[b.id], post: b.post?.id || '',
       fallback: b.fallback || '', effort: b.effort || '', job: b.post?.job || b.post?.id?.split('-').pop() || (b.jobs || [])[0] || '',
       ...(b.here ? local(b, isToday) : remote(b, all, reg)),
+      ...(b.here && b.intern && offDuty(b) ? { state: 'offline', off: offDuty(b) } : {}),   // 免费额度用完：下班，趴在桌上睡
       ...(b.paused ? { state: 'paused', deny: `「${b.name}」停用了，在人事部复工了才接活` } : {}),
     }));
     cards.sort((a, b) => b.lead - a.lead);

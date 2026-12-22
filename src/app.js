@@ -625,7 +625,7 @@ function renderInbox() {
   const row = r => {
     const open = expanded.has(r.id);
     const o = runOrigin(r);
-    const preview = r.status === 'running' ? '…' : r.status === 'waiting' ? `等能跑 ${modelLabel(r.need)} 的设备` : r.status === 'remote' ? '等另一台交回' : firstLine(r.status === 'ask' || r.type === 'brain' ? r.question : r.text);
+    const preview = r.status === 'running' ? (r.off ? '下班了，额度恢复了接着做' : '…') : r.status === 'waiting' ? `等能跑 ${modelLabel(r.need)} 的设备` : r.status === 'remote' ? '等另一台交回' : firstLine(r.status === 'ask' || r.type === 'brain' ? r.question : r.text);
     return `<article class="run ${r.status} ${needsMe(r) ? 'unread' : ''} ${open ? 'open' : ''}" data-run="${esc(r.id)}" data-bot="${esc(r.botId)}">
       <div class="run-row" data-act="toggle">
         ${r.type === 'brain' ? `<span class="avatar brain">${ico('brain')}</span>` : avatar(r.botName)}
@@ -909,7 +909,7 @@ function projectHtml(p) {
   const craft = () => `<h3>手上的活</h3>${(proj.room || []).map(w => `<div class="pw-row" data-act="p-goto" data-id="${esc(w.project)}" data-work="${esc(w.id)}"><span class="pw-title">${esc(w.title)}</span><span class="pw-wait">${esc(w.projectName)}</span></div>`).join('') || '<p class="muted">手上没有活。派活在项目的事里点「派给…」，或者跟主管说。</p>'}`;
   const main = p.pro && !proj.tab ? craft() : proj.editing ? projectEditHtml(p) : proj.tab === 'done' ? back(`做完的 ${done.length}`) + done.map(row).join('') : proj.tab === 'people' ? back(`参与的人 ${who.length}`) + ppl() : now();
   const total = usageText(who.reduce((a, x) => ({ input: a.input + x.input, output: a.output + x.output, cost: a.cost + x.cost }), { input: 0, output: 0, cost: 0 }));
-  const memN = MEM_KINDS.reduce((n, k) => n + (projMem.counts[k] || 0), 0);
+  const memN = p.room === 'intern' ? 0 : MEM_KINDS.reduce((n, k) => n + (projMem.counts[k] || 0), 0);
   // 「改」「新项目」在窗口标题栏上（game.js），点的就是这里藏着的两个
   return `<div class="pj" data-room="${esc(p.room)}"><div class="proj-title"><button data-act="p-edit">改</button><button data-act="p-new">＋ 新项目</button></div>
     <div class="pj-main">${main}</div>
@@ -1576,9 +1576,11 @@ async function openBotDialog(bot) {
   const chosen = bot?.model || appState.runnable[0] || appState.models[0];
   $('#f-lead').checked = !!bot?.lead;
   // 机房「模型列表」里藏起来的不列；这个 bot 正在用的总留着，不然一打开设置就被换掉
-  pickable = appState.models.filter(m => m === chosen || !(appState.hiddenModels || []).includes(m));
+  // 免费档只坐实习生办公室：在岗的按岗位列，没上岗的都列，选了免费档就是实习生
+  const free = m => (appState.free || []).includes(engineId(m)), seat = bot?.lead ? 'other' : botPost?.room;
+  pickable = appState.models.filter(m => m === chosen || (!(appState.hiddenModels || []).includes(m) && (!seat || (seat === 'intern') === free(m)) && !(free(m) && (appState.outside || []).includes(m))));
   const engines = Object.keys(ENGINES).filter(e => pickable.some(m => engineId(m) === e));
-  $('#f-engine').innerHTML = engines.map(e => `<option value="${e}">${ENGINES[e]}${appState.keys?.[e] === false ? '（没填 key）' : ''}</option>`).join('');
+  $('#f-engine').innerHTML = engines.map(e => `<option value="${e}">${ENGINES[e]}${(appState.free || []).includes(e) ? '（免费，实习生）' : ''}${appState.keys?.[e] === false ? '（没填 key）' : ''}</option>`).join('');
   $('#f-engine').value = engineId(chosen);
   renderModelPick(chosen);
   renderEfforts(chosen, bot?.effort || '');
@@ -1708,11 +1710,17 @@ function keyMarks(state) {
   }
 }
 
+/** 免费档没法查还剩多少：只写今天做了几件、几点被限、几点回来 */
+function internUse(state) {
+  const x = state.interns?.gemini || {}, at = t => { const d = new Date(t), hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; return d.toDateString() === new Date().toDateString() ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`; };
+  $('#s-gemini-use').textContent = ['只给实习生用', `今天 ${x.n || 0} 件`, x.until ? `下班了，${at(x.until)} 回来` : x.hitAt ? `上次用完 ${at(x.hitAt)}` : ''].filter(Boolean).join(' · ');
+}
 async function openSettings() {
   const state = appState = await call(window.mass.state());
   renderDevices(state);
   for (const el of document.querySelectorAll('.s-key')) { el.value = ''; el.classList.remove('show'); }
   keyMarks(state);
+  internUse(state);
   $('#s-data').value = state.dataDir;
   $('#s-sync').value = shownRemote = state.syncRemote;
   $('#s-vault').value = '';
@@ -2250,6 +2258,11 @@ function showFeatures(f) {
   $('#f-awake').checked = f.keepAwake;
   $('#f-weather').checked = f.weather !== false;
   $('#f-shot').checked = f.screenshot;
+  $('#f-colab').checked = f.colab;
+  $('#f-colab').disabled = !f.colabReady;
+  $('#f-colab-pick').hidden = f.colabReady;
+  if (document.activeElement !== $('#f-colab-cap')) $('#f-colab-cap').value = f.colabCap || '';
+  showColab(f.colabNow, f);
   const cx = f.codex || {};
   // 引擎两行一个样：中间是状态，右边一个动作（安装 / 登录）
   $('#f-codex-state').textContent = cx.busy ? cx.step : cx.error ? cx.error : !cx.installed ? '没装' : !cx.loggedIn ? '没登录' : `${cx.models} 个模型`;
@@ -2364,6 +2377,30 @@ async function setFeature(patch) {
   }
 }
 
+// 云端机器：开着几台、在跑什么、今天花了多少（12-22）
+let colabReady = false;
+function showColab(v, f) {
+  if (f) colabReady = f.colabReady;
+  if (!v) return;
+  const on = v.machines.map(m => `${m.name}${m.job ? `：${m.step} · ${m.job}` : '：空着，10 分钟没活就关'}`);
+  const parts = !colabReady ? ['还没选 Colab 命令行'] : !v.on ? ['没开'] : [...(on.length ? on : ['没开机']), v.queue ? `排着 ${v.queue}` : '', `今天花了 ${v.spent} 点`, v.balance === null ? '' : `余额 ${v.balance}`, v.others ? `另有 ${v.others} 台不是 Mass 开的` : '', v.trouble || ''];
+  $('#f-colab-state').textContent = parts.filter(Boolean).join(' · ');
+  $('#f-colab-state').title = v.history.map(h => `${h.rc ? '没成' : '做完'}　${h.name}　${h.seconds} 秒　${h.points} 点${h.why ? `　${h.why}` : ''}`).join('\n');
+  $('#f-colab-stop').hidden = !(v.machines.length || v.others);
+}
+window.mass.onColab(v => showColab(v));
+$('#f-colab').addEventListener('change', e => setFeature({ colab: e.target.checked }));
+$('#f-colab-cap').addEventListener('change', e => setFeature({ colabCap: e.target.value.trim() || 0 }));
+$('#f-colab-pick').addEventListener('click', async () => { try { showFeatures(await call(window.mass.colabPick())); } catch (err) { toast(err.message); } });
+$('#f-colab-stop').addEventListener('click', async e => {   // 先关 Mass 自己开的；还有别处开的，再问一句
+  const b = e.currentTarget, all = !!b.dataset.sure; delete b.dataset.sure; b.disabled = true; b.textContent = '在关…';
+  let label = '全关';
+  try {
+    const v = await call(window.mass.colabStopAll(all)); showColab(v);
+    if (v.others) { label = `不是 Mass 开的 ${v.others} 台也关？`; b.dataset.sure = '1'; setTimeout(() => { delete b.dataset.sure; b.textContent = '全关'; }, 8000); } else toast('都关了');
+  } catch (err) { toast(err.message); }
+  b.disabled = false; b.textContent = label;
+});
 $('#f-awake').addEventListener('change', e => setFeature({ keepAwake: e.target.checked }));
 $('#f-weather').addEventListener('change', e => { setFeature({ weather: e.target.checked }); window.MassGame?.weather?.(); });
 $('#f-browser').addEventListener('change', e => setFeature({ browser: e.target.checked }));

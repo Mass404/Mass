@@ -36,11 +36,11 @@ const engine = {
     };
     S.subscribe = fn => { listener = fn; return () => { if (listener === fn) listener = () => {}; }; };
     S.emit = e => listener(e);
-    S.followUp = async text => { S.queue.push(text); };
+    S.steer = async text => { S.queue.push(text); };   // 干活时说的话当场插进去
     S.abort = async () => {};
     S.dispose = () => { S.disposed = true; };
-    S.getSteeringMessages = () => [];
-    S.getFollowUpMessages = () => [...S.queue];
+    S.getSteeringMessages = () => [...S.queue];
+    S.getFollowUpMessages = () => [];
     S.prompt = text => {
       S.isStreaming = true;
       return (async () => {
@@ -65,7 +65,7 @@ function boot() {
   };
   const req = Module.createRequire(MAIN);
   const mod = { exports: {} };
-  const src = fs.readFileSync(MAIN, 'utf8') + '\n;module.exports = { setEngine: e => { engine = e; }, setWin: w => { win = w; }, place, chats };';
+  const src = fs.readFileSync(MAIN, 'utf8') + '\n;module.exports = { setEngine: e => { engine = e; }, setWin: w => { win = w; }, place, chats, running, active };';
   vm.compileFunction(src, ['require', 'module', 'exports', '__filename', '__dirname', 'process', 'console'], { filename: MAIN })(
     id => (id === 'electron' ? electron : req(id)), mod, mod.exports, MAIN, SRC,
     { env: {}, argv: [], platform: process.platform, pid: 4242 }, { log() {}, error() {} });
@@ -111,6 +111,7 @@ const idleCount = () => M.events.filter(e => e.type === 'idle').length;
     ok('第一问：发出去开始跑', await M.ipc('chat:send', 'boss', '第一问') === 'sent');
     ok('第二问：在跑，排队', await M.ipc('chat:send', 'boss', '第二问') === 'queued');
     ok('第三问：在跑，排队', await M.ipc('chat:send', 'boss', '第三问') === 'queued');
+    ok('插进去的话后面附了「先回他」', opened[0].queue.length === 2 && opened[0].queue.every(q => q.includes('回他这句')), JSON.stringify(opened[0].queue));
     await until(() => threadLines().length === 3, '三句用户的话记入 thread');
     const snap = await M.ipc('chat:open', 'boss', false);
     const texts = snap.messages.map(m => `${m.kind}:${m.text}`);
@@ -151,6 +152,18 @@ const idleCount = () => M.events.filter(e => e.type === 'idle').length;
     ok('跑着的对话超过 2 小时也不换新段', opened.length === openedBefore && !cur.disposed && M.chats.get('boss').session === cur && snap2.busy === true, `opened=${opened.length} disposed=${cur.disposed} busy=${snap2.busy}`);
     gateC();
     await until(() => idleCount() === 2, '第二轮结束');
+
+    // ---- 它另有一件活在跑：话转给那件活，对话这边照样回
+    const run = { id: 'r1', title: '发《点灯》', status: 'running' }, bot = { id: 'boss', name: '每台电脑', runsDir: path.join(root, 'runs') };
+    M.running.set('r1', { bot, run, kids: new Set() }); M.active.set('boss', 'r1');
+    let asked = '';
+    onPrompt = async (S, text) => { asked = text; S.messages.push({ role: 'user', content: text }); };
+    ok('活在跑时说话：对话这边照样发出去', await M.ipc('chat:send', 'boss', '小红书也发了') === 'sent');
+    await until(() => idleCount() === 3, '第三轮结束');
+    ok('那件活收到原话', run.says?.length === 1 && run.says[0].text.includes('小红书也发了') && run.says[0].who === '用户', JSON.stringify(run.says));
+    ok('对话这边知道有件活在跑，被要求先回话', asked.includes('发《点灯》') && asked.includes('只用一两句话回他'), asked);
+    const snap3 = await M.ipc('chat:open', 'boss', false);
+    ok('聊天框里只看得到用户的原话', snap3.messages.some(m => m.kind === 'user' && m.text === '小红书也发了') && !JSON.stringify(snap3.messages).includes('Mass 附注'));
   } catch (e) { fail++; console.log('FAIL 抛错', e.stack); }
   try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
   console.log(fail ? `\n${fail} failed` : '\nall passed');

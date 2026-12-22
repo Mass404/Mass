@@ -5,8 +5,8 @@ const { redact } = require('./redact');
 
 const MAX_DEPTH = 2;   // 层数有限，免得互相转来转去
 
-function make({ store, dataDir, active, needWorking = () => {}, needPost = () => {}, needRun, execRun, workRef, logWork, firstLineOf, usageLine, dispatchRemote }) {
-  const place = require('./place');
+function make({ store, dataDir, active, needWorking = () => {}, needPost = () => {}, needRun, execRun, workRef, logWork, firstLineOf, usageLine, dispatchRemote, offDuty = () => '' }) {
+  const place = require('./place'), interns = require('./interns');
   const running = new Map();  // 运行编号 → { bot, run, kids, stopped }，run 是 execRun 手里那份记录
   const live = new Map();     // 运行编号 → 正在跑的会话
 
@@ -82,7 +82,11 @@ function make({ store, dataDir, active, needWorking = () => {}, needPost = () =>
     if (!target) throw new Error(`没有叫「${name}」的同事`);
     if (target.id === from.id) throw new Error('不能找自己');
     needWorking(target);
-    needPost(target, (workId ? workRef(workId) : by.run?.work)?.project);
+    const free = interns.isIntern(target);   // 实习生：不挂在项目的事上，也不派到别台
+    if (free) {
+      const no = interns.refuseTask(task) || (!place.of(dataDir(), target.id).here ? `「${target.name}」是实习生，只在它自己那台电脑上派` : '') || offDuty(target);
+      if (no) throw new Error(no);
+    } else needPost(target, (workId ? workRef(workId) : by.run?.work)?.project);
     // 绑在别台的：不在这里跑，写进队列就返回，不等
     if (dispatchRemote && !place.of(dataDir(), target.id).here) return dispatchRemote({ target, task, from, depth, by, work: () => (workId ? workRef(workId) : by.run?.work) });
     place.needDispatchable(dataDir(), target);   // 在建运行、往事里记派活之前
@@ -92,7 +96,7 @@ function make({ store, dataDir, active, needWorking = () => {}, needPost = () =>
     const run = { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), from: from.name, depth: depth + 1, parent: by.run ? { bot: from.id, run: by.run.id } : null, ...(root ? { jobRoot: root } : {}), scheduleId: null, title: `来自${from.name}：${redact(task).split('\n')[0].slice(0, 30)}`, startedAt: new Date().toISOString(), sessionFile: null, seen: true };
     const text = `同事「${from.name}」请你帮忙：\n\n${task}\n\n做完后把要交回的结果完整写在最后一条消息里，它会原样交给「${from.name}」。最后一条消息第一行先用一句话写结论，再写细节；只写对方用得上的，别铺开。`;
     // 挂在哪件事：明说了 work 就用它，否则沿用父活挂的
-    const at = workId ? workRef(workId) : by.run?.work;
+    const at = free ? null : workId ? workRef(workId) : by.run?.work;
     if (at) { run.work = at; logWork(at, { who: from.name, kind: '派活', text: firstLineOf(task), ref: { run: run.id, bot: target.name } }, target.name); }
     // 父活记下子活：改的是 execRun 手里那份对象，不然它收尾时会把 children 覆盖掉
     if (by.run) { (by.run.children ||= []).push({ bot: target.id, run: run.id, name: target.name }); store.saveRun(by.bot, by.run); }

@@ -6,6 +6,7 @@ const fs = require('./fsturn');
 const path = require('path');
 const crypto = require('crypto');
 const projects = require('./projects');
+const interns = require('./interns');
 
 const FIXED = [
   { room: 'mass', name: 'Mass', scope: 'mass', title: 'Mass' },
@@ -18,6 +19,8 @@ const FIXED = [
   { room: 'art', name: '美术室', scope: '美术', title: '美术室', pro: true },
   { room: 'plan', name: '策划室', scope: '策划', title: '策划室', pro: true },
   { room: 'test', name: '测试室', scope: '测试', title: '测试室', pro: true },
+  // 实习生办公室（12-22 用户）：各家的免费档坐这间，一家一张桌，只做公开资料的零活，规矩在 interns.js
+  { room: 'intern', name: '实习生办公室', scope: null, title: '实习生办公室' },
 ];
 const PRO = new Set(FIXED.filter(f => f.pro).map(f => f.room));
 const isPro = room => PRO.has(room);
@@ -26,6 +29,8 @@ const isShared = room => PRO.has(room) || room === 'editorial' || room === 'publ
 const DEV = { room: 'dev', title: '项目办公室' };
 
 const OUT = ['ask-first', 'no-password'];   // 对外的岗位默认带上：发布先问、不碰密码
+const INTERN_NOTE = '公开资料的零活：搜集、翻译、摘要、初筛、试新模型。用的是免费模型，不能给它没公开的东西，做的要复核。';
+const MEDIA_NOTE = '用 MiniMax 出图、配音。听活的是免费的 Gemini，不能给它没公开的东西，做的要复核。';
 const SEED = [
   { room: 'code', key: 'lead', name: '主程', job: 'coder', limits: ['no-password'], note: '大功能、难的 bug、发版。发版前要有测试室的检查结果。' },
   { room: 'code', key: 'coder', name: '程序', job: 'coder', limits: ['no-password'], note: '小改动、修 bug、老项目维护（老项目只修不加新内容）。' },
@@ -35,6 +40,8 @@ const SEED = [
   { room: 'editorial', key: 'writer', name: '主笔', job: 'writer', limits: ['no-password'], note: '用户的代笔，以用户的名义写文稿。只写、只研究怎么写好；配图和发布不归它。' },
   { room: 'editorial', key: 'editor', name: '编辑', job: 'editor', limits: ['no-publish', 'no-password'], note: '配图、加链接和平台组件、做小红书贴图版，把内容填进发布页（发布由用户点），看数据和评论、找选题。' },
   { room: 'editorial', key: 'video', name: '视频', job: 'video', limits: ['no-publish', 'no-password'], note: '只做视频，专门精进做视频；发布交给编辑。' },
+  { room: 'intern', key: 'gemini', name: 'Gemini 实习生', job: '', limits: [], note: INTERN_NOTE },
+  { room: 'intern', key: 'minimax', name: 'MiniMax 实习生', job: '', gearAdd: ['minimax-image', 'make-voice'], limits: [], note: MEDIA_NOTE },
   { room: 'publishing', key: 'release', name: '发行', job: 'publisher', gearAdd: ['store-shot', 'week-stats', 'research'], limits: OUT, note: '所有在售游戏的传包、商店页、更新公告、激活码，看销量、评价和流量。' },
 ];
 
@@ -52,15 +59,28 @@ function roomOf(p) {
 }
 
 /** 启动时：缺的固定项目补上；第一次把固定房间的岗位摆好，之后以文件为准（删掉的不再冒出来） */
-function ensure(dataDir, { ready = true } = {}) {
+function ensure(dataDir, { ready = true, internReady = true } = {}) {
   const old = read(dataDir), wait = old.length && !ready && !old.some(p => p.id === 'code-lead');   // 有别的电脑还是旧版：先不换，旧版不认识新房间
-  for (const f of FIXED) if (!(f.pro && wait)) if (!projects.projects(dataDir).some(p => roomOf(p) === f)) projects.addSeed(dataDir, { name: f.name, dirs: [], scope: f.scope });
-  if (fs.existsSync(file(dataDir))) { reshapeEditorial(dataDir); if (!wait) reshapePro(dataDir); return; }
+  const fresh = !fs.existsSync(file(dataDir));
+  let interns = false;   // 实习生办公室是这次才有的：两张桌子只在这时候摆，之后删了不再冒出来
+  for (const f of FIXED) {
+    if ((f.pro && wait) || (f.room === 'intern' && !fresh && !internReady)) continue;
+    if (projects.projects(dataDir).some(p => roomOf(p) === f)) continue;
+    projects.addSeed(dataDir, { name: f.name, dirs: [], scope: f.scope });
+    if (f.room === 'intern') interns = true;
+  }
+  if (!fresh) { reshapeEditorial(dataDir); if (!wait) reshapePro(dataDir); if (interns) addInterns(dataDir); return; }
   const all = projects.projects(dataDir);
   const of = room => projects.seedId(FIXED.find(f => f.room === room).name);
   write(dataDir, SEED.map(({ room, key, ...s }) => ({
     id: `${room}-${key}`, project: all.find(p => roomOf(p).room === room)?.id || of(room), name: s.name, job: s.job || '', gearAdd: s.gearAdd || [], gearOff: [], limits: s.limits || [], note: s.note || '', createdAt: '2026-12-20T00:00:00.000Z',
   })));
+}
+
+function addInterns(dataDir) {
+  const all = read(dataDir), project = projects.projects(dataDir).find(p => roomOf(p).room === 'intern').id;
+  const more = SEED.filter(s => s.room === 'intern' && !all.some(p => p.id === `intern-${s.key}`)).map(({ room, key, ...s }) => ({ id: `${room}-${key}`, project, ...s, gearAdd: s.gearAdd || [], gearOff: [], createdAt: '2026-12-22T00:00:00.000Z' }));
+  write(dataDir, [...all, ...more]);
 }
 
 // 编辑部从五个岗改成主笔 / 编辑 / 视频（12-20 用户定）。老布局（还有「运营」岗）才动，一次就好；在岗的人跟着走
@@ -155,7 +175,8 @@ function remove(dataDir, postId) { write(dataDir, read(dataDir).filter(p => p.id
 function refuse(dataDir, bot, projectId) {
   const post = bot.post;
   const proj = projectId && projects.projects(dataDir).find(p => idsOf(p).includes(projectId));
-  if (proj && isPro(roomOf(proj).room)) return `${roomOf(proj).title}不是项目，写明这件活是哪个项目的`;
+  if (interns.isIntern(bot)) return proj && roomOf(proj).room !== 'intern' ? `「${bot.name}」是实习生，用的是免费模型，不接项目的活，只做公开资料的零活：不要带 project 和 work，把要查的东西写清楚就行` : '';
+  if (proj && (isPro(roomOf(proj).room) || roomOf(proj).room === 'intern')) return `${roomOf(proj).title}不是项目，写明这件活是哪个项目的`;
   if (!post || !projectId || isShared(post.room)) return '';
   if (!proj || proj.id === post.project) return '';
   if (post.room === 'legacy' && proj.maint) return '';   // 老项目维护接标了 maint 的项目

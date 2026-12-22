@@ -28,10 +28,10 @@
     // 项目室：谁正在做这个项目，做完各回各的办公室
     const maintIds = new Set(room === 'legacy' ? window.MassMaint?.() || [] : []);
     const here = projRoom ? [...seats.values()].filter(b => b.at && (b.at === projectId || maintIds.has(b.at)) && !mine.some(p => p.bot === b.id)) : [];
-    const doing = here.map(b => `<div class="post-row"><img src="../assets/team/c/face_${b.face ?? 0}.png" alt="" draggable="false"><span class="post-who">${esc(b.name)}<i>${esc(list.find(p => p.id === b.post)?.name || '')}</i></span><em class="hr-state s-${b.state}">${STATE[b.state] || ''}</em></div>`).join('');
+    const doing = here.map(b => `<div class="post-row"><img src="../assets/team/c/face_${b.face ?? 0}.png" alt="" draggable="false"><span class="post-who">${esc(b.name)}<i>${esc(list.find(p => p.id === b.post)?.name || '')}</i></span><em class="hr-state s-${b.state}">${(b.off ? '下班了' : STATE[b.state]) || ''}</em></div>`).join('');
     const rows = mine.filter(at).map(p => {
       const b = at(p);
-      return `<button type="button" class="post-row" data-post="${esc(p.id)}" title="${esc(p.note || '')}"><img src="../assets/team/c/face_${b.face ?? 0}.png" alt="" draggable="false"><span class="post-who">${esc(b.name)}<i>${esc(p.name)}</i></span><em class="hr-state s-${b.state}" title="${esc(MassQuota.tip(quota[b.id]))}">${STATE[b.state] || ''}${b.state === 'paused' ? '' : MassQuota.tag(quota[b.id])}</em></button>`;
+      return `<button type="button" class="post-row" data-post="${esc(p.id)}" title="${esc(p.note || '')}"><img src="../assets/team/c/face_${b.face ?? 0}.png" alt="" draggable="false"><span class="post-who">${esc(b.name)}<i>${esc(p.name)}</i></span><em class="hr-state s-${b.state}" title="${esc(MassQuota.tip(quota[b.id]))}">${(b.off ? '下班了' : STATE[b.state]) || ''}${b.state === 'paused' ? '' : MassQuota.tag(quota[b.id])}</em></button>`;
     }).join('');
     const free = mine.filter(p => !at(p));
     if (projRoom) return `<h3>正在做</h3>${doing || '<p class="muted">现在没人在做</p>'}${mine.length ? `<h3>人</h3>${rows}` : ''}${free.length ? `<div class="post-free"><span>空着</span>${free.map(p => `<button type="button" class="link-quiet" data-post="${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div>` : ''}`;

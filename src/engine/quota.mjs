@@ -128,7 +128,10 @@ export function fromMiniMax(j) {
     ...one('5h', '5 小时', m.current_interval_used_percent, m.current_interval_total_percent, m.current_interval_status, m.end_time),
     ...one('week', '每周', m.current_weekly_used_percent, m.current_weekly_total_percent, m.current_weekly_status, m.weekly_end_time),
   ] : []);
-  if (!tiers.length) throw new Error('MiniMax 没说额度');
+  if (!tiers.length) {   // 记下它给的是什么样：只记字段名和状态号，不记数
+    const shape = `顶层{${Object.keys(j || {}).join()}} model_remains=${Array.isArray(j?.model_remains) ? `${j.model_remains.length}条` : '没有'}${m ? ` {${Object.keys(m).join()}} 状态=${m.current_interval_status}/${m.current_weekly_status}` : ''}`;
+    throw Object.assign(new Error('MiniMax 没说额度'), { shape: shape.slice(0, 600) });
+  }
   return { tiers };
 }
 export async function askMiniMax(key, fetch = globalThis.fetch) {

@@ -48,8 +48,16 @@ const errOf = async fn => { try { await fn(); return ''; } catch (e) { return e.
   ok('MiniMax：5 小时和每周，key 只送国内站', keys(q) === '5h:8 week:19' && q.tiers[0].resetsAt === soon && sent.url.startsWith('https://api.minimax.cn/') && sent.o.headers.Authorization === 'Bearer mk' && sent.o.redirect === 'error', JSON.stringify(q));
   ok('MiniMax：用完算 100，不限的不列', keys(Q.fromMiniMax(mm({ current_interval_status: 2, current_weekly_status: 3 }))) === '5h:100');
   ok('MiniMax：按量付费的 key 说清楚查不到', /不是包月套餐/.test(await errOf(() => Q.askMiniMax('x', net(200, { base_resp: { status_code: 1003, status_msg: 'x' } })))) && /不是包月套餐/.test(await errOf(() => Q.askMiniMax('x', net(401, null)))) && /没说额度/.test(await errOf(() => Q.fromMiniMax({}))));
+  const odd = (() => { try { Q.fromMiniMax({ base_resp: { status_code: 0 }, model_remains: [{ model_name: 'general', left_count: 777 }] }); } catch (e) { return e; } })();
+  ok('MiniMax：看不懂的回话记下字段名，不记数', /left_count/.test(odd.shape) && !/777/.test(odd.shape), odd.shape);
   const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.html'), 'utf8'), js = fs.readFileSync(path.join(__dirname, '..', 'src', 'quotaui.js'), 'utf8');
   ok('页面载入了额度，机房五家都有位置', html.includes('quotaui.js') && ['ocgo', 'cmdcode', 'codex', 'claude', 'minimax'].every(k => html.includes(`data-quota="${k}"`)) && !/style\s*=/.test(js));
+  {   // 没查到的原因只写一遍（12-22 用户截图：重复了）
+    const el = { dataset: { quota: 'minimax' }, innerHTML: '', querySelectorAll: () => [] }, w = { mass: { quota: () => ({ minimax: { error: '没说额度' } }) } };
+    require('vm').runInNewContext(js, { window: w, document: { querySelector: () => null, querySelectorAll: () => [el] }, MutationObserver: class { observe() {} }, setInterval() {}, $: () => null, esc: s => s, call: x => x });
+    await w.MassQuota.engines();
+    ok('没查到的原因只写一遍', el.innerHTML.split('没说额度').length === 2, el.innerHTML);
+  }
   // 几时恢复：照所在地的钟点，不照电脑的时区
   const page = off => { const w = { MassGame: { offset: () => off } }; require('vm').runInNewContext(js, { window: w, document: { querySelector: () => null, querySelectorAll: () => [] }, MutationObserver: class { observe() {} }, setInterval() {}, $: () => null, esc: s => s, call: null }); return w.MassQuota.full({ tiers: [{ key: 'week', label: '每周', left: 50, resetsAt: '2026-01-05T18:52:00Z' }] }); };
   ok('恢复时间照所在地算', page(28800).includes('1/6 02:52恢复') && page(-28800).includes('1/5 10:52恢复'), page(28800));

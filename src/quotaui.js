@@ -28,7 +28,7 @@ window.MassQuota = (() => {
     const all = await call(window.mass.quota(force));
     for (const el of document.querySelectorAll('[data-quota]')) {
       const id = el.dataset.quota;
-      el.innerHTML = full(all[id]) + (all[id]?.error ? `<div class="q-err">${esc(all[id].error)}</div>` : '');
+      el.innerHTML = full(all[id]);
       paint(el);
     }
   }

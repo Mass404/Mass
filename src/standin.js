@@ -1,5 +1,6 @@
 // 候补模型（12-22 用户定）：每个 bot 可以再配一个别家的模型，主模型用不了时顶上；下一件活先试主模型，好了自然换回来。
 // 换的时机：跑不了、额度用完、服务商报错（引擎自己已经重试过）。活做错了、权限没批、被停下，换模型解决不了，不换。
+const interns = require('./interns');
 const textOf = c => (typeof c === 'string' ? c : Array.isArray(c) ? c.filter(x => x.type === 'text').map(x => x.text).join('') : '');
 const service = m => String(m || '').split('/')[0];
 const short = m => String(m || '').split('/').slice(1).pop() || String(m || '');
@@ -8,6 +9,8 @@ const short = m => String(m || '').split('/').slice(1).pop() || String(m || '');
 function refuse(bot, fallback, { known, canSee } = {}) {
   if (!fallback) return '';
   if (known && !known.includes(fallback)) return `没有这个模型：${fallback}`;
+  if (interns.isIntern(bot)) return '实习生不配候补：免费额度用完就下班，不拿付费的顶';
+  if (interns.isFree(fallback)) return '免费档只给实习生用，不当候补';
   if (service(fallback) === service(bot.model)) return `候补和主模型是同一家的，会一起断，换别家的`;
   if (bot.post?.id === 'editorial-writer' && !/gemini/i.test(fallback)) return '文字都由 Gemini 写，主笔的候补也要选 Gemini';
   if (bot.post?.id === 'editorial-editor' && canSee && !canSee(fallback)) return `${short(fallback)} 看不了图，编辑要挑图、核对截图，换一个`;

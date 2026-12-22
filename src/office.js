@@ -220,8 +220,8 @@ window.MassOffice = ({ page, label, hue, money, icon, arrange, onPick }) => {
       for (const s of Object.keys(label)) st.el.classList.toggle(`s-${s}`, s === b.state);
       st.el.classList.toggle('lead', b.lead);
       st.el.style.setProperty('--h', hue(b));
-      st.el.setAttribute('aria-label', `${b.name}，${label[b.state]}`);
-      st.el.title = [b.name, label[b.state], b.duty].filter(Boolean).join(' · ');
+      st.el.setAttribute('aria-label', `${b.name}，${(b.off ? '下班了' : label[b.state])}`);
+      st.el.title = [b.name, (b.off ? '下班了' : label[b.state]), b.duty].filter(Boolean).join(' · ');
       if (st.art.width !== deskW(b) + 2 * OX) { st.art.width = deskW(b) + 2 * OX; st.art.height = CH; }
       const html = plateHtml(b);
       if (st.html !== html) st.plate.innerHTML = st.html = html;

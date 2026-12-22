@@ -186,7 +186,7 @@ const norm = p =>String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLower
 /** 一段话 / 一个工作目录属于哪个项目：目录在项目目录里，或话里提到项目目录、项目名。目录只认存在的。 */
 function match(dataDir, { text = '', dir = '' } = {}) {
   const { isPro, roomOf } = require('./posts');
-  const t = norm(text), d = norm(dir), all = projects(dataDir).filter(p => !isPro(roomOf(p).room));   // 专业办公室不是项目，事不挂在它们名下
+  const t = norm(text), d = norm(dir), all = projects(dataDir).filter(p => !isPro(roomOf(p).room) && roomOf(p).room !== 'intern');   // 专业办公室、实习生办公室不是项目，事不挂在它们名下
   const live = p => localDirs(dataDir, p).filter(x => fs.existsSync(x)).map(norm);
   // 目录比名字准：先看所有项目的目录，再看名字（路径里碰巧带着别的项目名不算）
   const byDir = all.find(p => live(p).some(x => (d && (d === x || d.startsWith(x + '/'))) || (t && t.includes(x))));

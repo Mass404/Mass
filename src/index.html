@@ -95,7 +95,7 @@
         <div class="set-row"><span class="set-name">OpenCode Go</span><input id="s-key-ocgo" class="s-key" data-provider="ocgo" type="password" autocomplete="off" placeholder="key"></div><div id="q-ocgo" data-quota="ocgo"></div>
         <div class="set-row"><span class="set-name">Command Code</span><input id="s-key-cmdcode" class="s-key" data-provider="cmdcode" type="password" autocomplete="off" placeholder="key"></div>
         <div class="set-row"><span class="set-name">MiniMax</span><span id="s-minimax-use" class="set-value key-note">配音、出图</span><input id="s-key-minimax" class="s-key" data-provider="minimax" type="password" autocomplete="off" placeholder="key"></div>
-        <div class="set-row"><span class="set-name">Gemini API</span><span id="s-gemini-use" class="set-value key-note">免费档：发过去的内容谷歌会留用，没公开的稿子别走这</span><input id="s-key-gemini" class="s-key" data-provider="gemini" type="password" autocomplete="off" placeholder="key"></div>
+        <div class="set-row"><span class="set-name">Gemini API</span><span id="s-gemini-use" class="set-value key-note">只给实习生用</span><input id="s-key-gemini" class="s-key" data-provider="gemini" type="password" autocomplete="off" placeholder="key"></div>
         <div id="q-minimax" data-quota="minimax"></div><div id="q-cmdcode" data-quota="cmdcode"></div><div id="q-codex" data-quota="codex"></div><div id="q-claude" data-quota="claude"></div>
         <div class="set-row"><span class="set-name">Codex</span><span id="f-codex-state" class="set-value"></span><button type="button" id="f-codex-act" class="link-quiet"></button></div>
         <div class="set-row sub" id="f-codex-code-row" hidden><span class="set-name">授权码</span><input id="f-codex-code" autocomplete="off" spellcheck="false"><button type="button" class="link-quiet" data-code="codex">提交</button></div>
@@ -134,6 +134,9 @@
           <label class="set-row sub" data-df-paired title="另一台复制的东西也能在这台粘贴"><span class="set-name">剪贴板</span><span class="set-value"></span><input type="checkbox" class="switch" id="f-df-clip"></label>
         </div>
         <label class="set-row"><span class="set-name">派活接口</span><span class="set-value"><span id="f-mcp-state"></span><button type="button" id="f-mcp-copy" class="link-quiet">复制连接命令</button></span><input type="checkbox" class="switch" id="f-mcp"></label>
+
+        <label class="set-row"><span class="set-name">云端机器</span><span class="set-value" id="f-colab-state"></span><input type="checkbox" class="switch" id="f-colab"></label>
+        <div class="set-row sub" id="f-colab-more"><label class="colab-cap" title="Colab 的点数。到了就全关，新活排着等第二天">每天最多 <input id="f-colab-cap" inputmode="decimal" autocomplete="off"> 点</label><button type="button" id="f-colab-pick" class="link-quiet">选 colab.exe</button><button type="button" id="f-colab-stop" class="link-quiet">全关</button></div>
 
         <h2>设备</h2>
         <div id="s-devices" class="devices"></div>

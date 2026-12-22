@@ -100,6 +100,18 @@ const TOOLS = [
   },
   { ...CAL, inputSchema: { ...CAL.inputSchema, properties: { ...CAL.inputSchema.properties, who: { type: 'string', description: '你是谁，比如 Claude Code' } } } },
   {
+    name: 'colab',
+    description: '把重活（Blender 出图、训练）交给谷歌云端机器。send 派一份，返回编号；result 看结果和日志；cancel 取消；status 看开着几台、今天花了多少点。机器连着用，传过的文件不重传，没活 10 分钟自动关；每天的点数上限由用户定，没定或到了就排着等。出图用 highmem，显卡机只留给训练和大模型。',
+    inputSchema: { type: 'object', required: ['action'], properties: {
+      action: { type: 'string', enum: ['send', 'result', 'cancel', 'status'] }, id: { type: 'string', description: 'result / cancel：编号' },
+      name: { type: 'string', description: '这份活叫什么' }, machine: { type: 'string', enum: ['highmem', 'cpu', 't4', 'l4', 'a100'], description: '默认 highmem' },
+      files: { type: 'array', description: '传过去的：from 是这边的文件或文件夹，to 是 /content/ 开头的路径', items: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } } } },
+      setup: { type: 'string', description: '装机的 bash 命令，同一台机器只跑一次' }, run: { type: 'string', description: '要跑的 bash 命令，在 /content 里跑；结果别写在传过去的文件上' },
+      get: { type: 'array', description: '取回来的：from 是那边的路径（可带 *），to 是这边的文件夹（全路径）', items: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } } } },
+      env: { type: 'object', description: '环境变量；不要放 key' }, minutes: { type: 'number', description: '最多跑多久，默认 60' },
+    } },
+  },
+  {
     name: 'recall',
     description: '搜 Mass 的大脑（所有 bot 和 agent 共用的长期记忆：约定、规范、经验，只有用户验收过的「现行」才搜得到）。动手做不熟的事之前先搜一下。返回 [{ id, title, body, kind, scope, status }]。',
     inputSchema: { type: 'object', properties: { query: { type: 'string', description: '关键词或一句话' }, scope: { type: 'string', description: '只看某个范围（项目 scope，如 hvz / crawler / workbench / mass），不填就全搜' } }, required: ['query'] },
@@ -136,6 +148,7 @@ function start({ port, token, api, onError }) {
     works: a => api.works(a),
     work: a => api.work(a),
     calendar: a => api.calendar(a),
+    colab: a => api.colab(a),
     recall: a => api.recall(a),
     brain_propose: a => api.brainPropose(a),
     tasks: a => api.list({ bot: a.bot, n: Math.max(1, Math.min(50, Number(a.n) || 10)) }),

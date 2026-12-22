@@ -256,3 +256,8 @@ body.g-on #main #chat.is-lead > .chat-body { display: contents !important; }
 #chat.is-lead > .composer { grid-area: 4 / 2 / 5 / 3; }
 #chat.is-lead #panel { width: auto; margin: 8px; z-index: 1; }
 body.g-on #chat.is-lead :is(.log, .composer) { padding-left: 20px; padding-right: 20px; }
+
+/* 工具房 · 云端机器（12-22） */
+.colab-cap { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+body.g-on #main #f-colab-cap { width: 64px !important; flex: none; text-align: center; }
+#f-colab-state { white-space: normal; }

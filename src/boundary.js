@@ -21,7 +21,7 @@ function inside(p, root) {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
-const allowed = (p, roots) => [...roots, os.tmpdir()].some(r => inside(p, path.resolve(r)));
+const allowed = (p, roots, tmp = true) => [...roots, ...(tmp ? [os.tmpdir()] : [])].some(r => inside(p, path.resolve(r)));
 
 // 命令里像路径的片段：盘符路径、/d/ 这种、~、带 .. 的相对路径
 const PATH_TOKENS = [
@@ -103,17 +103,22 @@ function ownOutput(p, workdir) {
 }
 
 /** 检查一次工具调用。没问题返回 null；越界返回 { path, folder }（folder = 要放行就放行哪个文件夹） */
-function check(toolName, input, { cwd, roots, ownOutputs = false }) {
+// 文件工具自己会先去掉开头的 @、认 file:// 和各种空格，这里照样来一遍，不然 @C:\\x 看着像文件夹里的东西
+function fileArg(raw) {
+  const s = String(raw).replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, ' ').trim().replace(/^@/, '');
+  try { return /^file:\/\//.test(s) ? require('url').fileURLToPath(s) : s; } catch { return s; }
+}
+function check(toolName, input, { cwd, roots, ownOutputs = false, tmp = true }) {
   const candidates = [];
   if (FILE_TOOLS[toolName]) {
     const p = input?.[FILE_TOOLS[toolName]];
-    if (p) candidates.push(p);
+    if (p) candidates.push(fileArg(p));
   } else if (toolName === 'bash' || toolName === 'powershell') {
     candidates.push(...commandPaths(input?.command));
   } else return null;
   for (const raw of candidates) for (const base of !FILE_TOOLS[toolName] && raw.startsWith('..') ? relBases(input.command, raw, cwd) : [cwd]) {
     const p = toNative(raw, base);
-    if (allowed(p, roots)) continue;
+    if (allowed(p, roots, tmp)) continue;
     if (ownOutputs && ownOutput(p, cwd)) continue;
     if (!FILE_TOOLS[toolName] && driveMissing(p)) continue;
     let isFile;

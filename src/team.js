@@ -100,7 +100,7 @@
   function frontHtml(b) {
     const t = b.today;
     return `
-      <div class="tb-head"><span class="tb-org">MASS</span><span class="tb-slot"></span><span class="tb-led" title="${LABEL[b.state]}"></span></div>
+      <div class="tb-head"><span class="tb-org">MASS</span><span class="tb-slot"></span><span class="tb-led" title="${esc(b.off || LABEL[b.state])}"></span></div>
       <div class="tb-photo"><span class="tb-px">${document.body.classList.contains('g-on') ? `<img class="tb-pixface" src="../assets/team/c/face_${b.face}.png" alt="" draggable="false">` : `<img src="../assets/team/a/avatar-${b.face + 1}.svg" alt="" draggable="false">`}</span>${emote[b.state] || ''}</div>
       <div class="tb-info">
       <div class="tb-name">${esc(b.name)}</div>
@@ -108,7 +108,7 @@
       <div class="tb-prog"><i></i></div>
       <div class="tb-facts">
         <span>${icons.chip}${esc(modelLabel(b.model, bots.find(x => x.id === b.id)?.device))}</span>
-        ${b.device ? `<span>${b.state === 'offline' ? icons.unplug : icons.pc}${esc(b.device)}</span>` : ''}
+        ${b.device ? `<span>${b.state === 'offline' && !b.off ? icons.unplug : icons.pc}${esc(b.device)}</span>` : ''}
       </div>
       <div class="tb-foot">
         ${t && t.cost > 0 ? `<span class="tb-cost" title="今天">${money(t.cost)}</span>` : ''}
@@ -172,7 +172,7 @@
       for (const s of Object.keys(LABEL)) h.el.classList.toggle(`s-${s}`, s === b.state);
       h.el.classList.toggle('lead', b.lead);
       h.el.style.setProperty('--h', HUES[b.face]);
-      h.badge.setAttribute('aria-label', `${b.name}，${LABEL[b.state]}`);
+      h.badge.setAttribute('aria-label', `${b.name}，${b.off || LABEL[b.state]}`);
       const front = frontHtml(b), back = backHtml(b, i);
       if (h.html.front !== front) h.front.innerHTML = h.html.front = front;
       if (h.html.back !== back) h.back.innerHTML = h.html.back = back;

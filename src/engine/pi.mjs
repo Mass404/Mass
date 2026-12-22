@@ -13,6 +13,7 @@ import {
 import { execFile } from 'node:child_process';
 import { workTools, calendarTools, checkupTools, minimaxTools } from './tools.mjs';
 import secretenv from '../secretenv.js';
+import interns from '../interns.js';
 import * as providers from './providers.mjs';
 
 // Mass 认识的模型接口见 providers.mjs。key 不写进文件，也不放进环境变量（bot 的 shell 会继承）：用 setRuntimeApiKey 只放在 pi 的内存里。
@@ -135,6 +136,22 @@ function shellTools(cwd, settingsManager) {
 }
 
 const text = t => ({ content: [{ type: 'text', text: t }], details: {} });
+
+// 实习生（免费档）只有这几样：自己那个文件夹的读写，和看公开网页。没有命令行，也没有 Mass 的别的工具
+// 带了出图、配音装备的多那几样 MiniMax 工具（12-22 用户定：MiniMax 实习生管出图和音频）
+const INTERN_TOOLS = ['read', 'write', 'edit', 'ls', 'web_read'];
+const internTools = intern => [defineTool({
+  name: 'web_read', label: '看网页',
+  description: '打开一个公开网址，回网页里的文字和链接。长的分页给。不能登录、不能提交表单。',
+  parameters: Type.Object({
+    url: Type.String({ description: '完整网址，http 或 https' }),
+    page: Type.Optional(Type.Number({ description: '第几页，从 1 开始' })),
+  }),
+  async execute(_id, params) { return text(await intern.web(params)); },
+}), ...minimaxTools(intern.minimax).map(t => defineTool({
+  name: t.def.name, label: t.def.name, description: t.def.description, parameters: Type.Unsafe(t.def.inputSchema),
+  async execute(_id, params) { return text(await t.call(params)); },
+}))];
 
 // bot 自己能用的 Mass 工具。hooks 由主进程给：真正读写定时和收件箱的是主进程。
 function massTools(hooks, mode) {
@@ -272,7 +289,7 @@ ${bot.workFolder ? `这件事自己的文件夹：${bot.workFolder}\n图、截�
  * 打开 bot 的一段会话。
  * mode: chat（和用户聊，接着最近一段或 fresh 开新的）| run（定时运行：fresh 新开，或 sessionFile 接着某一次）
  */
-export async function open(bot, { agentDir, mode = 'chat', fresh = false, sessionFile = null, task = '', recent = '', colleagues = '', machine = '', pinned = '', hooks }) {
+export async function open(bot, { agentDir, mode = 'chat', fresh = false, sessionFile = null, task = '', recent = '', colleagues = '', machine = '', pinned = '', hooks, intern = null }) {
   if (!runtime) throw new Error('pi 还没准备好');
   await keyReady;
   const [provider, ...rest] = bot.model.split('/');
@@ -280,7 +297,8 @@ export async function open(bot, { agentDir, mode = 'chat', fresh = false, sessio
   if (!found) throw new Error(`没有这个模型：${bot.model}`);
   const { model, thinkingLevel } = thinkingConfig(found, bot.effort);
   process.env.MASS_RUN_ID = crypto.randomUUID();
-  const cwd = bot.workdir;
+  if (interns.isIntern(bot) && !intern) throw new Error('免费档的模型要按实习生的规矩开');   // 漏了哪个入口也不会把资料带过去
+  const cwd = intern ? intern.folder : bot.workdir;
   const settingsManager = SettingsManager.create(cwd, agentDir);
   const dir = mode === 'run' ? bot.runsDir : bot.sessionsDir;
   fs.mkdirSync(dir, { recursive: true });
@@ -288,19 +306,20 @@ export async function open(bot, { agentDir, mode = 'chat', fresh = false, sessio
     cwd,
     agentDir,
     settingsManager,
-    appendSystemPromptOverride: base => [...base, ...systemAppend(bot, mode, task, recent, colleagues, machine, pinned)],
+    ...(intern ? { noContextFiles: true, noExtensions: true, noSkills: true, noPromptTemplates: true, systemPromptOverride: () => intern.system } : {}),
+    appendSystemPromptOverride: base => (intern ? [] : [...base, ...systemAppend(bot, mode, task, recent, colleagues, machine, pinned)]),
     extensionFactories: [geminiEffort(model, thinkingLevel), {
       name: 'mass-boundary',
       hidden: true,
       factory: pi => pi.on('tool_call', async event => {
-        const r = hooks?.guard?.(event.toolName, event.input);
+        const r = (intern || hooks)?.guard?.(event.toolName, event.input);
         if (r) return { block: true, reason: r.reason, terminate: !!r.terminate };
       }),
     }, {
       name: 'mass-brain',
       hidden: true,
       factory: pi => pi.on('before_agent_start', async event => {
-        if (event.messageType !== 'user' || !event.prompt || !hooks?.brainFor) return;
+        if (intern || event.messageType !== 'user' || !event.prompt || !hooks?.brainFor) return;
         const found = hooks.brainFor(event.prompt);
         if (!found) return;
         return { message: { customType: 'mass-brain', content: `大脑里可能相关的记忆（用不上就不管）：\n${found}`, display: false } };
@@ -312,7 +331,7 @@ export async function open(bot, { agentDir, mode = 'chat', fresh = false, sessio
     : fresh ? SessionManager.create(cwd, dir) : SessionManager.continueRecent(cwd, dir);
   const { session } = await createAgentSession({
     cwd, agentDir, model, ...(thinkingLevel ? { thinkingLevel } : {}), modelRuntime: runtime, resourceLoader: loader, sessionManager, settingsManager,
-    customTools: [...shellTools(cwd, settingsManager), ...(hooks ? massTools(hooks, mode) : [])],
+    ...(intern ? { tools: [...INTERN_TOOLS, ...minimaxTools(intern.minimax).map(t => t.def.name)], customTools: internTools(intern) } : { customTools: [...shellTools(cwd, settingsManager), ...(hooks ? massTools(hooks, mode) : [])] }),
   });
   // 接着旧记录开的会话，先前的消息不算这一段
   const from = session.messages.length;

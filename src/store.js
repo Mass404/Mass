@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const place = require('./place');
 const { redact } = require('./redact');
 const gear = require('./gear');
+const interns = require('./interns');
 
 const DEFAULT_MODEL = 'ocgo/deepseek-v4.1-flash';
 
@@ -26,6 +27,7 @@ function expand(dataDir, raw, doing) {
     post: profile.post,   // 在哪个岗（posts.js），没上岗是 null
     dutyText: gear.promptText(profile),
     model: raw.model || DEFAULT_MODEL,
+    ...(interns.isFree(raw.model) ? { intern: true, fallback: '' } : {}),   // 免费档 = 实习生，没有候补（interns.js）
     dir,
     workdir,
     allow: local.allow,
