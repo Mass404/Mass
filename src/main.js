@@ -39,6 +39,8 @@ const nodeFetch = globalThis.fetch;
 globalThis.fetch = (input, init) => (/^https:\/\/generativelanguage\.googleapis\.com\//.test(String(input?.url || input)) ? require('electron').net.fetch(input, { ...init, credentials: 'omit' }) : nodeFetch(input, init));
 const workops = require('./workops');
 const minimax = require('./minimax');
+const monid = require('./monid');
+const monidApi = monid.make({ key: () => readKey('monid'), fetch: (u, o) => require('electron').net.fetch(u, o) });
 const minimaxApi = minimax.make({ key: () => readKey('minimax'), fetch: (u, o) => require('electron').net.fetch(u, o) });
 const workOps = workops.make(() => dataDir());
 const workForBot = (name, onStart) => workops.forBot(workOps, name, onStart);
@@ -113,7 +115,7 @@ redactMod.setSource(() => {
 //   这台改了 key → 马上加密写进 secrets.json；同步拉下来别台改过的 → 自动解出来换上。口令在别台换过、解不开了，就忘掉、等重新输。
 // settings.vaultStale：key 是在这台改的、仓库里的密文还是旧的。下次输口令时是「写上去」，没有这个标记时是「拿下来」。
 const MODEL_KEYS = ['ocgo', 'cmdcode', 'gemini'];   // 和 engine/providers.mjs 里的对得上
-const PROVIDERS = [...MODEL_KEYS, 'minimax'];   // 要存 key 的；minimax 不是 bot 的模型，是配音、出图的工具
+const PROVIDERS = [...MODEL_KEYS, 'minimax', 'monid'];   // 要存 key 的；后两个不是 bot 的模型，是工具：配音出图、看外网
 
 function savedKey(provider) {   // 只看本机存的，不看环境变量（开发时的环境变量 key 不往仓库写）
   const saved = readJson(keysPath(), {})[provider];
@@ -667,6 +669,7 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
   const mm = (voice || draw) && minimax.forBot(minimaxApi, { cwd: bot().workdir, guard: (t, i) => hooks.guard(t, i) });
   const hooks = {
     ...(mm ? { minimax: { ...(voice ? { voices: mm.voices, speech: mm.speech } : {}), ...(draw ? { image: mm.image } : {}) } } : {}),
+    ...(has('social-read') ? { social: monid.forBot(monidApi) } : {}),
     askBot: (name, task, work) => delegation.delegate(bot(), name, task, depth, by, work),
     // 管事的工具：who 固定是这个 bot；开了新事而这次运行还没挂事，就挂上去
     work: workForBot(bot().name, ref => {
@@ -1673,6 +1676,7 @@ handle('settings:setKey', async (provider, key) => {
     await engine.refreshModels({ fetch: (u, o) => require('electron').net.fetch(u, o), force: true, only: 'gemini' });
     registerDevice(); updateFeatures();
   } catch (e) { throw new Error(`key 存了，但试连没过：${e.message}`); }
+  if (provider === 'monid' && readKey(provider)) try { await monidApi.whoami(); } catch (e) { throw new Error(`key 存了，但试连没过：${e.message}`); }
   if (provider === 'minimax' && readKey(provider)) try { await minimaxApi.voices(); } catch (e) { throw new Error(`key 存了，但试连没过：${e.message}`); }
   return true;
 });

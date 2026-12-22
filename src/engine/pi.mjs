@@ -11,7 +11,7 @@ import {
   getShellConfig,
 } from '@earendil-works/pi-coding-agent';
 import { execFile } from 'node:child_process';
-import { workTools, calendarTools, toolboxTools, releaseTools, checkupTools, minimaxTools } from './tools.mjs';
+import { workTools, calendarTools, toolboxTools, releaseTools, checkupTools, minimaxTools, socialTools } from './tools.mjs';
 import secretenv from '../secretenv.js';
 import interns from '../interns.js';
 import * as providers from './providers.mjs';
@@ -240,7 +240,7 @@ function massTools(hooks, mode) {
     },
   }));
   // 管事的工具和 MCP 那边共用一份定义
-  for (const t of [...workTools(hooks.work), ...calendarTools(hooks.calendar), ...toolboxTools(hooks.toolbox), ...releaseTools(hooks.release), ...checkupTools(hooks.checkup, hooks.maint), ...minimaxTools(hooks.minimax)]) tools.push(defineTool({
+  for (const t of [...workTools(hooks.work), ...calendarTools(hooks.calendar), ...toolboxTools(hooks.toolbox), ...releaseTools(hooks.release), ...checkupTools(hooks.checkup, hooks.maint), ...minimaxTools(hooks.minimax), ...socialTools(hooks.social)]) tools.push(defineTool({
     name: t.def.name, label: t.def.name, description: t.def.description, parameters: Type.Unsafe(t.def.inputSchema),
     async execute(_id, params) { return text(await t.call(params)); },
   }));

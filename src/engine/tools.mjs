@@ -3,6 +3,7 @@ import calendar from '../calendar.js';
 import steamkeys from '../steamkeys.js';
 import contacts from '../contacts.js';
 import toolbox from '../toolbox.js';
+import monid from '../monid.js';
 
 // 外部引擎（Codex、Claude Code）用的 Mass 工具：一个只听本机的 MCP 服务，每段会话一个随机地址。
 export const sessions = new Map();   // 随机令牌 → { tools: Map(name → { def, call }), hook? }
@@ -119,6 +120,10 @@ export function minimaxTools(m) {
   ];
 }
 
+// 看外网公开内容：带着「看外网大家在说什么」的 bot 才有（hooks.social），只走 Monid 的免费档（src/monid.js 那张表）
+export const socialTools = read => (read ? [{ def: { name: 'social_read', description: '看 Reddit、YouTube、TikTok 上的公开内容：搜帖子和视频、看评论、拿视频字幕、看账号最近发了什么。免费，但每天所有 bot 一共 200 次，省着用。先只填 what，会告诉你要哪些参数；再带上 input 真查。查的词会发到外面：没公开的项目名、稿子、别人的邮箱都不能填。',
+  inputSchema: obj({ what: { type: 'string', enum: Object.keys(monid.FREE), description: Object.entries(monid.FREE).map(([k, v]) => `${k} ${v}`).join('；') }, input: { type: 'object', description: '参数，照只填 what 时回的说明填；不填就是看说明' } }, ['what']) }, call: a => read(a || {}) }] : []);
+
 export function massTools(hooks, mode, onAsk) {
   const tools = [
     { def: { name: 'schedule_add', description: '给自己加一个定时任务：到点时你会在没人看着的情况下执行 what。用户说「每天/每周…帮我…」时用。',
@@ -147,6 +152,7 @@ export function massTools(hooks, mode, onAsk) {
     ...releaseTools(hooks.release),
     ...checkupTools(hooks.checkup, hooks.maint),
     ...minimaxTools(hooks.minimax),
+    ...socialTools(hooks.social),
   ];
   if (mode === 'run') tools.push({
     def: { name: 'ask_user', description: '需要用户拍板或补充信息时用：问题放进用户的收件箱，这一轮随即结束；用户回复后你会带着回复接着做。不要为小事问。', inputSchema: obj({ question: str('要用户决定的事，带上做决定需要的信息'), options: { type: 'array', items: { type: 'string' }, description: '建议的回答，2-4 个' } }, ['question']) },

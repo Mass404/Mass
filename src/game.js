@@ -1142,6 +1142,7 @@
     { name: 'Antigravity', icon: 'i_server', state: '#f-agy-state', sw: ['#f-agy-act'], more: ['#f-agy-code-row'] },
     { name: 'Gemini API · 免费', icon: 'i_key', sw: ['#s-key-gemini'], more: ['#s-gemini-use'], key: true },   // 免费档：只给实习生用
     { name: 'MiniMax', icon: 'i_key', sw: ['#s-key-minimax'], more: ['#s-minimax-use', '#q-minimax'], key: true },   // 配音、出图谁都能用
+    { name: 'Monid', icon: 'i_key', sw: ['#s-key-monid'], more: ['#s-monid-use'], key: true },   // Reddit、YouTube、TikTok 的公开内容
     { name: '模型列表', icon: 'i_book', more: ['#s-models'], wide: true },   // 亮着的才出现在 bot 设置的模型下拉里
   ];
   // 金库：数据放哪、跟 GitHub 同步、钥匙口令。「高级」折叠去掉，同步仓库直接摆出来

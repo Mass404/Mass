@@ -1880,7 +1880,7 @@ $('#s-sync-now').addEventListener('click', async () => {
   showSyncState(r.ok ? r.value : { error: r.error }, !!(state.syncRemote || state.github.repo));
 });
 
-for (const id of ['s-key-ocgo', 's-key-cmdcode', 's-key-gemini', 's-key-minimax', 's-sync', 's-vault']) {
+for (const id of ['s-key-ocgo', 's-key-cmdcode', 's-key-gemini', 's-key-minimax', 's-key-monid', 's-sync', 's-vault']) {
   $('#' + id).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
   $('#' + id).addEventListener('change', () => saveSettings(id));
 }
