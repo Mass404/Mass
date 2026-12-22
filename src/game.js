@@ -1417,6 +1417,7 @@
   }
   // 别处（通知、测试）要直接进某个房间：go('lobby') / go('dev', 项目编号) / go('desk', bot 编号)
   window.MassGame = {
+    offset: () => (WX ? WX.offset : null),
     /** 名字 → 人物编号（像素头像用），不认识的给 null */
     faceOf(name) { const b = (team.bots || []).find(x => x.name === name || x.id === name); return b ? b.face ?? 0 : null; },
     go(kind, id) {

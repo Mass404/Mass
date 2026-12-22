@@ -1809,8 +1809,13 @@ function edSend(postId, projectId, workId, task, first) {
   return bot.name;
 }
 handle('pieces:get', (projectId, workId) => {
-  const w = edWork(projectId, workId), editor = posts.list(dataDir()).find(p => p.id === 'editorial-editor');
-  return { ...editorial.pieceOf(w), media: edMedia(w.id), hasMedia: fs.existsSync(edMedia(w.id)), editor: editor?.bot ? store.list(dataDir()).find(b => b.id === editor.bot)?.name || '' : '', archive: edArchive.view() };
+  const f = projects.find(dataDir(), String(workId)), w = f.work, editor = posts.list(dataDir()).find(p => p.id === 'editorial-editor');
+  if (f.project.id !== projectId) throw new Error('这件事不在这个项目里');
+  const outline = editorial.draftOutline(w), piece = editorial.isPiece(w);
+  const extra = { piece, busy: edBusy.get(w.id) || '', draft: outline };
+  if (!piece) return extra;
+  const now = editorial.pieceOf(w);
+  return { ...now, ...extra, title: editorial.split(now.text).title, outline: editorial.outlineOf(now.text), versions: editorial.versionsOf(w), media: edMedia(w.id), hasMedia: fs.existsSync(edMedia(w.id)), editor: editor?.bot ? store.list(dataDir()).find(b => b.id === editor.bot)?.name || '' : '', archive: edArchive.view() };
 });
 handle('pieces:approve', (projectId, workId) => {
   const w = edWork(projectId, workId);
@@ -1822,12 +1827,109 @@ handle('pieces:reject', (projectId, workId, note) => {
   const w = edWork(projectId, workId), text = String(note || '').trim();
   if (!text) throw new Error('写一句要怎么改');
   projects.log(dataDir(), projectId, w.id, { who: '你', kind: '返工', text, ref: { approved: '' } });
-  const by = editorial.pieceOf(w).by, bot = store.list(dataDir()).find(b => b.name === by);
+  const by = editorial.pieceOf(w).writer, bot = store.list(dataDir()).find(b => b.name === by);
   if (!bot) return { sent: '' };
   try {
     dispatchTask(bot, { task: `「${w.title}」用户打回了，按这句改一版：${text}\n\n只改用户说的地方，别的保持原样。改好用 work_log 记 kind=提交，正文是整篇新稿。`, who: '你', first: `按意见改稿：${text.slice(0, 30)}`, title: `改稿：${w.title}`.slice(0, 40), workFor: () => ({ project: projectId, id: w.id }) });
     return { sent: bot.name };
   } catch (e) { return { sent: '', why: e.message }; }
+});
+// ---- 审稿桌：换标题、改大纲。当场问一次模型，不占用 bot；在写的时候别处点进来也看得到
+const edBusy = new Map();   // 事 → 正在做什么
+/** 用这个岗位的模型；这台跑不了它（比如没登录）就用主管的 */
+function edBot(...postIds) {
+  const all = posts.list(dataDir()), run = engine.runnableModels();
+  for (const id of postIds) {
+    const bot = store.list(dataDir()).find(b => b.id === all.find(p => p.id === id)?.bot);
+    if (bot && run.includes(bot.model)) return bot;
+  }
+  const lead = store.list(dataDir()).find(b => b.lead && run.includes(b.model));
+  if (!lead) throw new Error('这台电脑跑不了主笔、编辑和主管的模型，去机房填 key');
+  return lead;
+}
+async function edAsk(workId, doing, bot, prompt, then) {
+  if (edBusy.has(workId)) throw new Error(`${edBusy.get(workId)}，等它做完`);
+  edBusy.set(workId, doing); notifyChanged('');
+  try {
+    let guide = '';
+    try { guide = fs.readFileSync(path.join(dataDir(), 'brand', 'writing.md'), 'utf8'); } catch { /* 没写规矩就不带 */ }
+    return then(await askWith(bot)(`你是编辑部的主笔，替用户写稿改稿。下面是写法和栏目规矩，必须照做。\n\n${guide}`, prompt));
+  } finally { edBusy.delete(workId); notifyChanged(''); }
+}
+/** 交一版。用户亲手改的，原来通过了就还算通过 */
+function edSubmit(projectId, workId, who, text, why) {
+  const was = projects.pieceStatus(edWork(projectId, workId)).approved;
+  if (text.length > 8000) throw new Error(`稿子 ${text.length} 字，超过 8000 存不下`);
+  projects.log(dataDir(), projectId, workId, { who, kind: '提交', text, ref: { why } });
+  if (who === '你' && was) projects.log(dataDir(), projectId, workId, { who: '你', kind: '答', text: '通过（自己改的）', ref: projects.approvalRef(edWork(projectId, workId), '通过') });
+  edArchive.soon(); notifyChanged('');
+  return true;
+}
+const edNow = (projectId, workId, hash) => {
+  const w = edWork(projectId, workId), now = editorial.pieceOf(w);
+  if (hash && now.hash !== hash) throw new Error('稿子刚有了新的一版，看过新的再改');
+  return { w, now };
+};
+handle('pieces:titles', (projectId, workId, hint, given) => {
+  const { w, now } = edNow(projectId, workId), used = [...new Set([...editorial.versionsOf(w).map(v => editorial.split(v.text).title), ...(Array.isArray(given) ? given.map(String) : [])])].filter(Boolean).slice(-30);
+  return edAsk(w.id, '正在想标题', edBot('editorial-editor', 'editorial-writer'), editorial.titlesPrompt(now.text, { hint: String(hint || '').trim().slice(0, 300), used }), a => {
+    const out = editorial.parseTitles(a, used);
+    if (!out.length) throw new Error('这次没想出新的，再点一次');
+    return out;
+  });
+});
+handle('pieces:title', (projectId, workId, title, hash) => {
+  const { w, now } = edNow(projectId, workId, hash), t = String(title || '').trim();
+  if (!t) throw new Error('标题不能是空的');
+  if (t === editorial.split(now.text).title) return false;
+  return edSubmit(projectId, w.id, '你', editorial.withTitle(now.text, t), '换标题');
+});
+handle('pieces:edit', (projectId, workId, from, to, hash) => {
+  const { w, now } = edNow(projectId, workId, hash), a = String(from || '');
+  if (!a || now.text.split(a).length !== 2) throw new Error('这段在稿子里对不上，刷新再改');
+  if (a === String(to)) return false;
+  return edSubmit(projectId, w.id, '你', now.text.replace(a, () => String(to || '').trim()).replace(/\n{3,}/g, '\n\n').trim(), '自己改了一段');
+});
+handle('pieces:rewrite', (projectId, workId, cards, hash, why) => {
+  const { w, now } = edNow(projectId, workId, hash), p = editorial.plan(now.text, cards);
+  if (!p.changed) throw new Error('大纲没有改动');
+  const say = String(why || '').trim().slice(0, 60) || '按大纲改';
+  if (!p.needAI) return edSubmit(projectId, w.id, '你', editorial.applyPlan(p, ''), say);
+  const bot = edBot('editorial-writer');
+  return edAsk(w.id, '正在改稿', bot, editorial.rewritePrompt(p), a => {
+    const text = editorial.applyPlan(p, a);
+    edNow(projectId, w.id, now.hash);   // 改的这会儿别处又交了一版：不盖掉它
+    return edSubmit(projectId, w.id, now.writer || bot.name, text, say);
+  });
+});
+handle('pieces:restore', (projectId, workId, n) => {
+  const w = edWork(projectId, workId), v = editorial.versionsOf(w).find(x => x.n === +n);
+  if (!v) throw new Error('没有这一版');
+  return edSubmit(projectId, w.id, '你', v.text, `用回第 ${v.n} 版`);
+});
+handle('pieces:outline', (projectId, workId, topic) => {
+  const f = projects.find(dataDir(), String(workId)), t = String(topic || '').trim();
+  if (f.project.id !== projectId || editorial.isPiece(f.work)) throw new Error('这件事已经有稿子了，在大纲那页改');
+  if (!t) throw new Error('写一句想写什么');
+  return edAsk(f.work.id, '正在起大纲', edBot('editorial-writer'), editorial.outlinePrompt(`${f.work.title}\n${t}`), a => {
+    const outline = editorial.parseOutline(a);
+    if (!outline.length) throw new Error('大纲没起成，再点一次');
+    projects.log(dataDir(), projectId, f.work.id, { who: edBot('editorial-writer').name, kind: '备注', text: `大纲：${t}`, ref: { outline } });
+    return true;
+  });
+});
+handle('pieces:write', (projectId, workId, cards) => {
+  const f = projects.find(dataDir(), String(workId));
+  if (f.project.id !== projectId) throw new Error('这件事不在这个项目里');
+  const outline = (Array.isArray(cards) ? cards : []).map(c => ({ h: String(c.h || '').trim(), note: String(c.note || '').trim() })).filter(c => c.h || c.note);
+  if (!outline.length) throw new Error('大纲不能是空的');
+  const who = edSend('editorial-writer', projectId, f.work.id, [
+    `照用户定的大纲写「${f.work.title}」的全文。`,
+    `大纲（顺序、节数都照它，不加不减）：\n${outline.map((c, i) => `${i + 1}. ${c.h}${c.note ? `：${c.note}` : ''}`).join('\n')}`,
+    `先读 brand 的 writing。第一行是「# 标题」，每节用「### 小标题」。写完用 work_log 记 kind=提交，正文是整篇。`,
+  ].join('\n\n'), `按大纲写稿：${f.work.title}`.slice(0, 40));
+  projects.log(dataDir(), projectId, f.work.id, { who: '你', kind: '备注', text: '大纲定了，开始写', ref: { outline } });
+  return who;
 });
 handle('pieces:toEditor', (projectId, workId) => {
   const w = edWork(projectId, workId), piece = editorial.pieceOf(w);

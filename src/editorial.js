@@ -23,8 +23,103 @@ function pieceOf(w) {
   const rejected = !st.approved && (w.events || []).slice((w.events || []).indexOf(last) + 1).some(e => e.who === '你' && e.kind === '返工');
   const cleaned = (w.events || []).some(e => e.who === '你' && e.ref?.cleaned);
   const stage = !last ? '' : links.length ? '已发布' : st.approved ? '已通过' : rejected ? '打回了' : '待你审';
-  return { text: last?.text || '', by: last?.who || '', version: subs.length, at: last?.at || '', approved: st.approved, stage, links, cleaned };
+  // 用户自己改过标题、句子的那版记在「你」名下，打回时还是找写稿的人
+  const writer = [...subs].reverse().find(e => e.who !== '你')?.who || '';
+  return { text: last?.text || '', by: last?.who || '', writer, hash: last?.ref.hash || '', version: subs.length, at: last?.at || '', approved: st.approved, stage, links, cleaned };
 }
+
+// ---------------------------------------------------------------- 审稿桌（12-21 用户定）：换标题、按大纲改稿
+// 改稿时没动到的小节由这里原样拼回去，不经过 AI；AI 交回来的也只收允许它动的那几节。
+const HEAD = /^#{2,4}\s+(.+?)\s*$/;
+/** 稿子拆成：标题 / 开头 / 一节一节。id 是在这一版里的位置（s0 是开头） */
+function split(text) {
+  const lines = String(text || '').replace(/\r/g, '').trim().split('\n');
+  const title = /^#\s+/.test(lines[0] || '') ? lines.shift().replace(/^#\s+/, '').trim() : '';
+  const secs = [{ id: 's0', h: '', mark: '', body: [] }];
+  for (const l of lines) {
+    const m = l.match(HEAD);
+    if (m) secs.push({ id: `s${secs.length}`, h: m[1], mark: l.match(/^#+/)[0], body: [] });
+    else secs[secs.length - 1].body.push(l);
+  }
+  return { title, secs: secs.map(s => ({ ...s, body: s.body.join('\n').trim() })).filter(s => s.h || s.body) };
+}
+const join = ({ title, secs }) => [title ? `# ${title}` : '', ...secs.flatMap(s => [s.h ? `${s.mark || '###'} ${s.h}` : '', s.body])].filter(Boolean).join('\n\n');
+const plain = s => String(s || '').replace(/\*\*|`/g, '').replace(/^\s*[-*]\s+/gm, '').trim();
+/** 大纲：一节一张卡 */
+const outlineOf = text => split(text).secs.map(s => {
+  const first = s.body.split(/\n\s*\n/).map(plain).find(x => x && !/^\[配图|^---/.test(x)) || '';
+  return { id: s.id, h: s.h || '开头', gist: first.split(/(?<=[。？！])/)[0].slice(0, 60), imgs: (s.body.match(/\[配图/g) || []).length, chars: plain(s.body).length };
+});
+const withTitle = (text, title) => join({ ...split(text), title: String(title || '').replace(/[\r\n]+/g, ' ').replace(/^#\s+/, '').trim() });
+
+/** 对照大纲看要写哪些：must 必须写（新的、有意见的），may 前面换了邻居、只许顺一下衔接，gone 删掉的 */
+function plan(text, cards) {
+  const { title, secs } = split(text), old = new Map(secs.map((s, i) => [s.id, { ...s, prev: secs[i - 1]?.id || '' }]));
+  const seen = new Set(), next = [];
+  for (const [i, c] of (Array.isArray(cards) ? cards : []).entries()) {
+    const was = old.get(c.id), note = String(c.note || '').trim(), h = String(c.h || '').replace(/[\r\n]+/g, ' ').trim();
+    if (was && seen.has(was.id)) throw new Error('大纲里有重复的一节');
+    if (was) seen.add(was.id);
+    if (!was && !h && !note) throw new Error('新插的一节要写讲什么');
+    next.push({ id: was ? was.id : `n${i}`, h: was && !was.h ? '' : h, note, mark: was?.mark || secs.find(s => s.mark)?.mark || '###', body: was?.body || '', isNew: !was, prev: was?.prev });
+  }
+  if (!next.length) throw new Error('大纲不能是空的');
+  next.forEach((s, i) => { s.must = s.isNew || !!s.note; s.may = !s.must && i > 0 && next[i - 1].id !== s.prev; });
+  const gone = secs.filter(s => !seen.has(s.id));
+  const changed = next.some((s, i) => s.must || s.may || s.h !== old.get(s.id)?.h || s.id !== secs[i]?.id) || !!gone.length;
+  return { title, next, gone, changed, needAI: next.some(s => s.must || s.may) };
+}
+function rewritePrompt(p) {
+  return [
+    `文章标题：${p.title}`,
+    '下面是用户改过的大纲和现在的正文。照它改稿，只写标了「重写」「新写」「顺衔接」的小节，别的小节一个字都不会用你的。',
+    ...p.next.map(s => `=== ${s.id} ===\n小标题：${s.h || '（开头，没有小标题）'}\n要做：${s.isNew ? '新写' : s.must ? '重写' : s.may ? '顺衔接' : '不动'}${s.note ? `\n用户的意见：${s.note}` : ''}${s.body ? `\n现在的正文：\n${s.body}` : ''}`),
+    ...(p.gone.length ? [`用户删掉的小节：${p.gone.map(s => s.h || '开头').join('、')}。别的地方不要再提到它们讲的东西。`] : []),
+    '规矩：',
+    '- 重写：只改意见说到的地方，这一节其余的话照抄。',
+    '- 新写：照用户的意见写成完整一节，长短和别的小节差不多；需要图的地方单独一行写「[配图：想要什么画面]」，只写找得到的真图（作品原图、实机截图、公开演讲里的图），不写示意图、对比图。',
+    '- 顺衔接：前面的小节换过了。只有承接上文的那句话接不上了才改那一句，其余照抄；本来就接得上，就不要交这一节。',
+    '- 事实、数字、年份、作品名没有把握的，写成 ___ 留给用户填，不编。',
+    '- 只交要写的小节，每节先写一行「=== 编号 ===」（编号照上面的），下面是正文；不写小标题，不写解释。',
+  ].join('\n\n');
+}
+function parseSections(answer) {
+  const out = {}, parts = String(answer || '').replace(/\r/g, '').split(/^===\s*([sn]\d+)\s*===\s*$/m);
+  for (let i = 1; i < parts.length; i += 2) { const body = parts[i + 1].trim().replace(/^#{2,4}\s+.+\n+/, '').trim(); if (body) out[parts[i]] = body; }
+  return out;
+}
+/** AI 交回来的拼回去：该写的没写就不算成；不许动的不收 */
+function applyPlan(p, answer) {
+  const got = p.needAI ? parseSections(answer) : {};
+  const miss = p.next.filter(s => s.must && !got[s.id]);
+  if (miss.length) throw new Error(`AI 没写「${miss.map(s => s.h || '开头').join('、')}」，稿子没动，再点一次`);
+  return join({ title: p.title, secs: p.next.map(s => ({ ...s, body: (s.must || s.may) && got[s.id] ? got[s.id] : s.body })) });
+}
+
+function titlesPrompt(text, { hint = '', used = [] } = {}) {
+  const { title } = split(text), prefix = title.match(/^.*?#\s*\d+\s*[：:]/)?.[0] || '';
+  return [
+    `现在的标题：${title || '（没有）'}`,
+    hint ? `用户的提示：${hint}` : '用户没给提示，只是想换一个。',
+    used.length ? `这些都给过了，不要重复，也不要只换几个字：\n${used.map(t => `- ${t}`).join('\n')}` : '',
+    '给 3 个新标题。三个的角度要互相不同；不超过 30 字；只说正文里真有的内容，不夸大。',
+    prefix ? `每个都以「${prefix}」开头，照原样。` : '',
+    '只回三行，一行一个标题，不要编号、引号和解释。',
+    `正文：\n${text}`,
+  ].filter(Boolean).join('\n\n');
+}
+const parseTitles = (answer, used = []) => [...new Set(String(answer || '').split('\n').map(l => l.replace(/^\s*(?:[-*]\s+|\d+[.、)]\s*|#\s+)/, '').replace(/^["“「]|["”」]$/g, '').replace(/\*\*/g, '').trim()).filter(l => l && l.length <= 60 && !used.includes(l)))].slice(0, 3);
+
+function outlinePrompt(topic) {
+  return `给下面这篇起大纲，先不写正文，用户改过大纲才写。\n\n${topic}\n\n照这个栏目的结构分节，4～8 节。每节一行，格式：小标题 | 这一节讲什么（一句，说具体） | 配什么图（只写找得到的真图，不写示意图、对比图）\n只回这些行，不要编号和解释。没有把握的事实写 ___。`;
+}
+const parseOutline = answer => String(answer || '').split('\n').map(l => l.replace(/^\s*(?:[-*]\s+|\d+[.、)]\s*|#+\s*)/, '').replace(/\*\*/g, '').split(/\s*[|｜]\s*/)).filter(a => a.length >= 2 && a[0] && !/^:?-+:?$/.test(a[0])).slice(0, 12).map(([h, gist, img]) => ({ h: h.trim(), note: [gist, img ? `配图：${img}` : ''].filter(Boolean).join('；') }));
+
+/** 每一版：谁、什么时候、为什么改 */
+const versionsOf = w => (w.events || []).filter(e => e.kind === '提交' && e.ref?.hash && !e.ref?.action).map((e, i) => ({ n: i + 1, who: e.who, at: e.at, why: e.ref.why || '', hash: e.ref.hash, text: e.text }));
+/** 最近的大纲（还没写正文时用）：审稿桌里起的、定的，或者主笔自己用备注交的「大纲：」加一行一节 */
+const outlineIn = e => (Array.isArray(e.ref?.outline) ? e.ref.outline : e.kind === '备注' && /^大纲[：:]/.test(e.text || '') ? parseOutline(e.text.split('\n').slice(1).join('\n')) : []);
+const draftOutline = w => { for (const e of [...(w.events || [])].reverse()) { const o = outlineIn(e); if (o.length) return o; } return null; };
 
 const safe = s => String(s || '').replace(/[\\/:*?"<>|#\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
 /** 仓库里的文件名：按开事的日期 + 事的编号（改标题不会多出一份） */
@@ -88,4 +183,4 @@ async function archive({ dir, transport, works, device = '' }) {
   throw new Error('推不上去：另一台一直在推，过会儿再试');
 }
 
-module.exports = { REPO, isPiece, pieceOf, fileOf, render, mediaDir, archive, safe };
+module.exports = { REPO, isPiece, pieceOf, fileOf, render, mediaDir, archive, safe, split, join, outlineOf, withTitle, plan, rewritePrompt, parseSections, applyPlan, titlesPrompt, parseTitles, outlinePrompt, parseOutline, versionsOf, draftOutline };

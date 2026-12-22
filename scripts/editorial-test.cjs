@@ -29,6 +29,45 @@ const md = ed.render(get());
 ok('存档：标题、状态、链接、正文都在', md.startsWith('# 黑话#02') && md.includes('已发布') && md.includes('小黑盒：https://www.xiaoheihe.cn/x/1') && md.includes('第二版正文') && !md.includes('第一版正文'));
 ok('文件名用开事日期和编号', ed.fileOf(get()) === `稿件/${get().createdAt.slice(0, 10)}-${w.id}.md`);
 
+// ---- 审稿桌：标题、大纲、改稿
+const doc = '# 游戏开发黑话#02：旧标题\n\n开头一段。\n\n### 甲\n\n甲的第一句。第二句。\n\n[配图：某游戏截图]\n\n### 乙\n\n乙的正文 $& $1。\n\n### 丙\n\n丙的正文。';
+const cards = () => ed.outlineOf(doc).map(({ id, h }) => ({ id, h: id === 's0' ? '' : h }));
+ok('拆开再拼回去一字不差', ed.join(ed.split(doc)) === doc);
+ok('大纲：开头 + 三节，带一句讲什么和配图数', ed.outlineOf(doc).map(o => o.h).join() === '开头,甲,乙,丙' && ed.outlineOf(doc)[1].gist === '甲的第一句。' && ed.outlineOf(doc)[1].imgs === 1);
+ok('换标题：正文不动', ed.withTitle(doc, '新的') === doc.replace(/^# .+/, '# 新的'));
+ok('没改大纲就不算改', !ed.plan(doc, cards()).changed);
+{
+  const c = cards(); c[1].h = '甲改名';
+  const q = ed.plan(doc, c);
+  ok('只改小标题：不用问 AI', q.changed && !q.needAI && ed.applyPlan(q, '') === doc.replace('### 甲', '### 甲改名'));
+  const r = cards(); [r[1], r[2]] = [r[2], r[1]]; r[3].note = '短一点'; r.push({ h: '新的', note: '我的看法' });
+  const m = ed.plan(doc, r);
+  ok('挪了的只许顺衔接，有意见的和新插的必须写', m.next.map(s => (s.must ? '!' : s.may ? '~' : '.')).join('') === '.~~!!', m.next.map(s => s.id).join());
+  const out = ed.applyPlan(m, '=== s0 ===\n偷改开头\n\n=== s3 ===\n### 丙\n短的丙\n\n=== n4 ===\n新的一节');
+  ok('AI 多交的不收，没交的照原样', out.includes('开头一段。') && !out.includes('偷改') && out.includes('乙的正文 $& $1。') && out.indexOf('### 乙') < out.indexOf('### 甲') && out.includes('### 丙\n\n短的丙') && out.endsWith('### 新的\n\n新的一节'));
+  let e1 = ''; try { ed.applyPlan(m, '=== s3 ===\n短的丙'); } catch (e) { e1 = e.message; }
+  ok('该写的没写：不成，说清是哪节', e1.includes('新的') && e1.includes('稿子没动'));
+  const d = ed.plan(doc, cards().filter(x => x.id !== 's2'));
+  ok('删一节：后面那节顺衔接，正文里没了它', d.gone[0].h === '乙' && d.next[2].may && !ed.applyPlan(d, '').includes('乙的正文') && ed.rewritePrompt(d).includes('用户删掉的小节：乙'));
+  const bad = f => { try { f(); return false; } catch { return true; } };
+  ok('空大纲、空的新节、重复的节都不收', bad(() => ed.plan(doc, [])) && bad(() => ed.plan(doc, [...cards(), { h: '', note: '' }])) && bad(() => ed.plan(doc, [...cards(), cards()[1]])));
+}
+ok('标题：去编号引号，用过的不要，最多三个', ed.parseTitles('1. 「甲」\n- **乙**\n旧的\n丙\n丁', ['旧的']).join() === '甲,乙,丙');
+ok('标题：专栏期号要求照原样', ed.titlesPrompt(doc, { used: [] }).includes('都以「游戏开发黑话#02：」开头'));
+ok('起大纲的回答：带图、不带图、表头线', JSON.stringify(ed.parseOutline('1. 来历 | 讲来历 | 原画\n---|---|---\n坑｜讲坑\n废话')) === JSON.stringify([{ h: '来历', note: '讲来历；配图：原画' }, { h: '坑', note: '讲坑' }]));
+{
+  const n = projects.start(data, p.id, { title: '黑话#03', by: '用户' }), at = () => projects.find(data, n.id).work;
+  ok('没大纲就是没有', ed.draftOutline(at()) === null);
+  projects.log(data, p.id, n.id, { who: '主笔', kind: '备注', text: '大纲：PBR\n来历 | 讲来历 | 原画\n坑 | 讲坑' });
+  ok('主笔用备注交的大纲认得', ed.draftOutline(at())?.length === 2 && !ed.isPiece(at()));
+  projects.log(data, p.id, n.id, { who: '你', kind: '备注', text: '大纲定了，开始写', ref: { outline: [{ h: '只留一节', note: '' }] } });
+  ok('用户定的盖过前面的', ed.draftOutline(at())?.[0].h === '只留一节');
+  projects.log(data, p.id, n.id, { who: '主笔', kind: '提交', text: doc });
+  projects.log(data, p.id, n.id, { who: '你', kind: '提交', text: ed.withTitle(doc, '新的'), ref: { why: '换标题' } });
+  const pc = ed.pieceOf(at());
+  ok('用户换标题也是一版，写稿的人还是主笔', pc.version === 2 && pc.by === '你' && pc.writer === '主笔' && ed.versionsOf(at())[1].why === '换标题' && pc.hash === ed.versionsOf(at())[1].hash);
+}
+
 // 文稿仓库：本地空仓库当远端
 (async () => {
   try {
