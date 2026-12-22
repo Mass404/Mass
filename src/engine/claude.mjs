@@ -66,6 +66,10 @@ export function checkAuth() {
 }
 
 export const models = () => ['claude/sonnet', 'claude/opus', 'claude/fable', 'claude/haiku'];
+// 思考强度：claude --help 里的 --effort 就这五档，它自己报的每个模型都支持
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+export const modelEfforts = () => Object.fromEntries(models().map(m => [m, [...EFFORTS]]));
+const effortArgs = bot => (modelEfforts()[bot.model]?.includes(bot.effort) ? ['--effort', bot.effort] : []);
 
 // pi 的边界检查认的工具名和参数
 const GUARD = {
@@ -161,7 +165,7 @@ class ClaudeSession {
       '-p', '--output-format', 'stream-json', '--verbose', '--setting-sources', '', '--strict-mcp-config',
       '--mcp-config', JSON.stringify({ mcpServers: { mass: { type: 'http', url: this.reg.url } } }),
       '--permission-prompt-tool', 'mcp__mass__permission', '--allowedTools', mass.join(','),
-      '--model', this.model, '--append-system-prompt', this.system,
+      '--model', this.model, ...effortArgs(this.bot), '--append-system-prompt', this.system,
       ...roots.flatMap(r => ['--add-dir', r]),
       ...(this.started ? ['--resume', this.sessionId] : ['--session-id', this.sessionId]),
     ];
@@ -258,7 +262,7 @@ export async function ask(bot, { system, prompt }) {
   if (!ready()) throw new Error('这台电脑的 Claude Code 跑不了');
   const cwd = fs.existsSync(bot.dir) ? bot.dir : os.tmpdir();
   const args = ['-p', '--output-format', 'json', '--setting-sources', '', '--strict-mcp-config', '--tools', '', '--no-session-persistence',
-    '--model', bot.model.split('/').slice(1).join('/'), '--system-prompt', system];
+    '--model', bot.model.split('/').slice(1).join('/'), ...effortArgs(bot), '--system-prompt', system];
   return new Promise((resolve, reject) => {
     const child = spawn(exePath, args, { cwd, windowsHide: true, env: { ...secretenv.clean(process.env), CLAUDE_CODE_ENTRYPOINT: 'mass' } });
     let out = '', err = '';

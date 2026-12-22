@@ -107,7 +107,7 @@
       <div class="tb-duty" title="${esc(b.duty)}">${esc(b.duty)}</div>
       <div class="tb-prog"><i></i></div>
       <div class="tb-facts">
-        <span>${icons.chip}${esc(modelLabel(b.model))}</span>
+        <span>${icons.chip}${esc(modelLabel(b.model, bots.find(x => x.id === b.id)?.device))}</span>
         ${b.device ? `<span>${b.state === 'offline' ? icons.unplug : icons.pc}${esc(b.device)}</span>` : ''}
       </div>
       <div class="tb-foot">

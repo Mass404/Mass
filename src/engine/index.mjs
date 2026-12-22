@@ -37,8 +37,8 @@ export const quotaAsks = ({ ocgoKey, cmdcodeKey, fetch }) => ({
 });
 
 export const knownModels = () => [...pi.knownModels(), ...codex.models(), ...(claude.exe() ? claude.models() : [])];
-// 各模型真实支持的思考强度档位；Claude Code 的档位本机没法核实，先不给假选项
-export const modelEfforts = () => ({ ...pi.modelEfforts(), ...codex.modelEfforts() });
+// 各模型真实支持的思考强度档位
+export const modelEfforts = () => ({ ...pi.modelEfforts(), ...codex.modelEfforts(), ...(claude.exe() ? claude.modelEfforts() : {}) });
 export const runnableModels = () => [...pi.runnableModels(), ...(codex.ready() ? codex.models() : []), ...(claude.ready() ? claude.models() : [])];
 
 export async function open(bot, opts) {

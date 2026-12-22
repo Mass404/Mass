@@ -207,7 +207,7 @@ window.MassOffice = ({ page, label, hue, money, icon, arrange, onPick }) => {
     return `
       <div class="l1"><span class="name">${esc(b.name)}</span>${t && t.cost > 0 ? `<span class="cost">${money(t.cost)}</span>` : ''}${t ? `<span class="done">${icon}${t.done}</span>` : ''}</div>
       <div class="duty">${esc(b.duty)}</div>
-      <div class="meta"><span>${esc(modelLabel(b.model))}</span>${b.device ? `<span>${esc(b.device)}</span>` : ''}</div>`;
+      <div class="meta"><span>${esc(modelLabel(b.model, bots.find(x => x.id === b.id)?.device))}</span>${b.device ? `<span>${esc(b.device)}</span>` : ''}</div>`;
   }
 
   function render(next) {

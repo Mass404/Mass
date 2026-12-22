@@ -1,6 +1,6 @@
 // node scripts/effort-test.cjs
 // 模型思考强度（reasoning effort）：真的 src/store.js、src/main.js、src/engine/*.mjs（electron、子进程是假的）。
-// 覆盖：存/改 bot 的 effort、设置页拿到的各模型真实档位、codex 拼 -c model_reasoning_effort、pi 按选择传 thinkingLevel / 不设时照旧、claude 不给假档位。
+// 覆盖：存/改 bot 的 effort、设置页拿到的各模型真实档位、codex 拼 -c model_reasoning_effort、pi 按选择传 thinkingLevel / 不设时照旧、claude 拼 --effort。
 const fs = require('fs'), os = require('os'), path = require('path'), vm = require('vm'), Module = require('module');
 const { EventEmitter } = require('events');
 const { pathToFileURL } = require('url');
@@ -124,10 +124,15 @@ const json = (file, v) => { fs.mkdirSync(path.dirname(file), { recursive: true }
     ok('pi：开会话不设 → 会话 thinkingLevel=off（照旧）', openedNone.thinkingLevel === 'off', openedNone.thinkingLevel);
     openedNone.dispose();
 
-    // 总表：pi + codex 有档位，claude 没有（本机没法核实 Claude CLI 的档位，不给假选项）
+    // 总表：pi、codex、claude 都有档位
     const all = engine.modelEfforts();
     ok('引擎总表：有 pi 和 codex 的模型档位', !!all['ocgo/deepseek-v4.1-flash'] && !!all['codex/gpt-6.3-astra']);
-    ok('引擎总表：claude 模型没列档位（界面会隐藏并说明）', !Object.keys(all).some(m => m.startsWith('claude/')));
+    const claude = await import(pathToFileURL(path.join(SRC, 'engine', 'claude.mjs')).href);
+    ok('claude：没装就不列', !Object.keys(all).some(m => m.startsWith('claude/')));
+    claude.setExe('claude.exe');
+    const withClaude = engine.modelEfforts();
+    ok('claude：装了就列 CLI 的五档', ['opus', 'haiku'].every(m => withClaude[`claude/${m}`]?.join() === 'low,medium,high,xhigh,max'));
+    claude.setExe('');
 
     // ---------------------------------------------------------------- main.js：app:state 下发档位、bot 存 effort
     const userData = path.join(tmp, 'ud'), mainData = path.join(tmp, 'main-data');

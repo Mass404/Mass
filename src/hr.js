@@ -9,6 +9,8 @@
   const picked = new Set();
   let seats = new Map(), posts = [], quota = {}, mode = '', busyNow = false;   // mode：底栏开着哪个小表单（model / device / post / leave）
 
+  let pop = null;   // 点了哪一行的哪一格：{ id, kind: post / model / effort / device, engine }
+
   const rows = () => [...bots].sort((a, b) => b.lead - a.lead || a.paused - b.paused);
   const jobsOf = b => {
     if (b.post) return esc(b.post.label);
@@ -21,6 +23,49 @@
     const doing = s === 'working' && nowInfo.busy[b.id] ? runTask({ title: nowInfo.busy[b.id] }, 12) : '';
     return `<span class="hr-state s-${s}">${esc(doing || LABEL[s])}</span>`;
   }
+  const cell = (kind, html, tip, cls = '') => `<button type="button" class="hr-cell ${cls}" data-pop="${kind}" title="${tip}">${html}</button>`;
+  // 强度：能选的都亮着，没设的写「默认」；这个模型没有档位就写明，不让点
+  function effortCell(b) {
+    if (!(appState.efforts?.[b.model] || []).length) return '<em class="hr-effort-tag none" title="这个模型没有强度可选">无强度</em>';
+    return cell('effort', b.effort ? esc(EFFORT_TEXT[b.effort] || b.effort) : '默认', '换思考强度', `hr-effort-tag${b.effort ? '' : ' unset'}`);
+  }
+  // 点哪一格，就在那一格下面弹出能换的，点一下就换好
+  const menu = page.appendChild(Object.assign(document.createElement('div'), { className: 'hr-pop', hidden: true }));
+  function drawPop() {
+    const b = pop && bots.find(x => x.id === pop.id), at = b && list.querySelector(`[data-id="${CSS.escape(b.id)}"] [data-pop="${pop.kind}"]`);
+    menu.hidden = !at;
+    if (!at) { pop = null; return; }
+    const opt = (v, text, on) => `<button type="button" data-pick="${esc(v)}"${on ? ' class="on"' : ''}>${esc(text)}</button>`;
+    let html = '';
+    if (pop.kind === 'effort') html = opt('', '默认', !b.effort) + appState.efforts[b.model].map(v => opt(v, EFFORT_TEXT[v] || v, v === b.effort)).join('');
+    if (pop.kind === 'device') { const devs = [{ id: '*', name: '每台电脑' }, ...appState.devices]; html = devs.map(d => opt(d.id, deviceLabel(d, devs), d.id === b.device)).join(''); }
+    if (pop.kind === 'post') html = [...posts].sort((x, y) => !!x.bot - !!y.bot).map(p => opt(p.id, p.label + (p.bot && p.bot !== b.id ? `（换下 ${bots.find(x => x.id === p.bot)?.name || ''}）` : ''), p.bot === b.id)).join('') + (b.post ? opt('', '下岗', false) : '');
+    if (pop.kind === 'model') {
+      const hidden = new Set(appState.hiddenModels || []), can = appState.models.filter(m => !hidden.has(m) || m === b.model);
+      html = `<div class="hr-pop-eng">${Object.keys(ENGINES).filter(e => can.some(m => engineId(m) === e)).map(e => `<button type="button" data-eng="${e}"${e === pop.engine ? ' class="on"' : ''}>${esc(ENGINES[e])}</button>`).join('')}</div><div class="hr-pop-mod">${can.filter(m => engineId(m) === pop.engine).map(m => opt(m, modelShort(m, b.device), m === b.model)).join('')}</div>`;
+    }
+    menu.className = `hr-pop k-${pop.kind}`;
+    if (menu.dataset.html !== html) { menu.dataset.html = html; menu.innerHTML = html; }
+    // 用 offset 算（窗口缩放时 getBoundingClientRect 对不上），放不下就往上弹
+    let x = 0, y = 0; for (let n = at; n && n !== page; n = n.offsetParent) { x += n.offsetLeft; y += n.offsetTop; }
+    const below = y + at.offsetHeight + 4;
+    menu.style.left = `${Math.max(0, Math.min(x, page.clientWidth - menu.offsetWidth - 8))}px`;
+    menu.style.top = `${below + menu.offsetHeight <= page.clientHeight ? below : Math.max(4, y - menu.offsetHeight - 4)}px`;
+  }
+  async function pick(v) {
+    const { id, kind } = pop, b = bots.find(x => x.id === id);
+    pop = null; drawPop();
+    if (kind === 'post') {
+      if (v ? b.post?.id === v : !b.post) return;
+      await call(window.mass.assignPost(v || b.post.id, v ? id : ''));
+      await load();
+      return toast(v ? `「${b.name}」去${posts.find(p => p.id === v)?.label || ''}了` : `「${b.name}」下岗了`);
+    }
+    if ((b[kind] || '') === v) return;
+    const r = await call(window.mass.patchBots([id], { [kind]: v }));
+    await load();
+    toast(r.failed[0] || `「${b.name}」换好了`);
+  }
   function draw() {
     for (const id of [...picked]) if (!bots.some(b => b.id === id)) picked.delete(id);
     all.setAttribute('aria-pressed', String(!!bots.length && picked.size === bots.length));
@@ -28,8 +73,9 @@
       <button type="button" class="hr-check" aria-pressed="${picked.has(b.id)}" aria-label="选 ${esc(b.name)}"></button>
       <img class="hr-face" src="../assets/team/c/face_${seats.get(b.id)?.face ?? 0}.png" alt="" draggable="false">
       <span><button type="button" class="hr-name" title="打开员工卡片">${esc(b.name)}</button></span>
-      <span>${jobsOf(b)}</span><span title="${esc(b.model)}${b.effort ? `，思考强度 ${esc(b.effort)}` : ''}">${esc(modelLabel(b.model))}${b.effort ? `<em class="hr-effort-tag">${esc(EFFORT_TEXT[b.effort] || b.effort)}</em>` : ''}</span>${MassQuota.row(quota[b.id])}<span>${esc(b.deviceName || '')}</span>${stateOf(b)}</div>`).join('');
+      ${b.lead || b.paused ? `<span>${jobsOf(b)}</span>` : cell('post', jobsOf(b), '换岗位')}<span class="hr-mod">${cell('model', esc(modelLabel(b.model, b.device)), `换模型（${esc(b.model)}）`)}${effortCell(b)}</span>${MassQuota.row(quota[b.id])}${cell('device', esc(b.deviceName || ''), '换电脑')}${stateOf(b)}</div>`).join('');
     if (list.dataset.html !== html) { list.dataset.html = html; list.innerHTML = html; MassQuota.paint(list); }
+    drawPop();
     drawFoot();
   }
   function drawFoot() {
@@ -42,7 +88,7 @@
     else if (mode === 'post') html = `<span>${esc(sel[0].name)} 去</span><select class="hr-post" aria-label="岗位"></select>${btn('save-post', '安排', 'primary')}${sel[0].post ? btn('off-post', '下岗') : ''}${btn('back', '取消', 'subtle')}`;
     else if (mode === 'leave') html = `<span>${esc(sel.map(b => b.name).join('、'))} 离职？记忆和对话一起进回收站</span>${btn('save-leave', '确定离职', 'danger')}${btn('back', '取消', 'subtle')}`;
     else if (sel.length) html = `<span>选了 ${sel.length} 个</span>${sel.length === 1 && !sel[0].lead && !sel[0].paused ? btn('post', '安排岗位') : ''}${btn('model', '模型 / 强度')}${btn('device', '换电脑')}${sel.length === 1 ? btn('copy', '复制') : ''}${sel.every(b => b.paused) ? btn('resume', '复工') : btn('pause', '停用')}${btn('leave', '离职', 'danger')}`;
-    else html = `<span class="muted">点名字开员工卡片，勾几个可以一起改</span><i class="hr-gap"></i>${btn('hire', '＋ 招人', 'primary')}`;
+    else html = `<span class="muted">岗位、模型、强度、电脑点一下就能换；勾几个可以一起换</span><i class="hr-gap"></i>${btn('hire', '＋ 招人', 'primary')}`;
     if (foot.dataset.html === html) return;   // 没变就不重画：正选着模型，别的 bot 状态变了不能把下拉冲掉
     foot.dataset.html = html; foot.innerHTML = html;
     if (mode === 'model') {
@@ -50,7 +96,7 @@
       const eng = foot.querySelector('.hr-engine'), mod = foot.querySelector('.hr-model');
       eng.innerHTML = Object.keys(ENGINES).filter(e => can.some(m => engineId(m) === e)).map(e => `<option value="${e}">${ENGINES[e]}</option>`).join('');
       eng.value = engineId(sel[0].model);
-      const fill = () => { mod.innerHTML = can.filter(m => engineId(m) === eng.value).map(m => `<option value="${esc(m)}">${esc(modelShort(m))}</option>`).join(''); if (can.includes(sel[0].model) && engineId(sel[0].model) === eng.value) mod.value = sel[0].model; levels(); };
+      const fill = () => { mod.innerHTML = can.filter(m => engineId(m) === eng.value).map(m => `<option value="${esc(m)}">${esc(modelShort(m, sel[0].device))}</option>`).join(''); if (can.includes(sel[0].model) && engineId(sel[0].model) === eng.value) mod.value = sel[0].model; levels(); };
       const eff = foot.querySelector('.hr-effort');
       // 强度的档位跟着模型走；这个模型没有档位可选就只剩「默认」
       function levels() {
@@ -75,7 +121,7 @@
   }
   async function load() {
     const [, t, now, ps] = await Promise.all([loadBots(), call(window.mass.team()), call(window.mass.now()), call(window.mass.posts())]);
-    posts = ps; quota = t.quota || {};
+    posts = ps; quota = t.quota || {}; appState.modelIds = t.modelIds || {};
     seats = new Map(t.bots.map(b => [b.id, b]));
     nowInfo = now;
     if (view === 'hr') draw();
@@ -117,7 +163,21 @@
       await load();
     },
   };
+  document.addEventListener('click', e => { if (pop && !e.target.closest('.hr-pop, [data-pop]')) { pop = null; drawPop(); } });
   page.addEventListener('click', async e => {
+    const eng = e.target.closest('[data-eng]'), choice = e.target.closest('[data-pick]'), spot = e.target.closest('[data-pop]');
+    if (eng) { e.stopPropagation(); pop.engine = eng.dataset.eng; return drawPop(); }
+    if (choice) {
+      if (busyNow) return;
+      busyNow = true;
+      try { await pick(choice.dataset.pick); } catch (error) { toast(error.message); } finally { busyNow = false; }
+      return;
+    }
+    if (spot) {
+      const id = spot.closest('.hr-row').dataset.id, kind = spot.dataset.pop;
+      pop = pop?.id === id && pop.kind === kind ? null : { id, kind, engine: engineId(bots.find(b => b.id === id).model) };
+      return drawPop();
+    }
     const act = e.target.closest('[data-act]');
     if (act) {
       if (busyNow) return;
@@ -137,7 +197,7 @@
     mode = ''; draw();
   });
   $('#hr-link').addEventListener('click', async () => {
-    current = null; renderProjects(); picked.clear(); mode = '';
+    current = null; renderProjects(); picked.clear(); mode = ''; pop = null;
     showView('hr'); renderBots();
     try { appState = await call(window.mass.state()); await load(); window.mass.quota().catch(() => {}); } catch (error) { toast(error.message); }
   });

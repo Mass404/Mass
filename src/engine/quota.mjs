@@ -71,13 +71,16 @@ export const askCodex = exe => talk(exe, ['app-server'], { id: 1, method: 'initi
   return null;
 });
 
-export const askClaude = exe => talk(exe, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence'],
+/** 握手里的 models → 简称实际是哪个版本：{ 'claude/opus': 'claude-opus-5-6' } */
+export const claudeIds = list => Object.fromEntries((Array.isArray(list) ? list : []).filter(m => /^[a-z]+$/.test(m?.value) && m.value !== 'default' && m.resolvedModel).map(m => [`claude/${m.value}`, String(m.resolvedModel)]));
+export const askClaude = (exe, ids = {}) => talk(exe, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence'],
   { type: 'control_request', request_id: 'init', request: { subtype: 'initialize' } }, (m, say) => {
     const r = m.type === 'control_response' ? m.response : null;
     if (!r) return null;
     if (r.subtype === 'error') throw new Error(r.error || 'Claude Code 没回答');
+    if (r.request_id === 'init') ids = claudeIds(r.response?.models);
     if (r.request_id === 'init') say({ type: 'control_request', request_id: 'usage', request: { subtype: 'get_usage' } });
-    return r.request_id === 'usage' ? fromClaude(r.response) : null;
+    return r.request_id === 'usage' ? { ...fromClaude(r.response), ids } : null;
   });
 
 export async function askOpenCode(key, fetch = globalThis.fetch) {

@@ -264,6 +264,8 @@ function quotaOf(bot) {
   const v = quotaView.forModel(quotaView.view(q), bot.model);
   return { service: quotaView.SERVICES[service], ...(v || { tiers: [] }), tight: quotaView.tightest(v), ...(v ? {} : { why: quotaWhy(bot, service, q) }) };
 }
+/** Claude Code 只认 opus、sonnet 这种简称，实际是几点几由各台装的版本定：{ 设备: { 'claude/opus': 'claude-opus-5-6' } } */
+const modelIds = () => ({ ...Object.fromEntries(devices().filter(d => d.quota?.claude?.ids).map(d => [d.id, d.quota.claude.ids])), ...(quotas.claude?.ids ? { [device().id]: quotas.claude.ids } : {}) });
 handle('quota:get', async force => {
   await refreshQuota(force ? 5e3 : 60e3);
   return Object.fromEntries(Object.entries(quotas).map(([k, q]) => [k, { ...quotaView.view(q), error: q.error || '' }]));
@@ -1305,7 +1307,7 @@ handle('models:setHidden', (model, hide) => {
 
 handle('app:state', () => ({
   version: app.getVersion(), dataDir: dataDir(), hasKey: PROVIDERS.some(p => readKey(p)), keys: Object.fromEntries(PROVIDERS.map(p => [p, !!readKey(p)])),
-  device: device(), models: allModels(), runnable: engine.runnableModels(), hiddenModels: hiddenModels(allModels()), outside: engine.outsideModels?.() || [], efforts: engine.modelEfforts?.() || {}, devices: devices(),
+  device: device(), modelIds: modelIds(), models: allModels(), runnable: engine.runnableModels(), hiddenModels: hiddenModels(allModels()), outside: engine.outsideModels?.() || [], efforts: engine.modelEfforts?.() || {}, devices: devices(),
   syncRemote: settings().syncRemote || '', sync: syncState, github: githubView(),
   update: { ...update }, packaged: app.isPackaged,
   vault: vaultView(),
@@ -1970,7 +1972,7 @@ async function weatherNow() {
 }
 handle('weather:get', weatherNow);
 
-handle('team:get', () => ({ ...team.view(nowData().open), quota: Object.fromEntries(store.list(dataDir()).map(b => [b.id, quotaOf(b)])), posts: posts.list(dataDir()).map(p => ({ id: p.id, project: p.project, projectName: p.projectName, room: p.room, name: p.name, bot: p.bot })) }));
+handle('team:get', () => ({ ...team.view(nowData().open), modelIds: modelIds(), quota: Object.fromEntries(store.list(dataDir()).map(b => [b.id, quotaOf(b)])), posts: posts.list(dataDir()).map(p => ({ id: p.id, project: p.project, projectName: p.projectName, room: p.room, name: p.name, bot: p.bot })) }));
 // 把一件没人在做的事拖给一个 bot。检查和开跑之间没有 await：连着拖两次，第二次查到的已经是「有人在做」
 handle('team:assign', (botId, workId) => {
   const bot = store.get(dataDir(), String(botId));

@@ -256,7 +256,7 @@ async function selectBot(id) {
   $('#chat').hidden = false;
   $('#bot-name').textContent = bot.name;
   $('#bot-avatar').outerHTML = avatar(bot.name).replace('class="avatar ', 'id="bot-avatar" class="avatar ');
-  $('#bot-model').textContent = modelLabel(bot.model);
+  $('#bot-model').textContent = modelLabel(bot.model, bot.device);
   $('#bot-note').textContent = bot.paused ? '停用了，在人事部复工了才接活' : !bot.here ? `在 ${bot.deviceName} 上` : appState.runnable.includes(bot.model) ? '' : `本机跑不了 ${modelLabel(bot.model)}`;
   $('#composer').hidden = !bot.here || bot.paused;
   renderAttach();
@@ -381,8 +381,12 @@ function ago(iso) {
 
 const ENGINES = { ocgo: 'OpenCode Go', cmdcode: 'Command Code', codex: 'Codex', claude: 'Claude Code' };
 const engineId = m => String(m || '').split('/')[0];
-const modelShort = m => String(m || '').split('/').slice(1).pop() || m;   // 服务自己的编号里还有厂名（deepseek/…），只留最后一段
-const modelLabel = m => (['codex', 'cmdcode'].includes(engineId(m)) ? `${ENGINES[engineId(m)]} · ` : '') + modelShort(m);
+// 服务自己的编号里还有厂名（deepseek/…），只留最后一段；Claude 的简称换成那台电脑上实际的版本（claude-opus-5.6），还没报上来就照写简称
+const modelShort = (m, dev) => {
+  const id = appState?.modelIds?.[dev && dev !== '*' ? dev : appState.device?.id]?.[m];
+  return id ? id.replace(/-\d{8}$/, '').replace(/-(\d+)-(\d+)$/, '-$1.$2') : String(m || '').split('/').slice(1).pop() || m;
+};
+const modelLabel = (m, dev) => (['codex', 'cmdcode'].includes(engineId(m)) ? `${ENGINES[engineId(m)]} · ` : '') + modelShort(m, dev);
 const firstLine = s => String(s || '').split('\n').find(l => l.trim()) || '';
 
 // 一次运行的用量：「1.2 万 token · $0.03」，没花费就不带花费
@@ -1432,7 +1436,7 @@ function renderEfforts(model, keep) {
 let pickable = [];
 function renderModelPick(chosen) {
   const e = $('#f-engine').value, list = pickable.filter(m => engineId(m) === e);
-  $('#f-model').innerHTML = list.map(m => `<option value="${esc(m)}">${esc(modelShort(m))}${appState.outside?.includes(m) ? '（GOAT 外）' : ''}</option>`).join('');
+  $('#f-model').innerHTML = list.map(m => `<option value="${esc(m)}">${esc(modelShort(m, editing?.device))}${appState.outside?.includes(m) ? '（GOAT 外）' : ''}</option>`).join('');
   $('#f-model').value = list.includes(chosen) ? chosen : list[0] || '';
 }
 $('#f-engine').addEventListener('change', () => { renderModelPick(editing?.model); renderEfforts($('#f-model').value, $('#f-effort').value); });

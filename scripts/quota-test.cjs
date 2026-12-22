@@ -17,6 +17,7 @@ const errOf = async fn => { try { await fn(); return ''; } catch (e) { return e.
   ok('OpenCode Go 三档分开', keys(q) === '5h:30 week:100 month:50');
   ok('最紧的是用完的每周', V.tightest(V.view(q)).key === 'week' && V.tightest(V.view(q)).left === 0);
   q = Q.fromClaude({ rate_limits_available: true, rate_limits: { five_hour: { utilization: 12.4, resets_at: past }, seven_day: { utilization: 70, resets_at: soon }, seven_day_opus: { utilization: 90, resets_at: soon }, seven_day_sonnet: null } });
+  ok('Claude 的简称认出实际版本，默认那条不算', JSON.stringify(Q.claudeIds([{ value: 'default', resolvedModel: 'claude-opus-5-6' }, { value: 'opus', resolvedModel: 'claude-opus-5-6' }])) === '{"claude/opus":"claude-opus-5-6"}' && JSON.stringify(Q.claudeIds()) === '{}');
   ok('Claude 的档', keys(q) === '5h:12 week:70 week-opus:90');
   ok('过了恢复时间：那一档算满', V.view(q).tiers[0].left === 100 && V.view(q).tiers[0].resetsAt === '');
   ok('Opus 的限额只算给 Opus', V.tightest(V.forModel(V.view(q), 'claude/opus')).key === 'week-opus' && V.tightest(V.forModel(V.view(q), 'claude/sonnet')).key === 'week');

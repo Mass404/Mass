@@ -37,7 +37,7 @@ const bot = model => ({ name: 't', duty: '', model, dir: work, workdir: work, ro
   ok('看图：按列表和已有资料，不知道的当看不了', P.canSee('ocgo/glm-5.4') && !P.canSee('ocgo/brand-new') && P.canSee('cmdcode/claude-sonnet-5-5') && !P.canSee('cmdcode/zai-org/GLM-5.2') && !P.canSee('cmdcode/x/unheard-of'));
   const ef = P.modelEfforts();
   ok('思考档位：列表写了的照列表', ef['ocgo/glm-5.4']?.join() === 'low,high');
-  ok('思考档位：Command Code 给 Claude、GPT 和 Gemini（低中高）', !!ef['cmdcode/claude-sonnet-5-5'] && !!ef['cmdcode/gpt-6-luna'] && !ef['cmdcode/deepseek/deepseek-v4.1-flash'] && ef['cmdcode/google/gemini-helium']?.join() === 'low,medium,high', JSON.stringify(ef['cmdcode/google/gemini-helium']));
+  ok('思考档位：Command Code 给 Claude、GPT、Gemini（低中高）和 DeepSeek（低高最高）', !!ef['cmdcode/claude-sonnet-5-5'] && !!ef['cmdcode/gpt-6-luna'] && ef['cmdcode/deepseek/deepseek-v4.1-flash']?.join() === 'low,high,max' && ef['cmdcode/google/gemini-helium']?.join() === 'low,medium,high', JSON.stringify(ef['cmdcode/google/gemini-helium']));
   ok('默认只列推荐的', P.firstModels().join() === 'ocgo/deepseek-v4.1-flash,ocgo/brand-new,cmdcode/claude-sonnet-5-5,cmdcode/gpt-6-luna,cmdcode/deepseek/deepseek-v4.1-flash', P.firstModels().join());
   ok('GOAT 外的标出来', P.outsideModels().join() === 'cmdcode/claude-opus-5-5,cmdcode/x/unheard-of,cmdcode/x/none' || P.outsideModels().join() === 'cmdcode/claude-opus-5-5,cmdcode/x/unheard-of', P.outsideModels().join());
   await P.setKey('cmdcode', 'K-CC');
@@ -69,6 +69,8 @@ const bot = model => ({ name: 't', duty: '', model, dir: work, workdir: work, ro
   ok('Claude 选了强度会带上', JSON.stringify(hi.body.output_config || hi.body.thinking || '').includes('high'), JSON.stringify(Object.keys(hi.body)));
   const gm = await go('cmdcode/google/gemini-helium', 'medium'), g0 = await go('cmdcode/google/gemini-helium');
   ok('Gemini 选了中档带 reasoning_effort，不选不带', gm.body.reasoning_effort === 'medium' && !('reasoning_effort' in g0.body), JSON.stringify([gm.body.reasoning_effort, g0.body.reasoning_effort]));
+  const d1 = await go('cmdcode/deepseek/deepseek-v4.1-flash', 'high'), d0 = await go('cmdcode/deepseek/deepseek-v4.1-flash');
+  ok('DeepSeek 选了高档带上，不选和以前一样', d1.body.reasoning_effort === 'high' && d1.body.thinking?.type === 'enabled' && !('reasoning_effort' in d0.body) && !('thinking' in d0.body), JSON.stringify([d1.body.reasoning_effort, d1.body.thinking, d0.body.thinking]));
   listDown = true;
   ok('拉不到：留着上次的', await P.refreshModels({ force: true }) === false && P.knownModels().length === all.length);
   const files = fs.readdirSync(agentDir).map(f => fs.statSync(path.join(agentDir, f)).isFile() ? fs.readFileSync(path.join(agentDir, f), 'utf8') : '').join('');
