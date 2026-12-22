@@ -115,7 +115,12 @@ function entries(dir, { offset, now = Date.now() }) {
   }).sort(byTime);
 }
 const byTime = (a, b) => (a.date + (a.time || '99')).localeCompare(b.date + (b.time || '99')) || String(a.id || '').localeCompare(String(b.id || ''));
-const postsOf = w => (w.events || []).filter(x => x.kind === '动手' && x.ref?.url && x.ref?.platform).map(x => ({ platform: String(x.ref.platform), url: String(x.ref.url), at: x.at }));
+const postsOf = w => (w.events || []).filter(x => x.kind === '动手' && x.ref?.url && x.ref?.platform).map(x => ({ platform: String(x.ref.platform), name: postName(x), url: String(x.ref.url), at: x.at }));
+/** 叫什么：同一个平台一天能发两条（X 长文、X 短推），照记的那句写，别看着像重了 */
+function postName(x) {
+  const p = String(x.ref.platform), m = /^(.{1,14}?)\s*已发布/.exec(String(x.text || '').trim()), said = m && m[1].startsWith(p) ? m[1] : p;
+  return said === 'X' && /x\.com\/[^/]+\/article\//.test(x.ref.url) ? 'X 长文' : said;
+}
 
 /** 月历要的全部东西。bots：[{ name, tz, schedules }] */
 function view(dir, { from, to, offset, bots = [], now = Date.now() }) {
@@ -129,7 +134,7 @@ function view(dir, { from, to, offset, bots = [], now = Date.now() }) {
       const l = local(Date.parse(x.at), offset);
       if (l.date < from || l.date > to || seen.has(x.url) || claimed.has(`${w.id}|${x.url}`)) continue;
       seen.add(x.url);
-      posts.push({ ...l, title: w.title, platform: x.platform, url: x.url, project: p.id, projectName: p.name, work: w.id });
+      posts.push({ ...l, title: w.title, platform: x.platform, name: x.name, url: x.url, project: p.id, projectName: p.name, work: w.id });
     }
   }
   const routine = bots.flatMap(b => b.schedules.flatMap(s => occurrences(s, from, to, { offset, tz: b.tz }).map(l => ({ ...l, bot: b.name, title: s.name || String(s.what).split('\n')[0].slice(0, 30) }))));

@@ -55,6 +55,7 @@ export function thinkingConfig(model, effort) {
 let runtime = null;
 let home = '';
 const keyed = {};                    // 哪个接口现在有 key（值本身只在 runtime 里）
+const listKeys = {};                 // 列表也要 key 才给的那几家（Gemini）：留一份在内存里
 let keyReady = Promise.resolve();    // pi 收 key、换列表是异步的，开会话前等它
 
 function writeModels() {
@@ -86,7 +87,7 @@ function reload() {
 
 /** 列表过了一天就去拉新的；有变化返回 true */
 export async function refreshModels(opts) {
-  if (!runtime || !await providers.refresh(home, opts)) return false;
+  if (!runtime || !await providers.refresh(home, { ...opts, keys: listKeys })) return false;
   await reload();
   return true;
 }
@@ -94,6 +95,7 @@ export async function refreshModels(opts) {
 export function setKey(provider, key) {
   if (!providers.PROVIDERS[provider]) return keyReady;
   keyed[provider] = !!key;
+  if (providers.PROVIDERS[provider].auth) listKeys[provider] = key || '';
   keyReady = keyReady
     .then(() => (key ? runtime.setRuntimeApiKey(provider, key) : runtime.removeRuntimeApiKey(provider)))
     .catch(error => console.error('pi 收 key 失败', provider, error.message));
@@ -111,6 +113,17 @@ export function canSee(m) {
 /** 设置页要的：默认列出来的几个、套餐外的 */
 export const firstModels = () => Object.entries(cat).flatMap(([p, c]) => c.models.filter(m => c.first.has(m.id)).map(m => `${p}/${m.id}`));
 export const outsideModels = () => Object.entries(cat).flatMap(([p, c]) => [...c.outside].map(id => `${p}/${id}`));
+
+// Gemini 3 以后的模型按档位收思考强度；pi 靠名字认，gemini-helium 名字里没有版本号，会被当成老的按 token 数发（-1 = 随它），档位就丢了
+const geminiEffort = (model, level) => ({
+  name: 'mass-gemini', hidden: true,
+  factory: pi => pi.on('before_provider_request', e => {
+    const t = e.payload?.config?.thinkingConfig;
+    if (model.provider !== 'gemini' || !level || t?.thinkingBudget !== -1) return undefined;
+    const { thinkingBudget, ...rest } = t;
+    return { ...e.payload, config: { ...e.payload.config, thinkingConfig: { ...rest, thinkingLevel: level.toUpperCase() } } };
+  }),
+});
 
 // bot 的 shell 工具换成我们建的同名工具，只多一步：子进程环境里再滤一遍 MASS_*_KEY
 function shellTools(cwd, settingsManager) {
@@ -243,7 +256,7 @@ export function systemAppend(bot, mode, task, recent, colleagues, machine, pinne
 ${[...(bot.roots || [bot.dir]), os.tmpdir()].map(r => '- ' + r).join('\n')}
 
 只能读写这些文件夹里的东西，以这里为准（记忆里关于权限的说法不算数）。要用别的文件夹，跟用户说清楚要哪个、为什么。
-临时脚本、抓下来的中间数据放临时目录（${os.tmpdir()}）里你自己的子文件夹，用完删掉；你自己的 bot 文件夹会同步到所有电脑，只放要留下的东西。`,
+${bot.workFolder ? `这件事自己的文件夹：${bot.workFolder}\n图、截图、图单、草稿、临时脚本都放这里，命令里路径写全。别人也在这里找你要的素材，先看这里有什么。\n` : ''}临时脚本、抓下来的中间数据${bot.workFolder ? '也可以' : ''}放临时目录（${os.tmpdir()}）里你自己的子文件夹，用完删掉；你自己的 bot 文件夹会同步到所有电脑，只放要留下的东西。`,
   ];
   parts.push(`## 大脑\n大脑是所有 bot 和 agent 共用的长期记忆，用户验收过的才算数。分三类：约定（你和用户怎么合作，下面全列着，每次都要守）、规范（某个项目必须照做的，说到那个项目时会带给你最相关的几条）、经验（踩过的坑、实测的做法，和这次相关的会自动带给你）。做不熟的事之前可以用 recall 再搜。大脑里的规则和你的记忆冲突时，以大脑为准。\n学到对谁都有用的经验，用 brain_propose 交上去（用户验收后生效；是某条已有记忆的例外或补充时，把它的编号写进 refs）；只关于你自己怎么干活的，写你自己的记忆。${pinned ? `\n\n跟用户的约定（每次都要守）：\n${pinned}` : ''}`);
   if (bot.kbText) parts.push(bot.kbText);
@@ -276,7 +289,7 @@ export async function open(bot, { agentDir, mode = 'chat', fresh = false, sessio
     agentDir,
     settingsManager,
     appendSystemPromptOverride: base => [...base, ...systemAppend(bot, mode, task, recent, colleagues, machine, pinned)],
-    extensionFactories: [{
+    extensionFactories: [geminiEffort(model, thinkingLevel), {
       name: 'mass-boundary',
       hidden: true,
       factory: pi => pi.on('tool_call', async event => {
@@ -350,7 +363,7 @@ export async function ask(bot, { agentDir, system, prompt }) {
   process.env.MASS_RUN_ID = crypto.randomUUID();
   const cwd = bot.dir;
   const loader = new DefaultResourceLoader({
-    cwd, agentDir, noContextFiles: true, noExtensions: true, noSkills: true, noPromptTemplates: true,
+    cwd, agentDir, noContextFiles: true, noExtensions: true, noSkills: true, noPromptTemplates: true, extensionFactories: [geminiEffort(model, thinkingLevel)],
     systemPromptOverride: () => system,
     appendSystemPromptOverride: () => [],
   });

@@ -102,6 +102,23 @@ ok('起大纲的回答：带图、不带图、表头线', JSON.stringify(ed.pars
     ok('仓库里没有图片视频', !/\.(png|jpe?g|gif|mp4|webm)$/im.test(execFileSync('git', ['-c', 'core.quotepath=false', '--git-dir', bare, 'ls-tree', '-r', '--name-only', 'main'], { encoding: 'utf8' })));
     ok('素材目录在本机数据下，按事分开', ed.mediaDir('D:/x/local', w.id).replace(/\\/g, '/') === `D:/x/local/editorial-media/${w.id}`);
   } catch (e) { fail++; console.log('FAIL 抛错', e.stack); }
+  // 做完了自动清素材
+  {
+    const local = path.join(tmp, 'local'), now = Date.parse('2026-12-23T00:00:00Z'), ago = min => new Date(now - min * 60e3).toISOString();
+    const W = (id, status, who, min) => ({ id, status, events: [{ kind: '备注', who: '编辑', at: ago(999), text: 'x' }, ...(who ? [{ kind: '完成', who, at: ago(min), text: '完成' }] : [])] });
+    const works = [W('mine', 'done', '你', 11), W('fresh', 'done', '你', 3), W('botdone', 'done', '编辑', 60), W('agent', 'done', 'Claude Code', 60), W('again', 'open', '你', 60), W('busy', 'done', '你', 60)];
+    for (const id of [...works.map(w => w.id), 'nobody']) { fs.mkdirSync(ed.mediaDir(local, id), { recursive: true }); fs.writeFileSync(path.join(ed.mediaDir(local, id), 'a.png'), '1'); }
+    const gone = ed.sweep(local, { works, busy: id => id === 'busy', now }), left = fs.readdirSync(path.join(local, 'editorial-media')).sort().join();
+    ok('只清用户点了做完、过了十分钟、没人在做的', gone.join() === 'mine' && left === 'again,agent,botdone,busy,fresh,nobody', gone + ' | ' + left);
+    ok('没有素材目录也不报错', ed.sweep(path.join(tmp, '没有'), { works }).length === 0);
+  }
+  // 还有哪几处没发
+  {
+    const post = p => ({ kind: '动手', who: '编辑', text: p + ' 已发布', ref: { platform: p, url: 'https://x/' + p } });
+    const w = { events: [{ kind: '备注', text: '平台标题：\nX | 标题\n公众号 | 标题\n小红书 | 标题' }, { kind: '备注', text: '英文稿（X）：\n# T' }, post('X'), post('公众号')] };
+    ok('没发的：小红书、英文版、贴图、日历上排的', ed.unsent(w, ['知乎', 'X']).join() === '小红书,X 英文版,公众号贴图,知乎', ed.unsent(w, ['知乎', 'X']).join());
+    ok('没写平台标题的不瞎猜', ed.unsent({ events: [] }).length === 0);
+  }
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(fail ? `${fail} 项没过` : '全部通过');
   process.exit(fail ? 1 : 0);

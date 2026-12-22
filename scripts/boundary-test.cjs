@@ -101,4 +101,13 @@ for (const [tool, input, want] of cases) {
     ['.claude 设置照拦', c('read', path.join(os.homedir(), '.claude', 'settings.json')), true],
   ]) { if (got !== want) fail++; console.log(got === want ? 'ok  ' : 'FAIL', name); }
 }
+// 整个盘、把 Mass 自己的大文件夹包进去的：不拿去问用户
+{
+  const { tooWide } = require(process.argv[2] || '../src/boundary.js');
+  const holds = ['D:\\Program Files (x86)\\Mass\\data', 'D:\\Program Files (x86)\\Mass\\data\\bots', 'D:\\Mass\\local', ''];
+  for (const [p, want] of [['D:\\', true], ['d:', true], ['C:\\', true], ['D:\\Mass', true], ['D:\\mass\\local\\', true], ['D:\\Program Files (x86)\\Mass\\data\\bots', true],
+    ['D:\\Program Files (x86)\\Mass\\data\\brand', false], ['D:\\Mass\\local\\editorial-media\\w1', false], ['D:\\Mass\\local2', false], ['D:\\FlamencoShared\\编辑部', false]]) {
+    const got = tooWide(p, holds); if (got !== want) fail++; console.log(got === want ? 'ok  ' : 'FAIL', '太大的不问', p, got);
+  }
+}
 console.log(fail ? `${fail} failed` : 'all passed');

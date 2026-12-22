@@ -16,9 +16,12 @@ const OC = [
 ];
 const cc = (id, ...eps) => ({ id, name: id, context_length: 1000000, supported_endpoints: eps });
 const CC = [cc('claude-sonnet-5-5', '/messages'), cc('claude-opus-5-5', '/messages'), cc('gpt-6-luna', '/chat/completions', '/responses'), cc('deepseek/deepseek-v4.1-flash', '/chat/completions', '/responses', '/messages'), cc('google/gemini-helium', '/chat/completions', '/responses'), cc('zai-org/GLM-5.2', '/chat/completions'), cc('x/unheard-of', '/chat/completions'), cc('x/none', '/systemone')];
-let listDown = false, sent = [];
+const gm = (id, methods = ['generateContent'], thinking = true) => ({ name: `models/${id}`, displayName: id, inputTokenLimit: 1048576, outputTokenLimit: 65536, supportedGenerationMethods: methods, thinking });
+const GM = [gm('gemini-helium'), gm('gemini-4-neon'), gm('gemini-3.8-flash'), gm('gemini-embedding-2', ['embedContent']), gm('gemini-3.1-flash-image'), gm('gemma-4')];
+let listDown = false, sent = [], listed = null;
 globalThis.fetch = async (input, init) => {
   const url = String(input?.url || input), headers = new Headers(init?.headers || input?.headers);
+  if (/googleapis\.com\/v1beta\/models\?/.test(url)) { listed = { url, key: headers.get('x-goog-api-key') }; return listed.key === 'BAD' ? new Response('{}', { status: 400 }) : Response.json({ models: GM }); }
   if (/\/models$/.test(url)) return listDown ? new Response('', { status: 503 }) : Response.json({ data: /opencode/.test(url) ? OC : CC });
   sent.push({ url, h: Object.fromEntries(headers), body: JSON.parse(init?.body || '{}') });
   return new Response('{"error":{"message":"到此为止","type":"x"}}', { status: 400, headers: { 'content-type': 'application/json' } });
@@ -71,10 +74,26 @@ const bot = model => ({ name: 't', duty: '', model, dir: work, workdir: work, ro
   ok('Gemini 选了中档带 reasoning_effort，不选不带', gm.body.reasoning_effort === 'medium' && !('reasoning_effort' in g0.body), JSON.stringify([gm.body.reasoning_effort, g0.body.reasoning_effort]));
   const d1 = await go('cmdcode/deepseek/deepseek-v4.1-flash', 'high'), d0 = await go('cmdcode/deepseek/deepseek-v4.1-flash');
   ok('DeepSeek 选了高档带上，不选和以前一样', d1.body.reasoning_effort === 'high' && d1.body.thinking?.type === 'enabled' && !('reasoning_effort' in d0.body) && !('thinking' in d0.body), JSON.stringify([d1.body.reasoning_effort, d1.body.thinking, d0.body.thinking]));
+  // Gemini API：没 key 不去要列表；填了才拉，key 走请求头、只送谷歌
+  ok('Gemini：没 key 时不拉、不列', !listed && !P.knownModels().some(m => m.startsWith('gemini/')));
+  await P.setKey('gemini', 'BAD');
+  ok('Gemini：key 不对说得清楚', /key 不对/.test(await P.refreshModels({ force: true, only: 'gemini' }).then(() => '', e => e.message)));
+  await P.setKey('gemini', 'K-GM');
+  ok('Gemini：填了 key 拉到列表', await P.refreshModels({ force: true, only: 'gemini' }) === true && listed.key === 'K-GM' && !listed.url.includes('K-GM'));
+  const gl = P.runnableModels().filter(m => m.startsWith('gemini/'));
+  ok('Gemini：只收能聊天的', gl.join() === 'gemini/gemini-helium,gemini/gemini-4-neon,gemini/gemini-3.8-flash', gl.join());
+  ok('Gemini：免费档没有的标出来，默认只列推荐的', P.outsideModels().filter(m => m.startsWith('gemini/')).join() === 'gemini/gemini-4-neon' && P.firstModels().filter(m => m.startsWith('gemini/')).join() === 'gemini/gemini-helium,gemini/gemini-3.8-flash');
+  ok('Gemini：档位照官方表', P.modelEfforts()['gemini/gemini-helium']?.join() === 'minimal,low,medium,high,xhigh' && P.modelEfforts()['gemini/gemini-3.8-flash']?.join() === 'low,medium,high');
+  for (const id of ['gemini-helium', 'gemini-3.8-flash']) {
+    const r = await go(`gemini/${id}`, 'medium'), t = r.body.generationConfig?.thinkingConfig;
+    ok(`Gemini ${id}：地址、key、中档`, r.url?.startsWith(`https://generativelanguage.googleapis.com/v1beta/models/${id}:`) && !r.url.includes('K-GM') && r.h['x-goog-api-key'] === 'K-GM' && t?.thinkingLevel === 'MEDIUM' && !('thinkingBudget' in t), JSON.stringify([r.url, t]));
+  }
+  ok('Gemini：不选档位就不带', !(await go('gemini/gemini-helium')).body.generationConfig?.thinkingConfig);
+  const mark = P.knownModels().length;
   listDown = true;
-  ok('拉不到：留着上次的', await P.refreshModels({ force: true }) === false && P.knownModels().length === all.length);
+  ok('拉不到：留着上次的', await P.refreshModels({ force: true }) === false && P.knownModels().length === mark);
   const files = fs.readdirSync(agentDir).map(f => fs.statSync(path.join(agentDir, f)).isFile() ? fs.readFileSync(path.join(agentDir, f), 'utf8') : '').join('');
-  ok('key 不落盘', !/K-OC|K-CC/.test(files));
+  ok('key 不落盘', !/K-OC|K-CC|K-GM/.test(files));
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(bad ? `${bad} failed` : 'all passed');
   process.exit(bad ? 1 : 0);

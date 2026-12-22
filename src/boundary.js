@@ -140,4 +140,10 @@ function askGate({ exists = fs.existsSync, now = Date.now, gapMs = 1000 } = {}) 
   };
 }
 
-module.exports = { check, toNative, commandPaths, askGate };
+/** 整个盘，或者把 holds 里哪个大文件夹整个包进去的：给了等于没有边界，不拿去问用户（12-22 编辑一天要了两次 D:\\） */
+function tooWide(folder, holds = []) {
+  const f = path.resolve(/^[A-Za-z]:$/.test(folder) ? folder + '\\' : folder);
+  return path.parse(f).root === f || holds.filter(Boolean).some(h => { const r = path.relative(f, path.resolve(h)); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); });
+}
+
+module.exports = { check, toNative, commandPaths, askGate, tooWide };

@@ -110,6 +110,7 @@ body.g-on .tool-state, body.g-on .tool-state .set-value { color: var(--dim); }
 body.g-on .tool-state { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
 .key-no { color: var(--bad); }
 body.g-on #main .set-group[data-group="引擎"] .tool-wall { display: flex !important; flex-direction: column; height: 100%; }
+body.g-on #main .set-group[data-group="引擎"] .tool-card:not(:has(#s-models)) { min-height: 40px !important; padding-block: 3px !important; }   /* 七家了，行矮一点，剩下的给模型列表 */
 body.g-on #main .set-group[data-group="引擎"] .tool-card { display: grid !important; grid-template-columns: 24px 9em minmax(0, 1fr) auto; flex: none; width: auto; }
 body.g-on #main .set-group[data-group="引擎"] .tool-card > .tool-mid { grid-column: 3; grid-row: 1; display: flex !important; width: auto; }
 body.g-on #main .set-group[data-group="引擎"] .tool-card > .tool-sw { grid-column: 4; grid-row: 1; align-items: center; gap: 16px; }
@@ -119,13 +120,14 @@ body.g-on #main .set-group[data-group="引擎"] .q-lines .q-line { display: flex
 body.g-on #main .set-group[data-group="引擎"] .q-lines .q-line .q-bar { width: 72px; height: 8px; flex: none; }
 body.g-on #main .set-group[data-group="引擎"] .q-lines .q-line > span { color: var(--dim); }
 body.g-on #main .set-group[data-group="引擎"] .tool-card:has(#s-models) { display: flex !important; flex: 1; min-height: 0 !important; margin-top: 20px; border: 0; align-items: stretch; }
+.tool-card:has(.q-lines) .key-note, .tool-card:has(.key-note) .tool-state:has(.key-no[hidden]) { display: none !important; }   /* 有额度看就不用再写用途，一家一行 */
 .tool-card:has(#s-models) > :is(.tool-ico, .tool-name, .tool-sw, .tool-mid > .tool-state) { display: none !important; }
 .tool-card:has(#s-models) :is(.tool-mid, .tool-more) { flex: 1; width: 100%; min-height: 0; align-items: stretch !important; }
 .mv-head { display: flex; justify-content: space-between; color: var(--dim); }
 .mv-row { display: grid; grid-template-columns: 9em minmax(0, 1fr); gap: 16px; align-items: start; }
 .mv-row > span { color: var(--dim); line-height: 30px !important; }
-.mv-row > div { display: flex; flex-wrap: wrap; gap: 8px; }
-.mv-row i { font-style: normal; padding: 0 12px; line-height: 28px !important; background: #f9ecc9; }
+.mv-row > div, .mv-few { display: flex; flex-wrap: wrap; gap: 8px; }
+:is(.mv-row, .mv-few) i { font-style: normal; padding: 0 12px; line-height: 28px !important; background: #f9ecc9; }
 .model-tabs { gap: 24px; }
 body.g-on #main .model-tab { height: 30px; padding: 0; background: none; box-shadow: none; color: var(--dim); }
 body.g-on #main .model-tab[aria-pressed="true"] { color: var(--ink); box-shadow: inset 0 -3px 0 var(--ink); }
@@ -228,3 +230,29 @@ body.g-on #main .cal-form :is(input, textarea) { width: 100%; box-sizing: border
 .cal-form .cal-note { flex: 1; min-height: 72px; } .cal-note textarea { flex: 1; min-height: 0; resize: none; }
 .cal-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .cal-form menu { display: flex; align-items: center; gap: 12px; margin: 0; padding: 0; } .cal-form .error { margin: 0; min-height: 0; } .cal-form .error:empty { display: none; }
+
+/* ---------------------------------------------------------------- 主管室：左边是主管做的事，右边是对话 */
+#deeds { position: relative; flex: 1.35; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 16px 22px 12px; border-right: 1px solid var(--rule); overflow: hidden; }
+#deeds[hidden] { display: none; }
+#deeds .deed-list { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+#deeds .deed { display: flex; flex-direction: column; gap: 4px; width: 100%; flex: none; padding: 8px !important; border: 0 !important; border-bottom: 1px solid var(--rule) !important; background: none !important; box-shadow: none !important; text-align: left; color: var(--ink); cursor: pointer; }
+#deeds .deed:hover { background: var(--pick) !important; }
+#deeds .deed.g-off { display: none; }
+#deeds .deed-top b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#deeds .deed-top { display: flex; align-items: baseline; gap: 12px; }
+#deeds .deed-top time { margin-left: auto; color: var(--dim); flex: none; }
+#deeds .deed-top em { font-style: normal; color: var(--bad); }
+#deeds .deed-text { color: var(--dim); line-height: 1.55; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
+#deeds .deed.open .deed-text { -webkit-line-clamp: 12; color: var(--ink); }
+#deeds .deed[data-state="ask"] .deed-text { color: var(--wait); }
+#deeds .deed-next { display: flex; flex-wrap: wrap; gap: 4px 28px; padding: 4px 8px 0; color: var(--dim); }
+#deeds .deed-next b { color: var(--ink); font-weight: normal; }
+body.g-on #main #chat.is-lead:not([hidden]) { display: grid !important; grid-template: auto minmax(0, 1fr) auto auto / minmax(0, 1.35fr) minmax(0, 1fr); }
+body.g-on #main #chat.is-lead > .chat-body { display: contents !important; }
+#chat.is-lead > .chat-head { grid-area: 1 / 1 / 2 / 3; }
+#chat.is-lead #deeds { grid-area: 2 / 1 / 5 / 2; }
+#chat.is-lead :is(#log, #panel) { grid-area: 2 / 2 / 3 / 3; }
+#chat.is-lead > :not(.chat-head, .chat-body, .composer) { grid-area: 3 / 2 / 4 / 3; }
+#chat.is-lead > .composer { grid-area: 4 / 2 / 5 / 3; }
+#chat.is-lead #panel { width: auto; margin: 8px; z-index: 1; }
+body.g-on #chat.is-lead :is(.log, .composer) { padding-left: 20px; padding-right: 20px; }

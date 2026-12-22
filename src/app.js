@@ -193,7 +193,7 @@ function renderLog(messages) {
     parts.push(toolsHtml(run));
   }
   $('#log').innerHTML = messages.length ? parts.join('')
-    : bot ? `<div class="chat-empty">${avatar(bot.name, 'big')}<div class="chat-empty-name">${esc(bot.name)}</div><div class="chat-empty-duty">${esc(bot.duty || '')}</div></div>` : '';
+    : bot ? `<div class="chat-empty">${avatar(bot.name, 'big')}<div class="chat-empty-name">${esc(bot.name)}</div>${bot.lead ? '' : `<div class="chat-empty-duty">${esc(bot.duty || '')}</div>`}</div>` : '';
   for (const g of document.querySelectorAll('#log .tools')) syncTools(g);
   loadShotThumbs();
   scrollDown();
@@ -242,6 +242,29 @@ function setBusy(id, on) {
   renderBots();
 }
 
+// 主管室：左边是主管在做的、做完的、接下来的，右边是对话（12-22 用户：要显示主管做的那些事情）
+let deedOpen = '';
+const deedAt = at => { const d = new Date(at), t = new Date(), days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5), hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; return `${({ 0: '今天', '-1': '昨天', 1: '明天' })[days] || `${d.getMonth() + 1}/${d.getDate()}`} ${hm}`; };
+async function loadDeeds() {
+  const box = $('#deeds'), bot = bots.find(b => b.id === current), lead = !!bot?.lead;
+  $('#chat').classList.toggle('is-lead', lead);
+  box.hidden = !lead;
+  if (!lead) return;
+  const d = await call(window.mass.deeds(bot.id));
+  if (current !== bot.id) return;
+  const row = x => { const key = x.id || x.at; return `<button type="button" class="deed${deedOpen === key ? ' open' : ''}" data-deed="${esc(key)}" data-state="${x.state}"><span class="deed-top"><b>${esc(x.title)}</b>${x.state === 'failed' ? '<em>没做成</em>' : ''}<time>${deedAt(x.at)}</time></span>${x.text ? `<span class="deed-text">${esc(x.text)}</span>` : ''}</button>`; };
+  const html = `${d.doing.length ? `<h3>在做</h3>${d.doing.map(row).join('')}` : ''}
+    ${d.next.length ? `<h3>接下来</h3><div class="deed-next">${d.next.slice(0, 4).map(x => `<span title="${esc(x.when)}"><b>${esc(x.title)}</b> ${deedAt(x.at)}</span>`).join('')}</div>` : ''}
+    <h3>做完的</h3><div class="deed-list">${d.done.map(row).join('') || '<p class="muted">还没有</p>'}</div>`;
+  if (box.dataset.html !== html) { box.dataset.html = html; box.innerHTML = html; }
+}
+$('#deeds').addEventListener('click', e => {
+  const b = e.target.closest('[data-deed]');
+  if (!b) return;
+  deedOpen = deedOpen === b.dataset.deed ? '' : b.dataset.deed;
+  loadDeeds();
+});
+
 async function selectBot(id) {
   current = id;
   showView('chat');
@@ -257,6 +280,7 @@ async function selectBot(id) {
   renderRunStops();
   renderBots();
   loadPanel();
+  loadDeeds();
   $('#log').innerHTML = '';
   try {
     const r = await call(window.mass.open(id, false));
@@ -347,7 +371,9 @@ const lobbyNeeds = r => needsMe(r) && !ownRoom(r);
 const roomNeeds = projectId => inbox.filter(r => needsMe(r) && ownRoom(r) && r.work.project === projectId);
 const expanded = new Set();   // 点开的条目（看完也留在列表里，直到切走）
 
-async function loadInbox() {
+let inboxLoad = null;
+function loadInbox() { const run = readInbox(); inboxLoad = run.catch(() => {}); return run; }
+async function readInbox() {
   [inbox, nowInfo] = await Promise.all([call(window.mass.inbox()), call(window.mass.now())]);
   running.clear();
   for (const r of inbox) if (r.status === 'running') running.add(r.botId);
@@ -378,7 +404,7 @@ function ago(iso) {
   return m < 1 ? '刚刚' : m < 60 ? `${Math.floor(m)} 分钟` : m < 1440 ? `${Math.floor(m / 60)} 小时` : `${Math.floor(m / 1440)} 天`;
 }
 
-const ENGINES = { ocgo: 'OpenCode Go', cmdcode: 'Command Code', codex: 'Codex', claude: 'Claude Code' };
+const ENGINES = { ocgo: 'OpenCode Go', cmdcode: 'Command Code', gemini: 'Gemini API', codex: 'Codex', claude: 'Claude Code', agy: 'Antigravity' };
 const engineId = m => String(m || '').split('/')[0];
 // 服务自己的编号里还有厂名（deepseek/…），只留最后一段；Claude 的简称换成那台电脑上实际的版本（claude-opus-5.6），还没报上来就照写简称
 const modelShort = (m, dev) => {
@@ -386,7 +412,7 @@ const modelShort = (m, dev) => {
   const id = all[dev && dev !== '*' ? dev : appState?.device?.id]?.[m] || Object.values(all).find(x => x?.[m])?.[m];
   return id ? id.replace(/-\d{8}$/, '').replace(/-(\d+)-(\d+)$/, '-$1.$2') : String(m || '').split('/').slice(1).pop() || m;
 };
-const modelLabel = (m, dev) => (['codex', 'cmdcode'].includes(engineId(m)) ? `${ENGINES[engineId(m)]} · ` : '') + modelShort(m, dev);
+const modelLabel = (m, dev) => (['codex', 'cmdcode', 'gemini', 'agy'].includes(engineId(m)) ? `${ENGINES[engineId(m)]} · ` : '') + modelShort(m, dev);
 const firstLine = s => String(s || '').split('\n').find(l => l.trim()) || '';
 
 // 一次运行的用量：「1.2 万 token · $0.03」，没花费就不带花费
@@ -756,11 +782,17 @@ const traceByJob = new Map();   // 派到别台的单 → 上次取到的过程�
 // 同步合并同名项目后，手上的编号可能成了旧编号（aliases 里的一个）
 const findProject = id => projects.find(p => p.id === id || p.aliases?.includes(id));
 
-async function loadProjects() {
+// 一阵刷新（bot 每走一步就来一条）并成一次：正在读的读完，再补最后一次
+let projLoad = null, projNext = null;
+function loadProjects() {
+  if (projLoad) return (projNext ||= projLoad.catch(() => {}).then(() => { projNext = null; return loadProjects(); }));
+  return (projLoad = readProjects().finally(() => { projLoad = null; }));
+}
+async function readProjects() {
   projects = await call(window.mass.projects());
   proj.id = findProject(proj.id)?.id || proj.id;
   renderProjects();
-  if (view === 'project') renderProject();
+  if (view === 'project') await renderProject();
 }
 
 function renderProjects() {
@@ -802,13 +834,14 @@ async function renderProject() {
   const box = $('#project');
   const p = projects.find(x => x.id === proj.id);
   if (!p) { box.innerHTML = ''; return; }
-  const draft = box.querySelector('.pw-note input')?.value || '';
   const id = p.id;
   const mem = proj.mem;
   const pro = p.pro ? await call(window.mass.roomWorks(p.room)) : null;
   proj.room = pro;
+  await inboxLoad;   // 谁在做这件事从那里来
   [projData, projMem] = await Promise.all([fetchProjData(p), call(window.mass.projectMemory(p.id, mem ? { kind: mem.kind, q: mem.q } : {})), window.MassPosts?.load()]);
   if (view !== 'project' || proj.id !== id || proj.mem !== mem) return;
+  const said = box.querySelector('.pw-note input'), draft = said?.closest('form').dataset.work === proj.work ? said.value : '', saying = said && said === document.activeElement ? [said.selectionStart, said.selectionEnd] : null;   // 画之前才取：等数据那一会儿可能又打了几个字
   const typing = document.activeElement?.id === 'proj-mem-q' ? document.activeElement : null, typed = typing?.value;
   const work = proj.work && projData.find(w => w.id === proj.work);
   // 编辑部的稿件：整页换成审稿桌（desk.js）
@@ -816,8 +849,7 @@ async function renderProject() {
   if (view !== 'project' || proj.id !== id) return;
   if (piece && !proj.raw && window.MassDesk.isDesk(work)) {
     if (window.MassDesk.typing(work.id)) return;
-    box.innerHTML = window.MassDesk.html(p, projData, work, piece);
-    window.MassDesk.fit();
+    window.MassDesk.show(p, projData, work, piece);
     return;
   }
   const html = work ? workHtml(p, work, piece) : mem ? memHtml(p) : projectHtml(p);
@@ -828,6 +860,7 @@ async function renderProject() {
   if (typing) { const q = $('#proj-mem-q'); q.value = typed; q.focus(); }   // 正在搜：重画不打断输入
   const input = box.querySelector('.pw-note input');
   if (input && draft) input.value = draft;
+  if (input && saying && input.closest('form').dataset.work === proj.work) { input.focus(); input.setSelectionRange(...saying); }
   if (proj.editing) box.querySelector('.proj-edit [name=name]')?.focus();
   const field = box.querySelector('.work-title-input, .new-work');
   if (field) { field.focus(); field.select(); }
@@ -931,6 +964,28 @@ function waitsHtml(w) {
     : '').join('');
 }
 
+// 往一件事里补一句（12-22 用户：「任务发出去我就只能看，想临时加一点东西也没办法」）：
+// 正在做的人下一步之前看到；没在做就当场派给他；也可以只记一笔
+const tellTo = new Map();   // 事 → 选了谁
+const doingOn = id => [...(nowInfo.stops || []).filter(r => r.work === id).map(r => ({ id: r.id, bot: r.botName, title: runTask(r, 40), act: runAct(r.id) })),
+  ...(nowInfo.away || []).filter(j => j.work?.id === id).map(j => ({ id: j.id, bot: j.bot, title: j.title, act: jobAct(j.id, j.action), queued: j.state === 'queued', ask: j.state === 'ask' }))];
+const doingHtml = id => doingOn(id).map(d => `<div class="tell-now">${avatar(d.bot, 'xs')}<b>${esc(d.bot)}</b><span title="${esc(d.title)}">${d.queued ? '排队' : d.ask ? '等回答' : '在做'}：${esc(d.title)}</span>${d.act.replace(sayAct(d.id), '')}</div>`).join('');
+function tellOptions(p, w) {
+  const id = w.id;
+  const on = doingOn(id).filter(d => !d.ask), rest = window.MassPosts?.crew(p.id) || [];
+  const list = [...on.map(d => ({ v: `say:${d.id}`, t: `${d.bot} · 在做` })), ...rest.filter(b => !on.some(d => d.bot === b.name)).map(b => ({ v: `bot:${b.id}`, t: `${b.name}${b.post ? ` · ${b.post}` : ''}` })), { v: '', t: '只记一笔' }];
+  const was = tellTo.get(id), last = [...(w.events || [])].reverse().map(e => rest.find(b => b.name === e.who)).find(Boolean);   // 没人在做：默认说给刚做过这件事的
+  const pick = list.some(o => o.v === was) ? was : on.length ? list[0].v : last ? `bot:${last.id}` : '';
+  return `<select class="tell-to" data-work="${esc(id)}" aria-label="说给谁">${list.map(o => `<option value="${esc(o.v)}"${o.v === pick ? ' selected' : ''}>${esc(o.t)}</option>`).join('')}</select>`;
+}
+async function tellWork(id, to, text) {
+  const [how, who] = String(to || '').split(':');
+  if (how === 'say') { await call(window.mass.sayTask(who, text)); toast('送过去了，它下一步之前就能看到'); }
+  else if (how === 'bot') { const r = await call(window.mass.tellWork(who, id, text)); toast(`派给${r.name}了`); }
+  else await call(window.mass.logWork(proj.id, id, { who: '你', kind: '备注', text }));
+}
+$('#project').addEventListener('change', e => { if (e.target.matches('.tell-to')) tellTo.set(e.target.dataset.work, e.target.value); });
+
 function workHtml(p, w, piece) {
   const total = usageText(sumUsage(w.events));
   const ev = w.events.map((e, i) => {
@@ -952,7 +1007,8 @@ function workHtml(p, w, piece) {
     <div class="work-meta">${avatar(w.by, 'xs')}<span>${esc(nameOf(w.by))} 提出</span>${total ? `<span>${esc(total)}</span>` : ''}<span>${w.status === 'done' ? '已完成' : w.waiting ? `进行中 · 等 ${esc(nameOf(w.waiting))}` : '进行中'}</span><span>你 ${w.interventions || 0} 次</span></div>
     ${waitsHtml(w)}${proj.raw ? '<div class="pc-acts"><button class="button primary" data-act="p-raw">回审稿桌</button></div>' : piece && !piece.piece && w.status !== 'done' ? `<section class="piece"><div class="pc-acts"><input class="pc-note pc-topic" placeholder="要写成稿子的话：想写什么、一定要讲到什么" autocomplete="off" aria-label="想写什么"><button class="button primary" data-act="pc-start">起大纲</button></div></section>` : ''}
     <div class="ev-list">${ev}</div>
-    <form class="pw-note" data-work="${esc(w.id)}"><input autocomplete="off" aria-label="备注"><button class="link-quiet" type="button" data-act="${w.status === 'done' ? 'p-reopen' : 'p-finish'}">${w.status === 'done' ? '重开' : '完成'}</button>${w.status === 'done' ? '' : window.MassPosts?.giveHtml(p.id) || ''}</form>`;
+    ${w.status === 'done' ? '' : doingHtml(w.id)}
+    <form class="pw-note" data-work="${esc(w.id)}">${w.status === 'done' ? '' : tellOptions(p, w)}<input autocomplete="off" placeholder="${w.status === 'done' ? '' : '补一句'}" aria-label="补一句"><button class="link-quiet" type="button" data-act="${w.status === 'done' ? 'p-reopen' : 'p-finish'}">${w.status === 'done' ? '重开' : '完成'}</button>${w.status === 'done' ? '' : window.MassPosts?.giveHtml(p.id) || ''}</form>`;
 }
 
 async function loadEvTraces() {
@@ -1041,9 +1097,21 @@ $('#project').addEventListener('click', async e => {
       await loadProjects(); return;
     }
     if (act === 'pc-edit') { const who = await call(window.mass.pieceToEditor(p.id, proj.work)); toast(`交给${who}了，填好会叫你去点发布`); await loadProjects(); return; }
-    if (act === 'pc-clean') { await call(window.mass.cleanPiece(p.id, proj.work)); await loadProjects(); return; }
     if (act === 'pc-open') { e.preventDefault(); window.mass.openPieceLink(b.getAttribute('href')); return; }
-    if (act === 'p-finish') { await call(window.mass.doneWork(p.id, proj.work, { who: '你' })); await loadProjects(); return; }
+    if (act === 'p-finish') {
+      const id = proj.work, { piece, left } = await call(window.mass.workLeft(id)), doing = [...new Set(doingOn(id).map(d => d.bot))];
+      if (piece && (left.length || doing.length) && proj.finish !== id) {   // 没发完就先说一声，再点一次才算
+        proj.finish = id;
+        b.textContent = '还是做完';
+        toast([left.length ? `还没标已发布：${left.join('、')}` : '', doing.length ? `${doing.join('、')}还在做` : ''].filter(Boolean).join('；'));
+        setTimeout(() => { if (proj.finish === id) proj.finish = ''; if (b.isConnected && b.textContent === '还是做完') b.textContent = b.dataset.name || '完成'; }, 12000);
+        return;
+      }
+      proj.finish = '';
+      await call(window.mass.doneWork(p.id, id, { who: '你' }));
+      if (piece) toast('做完了。图片和视频十来分钟后自动清掉，要留就点「重开」');
+      await loadProjects(); return;
+    }
     if (act === 'p-reopen') { await call(window.mass.reopenWork(p.id, proj.work, { who: '你' })); await loadProjects(); return; }
   } catch (error) { toast(error.message); }
 });
@@ -1087,9 +1155,10 @@ $('#project').addEventListener('keydown', async e => {
     e.preventDefault();
     const text = e.target.value.trim();
     if (!text) return;
-    e.target.value = '';
-    try { await call(window.mass.logWork(proj.id, proj.work, { who: '你', kind: '备注', text })); await loadProjects(); }
-    catch (error) { toast(error.message); }
+    const field = e.target, id = proj.work;
+    field.value = '';
+    try { await tellWork(id, field.form.querySelector('.tell-to')?.value, text); await loadInbox(); await loadProjects(); }
+    catch (error) { const now = $('#project .pw-note input'); if (now && proj.work === id && !now.value) now.value = text; toast(error.message); }   // 没送成：写的字留着
   }
 });
 $('#project').addEventListener('toggle', e => {
@@ -1137,7 +1206,7 @@ window.mass.onEvent(e => {
   }
   if (e.type === 'github') { refreshAccount(); return; }
   if (e.type === 'showInbox') { $('#inbox-link').click(); return; }
-  if (e.type === 'changed') { loadInbox(); loadProjects(); if (e.botId === current && panel) loadPanel(); return; }
+  if (e.type === 'changed') { loadInbox(); loadProjects(); if (e.botId === current && panel) loadPanel(); if (view === 'chat') loadDeeds(); return; }
   if (e.type === 'busy') { setBusy(e.botId, true); return; }
   if (e.type === 'idle') {
     setBusy(e.botId, false);
@@ -1529,6 +1598,13 @@ async function openBotDialog(bot) {
 
 $('#f-model').addEventListener('change', () => renderEfforts($('#f-model').value, $('#f-effort').value));
 
+// 弹窗里「取消」排在「保存」前面，浏览器把回车当成点第一个按钮：填完名字一回车就关了、什么都没存（12-22 用户：改名字一直失败）
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || e.isComposing || e.defaultPrevented || !e.target.matches?.('dialog form input')) return;
+  const save = e.target.form?.querySelector('button[value="save"]');
+  if (save) { e.preventDefault(); e.target.form.requestSubmit(save); }
+});
+
 $('#bot-form').addEventListener('submit', async event => {
   if (event.submitter?.value !== 'save') return;
   event.preventDefault();
@@ -1774,7 +1850,7 @@ $('#s-sync-now').addEventListener('click', async () => {
   showSyncState(r.ok ? r.value : { error: r.error }, !!(state.syncRemote || state.github.repo));
 });
 
-for (const id of ['s-key-ocgo', 's-key-cmdcode', 's-key-minimax', 's-sync', 's-vault']) {
+for (const id of ['s-key-ocgo', 's-key-cmdcode', 's-key-gemini', 's-key-minimax', 's-sync', 's-vault']) {
   $('#' + id).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
   $('#' + id).addEventListener('change', () => saveSettings(id));
 }
@@ -2086,6 +2162,25 @@ async function renderModels() {
   appState = await call(window.mass.state());
   drawModels();
 }
+/** 高度不够时每家只留一排，放不下的收成 +N（点它看全部）；一家一排也放不下，就并成一段，每家只写有几个 */
+function foldModels(box) {
+  const counts = [...box.querySelectorAll('.mv-row')].map(r => `<i>${r.firstElementChild.textContent} ${r.lastElementChild.children.length}</i>`);
+  if (!box.clientHeight || box.scrollHeight <= box.clientHeight) return;
+  for (const row of box.querySelectorAll('.mv-row > div')) {
+    const chips = [...row.children], top = chips[0].offsetTop, keep = chips.filter(c => c.offsetTop === top);
+    if (keep.length === chips.length) continue;
+    chips.slice(keep.length).forEach(c => c.remove());
+    const more = document.createElement('button');
+    more.type = 'button'; more.className = 'link-quiet'; more.dataset.models = 'all';
+    row.append(more);
+    const count = () => { more.textContent = `+${chips.length - keep.length}`; };
+    count();
+    while (more.offsetTop > top + 8 && keep.length > 1) { keep.pop().remove(); count(); }
+  }
+  if (box.scrollHeight <= box.clientHeight) return;
+  for (const r of box.querySelectorAll('.mv-row')) r.remove();
+  box.insertAdjacentHTML('beforeend', `<div class="mv-few">${counts.join('')}</div>`);
+}
 function drawModels() {
   const box = $('#s-models'), st = appState, hidden = new Set(st.hiddenModels || []), v = modelView;
   const of = e => st.models.filter(m => engineId(m) === e);
@@ -2094,6 +2189,7 @@ function drawModels() {
   if (!v.all) {
     box.innerHTML = `<div class="mv-head"><span>在用的模型 ${lit.length}</span><button type="button" class="link-quiet" data-models="all">＋ 加模型</button></div>
       ${engines.map(e => [e, lit.filter(m => engineId(m) === e)]).filter(x => x[1].length).map(([e, ms]) => `<div class="mv-row"><span>${ENGINES[e]}</span><div>${ms.map(m => `<i>${esc(modelShort(m))}</i>`).join('')}</div></div>`).join('')}`;
+    foldModels(box);
     return;
   }
   if (!engines.includes(v.engine)) v.engine = engines.find(e => of(e).some(m => st.runnable.includes(m))) || engines[0] || '';
@@ -2165,8 +2261,13 @@ function showFeatures(f) {
   $('#f-claude-act').hidden = cc.installed && cc.loggedIn;
   $('#f-claude-act').textContent = !cc.installed ? '安装' : '登录';
   $('#f-claude-act').dataset.act = !cc.installed ? 'install' : 'login';
+  const ag = f.agy || {};
+  $('#f-agy-state').textContent = !ag.installed ? '没装' : !ag.loggedIn ? '没登录' : `${ag.models} 个模型`;
+  $('#f-agy-act').hidden = ag.installed && ag.loggedIn;
+  $('#f-agy-act').textContent = !ag.installed ? '安装' : '登录';
+  $('#f-agy-act').dataset.act = !ag.installed ? 'install' : 'login';
   // 正在登录：状态换成「等浏览器授权」，动作换成「打开」（浏览器没弹出来时用）；要授权码时多一行输入框
-  for (const [k, e] of [['codex', cx], ['claude', f.claude || {}]]) {
+  for (const [k, e] of [['codex', cx], ['claude', f.claude || {}], ['agy', ag]]) {
     const lg = e.login;
     const row = $(`#f-${k}-code-row`);
     row.hidden = !lg?.needCode;
@@ -2272,11 +2373,16 @@ $('#f-codex-act').addEventListener('click', async e => {
   else if (e.target.dataset.act === 'open') await call(window.mass.loginOpen('codex'));
   else await call(window.mass.loginCodex());
 });
-window.addEventListener('focus', () => { if (view === 'settings') Promise.all([window.mass.refreshCodex(), window.mass.refreshClaude()]).then(() => window.mass.features().then(f => f.ok && showFeatures(f.value))); });   // 登录完回来刷新
+window.addEventListener('focus', () => { if (view === 'settings') Promise.all([window.mass.refreshCodex(), window.mass.refreshClaude(), window.mass.refreshAgy()]).then(() => window.mass.features().then(f => f.ok && showFeatures(f.value))); });   // 登录完回来刷新
 $('#f-claude-act').addEventListener('click', async e => {
   e.preventDefault();
   const act = e.target.dataset.act;
   await call(act === 'install' ? window.mass.installClaude() : act === 'open' ? window.mass.loginOpen('claude') : window.mass.loginClaude());
+});
+$('#f-agy-act').addEventListener('click', async e => {
+  e.preventDefault();
+  const act = e.target.dataset.act;
+  await call(act === 'install' ? window.mass.installAgy() : act === 'open' ? window.mass.loginOpen('agy') : window.mass.loginAgy());
 });
 $('#settings').addEventListener('click', async e => {
   const k = e.target.dataset?.code;

@@ -98,6 +98,26 @@ function fromCommandCode(m, known) {
   };
 }
 
+// Google 的 Gemini API（aistudio.google.com 拿的 key，不是订阅）。列表要 key 才给。
+// 免费档能用哪几个、每个模型收哪些思考档位：aistudio.google.com/docs/pricing 和 /docs/thinking（2026-12-22 抄的），接口不说
+const GEMINI_FREE = /^gemini-(helium|4-hydrogen|3\.8-flash|3\.6-flash|3\.5-flash-lite|3\.1-flash-lite|3-flash-preview|2\.5-flash-lite)$/;
+const GEMINI_FIRST = new Set(['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash']);
+const GEMINI_NOT_CHAT = /image|banana|tts|audio|live|embedding|robotics|computer-use|decision|omni|veo/;
+const geminiLevels = id => (id === 'gemini-helium' ? ['minimal', 'low', 'medium', 'high', 'xhigh']
+  : /^gemini-4-(neon|hydrogen)/.test(id) ? ['low', 'medium', 'high', 'xhigh']
+    : /^gemini-3\.[56]-flash/.test(id) ? ['minimal', 'low', 'medium', 'high'] : ['low', 'medium', 'high']);
+function fromGemini(m) {
+  const id = String(m?.name || '').replace(/^models\//, '');
+  if (!/^gemini-/.test(id) || GEMINI_NOT_CHAT.test(id) || !(m.supportedGenerationMethods || []).includes('generateContent')) return null;
+  const levels = m.thinking ? geminiLevels(id) : [];
+  return {
+    id, api: 'google-generative-ai',
+    ...base({ name: m.displayName, contextWindow: m.inputTokenLimit, maxTokens: m.outputTokenLimit }),
+    input: ['text', 'image'], reasoning: !!levels.length,
+    ...(levels.length ? { thinkingLevelMap: Object.fromEntries(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].map(l => [l, levels.includes(l) ? l : null])) } : {}),
+  };
+}
+
 export const PROVIDERS = {
   ocgo: {
     name: 'OpenCode Go', list: 'https://opencode.ai/zen/go/v1/models', convert: fromOpenCode, fallback: [DEFAULT_OCGO],
@@ -109,6 +129,12 @@ export const PROVIDERS = {
     name: 'Command Code', list: 'https://api.commandcode.ai/provider/v1/models', convert: fromCommandCode, fallback: [],
     first: m => CC_FIRST.has(slug(m.id)), outside: m => !GOAT.has(slug(m.id)),
     config: { baseUrl: 'https://api.commandcode.ai/provider/v1', api: 'openai-completions', headers: { 'User-Agent': 'Mass/0.1' } },
+  },
+  gemini: {
+    name: 'Gemini API', list: 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000', convert: fromGemini, fallback: [],
+    auth: key => ({ 'x-goog-api-key': key }), rows: j => j?.models?.map(m => ({ ...m, id: m.name })),
+    first: m => GEMINI_FIRST.has(m.id.replace(/^models\//, '')), outside: m => !GEMINI_FREE.test(m.id.replace(/^models\//, '')),   // 套餐外 = 免费档没有，要绑卡
+    config: { baseUrl: 'https://generativelanguage.googleapis.com/v1beta', api: 'google-generative-ai' },
   },
 };
 
@@ -128,8 +154,8 @@ export function catalog(dir, known) {
       try { x = cfg.convert(m, known); } catch { /* 这条看不懂就跳过 */ }
       if (!x || models.some(y => y.id === x.id)) continue;
       models.push(x);
-      if (cfg.first(m)) first.add(m.id);
-      if (cfg.outside(m)) outside.add(m.id);
+      if (cfg.first(m)) first.add(x.id);
+      if (cfg.outside(m)) outside.add(x.id);
     }
     for (const m of cfg.fallback) if (!models.some(x => x.id === m.id)) models.unshift(m);
     out[p] = { models, first, outside };
@@ -137,22 +163,23 @@ export function catalog(dir, known) {
   return out;
 }
 
-/** 过了一天的列表重新拉。返回有没有变；拉不到就留着旧的 */
-export async function refresh(dir, { fetch = globalThis.fetch, force = false } = {}) {
+/** 过了一天的列表重新拉。返回有没有变；拉不到就留着旧的。keys：要 key 才给列表的那几家用；only：只拉这一家，拉不到就报错 */
+export async function refresh(dir, { fetch = globalThis.fetch, force = false, keys = {}, only = '' } = {}) {
   let changed = false;
   await Promise.all(Object.entries(PROVIDERS).map(async ([p, cfg]) => {
+    if ((only && p !== only) || (cfg.auth && !keys[p])) return;
     const old = readCache(dir, p);
     if (!force && old && Date.now() - old.at < DAY) return;
     try {
-      const r = await fetch(cfg.list, { headers: { 'User-Agent': 'Mass/0.1' }, signal: AbortSignal.timeout(30000) });
-      if (!r.ok) throw new Error(String(r.status));
-      const data = (await r.json())?.data;
+      const r = await fetch(cfg.list, { headers: { 'User-Agent': 'Mass/0.1', ...cfg.auth?.(keys[p]) }, ...(cfg.auth ? { redirect: 'error' } : {}), signal: AbortSignal.timeout(30000) });
+      if (!r.ok) throw new Error(cfg.auth && [400, 401, 403].includes(r.status) ? 'key 不对，或者这个地区用不了' : `回了 ${r.status}`);
+      const j = await r.json(), data = cfg.rows ? cfg.rows(j) : j?.data;
       if (!Array.isArray(data) || !data.some(m => m?.id)) throw new Error('列表是空的');
       const tmp = `${cacheFile(dir, p)}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify({ at: Date.now(), data }));
       fs.renameSync(tmp, cacheFile(dir, p));
       if (JSON.stringify(old?.data) !== JSON.stringify(data)) changed = true;
-    } catch (e) { console.error('拉模型列表失败', p, e.message); }
+    } catch (e) { if (only) throw e; console.error('拉模型列表失败', p, e.message); }
   }));
   return changed;
 }

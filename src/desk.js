@@ -3,7 +3,7 @@
 (() => {
   const TABS = [['审稿', '审稿'], ['标题', '标题'], ['大纲', '大纲'], ['版本', '版本'], ['记录', '记录']];
   const blank = work => ({ work, tab: '审稿', page: 0, side: 0, rack: 0, ver: 0, para: -1, own: false, text: '', notes: {}, hint: '', titles: [], given: [], titleOpen: false, titleText: '', cards: null, noteOpen: -1, hash: '', topic: '', doing: '' });
-  let st = blank(null), ctx = null, drag = -1, stale = false;
+  let st = blank(null), ctx = null, drag = -1, stale = false, shown = '';
   const root = () => document.querySelector('#project .desk');
   const btn = (act, text, cls = '', extra = '') => `<button type="button" class="dk-btn ${cls}" data-dk="${act}" ${extra}>${text}</button>`;
   const rich = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>');
@@ -86,8 +86,10 @@
       <section class="dk-box">${btn('write', '大纲定了，写正文', 'go big', now ? 'disabled' : '')}</section></aside>`;
     const tabs = `<nav class="dk-tabs">${TABS.map(([id, name]) => `<button type="button" data-dk="tab" data-tab="${id}"${id === st.tab ? ' class="on"' : ''}>${name}${id === '大纲' && changed() ? '<i></i>' : ''}</button>`).join('')}</nav>`;
     const body = { 审稿: reviewHtml, 标题: titleHtml, 大纲: outlineHtml, 版本: versionHtml, 记录: logHtml }[st.tab]();
-    return `<aside class="dk-side">${tabs}${wait}<div class="dk-tab" data-tab="${st.tab}">${body}</div><div class="dk-side-foot"></div></aside>`;
+    return `<aside class="dk-side">${tabs}${wait}<div class="dk-tab" data-tab="${st.tab}">${body}</div><div class="dk-side-foot"></div>${tellHtml()}</aside>`;
   }
+  /** 谁在做这件事，往里补一句。哪个标签页都在 */
+  const tellHtml = () => `<div class="dk-tell">${doingHtml(ctx.w.id)}<div>${tellOptions(ctx.p, ctx.w)}<input data-f="tell" value="${esc(st.tell || '')}" placeholder="补一句" aria-label="补一句" autocomplete="off">${btn('tell', '送')}</div></div>`;
   function reviewHtml() {
     const c = ctx.piece, n = Object.keys(st.notes).length, off = busy() ? ' disabled' : '';
     const links = c.links.map(l => `<a class="pc-link" href="${esc(l.url)}" data-act="pc-open">${esc(l.platform)}</a>`).join('');
@@ -95,10 +97,9 @@
     const act = c.stage === '待你审' && !n ? `<button type="button" class="dk-btn go big" data-act="pc-ok"${off}>通过</button>`
       : (c.stage === '已通过' || (c.stage === '已发布' && c.approved && !c.cleaned)) && !n ? (c.editor ? `<button type="button" class="dk-btn go big" data-act="pc-edit"${off}>${c.stage === '已发布' ? `让${esc(c.editor)}核对、发剩下的平台` : `交给${esc(c.editor)}配图、填发布页`}</button>` : '<p class="dk-hint">编辑岗还没人，在人事部安排一个就能交过去</p>')
         : '';
-    const clean = c.stage === '已发布' && c.hasMedia && !n ? '<button type="button" class="dk-btn big" data-act="pc-clean">都发完了：清掉本机的图片和视频</button>' : '';
     return `<div class="dk-stage"><em data-stage="${esc(c.stage)}">${esc(c.stage)}</em><span>第 ${c.version} 版 · ${esc(nameOf(c.by))} · ${chars} 字</span></div>
       ${waitsHtml(ctx.w)}${links ? `<div class="dk-links">已发：${links}</div>` : ''}
-      ${n ? `<div class="dk-box"><b>批注 ${n} 处</b>${btn('notes-go', '按批注改', 'go big', off)}${btn('notes-x', '全去掉', '', off)}</div>` : `<p class="dk-hint">点正文里的一段，写要怎么改，或者自己动手改。</p>${act}${clean}`}
+      ${n ? `<div class="dk-box"><b>批注 ${n} 处</b>${btn('notes-go', '按批注改', 'go big', off)}${btn('notes-x', '全去掉', '', off)}</div>` : `<p class="dk-hint">点正文里的一段，写要怎么改，或者自己动手改。</p>${act}`}
       ${c.stage === '打回了' ? '<p class="dk-hint">等主笔改好再交一版</p>' : ''}
       <div class="dk-box"><textarea class="pc-note" data-f="reject" rows="3" placeholder="整篇的意见，要重新查资料的也写这里" aria-label="打回意见">${esc(st.reject || '')}</textarea><button type="button" class="dk-btn" data-act="pc-no"${off}>打回给主笔重写</button></div>
       ${c.archive?.error ? `<p class="dk-hint bad">文稿仓库没存上：${esc(c.archive.error)}</p>` : ''}`;
@@ -118,7 +119,7 @@
   }
   const versionHtml = () => [...ctx.piece.versions].reverse().map(v => `<button type="button" class="dk-v${(st.ver || ctx.piece.versions.length) === v.n ? ' on' : ''}" data-dk="ver" data-n="${v.n === ctx.piece.versions.length ? 0 : v.n}"><b>第 ${v.n} 版</b><span>${esc(v.why || (v.n === 1 ? '第一次交稿' : '改稿'))}</span><em>${esc(nameOf(v.who))} · ${when(v.at)}</em></button>`).join('');
   const logHtml = () => `${[...ctx.w.events].reverse().map(e => `<div class="dk-ev"><b>${esc(nameOf(e.who))}</b> ${esc(e.kind)}<em>${when(e.at)}</em><span>${esc(e.kind === '提交' ? e.ref?.why || '交了一版' : String(e.text).replace(/\*\*/g, '').split('\n')[0].slice(0, 70))}</span></div>`).join('')}
-    <div class="dk-row" data-keep><button type="button" class="dk-btn" data-dk="raw">完整记录</button><button type="button" class="dk-btn" data-act="p-finish">这件事做完了</button></div>`;
+    <div class="dk-row" data-keep><button type="button" class="dk-btn" data-dk="raw">完整记录</button>${ctx.w.status === 'done' ? '<button type="button" class="dk-btn" data-act="p-reopen">重开</button>' : `<button type="button" class="dk-btn" data-act="p-finish" data-name="这件事做完了">${proj.finish === ctx.w.id ? '还是做完' : '这件事做完了'}</button>`}</div>`;
 
   // ---------------------------------------------------------------- 画、分页
   function html(p, works, w, piece) {
@@ -161,9 +162,16 @@
     const d = root();
     if (!d) return;
     const f = d.contains(document.activeElement) ? document.activeElement : null, at = f?.dataset.f && [f.dataset.f, f.dataset.i, f.selectionStart];
-    d.outerHTML = html(ctx.p, ctx.works, ctx.w, ctx.piece);
+    d.outerHTML = shown = html(ctx.p, ctx.works, ctx.w, ctx.piece);
     fit();
     if (at) { const x = root().querySelector(`[data-f="${at[0]}"]${at[1] ? `[data-i="${at[1]}"]` : ''}`); x?.focus(); try { x?.setSelectionRange(at[2], at[2]); } catch { /* 没有光标的 */ } }
+  }
+  /** 外面来的刷新：跟屏幕上一样就不重画 */
+  function show(p, works, w, piece) {
+    const h = html(p, works, w, piece);
+    if (h === shown && root()) return;
+    box.innerHTML = shown = h;
+    fit();
   }
   /** 正在这页打字：外面来的刷新先记着，打完再画 */
   const typing = id => { const a = document.activeElement; const y = st.work === id && !!a?.dataset?.f && !!root()?.contains(a); if (y) stale = true; return y; };
@@ -183,6 +191,13 @@
     pg: b => { const k = b.closest('.dk-pager').dataset.key; st[k] += +b.dataset.d; if (k === 'rack') draw(); else fit(); },
     ver: b => { st.ver = +b.dataset.n; st.page = 0; st.para = -1; draw(); },
     'ver-use': b => run('正在换回去', async id => { await call(window.mass.restorePiece(pid(), id, +b.dataset.n)); toast(`用回第 ${b.dataset.n} 版了`); }),
+    tell: async () => {
+      const id = st.work, my = st, text = (st.tell || '').trim();
+      if (!text) return toast('写一句');
+      await tellWork(id, root().querySelector('.tell-to')?.value, text);   // 没送成：写的字留着
+      my.tell = ''; document.activeElement?.blur?.();
+      await loadInbox(); await sync();
+    },
     raw: () => { proj.raw = true; return renderProject(); },
     // 标题
     'title-edit': () => { st.titleOpen = true; st.titleText = ctx.piece.title || ctx.w.title; draw(); root().querySelector('.dk-title-in').focus(); },
@@ -247,7 +262,7 @@
     if (e.key === 'Escape') { e.stopPropagation(); e.target.blur(); st.para = -1; st.titleOpen = false; return draw(); }
     if (e.key !== 'Enter' || e.target.matches('textarea')) return;
     e.preventDefault();
-    const go = { text: 'note-ok', titleText: 'title-ok', hint: 'titles' }[f];
+    const go = { text: 'note-ok', titleText: 'title-ok', hint: 'titles', tell: 'tell' }[f];
     if (go) Promise.resolve(ACTS[go]()).catch(error => toast(error.message)); else { e.target.blur(); draw(); }
   });
   box.addEventListener('focusout', e => { if (stale && e.target.dataset?.f) setTimeout(() => { if (stale && !typing(st.work)) sync().catch(() => {}); }, 150); });
@@ -271,5 +286,5 @@
   function move(from, to) { const list = touch(), [x] = list.splice(from, 1); list.splice(to > from ? to - 1 : to, 0, x); st.noteOpen = -1; draw(); }
   addEventListener('resize', () => requestAnimationFrame(fit));
 
-  window.MassDesk = { isDesk, html, fit, typing, move };
+  window.MassDesk = { isDesk, show, fit, typing, move };
 })();

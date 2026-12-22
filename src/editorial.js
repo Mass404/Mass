@@ -2,7 +2,7 @@
 // 稿件就是厂牌项目里一件「事」：主笔 work_log 提交一版正文，用户通过 / 打回都记在事上，发出去的链接是编辑记的「动手」。
 // 文稿另存一份到 GitHub 的私有仓库 MassEditorial：只放文字（正文、状态、各平台链接），不放图片和视频。
 // 仓库是从事里生成的存档：每次先对齐远端，再把这些稿件重写一遍，有变化才提交、推送。所以两台谁推都一样，不会冲突。
-// 图片、视频在本机的素材目录（本机数据/editorial-media/<事>），发完由用户点「清理」删掉。
+// 图片、视频在本机的素材目录（本机数据/editorial-media/<事>），用户点「这件事做完了」以后，两台各自清掉自己那份（sweep）。
 const fs = require('./fsturn');
 const path = require('path');
 const { execFile } = require('child_process');
@@ -146,6 +146,35 @@ function render(w) {
 /** 本机的素材目录（不同步、不进仓库） */
 const mediaDir = (localDir, workId) => path.join(localDir, 'editorial-media', String(workId).replace(/[^\w-]/g, ''));
 
+/** 还有哪几处没标已发布。要发哪些看主笔的「平台标题：」、英文稿，和日历上排了没办的 */
+function unsent(w, planned = []) {
+  const ev = w.events || [], sent = new Set(ev.filter(e => e.kind === '动手' && e.ref?.url && e.ref?.platform).map(e => String(e.ref.platform)));
+  const titles = [...ev].reverse().find(e => e.kind === '备注' && /^平台标题[：:]/.test(e.text || ''));
+  const want = (titles ? titles.text.split('\n').slice(1) : []).map(l => /^\s*(.{1,14}?)\s*[|｜]/.exec(l)?.[1]).filter(Boolean);
+  if (ev.some(e => /^英文稿/.test(e.text || ''))) want.push('X 英文版');
+  if (want.includes('公众号')) want.push('公众号贴图');
+  return [...new Set([...want, ...planned])].filter(p => !sent.has(p));
+}
+
+const GRACE = 10 * 60e3;   // 点错了还来得及重开
+/** 清掉本机里已经做完的稿子的素材。只认用户自己点的完成：bot、外部 agent 标的不算。查不到是哪件事的、正有人做的不动。返回清了哪几件 */
+function sweep(localDir, { works, busy = () => false, now = Date.now() }) {
+  const root = path.join(localDir, 'editorial-media'), gone = [];
+  let names = [];
+  try { names = fs.readdirSync(root, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name); } catch { return gone; }
+  if (!names.length) return gone;
+  const by = new Map(works.map(w => [path.basename(mediaDir('', w.id)), w]));
+  for (const name of names) {
+    const w = by.get(name);
+    if (!w || w.status !== 'done' || busy(w.id)) continue;
+    const end = [...w.events].reverse().find(e => e.kind === '完成');
+    if (end?.who !== '你' || !(now - Date.parse(end.at) >= GRACE)) continue;
+    fs.rmSync(path.join(root, name), { recursive: true, force: true });
+    gone.push(w.id);
+  }
+  return gone;
+}
+
 function git(dir, args) {
   return new Promise((resolve, reject) => {
     execFile('git', ['-c', 'core.quotepath=false', ...args], { cwd: dir, windowsHide: true, timeout: 120000, encoding: 'utf8' }, (error, out, err) => {
@@ -186,4 +215,4 @@ async function archive({ dir, transport, works, device = '' }) {
   throw new Error('推不上去：另一台一直在推，过会儿再试');
 }
 
-module.exports = { REPO, isPiece, pieceOf, fileOf, render, mediaDir, archive, safe, split, join, outlineOf, withTitle, plan, rewritePrompt, parseSections, applyPlan, titlesPrompt, parseTitles, outlinePrompt, parseOutline, versionsOf, draftOutline };
+module.exports = { REPO, isPiece, pieceOf, fileOf, render, mediaDir, unsent, sweep, archive, safe, split, join, outlineOf, withTitle, plan, rewritePrompt, parseSections, applyPlan, titlesPrompt, parseTitles, outlinePrompt, parseOutline, versionsOf, draftOutline };

@@ -36,6 +36,9 @@ projects.log(dir, brand.id, w.id, { who: '编辑', kind: '动手', text: 'X 已�
 ok('发出去了：自动办完', all(BJ, late).find(e => e.id === a.id).state === 'done');
 const today = cal.local(Date.now(), BJ).date, v = cal.view(dir, { from: cal.addDays(today, -3), to: cal.addDays(today, 3), offset: BJ });
 ok('没排过的帖子也摆上，排过的不重复', v.posts.length === 1 && v.posts[0].platform === 'X', JSON.stringify(v.posts));
+projects.log(dir, brand.id, w.id, { who: '编辑', kind: '动手', text: 'X 短推 已发布', ref: { platform: 'X', url: 'https://x.com/a/status/3' } });
+projects.log(dir, brand.id, w.id, { who: '编辑', kind: '动手', text: 'X 已发布', ref: { platform: 'X', url: 'https://x.com/a/article/4' } });
+ok('同一个平台发两条：分得清长文和短推', cal.view(dir, { from: cal.addDays(today, -3), to: cal.addDays(today, 3), offset: BJ }).posts.map(p => p.name).sort().join() === 'X,X 短推,X 长文');
 
 const occ = (s, tz = BJ) => cal.occurrences({ createdAt: '2026-12-01T00:00:00Z', ...s }, '2026-12-21', '2026-12-27', { offset: BJ, tz });
 ok('定时：每天七次、工作日五次、每周一次、每小时不展开', occ({ every: 'day', at: '09:00' }).length === 7 && occ({ every: 'weekday', at: '09:00' }).length === 5 && occ({ every: 'week', day: 1, at: '09:00' })[0].date === '2026-12-21' && !occ({ every: 'hour', at: '09:00' }).length);

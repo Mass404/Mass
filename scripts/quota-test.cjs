@@ -36,12 +36,20 @@ const errOf = async fn => { try { await fn(); return ''; } catch (e) { return e.
   q = Q.fromCommandCode({ credits: { credits: { monthlyCredits: 52.5, purchasedCredits: 0, freeCredits: 0, windowLimits: { fiveHour: { used: 3, cap: 10, resetAt: soon }, weekly: { used: 20, cap: 40, resetAt: soon } } } }, subscription: { data: { planId: 'individual-goat', status: 'active', currentPeriodEnd: soon } }, summary: { totalCost: 17.5 } });
   ok('Command Code：5 小时、每周按用量/上限，本月按 GOAT 的 70 刀算', q.tiers.map(t => `${t.key}:${t.used}`).join() === '5h:30,week:50,month:25', JSON.stringify(q));
   q = Q.fromCommandCode({ credits: { credits: { monthlyCredits: 10 } }, subscription: { data: { planId: 'individual-goat', status: 'active' } } });
-  ok('Command Code 没有窗口限额时只有本月', q.tiers.length === 1 && q.tiers[0].key === 'month' && q.tiers[0].used === 86);
+  ok('Command Code 没有窗口限额时只有本月', q.tiers.length === 1 && q.tiers[0].key === 'month' && q.tiers[0].used === 86 && /官方没给/.test(q.gap) && /windowLimits=没有/.test(q.shape), JSON.stringify(q));
+  q = Q.fromCommandCode({ credits: { credits: { monthlyCredits: 10, windowLimits: { limited: false, fiveHour: null } } }, subscription: { data: { planId: 'individual-goat', status: 'active' } } });
+  ok('只记官方给了哪些字段，不记数', /windowLimits=limited:false fiveHour:null/.test(q.shape) && !/10|86/.test(q.shape), q.shape);
   let asked = [];
   q = await Q.askCommandCode('k', async u => { asked.push(new URL(u).pathname); const p = new URL(u).pathname; return { ok: true, status: 200, json: async () => (p === '/v1/whoami' ? { org: { id: 'o1' } } : p === '/v1/billing/credits' ? { credits: { monthlyCredits: 35 } } : p === '/v1/billing/subscriptions' ? { data: { planId: 'individual-goat', status: 'active', currentPeriodStart: soon } } : { totalCost: 35 }) }; });
   ok('Command Code 问了四个接口，用 org 查', asked.sort().join() === '/v1/billing/credits,/v1/billing/subscriptions,/v1/usage/summary,/v1/whoami' && q.tiers[0].used === 50);
+  // MiniMax：百分比是字符串，时间是毫秒；用完、不限、不是套餐的 key
+  const mm = (x = {}) => ({ base_resp: { status_code: 0 }, model_remains: [{ model_name: 'general', current_interval_used_percent: '8%', current_interval_total_percent: '100%', current_interval_status: 1, end_time: Date.parse(soon), current_weekly_used_percent: '19%', current_weekly_total_percent: '100%', current_weekly_status: 1, weekly_end_time: Date.parse(soon), ...x }] });
+  q = await Q.askMiniMax('mk', net(200, mm()));
+  ok('MiniMax：5 小时和每周，key 只送国内站', keys(q) === '5h:8 week:19' && q.tiers[0].resetsAt === soon && sent.url.startsWith('https://api.minimax.cn/') && sent.o.headers.Authorization === 'Bearer mk' && sent.o.redirect === 'error', JSON.stringify(q));
+  ok('MiniMax：用完算 100，不限的不列', keys(Q.fromMiniMax(mm({ current_interval_status: 2, current_weekly_status: 3 }))) === '5h:100');
+  ok('MiniMax：按量付费的 key 说清楚查不到', /不是包月套餐/.test(await errOf(() => Q.askMiniMax('x', net(200, { base_resp: { status_code: 1003, status_msg: 'x' } })))) && /不是包月套餐/.test(await errOf(() => Q.askMiniMax('x', net(401, null)))) && /没说额度/.test(await errOf(() => Q.fromMiniMax({}))));
   const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.html'), 'utf8'), js = fs.readFileSync(path.join(__dirname, '..', 'src', 'quotaui.js'), 'utf8');
-  ok('页面载入了额度，机房四家都有位置', html.includes('quotaui.js') && ['ocgo', 'cmdcode', 'codex', 'claude'].every(k => html.includes(`data-quota="${k}"`)) && !/style\s*=/.test(js));
+  ok('页面载入了额度，机房五家都有位置', html.includes('quotaui.js') && ['ocgo', 'cmdcode', 'codex', 'claude', 'minimax'].every(k => html.includes(`data-quota="${k}"`)) && !/style\s*=/.test(js));
   // 几时恢复：照所在地的钟点，不照电脑的时区
   const page = off => { const w = { MassGame: { offset: () => off } }; require('vm').runInNewContext(js, { window: w, document: { querySelector: () => null, querySelectorAll: () => [] }, MutationObserver: class { observe() {} }, setInterval() {}, $: () => null, esc: s => s, call: null }); return w.MassQuota.full({ tiers: [{ key: 'week', label: '每周', left: 50, resetsAt: '2026-01-05T18:52:00Z' }] }); };
   ok('恢复时间照所在地算', page(28800).includes('1/6 02:52恢复') && page(-28800).includes('1/5 10:52恢复'), page(28800));

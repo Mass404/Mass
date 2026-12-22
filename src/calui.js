@@ -1,6 +1,7 @@
 // 日历页：左边月历，右边选中那天。顶栏「日历」按钮打开。数据和规矩在 calendar.js。
 (() => {
   const page = $('#cal'), DAY = 864e5;
+  const months = new Map();   // 看过的月份：翻回去立刻有东西，同时重新拿
   let data = null, month = '', picked = '', editing = null, page0 = 0, seq = 0;
   const iso = ms => new Date(ms).toISOString().slice(0, 10), ms = d => Date.parse(d + 'T00:00:00Z');
   const WD = '日一二三四五六', weekday = d => WD[new Date(ms(d)).getUTCDay()];
@@ -20,23 +21,34 @@
       if (my !== seq) return;
       month = t.date.slice(0, 7); picked = t.date;
     }
-    const r = await call(window.mass.calendar(...range(month)));
+    if (data && data.month !== month) {   // 翻月：格子马上换，内容随后到
+      data = months.get(month) || { ...data, month, items: [], posts: [], routine: [] };
+      draw();
+    }
+    const want = month, r = await call(window.mass.calendar(...range(want)));
     if (my !== seq) return;   // 连着翻月：只认最后一次
-    data = r;
+    data = { ...r, month: want };
+    months.set(want, data);
     badge(r.due);
     draw();
   }
 
   const where = e => [e.platform, e.projectName].filter(Boolean).join(' · ');
   const chip = e => `<button type="button" class="cal-e ${e.state}" draggable="true" data-id="${esc(e.id)}" title="${esc([e.time, e.title, where(e)].filter(Boolean).join('　'))}"><span>${esc(e.title)}${e.platform ? ` ${esc(e.platform)}` : ''}</span>${e.time ? `<i>${esc(e.time)}</i>` : ''}</button>`;
-  const sent = p => `<span class="cal-e sent" title="${esc(`${p.time}　已发 ${p.platform}　${p.title}`)}"><span>已发 ${esc(p.platform)}</span></span>`;
+  /** 一天里同一件事发了几处，合成一条 */
+  const sentOn = d => {
+    const by = new Map();
+    for (const p of data.posts) if (p.date === d) (by.get(p.work) || by.set(p.work, { ...p, all: [] }).get(p.work)).all.push(p);
+    return [...by.values()].map(g => ({ ...g, names: [...new Set(g.all.map(p => p.name))].join('、'), tip: g.all.map(p => `${p.time} ${p.name}`).join('　') }));
+  };
+  const sent = g => `<span class="cal-e sent" title="${esc(`${g.title}　已发 ${g.tip}`)}"><span>已发 ${esc(g.names)}</span></span>`;
   function draw() {
     if (!data || view !== 'cal') return;
     const [from, to] = range(month), days = [];
     for (let t = ms(from); t <= ms(to); t += DAY) days.push(iso(t));
     const on = (list, d) => list.filter(x => x.date === d);
     const cells = days.map(d => {
-      const all = [...on(data.items, d).map(chip), ...on(data.posts, d).map(sent)], bots = on(data.routine, d).length;
+      const all = [...on(data.items, d).map(chip), ...sentOn(d).map(sent)], bots = on(data.routine, d).length;
       return `<div class="cal-d${d.slice(0, 7) === month ? '' : ' out'}${d === data.date ? ' today' : ''}${d === picked ? ' on' : ''}" data-d="${d}" role="button" tabindex="0" aria-label="${nice(d)}">
         <div class="cal-n"><b>${+d.slice(8)}</b>${bots ? `<em title="bot 的定时，点开看">定时 ${bots}</em>` : ''}</div><div class="cal-es">${all.join('')}</div></div>`;
     }).join('');
@@ -72,7 +84,7 @@
         <button type="button" class="hr-check" data-act="done" aria-pressed="${e.done}" aria-label="${e.done ? '改回没办' : '办完了'}" title="${e.done ? '改回没办' : '办完了'}"></button>
         <button type="button" class="cal-t" data-act="edit" title="改"><b>${esc(e.title)}</b><small>${esc([e.state === 'late' ? '过点了' : '', e.time, e.platform || (e.kind === '事' ? '' : e.kind), e.projectName].filter(Boolean).join(' · '))}</small></button>
         ${e.work ? `<button type="button" class="link-quiet" data-act="work" data-p="${esc(e.project)}" data-w="${esc(e.work)}">看这件事</button>` : ''}</div>`);
-    for (const p of data.posts.filter(x => x.date === picked)) out.push(`<div class="cal-row done"><span class="cal-dot"></span><span class="cal-t"><b>${esc(p.title)}</b><small>${esc(`${p.time} · 已发 ${p.platform}`)}</small></span><button type="button" class="link-quiet" data-act="work" data-p="${esc(p.project)}" data-w="${esc(p.work)}">看这件事</button></div>`);
+    for (const p of sentOn(picked)) out.push(`<div class="cal-row done"><span class="cal-dot"></span><span class="cal-t" title="${esc(p.tip)}"><b>${esc(p.title)}</b><small>${esc(`${p.all.length > 1 ? '' : `${p.time} · `}已发 ${p.names}`)}</small></span><button type="button" class="link-quiet" data-act="work" data-p="${esc(p.project)}" data-w="${esc(p.work)}">看这件事</button></div>`);
     for (const r of data.routine.filter(x => x.date === picked)) out.push(`<div class="cal-row bot"><span class="cal-dot"></span><span class="cal-t"><b>${esc(r.title)}</b><small>${esc(`${r.time} · ${r.bot} 的定时`)}</small></span></div>`);
     return out;
   }
@@ -141,7 +153,9 @@
       if (act === 'edit' && e) return form(e);
       if (act === 'done' && e) {
         if (e.url) return toast('已经发出去了，不能改回没办');
-        await call(window.mass.saveCalendar({ id, done: !e.done })); return await load();
+        e.done = !e.done; e.state = e.done ? 'done' : 'open'; draw();   // 勾先打上，再去存
+        try { await call(window.mass.saveCalendar({ id, done: e.done })); } finally { await load(); }
+        return;
       }
       if (act === 'del') {
         if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = '再点一次删除'; return; }

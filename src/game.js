@@ -1132,7 +1132,9 @@
     { name: 'Command Code', icon: 'i_key', sw: ['#s-key-cmdcode'], more: ['#q-cmdcode'], key: true },
     { name: 'Codex', icon: 'i_server', state: '#f-codex-state', sw: ['#f-codex-act'], more: ['#f-codex-code-row', '#q-codex'] },
     { name: 'Claude Code', icon: 'i_server', state: '#f-claude-state', sw: ['#f-claude-act'], more: ['#f-claude-code-row', '#q-claude'] },
-    { name: 'MiniMax', icon: 'i_key', sw: ['#s-key-minimax'], state: '#s-minimax-use' },   // 不是 bot 的模型：配音、出图用
+    { name: 'Antigravity', icon: 'i_server', state: '#f-agy-state', sw: ['#f-agy-act'], more: ['#f-agy-code-row'] },
+    { name: 'Gemini API', icon: 'i_key', sw: ['#s-key-gemini'], more: ['#s-gemini-use'], key: true },
+    { name: 'MiniMax', icon: 'i_key', sw: ['#s-key-minimax'], more: ['#s-minimax-use', '#q-minimax'], key: true },   // 不是 bot 的模型：配音、出图用
     { name: '模型列表', icon: 'i_book', more: ['#s-models'], wide: true },   // 亮着的才出现在 bot 设置的模型下拉里
   ];
   // 金库：数据放哪、跟 GitHub 同步、钥匙口令。「高级」折叠去掉，同步仓库直接摆出来
@@ -1210,6 +1212,7 @@
     { box: '#project .pj-main', item: ':scope > :not(h3:first-child):not(.g-pager)', fixed: true },
     { box: '#project .proj-body:not(:has(> .pj))', item: ':scope > :not(.proj-title):not(.g-pager)' },
     { box: '#hr .hr-list', item: ':scope > .hr-row', fixed: true },   // 花名册高度固定，底下还有一条操作栏
+    { box: '#deeds .deed-list', item: ':scope > .deed', fixed: true },   // 主管室
     { box: '#brain-list', item: ':scope > :not(.g-pager)' },
     { box: '#settings .set-group.on', item: ':scope > :not(h2):not(.g-pager)' },
   ];
@@ -1349,12 +1352,17 @@
   let titleEl = null;
   function setTitle(t) { if (titleEl) titleEl.textContent = t || ''; }
 
+  // 工位能点的只有人和桌子那一块，四周是房间（12-22 用户：框太大，很难点到后面的编辑部）
+  const seatBox = d => { const w = Math.min(34, Math.round(d.w) - 8); return { x: Math.round(d.x + (d.w - w) / 2), y: d.line - 36, w, h: 36 }; };
   function hit(e) {
     const p = toWorld(e.clientX, e.clientY), a = viewArea();
     if (e.clientX < a.x || e.clientX > a.x + a.w || e.clientY < a.y || e.clientY > a.y + a.h) return {};
     const r = L.rooms.find(x => p.x >= x.x && p.x < x.x + x.w && p.y >= x.y && p.y < x.y + x.h) || null;
     let desk = null;
-    if (RK[r?.kind]?.desks) for (const [id, d] of L.desks) if (d.room === r && p.x >= d.x && p.x < d.x + d.w && p.y >= d.line - 46) desk = id;
+    if (RK[r?.kind]?.desks) for (const [id, d] of L.desks) {
+      const b = seatBox(d);
+      if (d.room === r && !d.free && p.x >= b.x && p.x < b.x + b.w && p.y >= b.y && p.y < b.y + b.h + 4) desk = id;
+    }
     return { r, desk };
   }
 
@@ -1369,6 +1377,8 @@
       lastDraw = now;
       render(still.matches ? 0 : now); placeLabels(); drawHud();
     }
+    // 房间窗口盖满了：后面的楼看不见，不逐帧画（12-22 量过：日历开着不动，每秒白贴一万多次图，电脑一忙点什么都得等它）。每秒那一下还在
+    if (roomMode && !cam.from && document.body.classList.contains('g-room') && !document.body.classList.contains('g-leaving')) return;
     const moving = cam.from || [...actors.values()].some(a => a.path.length);
     if (!document.hidden && (moving || !still.matches)) raf = requestAnimationFrame(frame);
   }
@@ -1433,7 +1443,7 @@
       const { r, desk } = hit(e);
       let h = r && !RK[r.kind]?.inert && !r.locked ? r : null;
       const d = desk && L.desks.get(desk);   // 鼠标在某张桌上：亮那一格（点了进那个人的工位），不是整间
-      if (d && !d.front) h = { kind: h.kind, fl: h.fl, desk, x: Math.round(d.x), y: d.line - 46, w: Math.round(d.w), h: 46 };
+      if (d && !d.front) h = { kind: h.kind, fl: h.fl, desk, ...seatBox(d) };
       const key = h ? `${h.fl}|${h.x}|${h.desk || ''}` : '';
       if (key !== hoverKey) { hoverKey = key; hover = h; soon(); }
       cv.style.setProperty('cursor', h || desk ? 'pointer' : 'default');

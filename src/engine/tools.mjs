@@ -2,7 +2,7 @@ import http from 'node:http';
 import calendar from '../calendar.js';
 
 // 外部引擎（Codex、Claude Code）用的 Mass 工具：一个只听本机的 MCP 服务，每段会话一个随机地址。
-export const sessions = new Map();   // 随机令牌 → { tools: Map(name → { def, call }) }
+export const sessions = new Map();   // 随机令牌 → { tools: Map(name → { def, call }), hook? }
 let server = null;
 export let port = 0;
 
@@ -17,7 +17,7 @@ export function progressTimer(send, token, ms = 30000) {
 export async function toolServer() {
   if (server) return;
   server = http.createServer((req, res) => {
-    const m = /^\/s\/([A-Za-z0-9_-]+)\/mcp$/.exec(req.url.split('?')[0]);
+    const m = /^\/s\/([A-Za-z0-9_-]+)\/(mcp|hook)$/.exec(req.url.split('?')[0]);
     const s = m && sessions.get(m[1]);
     const reply = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(body == null ? '' : JSON.stringify(body)); };
     if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(req.headers.host || '') || req.headers.origin) return reply(403, null);
@@ -29,6 +29,8 @@ export async function toolServer() {
     req.on('end', async () => {
       let msg;
       try { msg = JSON.parse(raw); } catch { return reply(400, null); }
+      // Antigravity 的钩子：动手前来问一声。这里出错就回 500，那头的命令行会自己当成「拒」
+      if (m[2] === 'hook') { try { return s.hook ? reply(200, await s.hook(msg)) : reply(404, null); } catch { return reply(500, null); } }
       const one = async ({ id, method, params }) => {
         if (id === undefined) return null;
         const ok = result => ({ jsonrpc: '2.0', id, result });
@@ -145,9 +147,9 @@ export function massTools(hooks, mode, onAsk) {
 }
 
 /** 登记一段会话的工具，返回它的地址；用完 dispose */
-export async function register(tools) {
+export async function register(tools, hook = null) {
   await toolServer();
   const token = (await import('node:crypto')).randomBytes(18).toString('base64url');
-  sessions.set(token, { tools });
+  sessions.set(token, { tools, hook });
   return { url: `http://127.0.0.1:${port}/s/${token}/mcp`, dispose: () => sessions.delete(token) };
 }

@@ -110,7 +110,32 @@ export function fromCommandCode({ credits, subscription, summary }) {
     tier('month', '每月', month, sub?.currentPeriodEnd),
   ]);
   if (!tiers.length) throw new Error('Command Code 没说额度');
+  // 5 小时、每周：官方命令行也只读 windowLimits，它没给就画不出。写明是官方没给，并记下它给的是什么样（只记字段和类型，不记数）
+  if (tiers.some(t => t.key === '5h') || tiers.some(t => t.key === 'week')) return { tiers };
+  const kind = v => (v && typeof v === 'object' ? `{${Object.keys(v).join()}}` : v === undefined ? '没有' : typeof v === 'boolean' ? String(v) : v === null ? 'null' : typeof v);
+  return { tiers, gap: '5 小时、周：官方没给', shape: `credits${kind(c)} windowLimits=${c.windowLimits ? Object.entries(c.windowLimits).map(([k, v]) => `${k}:${kind(v)}`).join(' ') : kind(c.windowLimits)}`.slice(0, 400) };
+}
+// MiniMax：只有 M Plan 套餐的 key 查得到（platform.minimax.cn/docs/m-plan/usage-rules ，2026-12-22 看的）；按量付费的 key 官方没给查余额的接口
+export function fromMiniMax(j) {
+  const code = j?.base_resp?.status_code;
+  if (code) throw new Error([1003, 1004, 1016, 2049].includes(code) ? '查不到：这个 key 不是包月套餐的，官方只给套餐查额度' : `MiniMax 回了 ${code} ${j.base_resp.status_msg || ''}`.trim());
+  const m = (j?.model_remains || []).find(x => x.model_name === 'general') || j?.model_remains?.[0];
+  const one = (key, label, used, total, status, end) => {   // status：1 在用、2 用完、3 不限
+    const all = parseFloat(total) || 100;
+    return !m || status === 3 || used == null ? [] : [tier(key, label, status === 2 ? 100 : (parseFloat(used) / all) * 100, end / 1000)];
+  };
+  const tiers = good(m ? [
+    ...one('5h', '5 小时', m.current_interval_used_percent, m.current_interval_total_percent, m.current_interval_status, m.end_time),
+    ...one('week', '每周', m.current_weekly_used_percent, m.current_weekly_total_percent, m.current_weekly_status, m.weekly_end_time),
+  ] : []);
+  if (!tiers.length) throw new Error('MiniMax 没说额度');
   return { tiers };
+}
+export async function askMiniMax(key, fetch = globalThis.fetch) {
+  const r = await fetch('https://api.minimax.cn/backend/account/token_plan/remains_percent', { headers: { Authorization: `Bearer ${key}`, 'User-Agent': 'Mass/0.1' }, redirect: 'error', signal: AbortSignal.timeout(20000) });
+  const j = await r.json().catch(() => null);
+  if (!j?.base_resp && !r.ok) throw new Error([401, 403].includes(r.status) ? '查不到：这个 key 不是包月套餐的，官方只给套餐查额度' : `MiniMax 回了 ${r.status}`);
+  return fromMiniMax(j);
 }
 export async function askCommandCode(key, fetch = globalThis.fetch) {
   const get = async (p, q = {}) => {

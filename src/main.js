@@ -11,6 +11,7 @@ const store = require('./store');
 const place = require('./place');
 const boundary = require('./boundary');
 const calendar = require('./calendar');
+const { deeds } = require('./deeds');
 const sync = require('./sync');
 const brain = require('./brain');
 const checkup = require('./checkup');
@@ -101,7 +102,7 @@ redactMod.setSource(() => {
 // 12-21 用户：每台输一次口令就够了，之后两边自动同步。所以口令用系统加密记在本机（vault-pass.json，和 key 一样只在这台、不同步）：
 //   这台改了 key → 马上加密写进 secrets.json；同步拉下来别台改过的 → 自动解出来换上。口令在别台换过、解不开了，就忘掉、等重新输。
 // settings.vaultStale：key 是在这台改的、仓库里的密文还是旧的。下次输口令时是「写上去」，没有这个标记时是「拿下来」。
-const MODEL_KEYS = ['ocgo', 'cmdcode'];   // 和 engine/providers.mjs 里的对得上
+const MODEL_KEYS = ['ocgo', 'cmdcode', 'gemini'];   // 和 engine/providers.mjs 里的对得上
 const PROVIDERS = [...MODEL_KEYS, 'minimax'];   // 要存 key 的；minimax 不是 bot 的模型，是配音、出图的工具
 
 function savedKey(provider) {   // 只看本机存的，不看环境变量（开发时的环境变量 key 不往仓库写）
@@ -248,7 +249,7 @@ function refreshQuota(minMs = 60e3) {
   if (quotaBusy) return quotaBusy;
   if (!engine?.quotaAsks || Date.now() - quotaAt < minMs) return Promise.resolve(false);
   quotaAt = Date.now();
-  const asks = engine.quotaAsks({ ocgoKey: readKey('ocgo'), cmdcodeKey: readKey('cmdcode'), fetch: (u, o) => require('electron').net.fetch(u, o) });
+  const asks = engine.quotaAsks({ ocgoKey: readKey('ocgo'), cmdcodeKey: readKey('cmdcode'), minimaxKey: readKey('minimax'), fetch: (u, o) => require('electron').net.fetch(u, o) });
   for (const k of Object.keys(quotas)) if (!asks[k]) delete quotas[k];   // 退出登录、清了 key 的不再显示
   const before = JSON.stringify(quotas);
   quotaBusy = Promise.all(Object.entries(asks).map(async ([k, ask]) => {
@@ -266,6 +267,7 @@ function quotaWhy(bot, service, q) {
     return d ? `${d.name} 还没报额度${d.app ? `（那台是 ${d.app}）` : ''}` : '那台电脑还没登记';
   }
   if (['ocgo', 'cmdcode'].includes(service) && !readKey(service)) return '这台没填 key';
+  if (service === 'agy') return 'Antigravity 的额度还没接';
   if (['codex', 'claude'].includes(service)) return `这台没登录 ${quotaView.SERVICES[service]}`;
   return '还没查到';
 }
@@ -427,17 +429,42 @@ function browserExe() {
 const BROWSER_SESSION = 'mass';
 const browserReady = () => !!browserExe() && toolDirs().some(d => fs.existsSync(path.join(d, 'agent-browser.exe')));
 
+/** 起手只开一个空白页，不带 Chrome 自己的「新标签页」。参数和正开着的浏览器对不上，agent-browser 会把它重启、填好的页面全没：开着就沿用它开时的参数 */
+let startArgs = null;
+function browserArgs() {
+  if (startArgs !== null) return startArgs;
+  const file = path.join(app.getPath('userData'), 'browser-args.txt'), ab = toolDirs().map(d => path.join(d, 'agent-browser.exe')).find(p => fs.existsSync(p));
+  let open = true;
+  try { open = new RegExp(`^\\W*${BROWSER_SESSION}\\s*$`, 'm').test(String(require('child_process').execFileSync(ab, ['session', 'list'], { windowsHide: true, timeout: 5000 }))); } catch { /* 查不到当开着 */ }
+  if (open) { try { startArgs = fs.readFileSync(file, 'utf8'); } catch { startArgs = ''; } }
+  else { startArgs = 'about:blank'; fs.writeFileSync(file, startArgs); }
+  return startArgs;
+}
+/** bot 用 tab new 另开了一页，起手那个空白页就没人用了，关掉（12-22 用户：每次都会打开两个空白标签） */
+let tidying = 0;
+function tidyTabs() {
+  clearTimeout(tidying);
+  tidying = setTimeout(async () => {
+    const ab = toolDirs().map(d => path.join(d, 'agent-browser.exe')).find(p => fs.existsSync(p));
+    const run = args => new Promise(r => require('child_process').execFile(ab, args, { windowsHide: true, timeout: 15000, env: process.env }, (e, out) => r(e ? '' : String(out))));
+    let tabs = [];
+    try { tabs = JSON.parse(await run(['tab', 'list', '--json'])).data.tabs; } catch { return; }
+    if (tabs.length > 1 && tabs.some(t => t.tabId === 't1' && t.url === 'about:blank' && !t.label && !t.active)) await run(['tab', 'close', 't1']);
+  }, 6000);
+}
+
 function applyBrowser() {
   const dirs = toolDirs();
   const rest = (process.env.PATH || '').split(';').filter(p => p && !dirs.includes(p));
   const on = featureOn('browser') && browserReady();
   process.env.PATH = (on ? [...dirs, ...rest] : rest).join(';');   // pi 的 bash 继承这个 PATH
-  for (const k of ['AGENT_BROWSER_PROFILE', 'AGENT_BROWSER_EXECUTABLE_PATH', 'AGENT_BROWSER_HEADED', 'AGENT_BROWSER_SESSION']) delete process.env[k];
+  for (const k of ['AGENT_BROWSER_PROFILE', 'AGENT_BROWSER_EXECUTABLE_PATH', 'AGENT_BROWSER_HEADED', 'AGENT_BROWSER_SESSION', 'AGENT_BROWSER_ARGS']) delete process.env[k];
   if (on) {
     // 一台电脑一个浏览器：配置目录只能一个 Chrome 用，各 bot 各开 session 时第二个会启动失败、留下一串空白窗口（12-22 用户：每一页都是一个新的弹窗）
     process.env.AGENT_BROWSER_SESSION = BROWSER_SESSION;
     process.env.AGENT_BROWSER_PROFILE = browserProfile();
     process.env.AGENT_BROWSER_EXECUTABLE_PATH = browserExe();
+    if (browserArgs()) process.env.AGENT_BROWSER_ARGS = browserArgs();
     if (settings().browserHeaded === true) process.env.AGENT_BROWSER_HEADED = 'true';   // 有的网站不接待无窗口的浏览器：显示窗口跑
   }
 }
@@ -689,10 +716,13 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
     ...(kbOn(bot()) ? { note: a => { const r = kb.note(dataDir(), { ...a, by: bot().name }, bot().profile.gear || []); notifyChanged(botId); return r; } } : {}),
     guard: (toolName, input) => {
       const b = bot();
+      if (/agent-browser[^\n]*\btab new\b/.test(String(input?.command || ''))) tidyTabs();
       const extra = access ? [...access.roots, ...(READ_TOOLS.has(toolName) ? access.readRoots : [])] : [];
       if (imageDir && toolName === 'read') extra.push(imageDir);
       const hit = boundary.check(toolName, input, { cwd: b.workdir, roots: [...b.roots, ...extra], ownOutputs: READ_TOOLS.has(toolName) });
       if (!hit) return null;
+      const mine = [...b.roots, ...(access?.roots || [])].join('、');
+      if (!b.lead && boundary.tooWide(hit.folder, [dataDir(), path.join(dataDir(), 'bots'), app.getPath('userData'), os.homedir()])) return { reason: `${hit.path} 不在你能用的文件夹里。${hit.folder} 是整个盘或 Mass 自己的大文件夹，不会给，也不用去问用户。你能用的是：${mine}。要的东西应该就在这些里面，路径写全；确实不在，就在交回里写明缺哪个文件，别停下来等。` };
       const step = onAsk ? gate(hit) : '';
       if (step === 'missing') return { reason: `${hit.path} 不在你能用的文件夹里，而且这台电脑上没有 ${hit.folder}，多半是路径写错了。你能用的是：${[...b.roots, ...(access?.roots || [])].join('、')}。改对了接着做，不用问用户。` };
       if (step === 'first') return { reason: `${hit.path} 不在你能用的文件夹里（能用的是：${[...b.roots, ...(access?.roots || [])].join('、')}）。先换个做法，用你自己的文件夹把活做完，不要想办法绕过。真的非用 ${hit.folder} 不可，就再碰它一次：那时会停下来请用户批准。` };
@@ -1119,8 +1149,11 @@ async function execRun(bot, run, prompt, { fresh }) {
   store.saveRun(bot, run);
   notifyChanged(bot.id);
   try {
-    const access = jobQueue.runAccess(run);
-    const scoped = { ...(access.roots.length || access.readRoots.length ? { ...using, roots: [...bot.roots, ...access.roots], readRoots: access.readRoots } : using), kbText: kbText(bot) };
+    // 谷歌论坛上的说法是个人套餐不支持没人看着的自动请求（没有官方条款原文），稳妥起见定时的活不走它，有候补就换候补
+    if (run.scheduleId && using.model.startsWith('agy/')) throw new Error('Antigravity 不接定时的活，给这个 bot 配个别家的候补模型');
+    const access = jobQueue.runAccess(run), folder = workFolder(bot, run);
+    if (folder) access.roots.unshift(folder);
+    const scoped = { workFolder: folder, ...(access.roots.length || access.readRoots.length ? { ...using, roots: [...bot.roots, ...access.roots], readRoots: access.readRoots } : using), kbText: kbText(bot) };
     session = await engine.open(scoped, {
       agentDir: agentDir(), mode: 'run', fresh: cast.fresh, sessionFile: cast.fresh ? null : run.sessionFile, task: run.title, recent: store.recentText(bot),
       colleagues: colleaguesText(bot.id),
@@ -1552,8 +1585,14 @@ handle('settings:setKey', async (provider, key) => {
   if (!PROVIDERS.includes(provider)) throw new Error('没有这个模型服务');
   setOwnKey(provider, String(key || '').trim());
   if (MODEL_KEYS.includes(provider)) engine.setKey(provider, readKey(provider));
+  if (provider === 'minimax') { delete quotas.minimax; quotaAt = 0; }   // 换了 key，旧 key 的额度不留
   registerDevice(); tick();
   // 只查音色列表，不花钱：填错了当场知道
+  // Gemini 的模型列表要 key 才给，当场拉一次，也算试连
+  if (provider === 'gemini' && readKey(provider)) try {
+    await engine.refreshModels({ fetch: (u, o) => require('electron').net.fetch(u, o), force: true, only: 'gemini' });
+    registerDevice(); updateFeatures();
+  } catch (e) { throw new Error(`key 存了，但试连没过：${e.message}`); }
   if (provider === 'minimax' && readKey(provider)) try { await minimaxApi.voices(); } catch (e) { throw new Error(`key 存了，但试连没过：${e.message}`); }
   return true;
 });
@@ -1836,6 +1875,10 @@ handle('bots:remove', id => {
   return { id: r.id, name: r.name };
 });
 handle('bots:memory', id => store.memory(dataDir(), id));
+handle('bots:deeds', id => {
+  const bot = store.get(dataDir(), id);
+  return deeds({ runs: store.runs(bot), activity: store.activity(bot), schedules: store.schedules(bot).map(s => ({ ...s, when: store.describe(s), next: store.nextRun(s, new Date(s.lastRun || s.createdAt)) })) });
+});
 handle('bots:recent', id => store.recentText(store.get(dataDir(), id), 30));
 handle('bots:upkeep', id => runUpkeep(store.get(dataDir(), id)));
 handle('bots:lastUpkeep', id => { const u = store.upkeeps(store.get(dataDir(), id)).at(-1); return u ? { id: u.id, at: u.at, summary: u.summary, undone: u.undone } : null; });
@@ -1928,13 +1971,21 @@ handle('works:log', (projectId, workId, event) => projects.log(dataDir(), projec
 handle('works:reopen', (projectId, workId, input) => projects.reopen(dataDir(), projectId, workId, input || {}));
 handle('projects:scopes', () => projects.scopes(dataDir()));
 handle('projects:memory', (id, opts) => { const r = roomMem.browse(dataDir(), id, opts || {}); return { ...r, items: withUse(r.items) }; });
-handle('works:done', (projectId, workId, input) => projects.done(dataDir(), projectId, workId, input || {}));
+handle('works:done', (projectId, workId, input) => { const r = projects.done(dataDir(), projectId, workId, input || {}); if (editorial.isPiece(projects.find(dataDir(), String(workId)).work)) edArchive.soon(); return r; });
 // ---------------------------------------------------------------- 编辑部稿件（src/editorial.js）
 // 稿件页：用户审稿（通过 / 打回）、交给编辑、发完清理本机素材。文稿另存到 GitHub 私有仓库 MassEditorial
 const standin = require('./standin');
 const editorial = require('./editorial');
 const edProject = () => projects.projects(dataDir()).find(p => posts.roomOf(p).room === 'editorial');
 const edMedia = workId => editorial.mediaDir(app.getPath('userData'), workId);
+const hasFiles = dir => { try { return fs.readdirSync(dir).length > 0; } catch { return false; } };
+/** 编辑部、发行部的人做一件事：这件事在本机有自己的文件夹，图、截图、中间文件都放里面，不用另外要权限 */
+function workFolder(bot, run) {
+  if (!run?.work?.id || !['editorial', 'publishing'].includes(bot.post?.room)) return '';
+  const dir = edMedia(run.work.id);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
 function edWork(projectId, workId) {
   const f = projects.find(dataDir(), String(workId));
   if (f.project.id !== projectId || !editorial.isPiece(f.work)) throw new Error('这件事里没有稿件');
@@ -1955,7 +2006,7 @@ handle('pieces:get', (projectId, workId) => {
   const extra = { piece, busy: edBusy.get(w.id) || '', draft: outline };
   if (!piece) return extra;
   const now = editorial.pieceOf(w);
-  return { ...now, ...extra, title: editorial.split(now.text).title, outline: editorial.outlineOf(now.text), versions: editorial.versionsOf(w), media: edMedia(w.id), hasMedia: fs.existsSync(edMedia(w.id)), editor: editor?.bot ? store.list(dataDir()).find(b => b.id === editor.bot)?.name || '' : '', archive: edArchive.view() };
+  return { ...now, ...extra, title: editorial.split(now.text).title, outline: editorial.outlineOf(now.text), versions: editorial.versionsOf(w), media: edMedia(w.id), hasMedia: hasFiles(edMedia(w.id)), editor: editor?.bot ? store.list(dataDir()).find(b => b.id === editor.bot)?.name || '' : '', archive: edArchive.view() };
 });
 handle('pieces:approve', (projectId, workId) => {
   const w = edWork(projectId, workId);
@@ -2078,18 +2129,23 @@ handle('pieces:toEditor', (projectId, workId) => {
     `加工「${w.title}」并填好各平台的发布页。`,
     `正文以这件事里最新一版提交为准，用户已经通过，一个字都不改；要改字就写给主笔。`,
     `先调 brand 看 writing 里「加工和发布」那一节和 rules，再照「加工一篇文章」配图、加链接和平台组件，个人号长文结尾放作者卡片。`,
-    `图片、视频放在这个本机目录：${edMedia(w.id)}（不进仓库，发完用户会清理）。`,
+    `图片、视频放在这个本机目录：${edMedia(w.id)}（不进仓库，用户点了做完就自动清掉，要留的写进交回）。`,
     `每个平台在 Mass 的浏览器里只填好内容、选好标签和封面，停在发布按钮前，告诉用户去点。发布按钮只由用户点。`,
     `先看每个平台是不是已经发了：正式页打得开、内容对得上，就自己标已发布（work_log 记 kind=动手，ref 带 platform 和 url），不再填第二份，也不用等用户吩咐。`,
   ].join('\n'), `加工并填好发布页：${w.title}`.slice(0, 40));
 });
-handle('pieces:clean', (projectId, workId) => {
-  const w = edWork(projectId, workId);
-  fs.rmSync(edMedia(w.id), { recursive: true, force: true });
-  projects.log(dataDir(), projectId, w.id, { who: '你', kind: '备注', text: '发完了，清掉了本机的图片和视频', ref: { cleaned: true } });
-  edArchive.soon();
-  return true;
+/** 点「这件事做完了」之前看一眼：还有哪几处没发 */
+handle('works:left', workId => {
+  const w = projects.find(dataDir(), String(workId)).work;
+  if (!editorial.isPiece(w) && !hasFiles(edMedia(w.id))) return { piece: false, left: [] };
+  const planned = calendar.entries(dataDir(), { offset: placeOffset() }).filter(e => e.work === w.id && e.kind === '发布' && e.platform && !e.done).map(e => e.platform);
+  return { piece: true, left: editorial.unsent(w, planned) };
 });
+/** 用户点了做完的稿子，清掉本机这份素材。每台各清各的，关着的开机后补上 */
+function sweepMedia() {
+  const all = projects.projects(dataDir()).flatMap(p => projects.works(dataDir(), p.id));
+  editorial.sweep(app.getPath('userData'), { works: all, busy: id => [...running.values()].some(e => e.run.work?.id === id) });
+}
 handle('pieces:open', url => { if (/^https:\/\//.test(String(url))) require('electron').shell.openExternal(String(url)); return true; });
 // 文稿仓库：用 GitHub 登录了才存；先等 3 秒攒一攒，之后每 10 分钟对一次（编辑记的链接也就跟着进去）
 const edArchive = (() => {
@@ -2266,6 +2322,15 @@ handle('team:assign', (botId, workId) => {
     workFor: () => ({ project: found.project.id, id: found.work.id }),
   });
   return { id: r.id, status: r.status, device: bot.deviceName };
+});
+/** 用户在一件事里直接交代一句：那个 bot 没在做这件事，就拿这句话派一单 */
+handle('task:tell', (botId, workId, text) => {
+  const bot = store.get(dataDir(), String(botId)), found = projects.find(dataDir(), String(workId)), task = redact(String(text || '')).trim();
+  if (!task) throw new Error('写一句要做什么');
+  if (found.work.status === 'done') throw new Error('这件事已经完成了，先重开');
+  needPost(bot, found.project.id);
+  const r = dispatchTask(bot, { task: `「${found.work.title}」这件事，用户补了一句，照做。先看这件事最近的记录，知道做到哪了：\n${task}`, who: '你', via: null, first: task.slice(0, 500), title: firstLineOf(task).slice(0, 60), workFor: () => ({ project: found.project.id, id: found.work.id }) });
+  return { id: r.id, name: bot.name };
 });
 handle('jobs:act', (id, action) => {
   if (action === 'abandon') jobQueue.abandon(id);
@@ -2768,14 +2833,14 @@ function openConsole(exe, args) {
   return true;
 }
 
-// 登录（Claude Code / Codex）：在后台跑它们的登录命令，读输出拿登录网址；要授权码时设置页给输入框。
+// 登录（Claude Code / Codex / Antigravity）：在后台跑它们的登录命令，读输出拿登录网址；要授权码时设置页给输入框。
 // 不弹控制台（用户看不到）。登录完自己刷新状态。
 const logins = {};   // claude | codex → { child, url, needCode, error }
 
 async function startLogin(kind) {
   await applySystemProxy();
-  const exe = kind === 'claude' ? engine.claudeState().exe : codexExe();
-  if (!exe) throw new Error(kind === 'claude' ? '这台电脑没有 Claude Code' : '还没装 Codex');
+  const exe = kind === 'claude' ? engine.claudeState().exe : kind === 'agy' ? engine.agyState().exe : codexExe();
+  if (!exe) throw new Error(kind === 'claude' ? '这台电脑没有 Claude Code' : kind === 'agy' ? '还没装 Antigravity 命令行' : '还没装 Codex');
   logins[kind]?.child?.kill();
   const job = { url: '', needCode: false, error: null };
   const child = require('child_process').spawn(exe, kind === 'claude' ? ['auth', 'login'] : ['login'], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: require('./secretenv').clean(process.env) });
@@ -2786,7 +2851,7 @@ async function startLogin(kind) {
     out = (out + d).slice(-8000);
     const url = /https:\/\/\S+/.exec(out)?.[0];
     if (url && !job.url) job.url = url;
-    if (/paste code/i.test(out)) job.needCode = true;
+    if (/paste code|authorization code/i.test(out)) job.needCode = true;
     updateFeatures();
   };
   child.stdout.on('data', onData);
@@ -2796,6 +2861,7 @@ async function startLogin(kind) {
     if (logins[kind] !== job) return;
     delete logins[kind];
     if (kind === 'claude') await engine.refreshClaude();
+    if (kind === 'agy') await engine.refreshAgy();
     if (code !== 0 && !job.cancelled) {
       const last = out.split('\n').map(s => s.trim()).filter(Boolean).pop() || '';
       logins[kind] = { error: `登录没成：${last.slice(0, 80)}` };
@@ -2854,6 +2920,16 @@ handle('claude:install', () => {
 });
 handle('claude:refresh', async () => { await engine.refreshClaude(); registerDevice(); return claudeFeature(); });
 
+// Antigravity 命令行：和 Claude Code 一样用这台装好的那份，不打进 Mass
+function agyFeature() {
+  const s = engine?.agyState?.() || {};
+  return { installed: !!s.exe, loggedIn: !!s.loggedIn, ready: !!s.ready, models: (s.models || []).length, login: loginView('agy') };
+}
+handle('agy:login', () => startLogin('agy'));
+// 没装：开一个看得见的 PowerShell 跑谷歌官方的安装脚本（装到 %LOCALAPPDATA%\agy），装完回到 Mass 会自动认出来
+handle('agy:install', () => openConsole('powershell.exe', ['-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-Command', 'irm https://antigravity.google/cli/install.ps1 | iex']));
+handle('agy:refresh', async () => { await engine.refreshAgy(); registerDevice(); return agyFeature(); });
+
 const updateFeatures = () => { if (win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'features' }); };
 
 // ---------------------------------------------------------------- 窗口、托盘、自启
@@ -2863,6 +2939,12 @@ let quitting = false;
 let leaving = false;   // 真的在退出（点更新、关机、托盘退出）：在跑的活留着，重开后接着做
 let winShown = false;   // 这次启动后窗口露过面没有（自动装更新用）
 const startHidden = process.argv.includes('--hidden');   // 开机自启时带这个，不弹窗
+
+/** 窗口那几个进程比后台的重活高一档：这台电脑在出图、跑测试时，点 Mass 不用排在它们后面。只提自己的，bot 起的命令还是普通档 */
+function liftPriority() {
+  if (process.platform !== 'win32') return;
+  for (const m of app.getAppMetrics()) if (['Browser', 'Tab', 'GPU'].includes(m.type)) try { os.setPriority(m.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL); } catch { /* 刚好退了 */ }
+}
 
 function open() {
   Menu.setApplicationMenu(null);   // 不要 File / Edit 那排菜单
@@ -2877,6 +2959,7 @@ function open() {
     backgroundColor: require('electron').nativeTheme.shouldUseDarkColors ? '#1c1c1b' : '#f7f6f3',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
+  win.webContents.on('did-finish-load', liftPriority);
   win.loadFile(path.join(__dirname, 'index.html'));
   win.on('show', () => { winShown = true; });
   win.once('ready-to-show', () => { if (!startHidden) win.show(); });
@@ -3113,7 +3196,7 @@ function featureState() {
     shotHotkey: s.shotHotkey || 'Alt+A', shotDir: s.shotDir || '', chatShotKey: s.chatShotKey || 'Ctrl+Shift+A',
     shotStatus: readJson(shotStatusPath(), null), shotReady: fs.existsSync(shotExe()),
     browser: featureOn('browser'), browserReady: browserReady(), browserHeaded: s.browserHeaded === true,
-    codex: codexFeature(), claude: claudeFeature(), deskflow: deskflow ? { ...deskflow.view(), me: device().id } : null,
+    codex: codexFeature(), claude: claudeFeature(), agy: agyFeature(), deskflow: deskflow ? { ...deskflow.view(), me: device().id } : null,
     weather: featureOn('weather'),
     mcp: featureOn('mcp'), mcpError: mcpState.error, mcpCommand: featureOn('mcp') ? mcpInfo().command : '',
   };
@@ -3268,7 +3351,7 @@ app.whenReady().then(async () => {
   try { gear.ensure(dataDir()); } catch (e) { console.error('装备文件没写成', e.message); }   // 职业和装备：缺的补上，已有的不动
   dropSavedPass();
   engine = await import(pathToFileURL(path.join(__dirname, 'engine', 'index.mjs')).href);
-  await engine.init({ agentDir: agentDir(), keys: Object.fromEntries(MODEL_KEYS.map(p => [p, readKey(p)])), codexExe: codexExe() });
+  await engine.init({ agentDir: agentDir(), keys: Object.fromEntries(MODEL_KEYS.map(p => [p, readKey(p)])), codexExe: codexExe(), onModels: () => { registerDevice(); updateFeatures(); tick(); } });
   registerDevice();
   startLink();
   const freshModels = () => engine.refreshModels({ fetch: (url, o) => require('electron').net.fetch(url, o) }).then(changed => { if (changed) { registerDevice(); updateFeatures(); tick(); } }).catch(e => console.error('换模型列表失败', e.message));
@@ -3291,6 +3374,8 @@ app.whenReady().then(async () => {
   }
   setTimeout(tick, 5000);
   setInterval(tick, 30000);
+  const sweepSoon = () => { try { sweepMedia(); } catch (e) { console.error('素材没清掉', e.message); } };
+  setTimeout(sweepSoon, 90e3); setInterval(sweepSoon, 5 * 60e3);
   setInterval(() => { try { ringCalendar(); } catch (e) { console.error('日历提醒出错', e.message); } }, 30000);
   setInterval(() => { if (jobQueue.hasOpen()) pollJobs(); }, 15000);   // 有没结束的跨设备的单才勤看
 });

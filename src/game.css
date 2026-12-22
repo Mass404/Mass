@@ -842,9 +842,9 @@ body.g-on #g-sky * { font-size: var(--fs, 12px) !important; line-height: 1.5 !im
 .tool-card.key-card { row-gap: 4px; }   /* 第一行：图标 名字 …… key 框；第二行：额度横排 */
 .tool-card.key-card .tool-sw { grid-column: 3 / -1; grid-row: 1; }
 .tool-card.key-card .tool-mid { grid-column: 2 / -1; grid-row: 2; }
-.tool-card.key-card .tool-mid:not(:has(.q-lines, .q-err)) { display: none; }
+.tool-card.key-card .tool-mid:not(:has(.q-lines, .q-err, .key-note)) { display: none; }
 .tool-card.key-card .tool-mid .q-lines { gap: 4px 14px; }
-.tool-card.key-card .tool-sw .s-key, .tool-card .tool-sw #s-key-minimax { width: 12em !important; height: 28px !important; }
+.tool-card.key-card .tool-sw .s-key { width: 12em !important; height: 28px !important; }
 .tool-card.key-card .tool-mid, .tool-card.key-card .tool-more, .tool-card.key-card [data-quota] { width: 100%; align-items: stretch; }
 .tool-card.key-card .tool-mid .q-lines { width: 100%; flex-wrap: wrap; }
 .tool-card.key-card { align-content: start; }
@@ -924,3 +924,7 @@ body.g-on #main #project .desk .dk-btn.big { width: 100%; min-height: 42px; } bo
 body.g-on #main #project .desk .dk-card-in input:not(.dk-card-note) { padding: 3px 0; background: none; box-shadow: none; text-overflow: ellipsis; } body.g-on #main #project .desk .dk-card-in input:not(.dk-card-note):focus { box-shadow: inset 0 -2px 0 #3b2a2a; }
 body.g-on #main #project .desk .dk-card-note { width: 100%; padding: 6px 8px; }
 .dk-card-acts { flex: none; display: flex; gap: 4px; } body.g-on #main #project .desk .dk-card-acts .dk-btn { min-height: 28px; padding: 0 8px; }
+
+/* 往一件事里补一句 */
+.dk-tell { flex: none; display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 2px dashed #d9c4a0; } .dk-tell > div:last-child { display: flex; align-items: center; gap: 8px; } .dk-tell input { flex: 1; min-width: 0; } .dk-tell > div:last-child { flex-wrap: wrap; } .dk-tell .px-select, .dk-tell select { flex: 1 1 100%; }
+.tell-now { display: flex; align-items: center; gap: 8px; min-width: 0; } .tell-now b { font-weight: 400; flex: none; } .tell-now > span:not(.avatar) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #8a6a50; }

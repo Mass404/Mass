@@ -20,7 +20,7 @@ window.MassQuota = (() => {
   /** 机房里一家一块：每档一行，带几时恢复 */
   // 每档一格排成一行：档名、条、剩多少、几时恢复（今天只写钟点）；完整说法在悬停提示里
   const when = iso => back(iso).replace(/^今天 /, '').replace(/ 恢复$/, '');
-  const full = q => `${q?.tiers?.length ? `<div class="q-lines" title="${esc(tip(q))}">${q.tiers.map(t => `<span class="q-line"><em>${esc(short(t))}</em>${bar(t.left)}<b>${t.left}%</b>${t.resetsAt ? `<span>${esc(when(t.resetsAt))}恢复</span>` : ''}</span>`).join('')}</div>` : ''}${q?.credits ? `<div class="q-line"><em>点数</em><span>用完后还有 ${q.credits}</span></div>` : ''}${q?.error ? `<div class="q-err">没查到：${esc(q.error)}</div>` : ''}`;
+  const full = q => `${q?.tiers?.length ? `<div class="q-lines" title="${esc(tip(q))}">${q.tiers.map(t => `<span class="q-line"><em>${esc(short(t))}</em>${bar(t.left)}<b>${t.left}%</b>${t.resetsAt ? `<span>${esc(when(t.resetsAt))}恢复</span>` : ''}</span>`).concat(q.gap ? [`<span class="q-line"><span>${esc(q.gap)}</span></span>`] : []).join('')}</div>` : ''}${q?.credits ? `<div class="q-line"><em>点数</em><span>用完后还有 ${q.credits}</span></div>` : ''}${q?.error ? `<div class="q-err">没查到：${esc(q.error)}</div>` : ''}`;
   /** 条的长短（页面不许内联 style，画完再设） */
   const paint = box => { for (const b of box.querySelectorAll('.q-bar')) b.firstElementChild.style.setProperty('width', `${b.dataset.left}%`); };
 
