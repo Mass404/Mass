@@ -4,6 +4,8 @@ const http = require('http');
 const CAL = require('./calendar').TOOL;
 const RELEASE = [require('./steamkeys').TOOL, require('./contacts').TOOL, require('./advice').TOOL, require('./toolbox').TOOL];
 
+const { BRIEF_TOOL, PLAN_TOOL, START_MORE } = require('./workops'), ROOM_TOOL = require('./room').TOOL;
+const withWho = t => ({ ...t, inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties, who: { type: 'string', description: '你是谁，比如 Claude Code' } } } });
 const SEND = { name: 'send_file', description: '把这台电脑上的一个文件直接传到用户的另一台电脑（两台 Mass 走局域网，视频这类大文件也行），回它在那台的路径。那台没开就排着，等它上线自动传；再调一次同样的参数看传到哪了。文件夹先打包成一个文件。',
   inputSchema: { type: 'object', properties: { file: { type: 'string', description: '完整路径' }, to: { type: 'string', description: '哪台电脑；只有一台别的电脑时不用填' } }, required: ['file'] } };
 
@@ -30,6 +32,7 @@ const TOOLS = [
         from: { type: 'string', description: '派活的是谁（显示在收件箱里），比如 Claude Code' },
         project: { type: 'string', description: '属于哪个项目（项目名，projects 能看到）；没带 work 时会在这个项目里新开一件事' },
         work: { type: 'string', description: '挂在哪件事上（work_start 返回的 id）；带了就记一条「派活」，bot 做完、提问都会记进这件事' },
+        step: { type: 'string', description: '做这件事的哪一步（步骤编号，work 的 now 里有）；不填就按这个 bot 名下没做的那一步算' },
       },
       required: ['bot', 'task'],
     },
@@ -70,8 +73,9 @@ const TOOLS = [
   {
     name: 'work_start',
     description: '在项目里开一件事，返回它的 id。派活前先调用；之后 task_send 带上 work，自己做的那部分用 work_log 报。',
-    inputSchema: { type: 'object', properties: { project: { type: 'string', description: '项目名' }, title: { type: 'string', description: '这件事要做成什么' }, from: { type: 'string', description: '你是谁，比如 Claude Code' } }, required: ['project', 'title'] },
+    inputSchema: { type: 'object', properties: { project: { type: 'string', description: '项目名' }, title: { type: 'string', description: '这件事要做成什么' }, from: { type: 'string', description: '你是谁，比如 Claude Code' }, text: { type: 'string', description: '用户的原话或背景' }, ...START_MORE }, required: ['project', 'title'] },
   },
+  withWho(BRIEF_TOOL), withWho(PLAN_TOOL), withWho(ROOM_TOOL),
   {
     name: 'work_log',
     description: '往一件事里记一条自己做的事：kind 是 审查 / 返工 / 动手 / 提交 / 发版 / 备注 / 纠正（也可以是 提出 / 派活 / 交回 / 问 / 答 / 完成）。用户在对话里纠正你、要你返工、亲自动手时，用 who 为「你」记 纠正/返工/动手。text 写一句话；ref 可选：{commit} / {version} / {files:[…]} / {run, bot}。派给 bot 的部分 Mass 自己会记，不用重复报。填稿填好、停在发布前：记 kind=动手，ref {platform, ready:true}，用户才看得到「等你点发布」。填稿时断了、卡住了，看不出到底发出去没有：记 kind=动手，ref {platform, unsure:true}，不要再填第二份。',
@@ -151,6 +155,9 @@ function start({ port, token, api, onError }) {
     piece_status: a => api.pieceStatus(a),
     work_rename: a => api.workRename(a),
     work_done: a => api.workDone(a),
+    work_brief: a => api.workBrief(a),
+    work_plan: a => api.workPlan(a),
+    room: a => api.room(a),
     works: a => api.works(a),
     work: a => api.work(a),
     calendar: a => api.calendar(a),
@@ -172,7 +179,7 @@ function start({ port, token, api, onError }) {
     const fail = (code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
     if (method === 'initialize') {
       return ok({ protocolVersion: PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: 'mass', version: '1' },
-        instructions: 'Mass 的 bot 能替你做事（上网、下载、写东西）。先用 bots 看有谁，用 task_send 派活，再用 task_status 等结果。动手前先用 recall 找大脑里的经验；做完把学到的、页面和代码里看不出来的经验用 brain_propose 交上来（待用户验收）。' });
+        instructions: 'Mass 的 bot 能替你做事（上网、下载、写东西）。先用 bots 看有谁；work_start 开事时把用户的要求（brief）和步骤（steps 或 flow）写上，用户靠它看做到哪；用 task_send 派活，要求变了用 work_brief 改，要商量用 room；再用 task_status 等结果。动手前先用 recall 找大脑里的经验；做完把学到的、页面和代码里看不出来的经验用 brain_propose 交上来（待用户验收）。' });
     }
     if (method === 'ping') return ok({});
     if (method === 'tools/list') return ok({ tools: TOOLS });

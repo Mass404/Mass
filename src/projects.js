@@ -11,7 +11,7 @@ const brain = require('./brain');
 const place = require('./place');
 const { redact } = require('./redact');
 
-const KINDS = ['提出', '派活', '交回', '问', '答', '审查', '返工', '动手', '提交', '发版', '完成', '备注', '纠正'];
+const KINDS = ['提出', '要求', '步骤', '派活', '交回', '问', '答', '审查', '返工', '动手', '提交', '发版', '完成', '备注', '纠正'];
 
 // 算作「用户介入」的事件：who 为「你」且是这几种（提出、完成不算）
 const INTERVENE = new Set(['答', '返工', '动手', '纠正', '备注']);
@@ -501,7 +501,7 @@ function projectList(dataDir) {
 
 /** 给主管的提示尾巴：这个需求已经替它开成事了，别再 work_start（lead:ask 和 MCP task_send 共用） */
 function leadOpenedNote(workId, projectName) {
-  return `（这个需求已经开成事 ${workId}，项目「${projectName}」。直接用这件事，不要再 work_start；标题不合适就 work_rename。）`;
+  return `（这个需求已经开成事 ${workId}，项目「${projectName}」。直接用这件事，不要再 work_start；标题不合适就 work_rename。先用 work_brief 把用户的要求一条条记下；要几个人或分几步做的，用 work_plan 列好步骤再派，发帖、长文、发版、修问题、出图有现成流程。）`;
 }
 
 module.exports = { scopes, seedId, addSeed, localDirs, leadOpenedNote, workUsage, approvalRef, pieceStatus, doubts, readyOn, sentOn, pendingSubmitText, importWorkbench, KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, rename, autoTitle, interventions, interventionStats, summary, projectList };

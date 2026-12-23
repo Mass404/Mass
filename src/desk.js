@@ -120,7 +120,7 @@
   }
   const versionHtml = () => [...ctx.piece.versions].reverse().map(v => `<button type="button" class="dk-v${(st.ver || ctx.piece.versions.length) === v.n ? ' on' : ''}" data-dk="ver" data-n="${v.n === ctx.piece.versions.length ? 0 : v.n}"><b>第 ${v.n} 版</b><span>${esc(v.why || (v.n === 1 ? '第一次交稿' : '改稿'))}</span><em>${esc(nameOf(v.who))} · ${when(v.at)}</em></button>`).join('');
   const logHtml = () => `${[...ctx.w.events].reverse().map(e => `<div class="dk-ev"><b>${esc(nameOf(e.who))}</b> ${esc(e.kind)}<em>${when(e.at)}</em><span>${esc(e.kind === '提交' ? e.ref?.why || '交了一版' : String(e.text).replace(/\*\*/g, '').split('\n')[0].slice(0, 70))}</span></div>`).join('')}
-    <div class="dk-row" data-keep><button type="button" class="dk-btn" data-dk="raw">完整记录</button>${ctx.w.status === 'done' ? '<button type="button" class="dk-btn" data-act="p-reopen">重开</button>' : `<button type="button" class="dk-btn" data-act="p-finish" data-name="这件事做完了">${proj.finish === ctx.w.id ? '还是做完' : '这件事做完了'}</button>`}</div>`;
+    <div class="dk-row" data-keep><button type="button" class="dk-btn" data-dk="raw">步骤和聊天</button>${ctx.w.status === 'done' ? '<button type="button" class="dk-btn" data-act="p-reopen">重开</button>' : `<button type="button" class="dk-btn" data-act="p-finish" data-name="这件事做完了">${proj.finish === ctx.w.id ? '还是做完' : '这件事做完了'}</button>`}</div>`;
 
   // ---------------------------------------------------------------- 画、分页
   function html(p, works, w, piece) {

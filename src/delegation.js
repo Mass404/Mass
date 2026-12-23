@@ -5,7 +5,7 @@ const { redact } = require('./redact');
 
 const MAX_DEPTH = 2;   // 层数有限，免得互相转来转去
 
-function make({ store, dataDir, active, needWorking = () => {}, needPost = () => {}, needRun, execRun, workRef, logWork, firstLineOf, usageLine, dispatchRemote, offDuty = () => '' }) {
+function make({ store, dataDir, active, needWorking = () => {}, needPost = () => {}, needRun, execRun, workRef, logWork, firstLineOf, usageLine, dispatchRemote, offDuty = () => '', noteFor = () => ({}) }) {
   const place = require('./place'), interns = require('./interns');
   const running = new Map();  // 运行编号 → { bot, run, kids, stopped }，run 是 execRun 手里那份记录
   const live = new Map();     // 运行编号 → 正在跑的会话
@@ -94,10 +94,10 @@ function make({ store, dataDir, active, needWorking = () => {}, needPost = () =>
     if (active.has(target.id)) throw new Error(`「${target.name}」正在忙别的，过会儿再找或者自己做`);
     const root = by.run?.job || by.run?.jobRoot;   // 另一台派来的活里再找的同事：问不了用户，和那张单一样处理
     const run = { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), from: from.name, depth: depth + 1, parent: by.run ? { bot: from.id, run: by.run.id } : null, ...(root ? { jobRoot: root } : {}), scheduleId: null, title: `来自${from.name}：${redact(task).split('\n')[0].slice(0, 30)}`, startedAt: new Date().toISOString(), sessionFile: null, seen: true };
-    const text = `同事「${from.name}」请你帮忙：\n\n${task}\n\n做完后把要交回的结果完整写在最后一条消息里，它会原样交给「${from.name}」。最后一条消息第一行先用一句话写结论，再写细节；只写对方用得上的，别铺开。`;
     // 挂在哪件事：明说了 work 就用它，否则沿用父活挂的
-    const at = free ? null : workId ? workRef(workId) : by.run?.work;
-    if (at) { run.work = at; logWork(at, { who: from.name, kind: '派活', text: firstLineOf(task), ref: { run: run.id, bot: target.name } }, target.name); }
+    const at = free ? null : workId ? workRef(workId) : by.run?.work, plan = at ? noteFor(at, target.name) : {};
+    const text = `同事「${from.name}」请你帮忙：\n\n${task}${plan.note ? `\n\n${plan.note}` : ''}\n\n做完后把要交回的结果完整写在最后一条消息里，它会原样交给「${from.name}」。最后一条消息第一行先用一句话写结论，再写细节；只写对方用得上的，别铺开。`;
+    if (at) { run.work = at; logWork(at, { who: from.name, kind: '派活', text: firstLineOf(task), ref: { run: run.id, bot: target.name, ...(plan.step ? { step: plan.step } : {}) } }, target.name); }
     // 父活记下子活：改的是 execRun 手里那份对象，不然它收尾时会把 children 覆盖掉
     if (by.run) { (by.run.children ||= []).push({ bot: target.id, run: run.id, name: target.name }); store.saveRun(by.bot, by.run); }
     by.kids.add(run.id);

@@ -13,7 +13,7 @@ let panel = null;            // 对话右边：null | schedules | memory
 let inbox = [];
 let nowInfo = { open: [], done: [], loose: [], busy: {}, today: { input: 0, output: 0, cost: 0 }, intervene: { today: { count: 0, works: 0 }, week: { count: 0, works: 0, perWork: 0 } } };   // 「现在」页的数据（main 的 now:get）
 let showAll = false;
-let olderOpen = false;       // 「现在」页里更早的事是否展开
+let olderOpen = '';           // 「现在」页里更早的事是否展开
 const RECENT_MS = 7 * 86400000;
 let listMode = false;          // 收件箱：false = 一张张卡片看要处理的；true = 全部列表
 let cardIndex = 0;
@@ -528,7 +528,7 @@ function cardQueue() {
 let lobbyTab = '', lobbyPer = 8;   // lobbyTab 空着：有等你的先看等你的
 function lobbyHtml() {
   const all = cardQueue(), of = { ask: all.filter(r => r.type !== 'brain'), brain: all.filter(r => r.type === 'brain') };
-  const now = nowHtml(), tabs = [['ask', '等你', of.ask.length], ['brain', '记忆待你定', of.brain.length], ['now', '进行中', now ? nowInfo.open.length + nowInfo.loose.length : 0]].filter(t => t[2] || (t[0] === 'now' && now));
+  const now = nowHtml(), tabs = [['ask', '等你', of.ask.length], ['brain', '记忆待你定', of.brain.length], ['now', '进行中', now ? nowInfo.open.filter(w => !w.idle).length + nowInfo.loose.length : 0]].filter(t => t[2] || (t[0] === 'now' && now));
   const tab = tabs.some(t => t[0] === lobbyTab) ? lobbyTab : tabs[0]?.[0] || 'now', queue = of[tab] || [];
   const nav = `<nav class="lb-tabs">${tabs.map(([id, name, n]) => `<button class="tab${id === tab ? ' on' : ''}" data-act="lobby-tab" data-tab="${id}">${name} ${n || ''}</button>`).join('')}</nav>`;
   if (!queue.length) return `<div class="lb solo">${nav}${now || '<p class="muted">没有要处理的，也没有在跑的</p>'}</div>`;
@@ -581,23 +581,22 @@ function nowHtml() {
   const { open, done, loose, stops = [], away = [], today } = nowInfo;
   const tag = w => `<span class="now-proj">${esc(w.projectName)}</span>`;
   const cutoff = new Date(Date.now() - RECENT_MS).toISOString();
-  // 派到别台还没结束的单并进它那件事的行：一张就放在这一行上，几张就在下面各占一行（先派的在前），每张各有自己的按钮
+  // 一行一件事：谁、现在这一步、第几步、多久了（12-23 用户：「谁在干什么活看不出来，也不知道做到哪一步，要多久」）
   const jobsOn = new Map(open.map(w => [w.id, []]));
-  const byAge = [...away].sort((a, b) => (a.at || '').localeCompare(b.at || ''));
-  for (const j of byAge) jobsOn.get(j.work.id)?.push(j);
+  for (const j of [...away].sort((a, b) => (a.at || '').localeCompare(b.at || ''))) jobsOn.get(j.work.id)?.push(j);
   const jobRow = (j, sub) => `<div class="now-row${sub ? ' sub' : ''}" data-act="now-work" data-project="${esc(j.work.project)}" data-work="${esc(j.work.id)}"><span class="now-title">${esc(j.title)}</span>${jobInfo(j)}${jobAct(j.id, j.action)}${jobTime(j) || `<span class="run-time">${ago(j.at)}</span>`}</div>`;
+  const same = (a, b) => [...a].slice(0, 8).join('') === [...b].slice(0, 8).join('');   // 没列步骤的，步骤名就是事名：不写两遍
   const rowOf = w => {
-    // 这件事上本机还有活跑着或等着：一次就把「停」放在这一行上、单改为各占一行（两个「停」不挤一行），几次就各占一行
-    const runs = stops.filter(r => r.work === w.id), run = runs.length === 1 ? runs[0] : null;
-    const mine = jobsOn.get(w.id), j = mine.length === 1 && !runs.length ? mine[0] : null;
-    const who = (j ? jobInfo(j) + jobAct(j.id, j.action) : !mine.length && w.waiting ? `<span class="now-who">${avatar(w.waiting, 'xs')}${esc(w.waiting)}</span>` : '') + (run ? runAct(run.id) : '');
-    return `<div class="now-row" data-act="now-work" data-project="${esc(w.projectId)}" data-work="${esc(w.id)}">${tag(w)}<span class="now-title">${esc(w.title)}</span>${who}${(j && jobTime(j)) || `<span class="run-time">${ago(w.lastEventAt)}</span>`}</div>`
-      + (runs.length > 1 ? runs.map(r => `<div class="now-row sub" data-act="now-run" data-run="${esc(r.id)}"><span class="now-who first">${avatar(r.botName, 'xs')}${esc(r.botName)}</span><span class="now-title">${esc(runTask(r, 60))}</span>${runAct(r.id)}<span class="run-time">${ago(r.startedAt)}</span></div>`).join('') : '')
-      + (j ? '' : mine.map(x => jobRow(x, true)).join(''));
+    const s = w.s, runs = stops.filter(r => r.work === w.id), mine = jobsOn.get(w.id), name = s ? s.who || '没定人' : w.waiting || '', job = s && mine.find(j => j.id === s.key);
+    const act = s ? runs.filter(r => r.id === s.key).map(r => runAct(r.id)).join('') + mine.filter(j => j.id === s.key).map(j => jobAct(j.id, j.action)).join('') : '';
+    const more = runs.filter(r => r.id !== s?.key).map(r => `<div class="now-row sub" data-act="now-run" data-run="${esc(r.id)}"><span class="now-who first">${avatar(r.botName, 'xs')}${esc(r.botName)}</span><span class="now-title">${esc(runTask(r, 60))}</span>${runAct(r.id)}<span class="run-time">${ago(r.startedAt)}</span></div>`).join('') + mine.filter(j => j.id !== s?.key).map(j => jobRow(j, true)).join('');
+    return `<div class="now-row wk-now s-${s?.state || 'none'}" data-act="now-work" data-project="${esc(w.projectId)}" data-work="${esc(w.id)}"><span class="now-who first">${name ? avatar(name, 'xs') : ''}${esc(name)}</span>${s && !same(s.text, w.title) ? `<span class="wk-step">${esc(s.text)}</span>` : ''}<span class="now-title${s && same(s.text, w.title) ? ' one' : ''}">${esc(w.title)}</span>${s && s.of > 1 ? `<span class="wk-of">${s.n}/${s.of}</span>` : ''}${s ? `<span class="wk-state">${job?.state === 'queued' ? `等 ${esc(job.device)}` : window.MassSteps.STATE[s.state]}</span>` : ''}${act}${(job && jobTime(job)) || (s && window.MassSteps.time(s)) || `<span class="run-time">${ago(w.lastEventAt)}</span>`}</div>${more}`;
   };
-  const fresh = w => (w.lastEventAt || '') >= cutoff || jobsOn.get(w.id).length > 0;   // 有单没结束的事不折进「更早」
-  const recent = open.filter(fresh), older = open.filter(w => !fresh(w));
-  const openRows = recent.map(rowOf).concat(older.length ? [`<button class="link-quiet fold ${olderOpen ? 'open' : ''}" data-act="now-older">更早 ${older.length} 件</button>`] : [], olderOpen ? older.map(rowOf) : []);
+  const RANK = { you: 0, ask: 0, doing: 1, check: 2, broke: 3, redo: 3, todo: 4 }, rank = w => RANK[w.s?.state] ?? 5;
+  const going = w => w.s?.state === 'doing' || jobsOn.get(w.id).length > 0 || stops.some(r => r.work === w.id), fresh = w => going(w) || (!w.idle && (w.lastEventAt || '') >= cutoff);
+  const recent = open.filter(fresh).sort((a, b) => rank(a) - rank(b) || (b.lastEventAt || '').localeCompare(a.lastEventAt || '')), older = open.filter(w => !fresh(w) && !w.idle), idle = open.filter(w => !fresh(w) && w.idle);
+  const fold = (key, name, list) => (list.length ? [`<button class="link-quiet fold ${olderOpen === key ? 'open' : ''}" data-act="now-older" data-key="${key}">${name} ${list.length} 件</button>`, ...(olderOpen === key ? list.map(rowOf) : [])] : []);
+  const openRows = [...recent.map(rowOf), ...fold('idle', '没开始的', idle), ...fold('older', '更早的', older)];
   const looseRows = loose.map(r => `<div class="now-row" data-act="now-run" data-run="${esc(r.id)}"><span class="now-who first">${avatar(r.botName, 'xs')}${esc(r.botName)}</span><span class="now-title">${esc(runTask(r, 60))}</span>${runAct(r.id)}<span class="run-time">${ago(r.startedAt)}</span></div>`);
   const awayRows = away.filter(j => !jobsOn.has(j.work.id)).map(j => jobRow(j, false));   // 事已经不在进行中的（标了完成、删了）：单自己占一行
   const doneRows = done.map(w => {
@@ -720,7 +719,7 @@ $('#inbox-list').addEventListener('click', async e => {
   if (btn.dataset.act === 'lobby-tab') { lobbyTab = btn.dataset.tab; cardIndex = 0; renderInbox(); return; }
   if (btn.dataset.act === 'lobby-page') { cardIndex = (Math.floor(cardIndex / lobbyPer) + +btn.dataset.d) * lobbyPer; renderInbox(); return; }
   if (btn.dataset.act === 'processed') { listMode = true; showAll = true; renderInbox(); return; }
-  if (btn.dataset.act === 'now-older') { olderOpen = !olderOpen; renderInbox(); return; }
+  if (btn.dataset.act === 'now-older') { olderOpen = olderOpen === btn.dataset.key ? '' : btn.dataset.key; renderInbox(); return; }
   if (btn.dataset.act === 'now-work') { jumpToWork(btn.dataset.project, btn.dataset.work); return; }
   if (btn.dataset.act === 'now-run') {
     listMode = true; expanded.add(btn.dataset.run); renderInbox();
@@ -845,17 +844,20 @@ async function renderProject() {
   await inboxLoad;   // 谁在做这件事从那里来
   [projData, projMem] = await Promise.all([fetchProjData(p), call(window.mass.projectMemory(p.id, mem ? { kind: mem.kind, q: mem.q } : {})), window.MassPosts?.load()]);
   if (view !== 'project' || proj.id !== id || proj.mem !== mem) return;
-  const said = box.querySelector('.pw-note input'), draft = said?.closest('form').dataset.work === proj.work ? said.value : '', saying = said && said === document.activeElement ? [said.selectionStart, said.selectionEnd] : null;   // 画之前才取：等数据那一会儿可能又打了几个字
+  const here = proj.work || 'room', said = box.querySelector('.pw-note input'), draft = said?.closest('form').dataset.work === here ? said.value : '', saying = said && said === document.activeElement ? [said.selectionStart, said.selectionEnd] : null;   // 画之前才取：等数据那一会儿可能又打了几个字
   const typing = document.activeElement?.id === 'proj-mem-q' ? document.activeElement : null, typed = typing?.value;
   const work = proj.work && projData.find(w => w.id === proj.work);
   // 编辑部的稿件：整页换成审稿桌（desk.js）
   const piece = work && p.room === 'editorial' ? await window.mass.piece(p.id, work.id).then(r => (r.ok ? r.value : null), () => null) : null;
+  const chat = p.room !== 'intern' && !p.pro && (work || proj.tab === 'room');
+  if (chat) await window.MassSteps.load(p.id, work?.id).catch(() => {});
   if (view !== 'project' || proj.id !== id) return;
   if (piece && !proj.raw && window.MassDesk.isDesk(work)) {
     if (window.MassDesk.typing(work.id)) return;
     window.MassDesk.show(p, projData, work, piece);
     return;
   }
+  const old = [...box.querySelectorAll('.wk-form [data-k]')].map(x => [x.dataset.k, x.value, x === document.activeElement]);   // 正在写的步骤、要求：重画不冲掉
   const html = work ? workHtml(p, work, piece) : mem ? memHtml(p) : projectHtml(p);
   // 还是同一屏就留着外框：翻到第几页记在它身上，重画不跳回第一页
   const screen = JSON.stringify([id, work?.id, mem?.kind, mem?.q, proj.tab]), body = box.querySelector('.proj-body');
@@ -864,7 +866,11 @@ async function renderProject() {
   if (typing) { const q = $('#proj-mem-q'); q.value = typed; q.focus(); }   // 正在搜：重画不打断输入
   const input = box.querySelector('.pw-note input');
   if (input && draft) input.value = draft;
-  if (input && saying && input.closest('form').dataset.work === proj.work) { input.focus(); input.setSelectionRange(...saying); }
+  if (input && saying && input.closest('form').dataset.work === here) { input.focus(); input.setSelectionRange(...saying); }
+  const wrote = box.querySelector('.wk-form input');
+  for (const [k, v] of old) { const x = [...box.querySelectorAll('.wk-form [data-k]')].find(y => y.dataset.k === k); if (x) x.value = v; }
+  if (wrote && (!old.length || old.some(o => o[2]))) { wrote.focus(); wrote.setSelectionRange(wrote.value.length, wrote.value.length); }
+  window.MassSteps.bottom();
   if (proj.editing) box.querySelector('.proj-edit [name=name]')?.focus();
   const field = box.querySelector('.work-title-input, .new-work');
   if (field) { field.focus(); field.select(); }
@@ -927,14 +933,14 @@ function projectHtml(p) {
     ${p.room === 'legacy' ? `<h3>接管的项目</h3>${maint.map(x => `<div class="pw-row" data-act="p-goto" data-id="${esc(x.id)}"><span class="pw-title">${esc(x.name)}</span>${x.open ? `<span class="pw-wait">${x.open} 件没做完</span>` : ''}</div>`).join('') || '<p class="muted">还没有。项目「改」里选「不再开发新内容」就交过来了。</p>'}` : ''}`;
   // 专业办公室：不放自己的事，列这间的人手上没做完的，点开到那个项目里看
   const craft = () => `<h3>手上的活</h3>${(proj.room || []).map(w => `<div class="pw-row" data-act="p-goto" data-id="${esc(w.project)}" data-work="${esc(w.id)}"><span class="pw-title">${esc(w.title)}</span><span class="pw-wait">${esc(w.projectName)}</span></div>`).join('') || '<p class="muted">手上没有活。派活在项目的事里点「派给…」，或者跟主管说。</p>'}`;
-  const main = p.pro && !proj.tab ? craft() : proj.editing ? projectEditHtml(p) : proj.tab === 'done' ? back(`做完的 ${done.length}`) + done.map(row).join('') : proj.tab === 'people' ? back(`参与的人 ${who.length}`) + ppl() : now();
+  const main = p.pro && !proj.tab ? craft() : proj.editing ? projectEditHtml(p) : proj.tab === 'done' ? back(`做完的 ${done.length}`) + done.map(row).join('') : proj.tab === 'room' ? `${back('聊天室')}<div class="pj-talk">${window.MassSteps.talkHtml(p.id, '')}</div>` : proj.tab === 'people' ? back(`参与的人 ${who.length}`) + ppl() : now();
   const total = usageText(who.reduce((a, x) => ({ input: a.input + x.input, output: a.output + x.output, cost: a.cost + x.cost }), { input: 0, output: 0, cost: 0 }));
   const memN = p.room === 'intern' ? 0 : MEM_KINDS.reduce((n, k) => n + (projMem.counts[k] || 0), 0);
   // 「改」「新项目」在窗口标题栏上（game.js），点的就是这里藏着的两个
   return `<div class="pj" data-room="${esc(p.room)}"><div class="proj-title"><button data-act="p-edit">改</button><button data-act="p-new">＋ 新项目</button></div>
     <div class="pj-main">${main}</div>
     <aside class="pj-side">${window.MassPosts?.html(p.id) || ''}</aside>
-    <footer class="pj-foot">${p.room === 'publishing' ? '<button class="link-quiet" data-act="p-rel" data-tab="advice">策略建议</button><button class="link-quiet" data-act="p-rel" data-tab="keys">激活码</button><button class="link-quiet" data-act="p-rel" data-tab="contacts">联系人</button>' : p.room === 'code' ? '<button class="link-quiet" data-act="p-git">代码仓库</button>' : ''}${done.length ? `<button class="link-quiet" data-act="p-tab" data-tab="done">做完的 ${done.length}</button>` : ''}${who.length ? `<button class="link-quiet" data-act="p-tab" data-tab="people">参与的人 ${who.length}</button>` : ''}${memN ? `<button class="link-quiet" data-act="p-mem" data-kind="${MEM_KINDS.find(k => projMem.counts[k])}">记忆 ${memN}</button>` : ''}${total ? `<span>${total}</span>` : ''}</footer></div>`;
+    <footer class="pj-foot">${p.pro || p.room === 'intern' ? '' : `<button class="link-quiet" data-act="p-tab" data-tab="room">聊天室${window.MassSteps.news(p.id, p.lastSaid) ? '<b class="tk-new"></b>' : ''}</button>`}${p.room === 'publishing' ? '<button class="link-quiet" data-act="p-rel" data-tab="advice">策略建议</button><button class="link-quiet" data-act="p-rel" data-tab="keys">激活码</button><button class="link-quiet" data-act="p-rel" data-tab="contacts">联系人</button>' : p.room === 'code' ? '<button class="link-quiet" data-act="p-git">代码仓库</button>' : ''}${done.length ? `<button class="link-quiet" data-act="p-tab" data-tab="done">做完的 ${done.length}</button>` : ''}${who.length ? `<button class="link-quiet" data-act="p-tab" data-tab="people">参与的人 ${who.length}</button>` : ''}${memN ? `<button class="link-quiet" data-act="p-mem" data-kind="${MEM_KINDS.find(k => projMem.counts[k])}">记忆 ${memN}</button>` : ''}${total ? `<span>${total}</span>` : ''}</footer></div>`;
 }
 
 // 办公室的背景，game.js 按它画
@@ -1010,8 +1016,7 @@ async function tellWork(id, to, text) {
 $('#project').addEventListener('change', e => { if (e.target.matches('.tell-to')) tellTo.set(e.target.dataset.work, e.target.value); });
 
 function workHtml(p, w, piece) {
-  const total = usageText(sumUsage(w.events));
-  const ev = w.events.map((e, i) => {
+  const ev = () => [...w.events].reverse().map(e => {
     const key = `${w.id}/${e.id}`;
     const open = evOpen.has(key);
     const u = e.usage ? [e.usage.model ? modelLabel(e.usage.model) : '', usageText(e.usage)].filter(Boolean).join(' · ') : '';
@@ -1025,13 +1030,8 @@ function workHtml(p, w, piece) {
       ${open && e.local ? `<div class="tl-box ev-trace" data-bot="${esc(e.local)}" data-run="${esc(e.ref.run)}"></div>` : open && e.trace ? `<div class="tl-box ev-trace" data-job="${esc(e.ref.job)}">${tlSteps(traceByJob.get(e.ref.job) || [], e.ref.job)}</div>` : ''}
     </div>`;
   }).join('');
-  return `<div class="proj-title"><button class="link-quiet" data-act="p-back">‹ ${esc(p.name)}</button></div>
-    ${proj.titleEditing ? `<input class="work-title work-title-input" value="${esc(w.title)}" autocomplete="off" aria-label="标题">` : `<h1 class="work-title" data-act="p-title">${esc(w.title)}</h1>`}
-    <div class="work-meta">${avatar(w.by, 'xs')}<span>${esc(nameOf(w.by))} 提出</span>${total ? `<span>${esc(total)}</span>` : ''}<span>${w.status === 'done' ? '已完成' : onHtml(w) ? `进行中 · ${onHtml(w)}` : '进行中'}</span><span>你 ${w.interventions || 0} 次</span></div>
-    ${waitsHtml(w)}${sendRows(w, ['ready', 'unsure'], 'button primary')}${proj.raw ? '<div class="pc-acts"><button class="button primary" data-act="p-raw">回审稿桌</button></div>' : piece && !piece.piece && w.status !== 'done' ? `<section class="piece"><div class="pc-acts"><input class="pc-note pc-topic" placeholder="要写成稿子的话：想写什么、一定要讲到什么" autocomplete="off" aria-label="想写什么"><button class="button primary" data-act="pc-start">起大纲</button></div></section>` : ''}
-    <div class="ev-list">${ev}</div>
-    ${w.status === 'done' ? '' : doingHtml(w.id)}
-    <form class="pw-note" data-work="${esc(w.id)}">${w.status === 'done' ? '' : tellOptions(p, w)}<input autocomplete="off" placeholder="${w.status === 'done' ? '' : '补一句'}" aria-label="补一句"><button class="link-quiet" type="button" data-act="${w.status === 'done' ? 'p-reopen' : 'p-finish'}">${w.status === 'done' ? '重开' : '完成'}</button>${w.status === 'done' ? '' : window.MassPosts?.giveHtml(p.id) || ''}</form>`;
+  const title = proj.titleEditing ? `<input class="work-title work-title-input" value="${esc(w.title)}" autocomplete="off" aria-label="标题">` : `<h1 class="work-title" data-act="p-title">${esc(w.title)}</h1>`;
+  return window.MassSteps.page(p, w, piece, { title, record: () => ev(), waits: `${waitsHtml(w)}${sendRows(w, ['ready', 'unsure'], 'button primary')}`, topic: piece && !piece.piece && w.status !== 'done' && w.v.steps.every(s => s.state === 'todo') ? '<div class="wk-form"><input class="pc-topic" placeholder="写成稿子：想写什么、一定要讲到什么" autocomplete="off" aria-label="想写什么"><button class="button primary" data-act="pc-start">起大纲</button></div>' : '', foot: `${proj.raw ? '<button class="link-quiet" data-act="p-raw">回审稿桌</button>' : ''}<span>${esc(nameOf(w.by))} 提出</span>` });
 }
 
 async function loadEvTraces() {
@@ -1176,15 +1176,6 @@ $('#project').addEventListener('keydown', async e => {
       $('#project').scrollTop = 0;
     } catch (error) { toast(error.message); }
     return;
-  }
-  if (e.target.matches('.pw-note input') && e.key === 'Enter' && !e.isComposing) {
-    e.preventDefault();
-    const text = e.target.value.trim();
-    if (!text) return;
-    const field = e.target, id = proj.work;
-    field.value = '';
-    try { await tellWork(id, field.form.querySelector('.tell-to')?.value, text); await loadInbox(); await loadProjects(); }
-    catch (error) { const now = $('#project .pw-note input'); if (now && proj.work === id && !now.value) now.value = text; toast(error.message); }   // 没送成：写的字留着
   }
 });
 $('#project').addEventListener('toggle', e => {

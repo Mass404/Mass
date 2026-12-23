@@ -1219,7 +1219,8 @@
   const PAGES = [
     { box: '#inbox .now-wrap', item: ':scope > .now-row, :scope > .now-foot' },
     { box: '#project .pj-main', item: ':scope > :not(h3:first-child):not(.g-pager)', fixed: true },
-    { box: '#project .proj-body:not(:has(> .pj))', item: ':scope > :not(.proj-title):not(.g-pager)' },
+    { box: '#project .wk-main', item: ':scope > :not(h3:first-child):not(.g-pager)', fixed: true },
+    { box: '#project .proj-body:not(:has(> :is(.pj, .wk)))', item: ':scope > :not(.proj-title):not(.g-pager)' },
     { box: '#hr .hr-list', item: ':scope > .hr-row', fixed: true },   // 花名册高度固定，底下还有一条操作栏
     { box: '#deeds .deed-list', item: ':scope > .deed', fixed: true },   // 主管室
     { box: '#brain-list', item: ':scope > :not(.g-pager)' },
@@ -1494,7 +1495,7 @@
       const d = desk && L.desks.get(desk);   // 鼠标在某张桌上：亮那一格（点了进那个人的工位），不是整间
       if (d && !d.front) h = { kind: h.kind, fl: h.fl, desk, ...seatBox(d) };
       const who = desk && (team.bots || []).find(b => b.id === desk), does = who?.doing?.[0];   // 停在小人身上：写出在干什么
-      const tip = who ? `${who.name}：${does ? `${window.MassPosts.doText(does)}「${does.title}」` : who.chat ? '在和你说话' : '手上没有活'}` : '';
+      const tip = who ? `${who.name}：${does ? `${window.MassPosts.doText(does)}「${does.step || does.title}」` : who.chat ? '在和你说话' : '手上没有活'}` : '';
       if (cv.title !== tip) cv.title = tip;
       const key = h ? `${h.fl}|${h.x}|${h.desk || ''}` : '';
       if (key !== hoverKey) { hoverKey = key; hover = h; soon(); }

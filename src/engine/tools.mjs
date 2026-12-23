@@ -6,6 +6,8 @@ import advice from '../advice.js';
 import toolbox from '../toolbox.js';
 import monid from '../monid.js';
 import video from '../video.js';
+import workops from '../workops.js';
+import room from '../room.js';
 
 // 外部引擎（Codex、Claude Code）用的 Mass 工具：一个只听本机的 MCP 服务，每段会话一个随机地址。
 export const sessions = new Map();   // 随机令牌 → { tools: Map(name → { def, call }), hook? }
@@ -80,8 +82,10 @@ export function workTools(w) {
   const t = (name, description, inputSchema, call) => ({ def: { name, description, inputSchema }, call: async a => json(await call(a || {})) });
   return [
     t('projects', '项目列表：名字、目录、没做完的事有几件。', obj({}), () => w.projects()),
-    t('work_start', '在项目里开一件事，返回它的 id。如果你这次运行还没挂事，就挂到这件上。', obj({ project: str('项目名（projects 能看到）'), title: str('这件事要做成什么，30 字内'), text: str('提出时的原话或背景，可不填') }, ['project', 'title']), a => w.start(a)),
+    t('work_start', '在项目里开一件事，返回它的 id。如果你这次运行还没挂事，就挂到这件上。', obj({ project: str('项目名（projects 能看到）'), title: str('这件事要做成什么，30 字内'), text: str('提出时的原话或背景，可不填'), ...workops.START_MORE }, ['project', 'title']), a => w.start(a)),
     t('work_log', '往一件事里记一条自己做的事。kind：审查 / 返工 / 动手 / 备注 / 问 / 答 / 提交 / 发版。派活、交回 Mass 自己会记，不用报。填稿填好、停在发布前：记 kind=动手，ref {platform, ready:true}，用户才看得到「等你点发布」。填稿时断了、卡住了，看不出到底发出去没有：记 kind=动手，ref {platform, unsure:true}，不要再填第二份。', obj({ work: str('事的 id'), kind: str('类型'), text: str('一句话；提交时写完整的稿件各平台版本，或一条互动的原文'), ref: { type: 'object', description: '可选：{files:[…]} / {commit} / {run, bot}；互动提交 {platform, target, action}；发出去后的动手 {platform, url}' } }, ['work', 'kind', 'text']), a => w.log(a)),
+    ...(w.brief ? [{ def: workops.BRIEF_TOOL, call: async a => json(await w.brief(a || {})) }, { def: workops.PLAN_TOOL, call: async a => json(await w.plan(a || {})) }] : []),
+    ...(w.room ? [{ def: room.TOOL, call: async a => json(await w.room(a || {})) }] : []),
     t('work_done', '这件事做完了：标记完成，不再等任何人。', obj({ work: str('事的 id'), text: str('一句话交代结果') }, ['work']), a => w.done(a)),
     t('brand', '厂牌配置：brand（品牌与各平台）、rules（规则）、games（游戏）、guide（写作指南）、writing（主笔的写法、各栏目格式、用户改过的意见）、writing-examples（用户改稿的前后对照），缺的给空。作者卡片这类固定素材在数据目录 brand/assets。写稿、加工、起草互动前读。', obj({}), () => w.brand()),
     t('piece_status', '一件事里稿件 / 互动的放行状态：{ approved, hash, posted, items }。approved 只在用户通过了最新一版提交时为真，对外发布前以它为准。', obj({ work: str('事的 id') }, ['work']), a => w.pieceStatus(a)),

@@ -154,7 +154,7 @@ function make({ dataDir, store, place, canRun, active, chatting, jobQueue, syncO
       device: b.deviceName || '', here: b.here, face: faces[b.id], post: b.post?.id || '',
       fallback: b.fallback || '', effort: b.effort || '', job: b.post?.job || b.post?.id?.split('-').pop() || (b.jobs || [])[0] || '',
       ...(b.here ? local(b, isToday) : remote(b, all, reg)),
-      doing: busy.filter(x => x.bot === b.id).map(x => ({ state: x.state, at: x.at, work: x.work, project: x.project, title: nameOf.get(x.work)?.title || x.title, projectName: nameOf.get(x.work)?.projectName || '', ...(x.off ? { off: true } : {}) })),
+      doing: busy.filter(x => x.bot === b.id).map(x => ({ state: x.state, at: x.at, work: x.work, project: x.project, title: nameOf.get(x.work)?.title || x.title, ...(nameOf.get(x.work)?.s?.who === b.name ? { step: nameOf.get(x.work).s.text } : {}), projectName: nameOf.get(x.work)?.projectName || '', ...(x.off ? { off: true } : {}) })),
       ...(b.here && b.intern && offDuty(b) ? { state: 'offline', off: offDuty(b) } : {}),   // 免费额度用完：下班，趴在桌上睡
       ...(b.paused ? { state: 'paused', deny: `「${b.name}」停用了，在人事部复工了才接活` } : {}),
     }));

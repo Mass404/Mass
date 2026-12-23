@@ -333,13 +333,13 @@ function make(deps) {
     if (!okDevice(at.device)) throw new Error(`${target.name} 绑在哪台读不出来，先在 bot 设置里重选「在哪台电脑上跑」`);
     const reg = place.registry(d).find(x => x.id === at.device);
     if (!(reg?.jobs >= 1)) throw new Error(`${target.name} 在 ${at.name} 上，那台的 Mass 还不会接跨设备的活：先把 ${at.name} 上的 Mass 更新到最新版、开一次，再派`);
-    const { work, task } = prep();
+    const { work, task, step, first } = prep();
     if (!work) throw new Error(`${target.name} 在 ${at.name} 上，派到另一台的活要挂在一件事上，结果才有地方交回：先 work_start 开一件事，派的时候带上 work`);
     const ref = { project: work.project, id: work.id };
     if (!okRef(ref.project) || !okRef(ref.id)) throw new Error(`这件事的编号不对：${ref.id}`);
     const job = create(d, { from: { ...from, device: deps.me() }, to: { device: at.device, bot: target.id, name: target.name }, work: ref, task, depth, via });
     try {
-      projects.log(d, ref.project, ref.id, { who: from.name, kind: '派活', text: firstLineOf(task), ref: { job: job.id, bot: target.name } }, { waiting: waitLabel(d, job) });
+      projects.log(d, ref.project, ref.id, { who: from.name, kind: '派活', text: first || firstLineOf(task), ref: { job: job.id, bot: target.name, ...(step ? { step } : {}) } }, { waiting: waitLabel(d, job) });
     } catch (e) {   // 事里记不上（事没了）：单也不留，免得那台跑了没处交回
       fs.rmSync(jobDir(d, job.id), { recursive: true, force: true });
       throw e;
@@ -355,7 +355,7 @@ function make(deps) {
     if (by.run?.job || by.run?.jobRoot) throw new Error(`${target.name} 在另一台电脑上，你手上这件活本身就是另一台派来的，里面不能再派到别台。把要那台做的写在交回里，由派活的来派`);
     if (depth !== 0) throw new Error(`${target.name} 在另一台电脑上，同事转交来的活里不能再派到别台。把要那台做的写在交回里，由派活的来派`);
     if (!by.run) throw new Error(`${target.name} 在另一台电脑上，聊天里还派不了跨设备的活。去「现在」页把这件事提给主管`);
-    const r = dispatch({ target, from: { bot: from.id, name: from.name, run: by.run.id }, depth: depth + 1, prep: () => ({ work: work(), task }) });
+    const r = dispatch({ target, from: { bot: from.id, name: from.name, run: by.run.id }, depth: depth + 1, prep: () => { const at = work(), plan = (at && deps.noteFor?.(at, target.name)) || {}; return { work: at, task: plan.note ? `${task}\n\n${plan.note}` : task, step: plan.step }; } });
     // 这次运行还没挂事（work 是明说的）：挂上，它等完、被叫醒跑完才改得回这件事的「等谁」
     if (!by.run.work) { by.run.work = { ...r.job.work }; if (by.bot) store.saveRun(by.bot, by.run); }
     return `已派到「${r.device}」上的「${target.name}」（单号 ${r.job.id}），那台做完后结果会记在这件事里，并带着结果再叫你。现在不要等、不要重派、不要把这件事标完成；没有别的可做就结束这一轮。`;
@@ -614,7 +614,7 @@ function make(deps) {
     if (t.length > ANSWER_MAX) throw new Error('话太长了');
     if (targetCap(job) < 3) throw new Error(`${deviceName(d, job.to.device)} 上的 Mass 还收不了插话，先把那台更新到最新版`);
     addCtl(d, job.id, { kind: 'say', text: t, who: String(who || '用户').slice(0, 40) });
-    try { projects.log(d, job.work.project, job.work.id, { who: who || '你', kind: '备注', text: `插话：${t}`, ref: { job: job.id, bot: job.to.name } }, { waiting: waitLabel(d, job) }); }
+    if (who !== '要求') try { projects.log(d, job.work.project, job.work.id, { who: who || '你', kind: '备注', text: `插话：${t}`, ref: { job: job.id, bot: job.to.name } }, { waiting: waitLabel(d, job) }); }
     catch (e) { console.error('记事件失败', e.message); }
     kick();
   }

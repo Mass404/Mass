@@ -1863,13 +1863,13 @@ function renderNow(info) {
   const app = fs.readFileSync(path.join(SRC, 'app.js'), 'utf8');
   const cut = (from, to) => app.slice(app.indexOf(from), app.indexOf(to));
   const src = [cut('const JOB_ACTS', '// 要你处理的排个先后'), cut('function nowHtml', 'function renderInbox'), 'return nowHtml(false);'].join('\n');
-  return vm.compileFunction(src, ['nowInfo', 'esc', 'avatar', 'ago', 'usageText', 'inbox', 'needsMe', 'olderOpen', 'RECENT_MS', 'setInterval'])(
-    info, String, () => '', () => 'AGO', () => '', [], () => false, false, 3 * 86400000, () => {});
+  return vm.compileFunction(src, ['nowInfo', 'esc', 'avatar', 'ago', 'usageText', 'inbox', 'needsMe', 'olderOpen', 'RECENT_MS', 'setInterval', 'window'])(
+    info, String, () => '', () => 'AGO', () => '', [], () => false, '', 3 * 86400000, () => {}, { MassSteps: { STATE: { doing: '在做', ask: '等回答', check: '待检查' }, time: () => '<i>平常多久</i>' } });
 }
 const rowsIn = html => html.split('<div class="now-row').slice(1);
 
 function nowRows() {
-  const w = (id, extra = {}) => ({ id, projectId: 'p1', projectName: '游戏', title: `事-${id}`, waiting: '远程@Laptop', lastEventAt: new Date().toISOString(), ...extra });
+  const w = (id, extra = {}) => ({ id, projectId: 'p1', projectName: '游戏', title: `事-${id}`, waiting: '远程@Laptop', lastEventAt: new Date().toISOString(), s: { state: 'doing', text: '填表', who: '远程', key: 'j1', n: 1, of: 2 }, ...extra });
   const j = (id, work, extra = {}) => ({ id, who: '远程@Laptop', bot: '远程', device: 'Laptop', state: 'queued', since: Date.now() - 12 * 60000 - 5000, silentSince: 0, title: `单-${id}`, at: '2026-12-01T00:00:00.000Z', work: { project: 'p1', id: work }, action: 'withdraw', ...extra });
   const render = (open, away) => rowsIn(renderNow({ open, away, done: [], loose: [], today: {} }));
 
@@ -1878,21 +1878,21 @@ function nowRows() {
   ok('现在页：没领的显示「等 Laptop」、等了多久、撤回', rows[0].includes('等 Laptop') && rows[0].includes('>12 分钟<') && rows[0].includes('data-job="j1" data-action="withdraw"') && rows[0].includes('>撤回<'));
   ok('现在页：没领的不再重复显示事上的 waiting', !rows[0].includes('远程@Laptop'));
   rows = render([w('w1')], [j('j1', 'w1', { state: 'running', action: 'stop' })]);
-  ok('现在页：在跑的显示那台 + 停，没有「等」', rows.length === 1 && rows[0].includes('>Laptop<') && !rows[0].includes('等 Laptop') && rows[0].includes('data-action="stop"') && rows[0].includes('>停<'));
+  ok('现在页：在跑的写谁、哪一步、第几步、平常多久 + 停，没有「等」', rows.length === 1 && rows[0].includes('>填表<') && rows[0].includes('>1/2<') && rows[0].includes('>在做<') && rows[0].includes('平常多久') && !rows[0].includes('等 Laptop') && rows[0].includes('data-action="stop"') && rows[0].includes('>停<'));
   rows = render([w('w1')], [j('j1', 'w1', { state: 'claimed', action: 'stop' })]);
-  ok('现在页：已领还没跑的同在跑', rows[0].includes('>Laptop<') && rows[0].includes('data-action="stop"'));
-  rows = render([w('w1', { waiting: '你' })], [j('j1', 'w1', { state: 'ask', action: 'stop' })]);
-  ok('现在页：问着的照旧显示 bot@设备 + 停，并在事的那一行上', rows.length === 1 && rows[0].includes('远程@Laptop') && rows[0].includes('data-action="stop"'));
+  ok('现在页：已领还没跑的同在跑', rows[0].includes('>在做<') && rows[0].includes('data-action="stop"'));
+  rows = render([w('w1', { waiting: '你', s: { state: 'ask', text: '填表', who: '远程', key: 'j1', n: 1, of: 1 } })], [j('j1', 'w1', { state: 'ask', action: 'stop' })]);
+  ok('现在页：问着的写等回答 + 停，只有一步不写第几步', rows.length === 1 && rows[0].includes('>等回答<') && !rows[0].includes('1/1') && rows[0].includes('data-action="stop"'));
   rows = render([w('w1')], [j('j1', 'w1', { state: 'running', action: 'abandon', silentSince: Date.now() - 41 * 60000 - 5000 })]);
   ok('现在页：那台没消息的显示多久没消息 + 放弃等待', rows.length === 1 && rows[0].includes('41 分钟没消息') && rows[0].includes('>放弃等待<'));
   rows = render([w('w1')], [j('j2', 'w1', { at: '2026-12-02T00:00:00.000Z', state: 'running', action: 'stop' }), j('j1', 'w1')]);
-  ok('现在页：一件事两张单，事一行、下面每张一行，先派的在前', rows.length === 3 && rows[0].includes('事-w1') && rows[1].startsWith(' sub') && rows[1].includes('单-j1') && rows[2].startsWith(' sub') && rows[2].includes('单-j2'));
-  ok('现在页：两张各有自己的按钮，事的那一行不放按钮', !rows[0].includes('job-act') && rows[1].includes('data-job="j1" data-action="withdraw"') && !rows[1].includes('j2') && rows[2].includes('data-job="j2" data-action="stop"'));
+  ok('现在页：一件事两张单，正在做的那张在事的行上，另一张在下面', rows.length === 2 && rows[0].includes('事-w1') && rows[1].startsWith(' sub') && rows[1].includes('单-j2'));
+  ok('现在页：两张各有自己的按钮', rows[0].includes('data-job="j1" data-action="withdraw"') && !rows[0].includes('data-job="j2"') && rows[1].includes('data-job="j2" data-action="stop"') && !rows[1].includes('data-job="j1"'));
   rows = render([], [j('j1', 'gone')]);
   ok('现在页：事不在进行中的单自己占一行，操作照给', rows.length === 1 && rows[0].includes('单-j1') && rows[0].includes('等 Laptop') && rows[0].includes('data-action="withdraw"'));
-  rows = render([w('w1', { lastEventAt: '2026-01-01T00:00:00.000Z' }), w('w2', { lastEventAt: '2026-01-01T00:00:00.000Z', waiting: '' })], [j('j1', 'w1')]);
-  ok('现在页：很久没动静但有单在等的事不折进「更早」，没单的照折', rows.length === 1 && rows[0].includes('事-w1') && rows[0].includes('更早 1 件'));
-  rows = render([w('w1', { waiting: '某人' })], []);
+  rows = render([w('w1', { lastEventAt: '2026-01-01T00:00:00.000Z' }), w('w2', { lastEventAt: '2026-01-01T00:00:00.000Z', waiting: '', s: { state: 'check', text: '填表', who: '远程', key: 'j9', n: 1, of: 1 } })], [j('j1', 'w1')]);
+  ok('现在页：很久没动静但有单在等的事不折进「更早」，没单的照折', rows.length === 1 && rows[0].includes('事-w1') && rows[0].includes('更早的 1 件'));
+  rows = render([w('w1', { waiting: '某人', s: null })], []);
   ok('现在页：没有单的事行照旧显示 waiting', rows.length === 1 && rows[0].includes('某人') && rows[0].includes('AGO') && !rows[0].includes('job-act'));
 }
 
