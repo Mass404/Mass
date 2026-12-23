@@ -124,6 +124,17 @@ ok('起大纲的回答：带图、不带图、表头线', JSON.stringify(ed.pars
     const blob = execFileSync('git', ['--git-dir', bare, 'show', `main:${ed.fileOf(get())}`], { encoding: 'utf8' });
     ok('落后的那台也推得上，不丢别人的', r3.changed && blob.includes('X：https://x.com/1') && execFileSync('git', ['-c', 'core.quotepath=false', '--git-dir', bare, 'ls-tree', '-r', '--name-only', 'main'], { encoding: 'utf8' }).includes(w2.id));
     ok('仓库里没有图片视频', !/\.(png|jpe?g|gif|mp4|webm)$/im.test(execFileSync('git', ['-c', 'core.quotepath=false', '--git-dir', bare, 'ls-tree', '-r', '--name-only', 'main'], { encoding: 'utf8' })));
+    {   // 从 main.js 截出真的函数：谁来做编辑部的事都有素材文件夹，品牌和别的事的只读；别的项目没有
+      const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8'), cut = src.slice(src.indexOf('const MEDIA_ROOMS'), src.indexOf('function edWork'));
+      const at = fs.mkdtempSync(path.join(require('os').tmpdir(), 'mass-media-')), media = id => path.join(at, 'm', id); fs.mkdirSync(path.join(at, 'brand')); fs.mkdirSync(media('w2'), { recursive: true });
+      const f = new Function('path', 'fs', 'projects', 'posts', 'dataDir', 'edMedia', cut + '; return { workFolder, projectFolders };')(path, fs,
+        { projects: () => [{ id: 'E', room: 'editorial' }, { id: 'G', room: 'dev' }], works: () => [{ id: 'w1' }, { id: 'w2' }, { id: 'w3' }] }, { roomOf: p => ({ room: p.room }) }, () => at, media);
+      const run = (project, id) => ({ work: { project, id } }), artist = { post: { room: 'art' } };
+      ok('美术做编辑部的事：有这件事的素材文件夹', f.workFolder(artist, run('E', 'w1')) === media('w1') && fs.existsSync(media('w1')));
+      ok('品牌素材和别的事的文件夹只读能看，不存在的不列', JSON.stringify(f.projectFolders(run('E', 'w1'))) === JSON.stringify([path.join(at, 'brand'), media('w2')]));
+      ok('别的项目的事：都没有', f.workFolder(artist, run('G', 'w1')) === '' && !f.projectFolders(run('G', 'w1')).length && !f.projectFolders({}).length);
+      fs.rmSync(at, { recursive: true, force: true });
+    }
     ok('素材目录在本机数据下，按事分开', ed.mediaDir('D:/x/local', w.id).replace(/\\/g, '/') === `D:/x/local/editorial-media/${w.id}`);
   } catch (e) { fail++; console.log('FAIL 抛错', e.stack); }
   // 做完了自动清素材

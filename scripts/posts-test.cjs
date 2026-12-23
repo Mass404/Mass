@@ -78,11 +78,11 @@ ok('项目删了，岗位不再列，人就空出来', !posts.list(dir).some(p =
   ok('只改一次', JSON.parse(fs.readFileSync(path.join(old, 'posts.json'), 'utf8')).filter(p => p.id.startsWith('editorial-')).length === 3);
   const gf = path.join(old, 'gear', 'publish-xiaoheihe', 'GEAR.md');
   gear.ensure(old);
-  fs.writeFileSync(gf, fs.readFileSync(gf, 'utf8').replace(/在 Mass 的浏览器[^\n]*/, '发前把定稿给用户看，用户点头再发；只在用户的 Chrome 里发。'));
+  fs.writeFileSync(gf, fs.readFileSync(gf, 'utf8').replace(/在用户的 Chrome（[^\n]*/, '发前把定稿给用户看，用户点头再发；只在用户的 Chrome 里发。'));
   const jf = path.join(old, 'gear', 'jobs.json');
   fs.writeFileSync(jf, JSON.stringify(JSON.parse(fs.readFileSync(jf, 'utf8')).filter(j => j.id !== 'editor' && j.id !== 'video')));
   gear.ensure(old);
-  ok('旧的发帖装备换成填好就停', /停在发布按钮前/.test(fs.readFileSync(gf, 'utf8')) && !/用户的 Chrome/.test(fs.readFileSync(gf, 'utf8')));
+  ok('旧的发帖装备换成填好就停', /停在发布按钮前/.test(fs.readFileSync(gf, 'utf8')) && !/只在用户的 Chrome 里发/.test(fs.readFileSync(gf, 'utf8')));
   const jobs = JSON.parse(fs.readFileSync(jf, 'utf8'));
   ok('职业表补上编辑和视频', ['editor', 'video'].every(id => jobs.some(j => j.id === id)) && jobs.find(j => j.id === 'writer').gear[0] === 'column-article');
   fs.rmSync(old, { recursive: true, force: true });

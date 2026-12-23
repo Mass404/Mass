@@ -351,13 +351,14 @@ function make(deps) {
 
   /** ask_bot 用：派出去，返回给 bot 看的一句话 */
   function dispatchFromBot({ target, task, from, depth, by, work }) {
-    // task_send 派来的单 depth 是 0，光看层数挡不住
-    if (by.run?.job || by.run?.jobRoot) throw new Error(`${target.name} 在另一台电脑上，你手上这件活本身就是另一台派来的，里面不能再派到别台。把要那台做的写在交回里，由派活的来派`);
-    if (depth !== 0) throw new Error(`${target.name} 在另一台电脑上，同事转交来的活里不能再派到别台。把要那台做的写在交回里，由派活的来派`);
     if (!by.run) throw new Error(`${target.name} 在另一台电脑上，聊天里还派不了跨设备的活。去「现在」页把这件事提给主管`);
-    const r = dispatch({ target, from: { bot: from.id, name: from.name, run: by.run.id }, depth: depth + 1, prep: () => { const at = work(), plan = (at && deps.noteFor?.(at, target.name)) || {}; return { work: at, task: plan.note ? `${task}\n\n${plan.note}` : task, step: plan.step }; } });
+    // 手上的活是别人转来的（另一台派来的 depth 是 0，所以单看层数认不出）：转给那台，不等它、它做完也不叫醒这边，结果记在事里等用户检查。
+    // 层数照加，delegation 的 MAX_DEPTH 管着，转两手就到头（12-23 用户：编辑找不了美术，找主管也不行）
+    const pass = !!(by.run.job || by.run.jobRoot || depth);
+    const r = dispatch({ target, from: { bot: pass ? '' : from.id, name: from.name, run: pass ? '' : by.run.id }, depth: depth + 1, prep: () => { const at = work(), plan = (at && deps.noteFor?.(at, target.name)) || {}; return { work: at, task: plan.note ? `${task}\n\n${plan.note}` : task, step: plan.step }; } });
     // 这次运行还没挂事（work 是明说的）：挂上，它等完、被叫醒跑完才改得回这件事的「等谁」
     if (!by.run.work) { by.run.work = { ...r.job.work }; if (by.bot) store.saveRun(by.bot, by.run); }
+    if (pass) return `已转给「${r.device}」上的「${target.name}」（单号 ${r.job.id}）。那台做完，结果记在这件事里给用户检查，不会再叫你。不要等、不要重派、不要把这件事标完成；把你手上能做的做完就交回，写清还差什么在等「${target.name}」。`;
     return `已派到「${r.device}」上的「${target.name}」（单号 ${r.job.id}），那台做完后结果会记在这件事里，并带着结果再叫你。现在不要等、不要重派、不要把这件事标完成；没有别的可做就结束这一轮。`;
   }
 

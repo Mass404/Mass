@@ -1129,7 +1129,7 @@
     { name: '剪视频', icon: 'i_wrench', state: '#f-video-state', sw: ['#f-video-act'] },   // ffmpeg，点了才下载
     { name: '派活接口', icon: 'i_key', sw: '#f-mcp', state: '#f-mcp-state', more: ['#f-mcp-copy'] },
     { name: '键鼠共享', icon: 'i_wrench', state: '#f-df-state', more: ['#f-df-more'], sw: ['#f-df-act', '#f-df'], row: '#f-df-row', wide: true },   // 设置多，占一整行排成一排（半宽时挤成两行乱糟糟）
-    { name: '浏览器', icon: 'i_search', sw: '#f-browser', more: ['#f-browser-site', '#f-browser-login', '#f-headed-row'], wide: true },
+    { name: '浏览器', icon: 'i_search', sw: '#f-browser', more: ['#f-browser-site', '#f-browser-login', '#f-chrome-state', '#f-chrome-act'], wide: true },
     { name: '云端机器', icon: 'i_server', sw: '#f-colab', state: '#f-colab-state', more: ['#f-colab-more'], wide: true },   // Colab：出图、训练
     { name: '截图', icon: 'i_note', sw: '#f-shot', state: '#f-shot-state', more: ['#f-shot-more', '#f-shot-chat'], wide: true },
   ];

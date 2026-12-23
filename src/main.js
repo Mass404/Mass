@@ -10,6 +10,7 @@ const HOME = require('./home').setup(app);
 const store = require('./store');
 const place = require('./place');
 const boundary = require('./boundary');
+const chrome = require('./chrome');
 const calendar = require('./calendar');
 const steamkeys = require('./steamkeys');
 const contacts = require('./contacts');
@@ -431,47 +432,49 @@ function devicesText() {
   return rows.length > 1 ? `各台电脑（每台开着 Mass 就每 10 分钟报一次到）：\n${rows.join('\n')}` : '';
 }
 
-// ---------------------------------------------------------------- 浏览器（参考 Orca：agent-browser 命令行 + 本机的 Chrome/Edge）
-// bot 在 bash 里用 agent-browser 上网，用 yt-dlp 下视频。浏览器用这台电脑现成的 Chrome（没有就 Edge），
-// 配置目录是 Mass 自己的（userData/browser-profile），和用户自己的 Chrome 分开；网站登录由用户在「登录网站」里登一次，之后一直在。
+// ---------------------------------------------------------------- 浏览器（agent-browser 命令行 + 用户自己的 Chrome，见 chrome.js）
+// bot 在 bash 里用 agent-browser 上网，用 yt-dlp 下视频。
 const toolDirs = () => app.isPackaged
   ? [path.join(process.resourcesPath, 'bin')]
   : [path.join(__dirname, '..', 'node_modules', '@agent-browser', 'cli-win32-x64-msvc', 'bin'), path.join(__dirname, '..', 'tools', 'bin')];
-const browserProfile = () => path.join(app.getPath('userData'), 'browser-profile');
-function browserExe() {
-  const local = process.env.LOCALAPPDATA || '';
-  return [
-    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-    path.join(local, 'Google', 'Chrome', 'Application', 'chrome.exe'),
-    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  ].find(p => fs.existsSync(p)) || '';
-}
-const BROWSER_SESSION = 'mass';
-const browserReady = () => !!browserExe() && toolDirs().some(d => fs.existsSync(path.join(d, 'agent-browser.exe')));
+const browserCli = () => toolDirs().map(d => path.join(d, 'agent-browser.exe')).find(p => fs.existsSync(p));
+const browserReady = () => !!chrome.exe() && !!browserCli();
 
-/** 起手只开一个空白页，不带 Chrome 自己的「新标签页」。参数和正开着的浏览器对不上，agent-browser 会把它重启、填好的页面全没：开着就沿用它开时的参数 */
-let startArgs = null;
-function browserArgs() {
-  if (startArgs !== null) return startArgs;
-  const file = path.join(app.getPath('userData'), 'browser-args.txt'), ab = toolDirs().map(d => path.join(d, 'agent-browser.exe')).find(p => fs.existsSync(p));
-  let open = true;
-  try { open = new RegExp(`^\\W*${BROWSER_SESSION}\\s*$`, 'm').test(String(require('child_process').execFileSync(ab, ['session', 'list'], { windowsHide: true, timeout: 5000 }))); } catch { /* 查不到当开着 */ }
-  if (open) { try { startArgs = fs.readFileSync(file, 'utf8'); } catch { startArgs = ''; } }
-  else { startArgs = 'about:blank'; fs.writeFileSync(file, startArgs); }
-  return startArgs;
-}
-/** bot 用 tab new 另开了一页，起手那个空白页就没人用了，关掉（12-22 用户：每次都会打开两个空白标签） */
+/** bot 开过的标签页（Chrome 给的编号，后台进程重启也不变）；短名丢了也认得是自己的 */
+const ownTabsFile = () => path.join(app.getPath('userData'), 'chrome-tabs.json');
+const tabsNow = () => ({ tabs: () => chrome.listTabs(browserCli()), mine: new Set(readJson(ownTabsFile(), [])) });
+/** 开了新页之后：记下哪些是 bot 的；接上时顺带开的空白页没人用，关掉（12-22 用户：每次都会打开两个空白标签） */
 let tidying = 0;
 function tidyTabs() {
   clearTimeout(tidying);
   tidying = setTimeout(async () => {
-    const ab = toolDirs().map(d => path.join(d, 'agent-browser.exe')).find(p => fs.existsSync(p));
-    const run = args => new Promise(r => require('child_process').execFile(ab, args, { windowsHide: true, timeout: 15000, env: process.env }, (e, out) => r(e ? '' : String(out))));
+    const run = args => new Promise(r => require('child_process').execFile(browserCli(), args, { windowsHide: true, timeout: 15000, env: process.env }, (e, out) => r(e ? '' : String(out))));
     let tabs = [];
     try { tabs = JSON.parse(await run(['tab', 'list', '--json'])).data.tabs; } catch { return; }
-    if (tabs.length > 1 && tabs.some(t => t.tabId === 't1' && t.url === 'about:blank' && !t.label && !t.active)) await run(['tab', 'close', 't1']);
+    const here = new Set(tabs.map(t => t.targetId));
+    const mine = [...new Set([...readJson(ownTabsFile(), []).filter(id => here.has(id)), ...tabs.filter(t => t.label).map(t => t.targetId)])];
+    fs.writeFileSync(ownTabsFile(), JSON.stringify(mine));
+    for (const t of tabs) if (tabs.length > 1 && t.url === 'about:blank' && !t.label && !t.active && !mine.includes(t.targetId)) await run(['tab', 'close', t.tabId]);
   }, 6000);
+}
+
+const openChrome = (...args) => require('child_process').spawn(chrome.exe(), args, { detached: true, stdio: 'ignore' }).unref();
+/** bot 跑 agent-browser 之前：Chrome 接不接得上、动的是不是它自己的页 */
+async function browserGuard(command) {
+  if (!chrome.calls(command).length) return '';
+  if (!featureOn('browser')) return '用户没开浏览器这个功能，不用它做';
+  const s = chrome.state();
+  if (s === 'none') return '这台电脑没装 Chrome，用不了浏览器：停下来告诉用户';
+  if (s === 'off') return '用户的 Chrome 还没打开连接开关。停下来告诉用户：到 Mass 工具房「浏览器」那一行点「连上」，照着勾上再叫你接着做。不要另开别的浏览器';
+  if (s === 'closed') { openChrome(); return '用户的 Chrome 刚才没开，已经打开了，等 5 秒再跑一次这条命令'; }
+  return chrome.refuse(command, tabsNow());
+}
+/** 命令跑完：用户自己开的页不给 bot 看；Chrome 在等用户点允许就提醒一声 */
+let asked = 0;
+async function browserSeen(command, text) {
+  if (!chrome.calls(command).length) return text;
+  if (/waiting for remote-debugging approval/.test(text) && Date.now() - asked > 60000) { asked = Date.now(); notifyUser('Chrome 在等你点「允许」', 'bot 要用你的 Chrome。点了允许它就接着做。'); }
+  return chrome.hideTabs(command, text, tabsNow());
 }
 
 function applyBrowser() {
@@ -479,44 +482,28 @@ function applyBrowser() {
   const rest = (process.env.PATH || '').split(';').filter(p => p && !dirs.includes(p));
   const on = featureOn('browser') && browserReady();
   process.env.PATH = (on ? [...dirs, ...rest] : rest).join(';');   // pi 的 bash 继承这个 PATH
-  for (const k of ['AGENT_BROWSER_PROFILE', 'AGENT_BROWSER_EXECUTABLE_PATH', 'AGENT_BROWSER_HEADED', 'AGENT_BROWSER_SESSION', 'AGENT_BROWSER_ARGS']) delete process.env[k];
-  if (on) {
-    // 一台电脑一个浏览器：配置目录只能一个 Chrome 用，各 bot 各开 session 时第二个会启动失败、留下一串空白窗口（12-22 用户：每一页都是一个新的弹窗）
-    process.env.AGENT_BROWSER_SESSION = BROWSER_SESSION;
-    process.env.AGENT_BROWSER_PROFILE = browserProfile();
-    process.env.AGENT_BROWSER_EXECUTABLE_PATH = browserExe();
-    if (browserArgs()) process.env.AGENT_BROWSER_ARGS = browserArgs();
-    if (settings().browserHeaded === true) process.env.AGENT_BROWSER_HEADED = 'true';   // 有的网站不接待无窗口的浏览器：显示窗口跑
-  }
+  for (const k of Object.keys(process.env)) if (k.startsWith('AGENT_BROWSER_')) delete process.env[k];
+  if (on) Object.assign(process.env, chrome.env());
 }
 
 function browserText() {
   if (!featureOn('browser') || !browserReady()) return '';
   return [
-    '浏览器：用 agent-browser 命令上网（真的 Chrome，用户在里面登录过的网站都是登录状态）。第一次用先跑 `agent-browser skills get core` 看用法。',
-    '这台电脑上所有 bot 共用一个浏览器窗口，Mass 已经设好：命令里不要加 --session，也不要 `agent-browser close`（会把所有页面连同别人填好的都关掉）。',
-    '一个网站一个标签页：`agent-browser tab new --label <短名> <网址>` 开新页，`agent-browser tab <短名>` 切回去，`agent-browser tab list` 看有哪些；查资料、预览这类临时页用完 `tab close <短名>`。新页一律用 tab new 开，不要在 eval 里 window.open（会弹成单独的窗口）。开新页前先 tab list，已经开着的就切过去，别重复开。',
-    '遇到要登录、人机验证的页面：停下来告诉用户去 Mass 设置里点「登录网站」登一次，不要自己填账号密码。',
-    '不要改浏览器的可视区域（set viewport）：窗口是用户看得见的，改大了页面底部的按钮会跑到屏幕外；要整页图用 screenshot --full。',
-    '要用户审核或确认的页面（发布、提交、付款这类）：填好就停，不点最后那个按钮，窗口留着给用户。',
-    '下载视频用 yt-dlp（-o 指到你能用的文件夹）；它拿不到时，用 agent-browser 的 cookies 导出成 Netscape 格式文件，再给 yt-dlp --cookies。',
+    '浏览器：用 agent-browser 命令上网。接的是用户自己平常用的 Chrome，用户登录过的网站都是登录状态。第一次用先跑 `agent-browser skills get core` 看用法。',
+    '里面有用户自己开着的页，只动你自己开的：`agent-browser tab new --label <短名> <网址>` 开新页（短名必须写），`agent-browser tab <短名>` 切回去，`agent-browser tab list` 看有哪些；查资料、预览这类临时页用完 `tab close <短名>`。开新页前先 tab list，已经开着的就切过去，别重复开。不要在 eval 里 window.open。',
+    'Mass 已经接好：命令里不要加 --session、--profile、--cdp，不要 `agent-browser close`（会断开），不导出 cookies。所有 bot 共用这一个 Chrome。',
+    '第一次接上时 Chrome 会弹窗问用户允不允许。命令报「waiting for remote-debugging approval」就是在等用户点：隔一会儿再跑一次；三次都没人点就停下来告诉用户。',
+    '遇到要登录、人机验证的页面：停下来告诉用户，在他的 Chrome 里那一页登录或点一下，不要自己填账号密码、不要反复刷新。',
+    '不要改浏览器的可视区域（set viewport）；要整页图用 screenshot --full。',
+    '要用户审核或确认的页面（发布、提交、付款这类）：填好就停，不点最后那个按钮，标签页留着给用户。',
+    '下载视频用 yt-dlp（-o 指到你能用的文件夹）；要登录才能下的就告诉用户。',
   ].join('\n');
 }
 
-/** 「登录网站」：用 bot 的浏览器配置开一个普通窗口，用户自己登录，关掉后登录状态留在配置里 */
-async function openBrowserLogin(url) {
-  const ab = toolDirs().map(d => path.join(d, 'agent-browser.exe')).find(p => fs.existsSync(p));
-  const run = args => new Promise(r => require('child_process').execFile(ab, args, { windowsHide: true, timeout: 15000, env: process.env }, (e, out) => r(e ? '' : String(out))));
-  // bot 的浏览器开着窗口时，在它里面加一页登录，bot 填好的页面都留着；没开或在后台跑，才关掉换成普通窗口
-  if (ab && settings().browserHeaded === true && new RegExp(`^\\W*${BROWSER_SESSION}\\s*$`, 'm').test(await run(['session', 'list']))) {
-    if ((await run(['--session', BROWSER_SESSION, 'tab', 'new', ...(url ? [url] : [])])) !== '') return true;
-  }
-  if (ab) await new Promise(r => require('child_process').execFile(ab, ['close', '--all'], { windowsHide: true, timeout: 15000 }, () => r()));   // 配置目录不能两个浏览器同时用
-  const args = [`--user-data-dir=${browserProfile()}`, '--no-first-run', '--no-default-browser-check'];
-  if (url) args.push(url);
-  require('child_process').spawn(browserExe(), args, { detached: true, stdio: 'ignore' }).unref();
-  return true;
-}
+/** 「登录」：在用户自己的 Chrome 里打开那个网站 */
+function openBrowserLogin(url) { if (!chrome.exe()) throw new Error('这台电脑没装 Chrome'); openChrome(...(/^https:\/\//.test(url || '') ? [url] : [])); return true; }
+/** 连接开关只能用户自己勾；Chrome 不让别的程序直接打开那一页，地址复制好，让用户粘贴 */
+function openBrowserSwitch() { if (!chrome.exe()) throw new Error('这台电脑没装 Chrome'); require('electron').clipboard.writeText(chrome.SWITCH); openChrome(); return true; }
 
 function devices() {
   // 同名旧编号只留最近报到的那条（重装、开发版留下的旧记录不再出现在设备卡/可选目标里）
@@ -677,6 +664,25 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
   const bot = () => store.get(dataDir(), botId, by.run ? by.run.work?.project : by.at);
   const has = id => bot().profile.gear.some(g => g.id === id), voice = has('make-voice'), draw = has('minimax-image');
   const mm = (voice || draw) && minimax.forBot(minimaxApi, { cwd: bot().workdir, guard: (t, i) => hooks.guard(t, i) });
+  const pathGuard = (toolName, input) => {
+    const b = bot();
+    // 对话和活抢同一个浏览器会互相打断：活在跑，对话这边就不开
+    if (!by.run && active.has(botId) && /\bagent-browser\b/.test(String(input?.command || ''))) return { reason: '你另一件活正在用浏览器，这边先别动。用户说的话已经转给那件活了，直接回他就行' };
+    const extra = access ? [...access.roots, ...(READ_TOOLS.has(toolName) ? access.readRoots : [])] : [];
+    if (imageDir && toolName === 'read') extra.push(imageDir);
+    if (READ_TOOLS.has(toolName)) extra.push(...inboxFor(b));   // 另一台传来的文件
+    const hit = boundary.check(toolName, input, { cwd: b.workdir, roots: [...b.roots, ...extra], ownOutputs: READ_TOOLS.has(toolName) });
+    if (!hit) return null;
+    const mine = [...b.roots, ...(access?.roots || [])].join('、');
+    if (!b.lead && boundary.tooWide(hit.folder, [dataDir(), path.join(dataDir(), 'bots'), app.getPath('userData'), os.homedir()])) return { reason: `${hit.path} 不在你能用的文件夹里。${hit.folder} 是整个盘或 Mass 自己的大文件夹，不会给，也不用去问用户。你能用的是：${mine}。要的东西应该就在这些里面，路径写全；确实不在，就在交回里写明缺哪个文件，别停下来等。` };
+    const step = onAsk ? gate(hit) : '';
+    if (step === 'missing') return { reason: `${hit.path} 不在你能用的文件夹里，而且这台电脑上没有 ${hit.folder}，多半是路径写错了。你能用的是：${[...b.roots, ...(access?.roots || [])].join('、')}。改对了接着做，不用问用户。` };
+    if (step === 'first') return { reason: `${hit.path} 不在你能用的文件夹里（能用的是：${[...b.roots, ...(access?.roots || [])].join('、')}）。先换个做法，用你自己的文件夹把活做完，不要想办法绕过。真的非用 ${hit.folder} 不可，就再碰它一次：那时会停下来请用户批准。` };
+    if (step === 'ask' && onAsk(folderAsk(b.name, hit), ['允许这个文件夹', '不允许'], hit.folder) !== false) {   // 定时 / 同事的活：没人在看，问题进收件箱，这一轮停下
+      return { reason: '这个路径不在你能用的文件夹里，已请用户批准。这一轮先停下。', terminate: true };
+    }
+    return { reason: `${hit.path} 不在你能用的文件夹里（${b.roots.join('、')}）。不要想办法绕过。如果确实需要，跟用户说清楚要用哪个文件夹、为什么；用户可以在你的设置里加上。同事交来的活就用手头的东西做完，在回复里写明哪些没法核实。` };
+  };
   const hooks = {
     ...(mm ? { minimax: { ...(voice ? { voices: mm.voices, speech: mm.speech } : {}), ...(draw ? { image: mm.image } : {}) } } : {}),
     ...(has('social-read') ? { social: monid.forBot(monidApi) } : {}),
@@ -743,26 +749,13 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
     })(),
     deviceNote: text => { const n = addDeviceNote(text); notifyChanged(botId); return n; },
     ...(kbOn(bot()) ? { note: a => { const r = kb.note(dataDir(), { ...a, by: bot().name }, bot().profile.gear || []); notifyChanged(botId); return r; } } : {}),
+    // 用浏览器的命令要先问 Chrome 哪些页是谁的，回的是 Promise；别的照旧当场回
     guard: (toolName, input) => {
-      const b = bot();
-      // 对话和活抢同一个浏览器会互相打断：活在跑，对话这边就不开
-      if (!by.run && active.has(botId) && /\bagent-browser\b/.test(String(input?.command || ''))) return { reason: '你另一件活正在用浏览器，这边先别动。用户说的话已经转给那件活了，直接回他就行' };
-      if (/agent-browser[^\n]*\btab new\b/.test(String(input?.command || ''))) tidyTabs();
-      const extra = access ? [...access.roots, ...(READ_TOOLS.has(toolName) ? access.readRoots : [])] : [];
-      if (imageDir && toolName === 'read') extra.push(imageDir);
-      if (READ_TOOLS.has(toolName)) extra.push(...inboxFor(b));   // 另一台传来的文件
-      const hit = boundary.check(toolName, input, { cwd: b.workdir, roots: [...b.roots, ...extra], ownOutputs: READ_TOOLS.has(toolName) });
-      if (!hit) return null;
-      const mine = [...b.roots, ...(access?.roots || [])].join('、');
-      if (!b.lead && boundary.tooWide(hit.folder, [dataDir(), path.join(dataDir(), 'bots'), app.getPath('userData'), os.homedir()])) return { reason: `${hit.path} 不在你能用的文件夹里。${hit.folder} 是整个盘或 Mass 自己的大文件夹，不会给，也不用去问用户。你能用的是：${mine}。要的东西应该就在这些里面，路径写全；确实不在，就在交回里写明缺哪个文件，别停下来等。` };
-      const step = onAsk ? gate(hit) : '';
-      if (step === 'missing') return { reason: `${hit.path} 不在你能用的文件夹里，而且这台电脑上没有 ${hit.folder}，多半是路径写错了。你能用的是：${[...b.roots, ...(access?.roots || [])].join('、')}。改对了接着做，不用问用户。` };
-      if (step === 'first') return { reason: `${hit.path} 不在你能用的文件夹里（能用的是：${[...b.roots, ...(access?.roots || [])].join('、')}）。先换个做法，用你自己的文件夹把活做完，不要想办法绕过。真的非用 ${hit.folder} 不可，就再碰它一次：那时会停下来请用户批准。` };
-      if (step === 'ask' && onAsk(folderAsk(b.name, hit), ['允许这个文件夹', '不允许'], hit.folder) !== false) {   // 定时 / 同事的活：没人在看，问题进收件箱，这一轮停下
-        return { reason: '这个路径不在你能用的文件夹里，已请用户批准。这一轮先停下。', terminate: true };
-      }
-      return { reason: `${hit.path} 不在你能用的文件夹里（${b.roots.join('、')}）。不要想办法绕过。如果确实需要，跟用户说清楚要用哪个文件夹、为什么；用户可以在你的设置里加上。同事交来的活就用手头的东西做完，在回复里写明哪些没法核实。` };
+      const no = pathGuard(toolName, input);
+      if (no || !input?.command || !chrome.calls(String(input.command)).length) return no;
+      return browserGuard(String(input.command)).then(reason => { if (reason) return { reason }; if (/\btab new\b/.test(input.command)) tidyTabs(); return null; });
     },
+    seen: (input, text) => (input?.command ? browserSeen(String(input.command), text) : text),
     calendar: a => calAct(a, bot().name, true),
     ...(interns.isFree(bot().model) ? {} : { toolbox: a => boxAct(a, bot().name) }),
     // 激活码、别人的联系方式不给免费档看：免费档的内容会被拿去改进产品
@@ -1306,6 +1299,7 @@ async function execRun(bot, run, prompt, { fresh }) {
     const access = intern ? { roots: [], readRoots: [] } : jobQueue.runAccess(run), folder = workFolder(bot, run);
     access.readRoots.push(...inboxFor(using));
     if (folder) access.roots.unshift(folder);
+    if (!intern) access.readRoots.push(...projectFolders(run));
     const scoped = { workFolder: folder, ...(access.roots.length || access.readRoots.length ? { ...using, roots: [...bot.roots, ...access.roots], readRoots: access.readRoots } : using), kbText: kbText(bot) };
     session = intern ? await engine.open(using, { agentDir: agentDir(), mode: 'run', fresh: cast.fresh, sessionFile: cast.fresh ? null : run.sessionFile, intern: internSetup(bot, { run }) }) : await engine.open(scoped, {
       agentDir: agentDir(), mode: 'run', fresh: cast.fresh, sessionFile: cast.fresh ? null : run.sessionFile, task: run.title, recent: store.recentText(bot),
@@ -2164,8 +2158,16 @@ const edProject = () => projects.projects(dataDir()).find(p => posts.roomOf(p).r
 const edMedia = workId => editorial.mediaDir(app.getPath('userData'), workId);
 const hasFiles = dir => { try { return fs.readdirSync(dir).length > 0; } catch { return false; } };
 /** 编辑部、发行部的人做一件事：这件事在本机有自己的文件夹，图、截图、中间文件都放里面，不用另外要权限 */
+const MEDIA_ROOMS = ['editorial', 'publishing'];
+/** 编辑部、发行部的事：谁来做都用这件事的素材文件夹（美术画封面也放这里） */
+const mediaProject = id => { const p = projects.projects(dataDir()).find(x => x.id === id); return !!p && MEDIA_ROOMS.includes(posts.roomOf(p).room); };
+/** 做编辑部、发行部的事都要看的：品牌素材，和同一个项目别的事的素材文件夹。只读，免得换一件事、换一个人就来问用户要权限 */
+function projectFolders(run) {
+  if (!run?.work?.id || !mediaProject(run.work.project)) return [];
+  return [path.join(dataDir(), 'brand'), ...projects.works(dataDir(), run.work.project).filter(w => w.id !== run.work.id).map(w => edMedia(w.id))].filter(d => fs.existsSync(d));
+}
 function workFolder(bot, run) {
-  if (!run?.work?.id || !['editorial', 'publishing'].includes(bot.post?.room)) return '';
+  if (!run?.work?.id || !(MEDIA_ROOMS.includes(bot.post?.room) || mediaProject(run.work.project))) return '';
   const dir = edMedia(run.work.id);
   fs.mkdirSync(dir, { recursive: true });
   return dir;
@@ -2314,7 +2316,7 @@ handle('pieces:toEditor', (projectId, workId) => {
     `正文以这件事里最新一版提交为准，用户已经通过，一个字都不改；要改字就写给主笔。`,
     `先调 brand 看 writing 里「加工和发布」那一节和 rules，再照「加工一篇文章」配图、加链接和平台组件，个人号长文结尾放作者卡片。`,
     `图片、视频放在这个本机目录：${edMedia(w.id)}（不进仓库，用户点了做完就自动清掉，要留的写进交回）。`,
-    `每个平台在 Mass 的浏览器里只填好内容、选好标签和封面，停在发布按钮前，告诉用户去点。发布按钮只由用户点。`,
+    `每个平台在用户的 Chrome 里只填好内容、选好标签和封面，停在发布按钮前，告诉用户去点。发布按钮只由用户点。`,
     `先看每个平台是不是已经发了：正式页打得开、内容对得上，就自己标已发布（work_log 记 kind=动手，ref 带 platform 和 url），不再填第二份，也不用等用户吩咐。`,
     piece.unsure.length ? `这几处上次没法确认发没发：${piece.unsure.join('、')}。先别碰，找得到正式页就标已发布，找不到就等用户说。` : '',
   ].filter(Boolean).join('\n'), `加工并填好发布页：${w.title}`.slice(0, 40));
@@ -3760,7 +3762,7 @@ function featureState() {
     keepAwake: featureOn('keepAwake'), screenshot: featureOn('screenshot'), awake: awakeId !== null && powerSaveBlocker.isStarted(awakeId),
     shotHotkey: s.shotHotkey || 'Alt+A', shotDir: s.shotDir || '', chatShotKey: s.chatShotKey || 'Ctrl+Shift+A',
     shotStatus: readJson(shotStatusPath(), null), shotReady: fs.existsSync(shotExe()),
-    browser: featureOn('browser'), browserReady: browserReady(), browserHeaded: s.browserHeaded === true,
+    browser: featureOn('browser'), browserReady: browserReady(), browserState: chrome.state(),
     codex: codexFeature(), claude: claudeFeature(), agy: agyFeature(), deskflow: deskflow ? { ...deskflow.view(), me: device().id } : null,
     weather: featureOn('weather'), video: { ready: !!video.find(videoRoot()), ...videoSetup.job },
     colab: s.colab === true, colabReady: !!colabCli(), colabCap: Number(s.colabCap) || 0, colabNow: colabView(),
@@ -3770,7 +3772,7 @@ function featureState() {
 
 function setFeature(patch) {
   const s = settings();
-  for (const k of ['keepAwake', 'screenshot', 'browser', 'browserHeaded', 'mcp', 'weather', 'colab']) if (k in patch) s[k] = !!patch[k];
+  for (const k of ['keepAwake', 'screenshot', 'browser', 'mcp', 'weather', 'colab']) if (k in patch) s[k] = !!patch[k];
   if ('colabCap' in patch) {
     const n = Number(patch.colabCap);
     if (!(n >= 0 && n <= 1000)) throw new Error('每天最多花多少点，填 0 到 1000 的数');
@@ -3782,7 +3784,7 @@ function setFeature(patch) {
   if ('shotHotkey' in patch || 'chatShotKey' in patch) checkShotKeys(s.shotHotkey || 'Alt+A', s.chatShotKey || 'Ctrl+Shift+A');
   saveSettings(s);
   if ('keepAwake' in patch) applyKeepAwake();
-  if ('browser' in patch || 'browserHeaded' in patch) applyBrowser();
+  if ('browser' in patch) applyBrowser();
   if ('mcp' in patch) applyMcp();
   if ('colab' in patch || 'colabCap' in patch) applyColab();
   if (['screenshot', 'shotHotkey', 'shotDir'].some(k => k in patch)) applyScreenshot();
@@ -3794,6 +3796,7 @@ if (!app.isPackaged) handle('dev:shot', async file => { const img = await win.we
 
 handle('features:get', () => featureState());
 handle('browser:login', url => openBrowserLogin(url));
+handle('browser:switch', () => openBrowserSwitch());
 handle('features:set', async patch => {
   setFeature(patch || {});
   if ('screenshot' in (patch || {}) || 'shotHotkey' in (patch || {})) await new Promise(r => setTimeout(r, 1200));   // 等它把快捷键注册结果写出来

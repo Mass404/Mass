@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld('mass', {
   loginCodex: () => ipcRenderer.invoke('codex:login'),
   refreshCodex: () => ipcRenderer.invoke('codex:refresh'),
   browserLogin: url => ipcRenderer.invoke('browser:login', url),
+  browserSwitch: () => ipcRenderer.invoke('browser:switch'),
   features: () => ipcRenderer.invoke('features:get'),
   setFeature: patch => ipcRenderer.invoke('features:set', patch),
   colab: () => ipcRenderer.invoke('colab:get'),

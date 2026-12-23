@@ -312,8 +312,18 @@ export async function open(bot, { agentDir, mode = 'chat', fresh = false, sessio
       name: 'mass-boundary',
       hidden: true,
       factory: pi => pi.on('tool_call', async event => {
-        const r = (intern || hooks)?.guard?.(event.toolName, event.input);
+        const r = await (intern || hooks)?.guard?.(event.toolName, event.input);
         if (r) return { block: true, reason: r.reason, terminate: !!r.terminate };
+      }),
+    }, {
+      name: 'mass-seen',
+      hidden: true,
+      factory: pi => pi.on('tool_result', async event => {
+        if (intern || !hooks?.seen) return;
+        let hit = false;
+        const content = [];
+        for (const c of event.content) { const text = c.type === 'text' ? await hooks.seen(event.input, c.text) : undefined; if (text === undefined || text === c.text) content.push(c); else { hit = true; content.push({ ...c, text }); } }
+        if (hit) return { content };
       }),
     }, {
       name: 'mass-brain',

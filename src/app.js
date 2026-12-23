@@ -2386,8 +2386,9 @@ function showFeatures(f) {
   $('#f-browser').checked = f.browser && f.browserReady;
   $('#f-browser').disabled = !f.browserReady;
   $('#f-browser-login').hidden = !(f.browser && f.browserReady);
-  $('#f-headed-row').hidden = !(f.browser && f.browserReady);
-  $('#f-headed').checked = f.browserHeaded;
+  $('#f-chrome-state').hidden = !f.browser;
+  $('#f-chrome-state').textContent = { none: '没装 Chrome', off: '还没连上你的 Chrome', closed: '你的 Chrome 没开着', on: '连着你的 Chrome' }[f.browserState] || '';
+  $('#f-chrome-act').hidden = !f.browser || f.browserState !== 'off';
   $('#f-shot').disabled = !f.shotReady;
   $('#f-shot-more').hidden = !f.screenshot;
   $('#f-shot-chat').hidden = !f.screenshot || !f.shotReady;
@@ -2521,7 +2522,7 @@ $('#f-mcp-copy').addEventListener('click', async e => {
   await navigator.clipboard.writeText(e.target.dataset.command);
   toast('已复制');
 });
-$('#f-headed').addEventListener('change', e => setFeature({ browserHeaded: e.target.checked }));
+$('#f-chrome-act').addEventListener('click', async () => { try { await call(window.mass.browserSwitch()); toast('地址复制好了：在 Chrome 地址栏粘贴、回车，勾上 Allow remote debugging'); } catch (error) { toast(error.message); } });
 // 登录网站：选哪个站开哪个，记住上次选的（12-22 用户：每次点都只打开 X）
 {
   const site = $('#f-browser-site');

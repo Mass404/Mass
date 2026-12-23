@@ -363,9 +363,13 @@ async function dispatchTests() {
   msg = await errOf(() => dg.delegate(lead, '远程', '活', 0, dg.owner(), W.id));
   ok('聊天里派到别台：拒绝', /聊天里还派不了跨设备/.test(msg), msg);
   const nested = dg.begin(lead, { id: 'r-nested', depth: 1, work: { project: 'p1', id: W.id } });
-  msg = await errOf(() => dg.delegate(lead, '远程', '活', 1, nested));
-  ok('嵌套 ask_bot 里派到别台：拒绝', /转交来的活里不能再派到别台/.test(msg), msg);
+  msg = await errOf(() => dg.delegate(lead, '远程', '活', 2, nested));
+  ok('已经转了两手：拒绝再派到别台', /不能再往下转/.test(msg), msg);
   ok('拒绝的都没写单', !jobIds(DA.data).length);
+  msg = await dg.delegate(lead, '远程', '活', 1, nested);
+  { const [one] = jobIds(DA.data), j = A.jobs.read(DA.data, one);
+    ok('转交来的活里派到别台：转过去，不等也不叫醒', /不会再叫你/.test(msg) && jobIds(DA.data).length === 1 && j.depth === 2 && !j.from.run && !j.from.bot && j.from.name === lead.name, msg);
+    fs.rmSync(path.join(DA.data, 'jobs', one), { recursive: true, force: true }); }
 
   // ---- 三种主管运行都派得出去
   leadDoes('现在页提的');
@@ -2190,8 +2194,9 @@ async function jobRunRules() {
   const before = jobIds(DB.data);
   await B.work();
   ok('task_send 派来的单 depth 是 0', B.jobs.read(DB.data, id).depth === 0);
-  ok('接单运行里往别台派：拒绝并说清原因', /本身就是另一台派来的，里面不能再派到别台/.test(got) && got.includes('写在交回里'), got);
-  ok('接单运行里往别台派：没写出新的单', JSON.stringify(jobIds(DB.data)) === JSON.stringify(before));
+  const more = jobIds(DB.data).filter(x => !before.includes(x)), passed = more[0] && B.jobs.read(DB.data, more[0]);
+  ok('接单运行里往别台派：转过去，说清不会再叫它', /已转给.*近处/.test(got) && got.includes('不会再叫你'), got);
+  ok('接单运行里往别台派：只写一张单，挂在同一件事上，层数加一，不叫醒', more.length === 1 && passed.depth === 1 && passed.work.id === W.id && !passed.from.run && !passed.from.bot, JSON.stringify(passed));
   ok('接单运行里往别台派：这张单照常 done，不被写成 failed', stateB(id)?.state === 'done' && resultB(id) === '我自己做完了\n', JSON.stringify(stateB(id)));
 
   await until(() => wrapped.length, '收尾调了模型');

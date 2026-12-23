@@ -72,10 +72,10 @@ GPL-3.0，见 [LICENSE](LICENSE)。`tools/screenshot` 源自作者自己的工�
 
 ## 浏览器（bot 上网）
 
-参考 Orca：bot 在 bash 里用 [agent-browser](https://github.com/vercel-labs/agent-browser)（CDP 控制本机的 Chrome，没有就 Edge），下视频用 yt-dlp。两个都打进安装包（`resources/bin`），yt-dlp 由 `npm run fetch:tools` 按官方 SHA2-256SUMS 校验下载。
+参考 Orca：bot 在 bash 里用 [agent-browser](https://github.com/vercel-labs/agent-browser)（CDP 控制用户自己平常用的 Chrome），下视频用 yt-dlp。两个都打进安装包（`resources/bin`），yt-dlp 由 `npm run fetch:tools` 按官方 SHA2-256SUMS 校验下载。
 
-- 浏览器配置目录是 Mass 自己的（userData/browser-profile），和用户的 Chrome 分开。设置里「登录网站」用这个配置开一个普通窗口，用户自己登录一次，之后 bot 都是登录状态。
-- 「显示窗口」：有的网站（比如 X）不接待无窗口的浏览器，打开后 bot 用看得见的 Chrome 窗口干活。
+- 要用户在 Chrome 里开一次开关（`chrome://inspect/#remote-debugging`，工具房「浏览器」那一行的「连上」会把地址复制好），之后每次重新接上 Chrome 会弹一次「允许」，由用户点。开着这个开关，这台电脑上的程序在用户点允许后能读写 Chrome 里的一切，不用时可以关掉。
+- bot 只动自己开的标签页：每页都要起短名；用户自己的页切不过去、关不掉，`tab list` 里也不列给它。断开（close）、换配置、读 cookies 这些命令不让跑（`src/chrome.js`）。
 - bot 不填账号密码、不过人机验证，遇到就叫用户。
 
 ## 派活接口（MCP）

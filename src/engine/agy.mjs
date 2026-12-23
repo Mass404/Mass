@@ -211,7 +211,7 @@ class AgySession {
   dispose() { this.reg?.dispose(); if (this.isStreaming) this.abort(); if (this.dir) sweep(this.dir); }
 
   /** 钩子来问：报到（顺便把系统提示交给它）、一次工具调用 */
-  onHook(e) {
+  async onHook(e) {
     if (e?.hookEventName === 'PreInvocation' || !e?.toolCall) {
       this.beat = true;
       if (this.told) return {};
@@ -219,7 +219,7 @@ class AgySession {
       return { injectSteps: [{ systemMessage: { systemMessage: this.system } }] };
     }
     this.hooked++;
-    const r = judge(e.toolCall, this.hooks?.guard, e.artifactDirectoryPath);
+    const r = await judge(e.toolCall, this.hooks?.guard, e.artifactDirectoryPath);
     if (!r) return { decision: 'auto_approve' };
     if (r.terminate) { this.asked = true; setTimeout(() => killTree(this.child), 300); }
     return { decision: 'deny', reason: r.reason };
