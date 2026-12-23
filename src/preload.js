@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('mass', {
   state: () => ipcRenderer.invoke('app:state'),
@@ -24,6 +24,10 @@ contextBridge.exposeInMainWorld('mass', {
   installClaude: () => ipcRenderer.invoke('claude:install'),
   loginAgy: () => ipcRenderer.invoke('agy:login'),
   installAgy: () => ipcRenderer.invoke('agy:install'),
+  // 两台直接传文件：op 见 main.js filesOps；拖进来的文件在这边换成路径
+  files: (op, a) => ipcRenderer.invoke('files', op, a),
+  pathsOf: files => [...files].map(f => webUtils.getPathForFile(f)).filter(Boolean),
+  installVideo: () => ipcRenderer.invoke('video:install'),
   refreshAgy: () => ipcRenderer.invoke('agy:refresh'),
   refreshClaude: () => ipcRenderer.invoke('claude:refresh'),
   installCodex: () => ipcRenderer.invoke('codex:install'),

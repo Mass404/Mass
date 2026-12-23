@@ -23,6 +23,8 @@ const read = monid.forBot(api), done = (output, x = {}) => ({ body: { runId: 'r1
   ok('改成收费了就不调', (await err(() => read({ what: 'reddit/search', input: {} }))).includes('没花钱'));
   queue = [done([], { cost: { value: 0.01, currency: 'USD' } })];
   ok('万一还是收了，写在最前面', (await read({ what: 'reddit/search', input: {} })).startsWith('注意：这次被收费了'));
+  queue = [{ status: 400, body: { code: 400, errorCode: 'VALIDATION_FAILED', message: 'post required' } }, { body: { summary: '评论', input: { body: { post: {} } } } }];
+  ok('参数填错，把正确的参数一起给它', /post required[\s\S]*照这个改[\s\S]*"post"/.test(await err(() => read({ what: 'reddit/comments', input: { postId: 'x' } }))));
   queue = [{ status: 429, body: { code: 429, errorCode: 'RATE_LIMITED', message: 'x' } }];
   ok('次数到上限', (await err(() => read({ what: 'reddit/search', input: {} }))).includes('每天 200 次'));
   queue = [{ status: 404, body: { runId: 'r', status: 'COMPLETED', output: null } }];

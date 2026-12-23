@@ -55,5 +55,19 @@ ok('我发了 → 已发；对方回了 → 已回复', C.read(dir)[0].status ==
 ok('改联系人：记录不丢，状态、类型写错不收', C.save(dir, { id: c.id, status: '合作中' }, now).log.length === 2 && err(() => C.save(dir, { id: c.id, status: '好了' })) && err(() => C.save(dir, { name: '' })));
 ok('合作中的再记也不会退回已发', C.log(dir, c.id, { text: '寄了素材' }, now).status === '合作中');
 ok('工具：搜、加、记', /甲媒体/.test(C.act(dir, { action: 'list', q: 'media.ex' }, { who: '编辑' })) && /加上了/.test(C.act(dir, { action: 'add', name: '乙媒体', kind: '媒体', ways: 'tou@example.org' }, { who: '编辑' })) && /已发/.test(C.act(dir, { action: 'log', id: C.read(dir)[1].id, text: '发了' }, { who: '编辑' })) && C.read(dir)[1].log[0].by === '编辑');
+// 发行策略的建议：bot 提、用户定、下次看得到
+const A = require('../src/advice'), one = { game: '荒诞日常', title: '先用 Keymailer 免费版试一个月', why: '自有联系人能直接发', how: '先注册，再导入名单', cost: '2 小时，0 元', risk: '没人回，损失 2 小时', links: ['https://partnier.com/pricing/'] };
+const bot = (x, who = '发行专员') => A.act(dir, x, { who });
+ok('提一条：等你定，记着是谁提的', /等用户定/.test(bot({ action: 'add', ...one })) && A.read(dir)[0].status === '等你定' && A.read(dir)[0].by === '发行专员');
+ok('缺一项、写太长、网址不对都不收', /花多少/.test(err(() => bot({ action: 'add', ...one, title: '另一条', cost: '' }))) && /最多 30/.test(err(() => bot({ action: 'add', ...one, title: '长'.repeat(41) }))) && /网址/.test(err(() => bot({ action: 'add', ...one, title: '另一条', links: ['看官网'] }))));
+ok('同一条不能提两遍（标点、空格不同也算）', /提过了/.test(err(() => bot({ action: 'add', ...one, title: '先用Keymailer免费版，试一个月' }))));
+const aid = A.read(dir)[0].id;
+ok('bot 自己定不了', /action 只有/.test(err(() => bot({ action: 'decide', id: aid, status: '做' }))) && (bot({ action: 'edit', id: aid, status: '做', cost: '3 小时，0 元' }), A.read(dir)[0].status === '等你定' && A.read(dir)[0].cost === '3 小时，0 元'));
+A.decide(dir, aid, { status: '不做', reply: '先不碰这类平台' }, now);
+ok('你定了：bot 看得到、改不了、撤不了、不能再提', /不做.*先不碰/.test(bot({ action: 'list' })) && /已经定了/.test(err(() => bot({ action: 'edit', id: aid, why: 'x' }))) && /留着/.test(err(() => bot({ action: 'drop', id: aid }))) && /先不碰/.test(err(() => bot({ action: 'add', ...one }))));
+ok('能改主意，开的那件事还在', A.decide(dir, aid, { status: '做', work: { project: 'p', id: 'w' } }, now).work.id === 'w' && A.decide(dir, aid, { status: '先放着' }, now).work.id === 'w' && err(() => A.decide(dir, aid, { status: '好' })));
+for (let i = 0; i < A.MOST; i++) bot({ action: 'add', ...one, title: `第 ${i} 条` });
+ok('等着定的满了就不收，让它换掉一条', /先别加/.test(err(() => bot({ action: 'add', ...one, title: '再来一条' }))));
+ok('等你定的排前面', A.sorted(A.read(dir)).at(-1).id === aid && A.sorted(A.read(dir))[0].title === '第 0 条');
 fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(two, { recursive: true, force: true });
 console.log(fail ? `${fail} 条没过` : '全过'); process.exit(fail ? 1 : 0);

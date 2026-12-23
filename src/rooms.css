@@ -290,7 +290,7 @@ body.g-on #main #f-colab-cap { width: 64px !important; flex: none; text-align: c
 body.g-on.g-room #main > #box:not([hidden]) { grid-template-columns: minmax(0, 1fr) minmax(320px, 40%); }
 #box .cal-head { gap: 16px; white-space: nowrap; } #box-q { width: 170px; } #box .rel-tabs + #box-q { margin-left: auto; }
 body.g-on #main :is(#box-q, #rel-q) { height: 34px; box-sizing: border-box; padding: 0 10px; border: 2px solid var(--ink); box-shadow: none; background: #fffaee; color: var(--ink); }
-#box .box-dir { display: flex; gap: 8px; } #box .box-dir input { flex: 1; }
+:is(#box, #rel) .box-dir { display: flex; gap: 8px; } :is(#box, #rel) .box-dir input { flex: 1; min-width: 0; }
 #box.wide .cal-main { display: none; } #box.wide .cal-side { grid-column: 1 / -1; }
 #box .cal-form .box-cols { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 40px; } #box .box-cols > div { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
 #box .box-kinds { flex: none; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px 8px; margin: 4px 0 8px; } body.g-on #main #box .box-kinds button { justify-self: start; white-space: nowrap; } #box .box-kinds button:disabled { opacity: .4; }
@@ -302,3 +302,15 @@ body.g-on #main :is(#box-q, #rel-q) { height: 34px; box-sizing: border-box; padd
 #box .box-text { flex: 1; min-height: 0; overflow: hidden; column-fill: auto; column-gap: 0; line-height: 1.6; user-select: text; }
 #box .box-text p { margin: 0 0 10px; overflow-wrap: anywhere; white-space: pre-wrap; } #box .box-text span { color: var(--dim); } #box .box-text .bad { color: var(--bad); }
 .rel-n[data-u="ok"] { color: #3c7a3a; } .rel-n[data-u="bad"] { color: var(--bad); }
+/* 发行策略的建议：字多，左右各半 */
+body.g-on.g-room #main > #rel[data-tab="advice"]:not([hidden]) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .adv-two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 20px; } #rel .adv-say { flex: 1; margin: 0; } .adv-say input { width: 100%; box-sizing: border-box; }
+.adv { flex: none; } .adv p { margin: 0 0 7px; line-height: 1.55; overflow-wrap: anywhere; } .adv-p b { display: block; font-weight: 400; color: var(--dim); } .adv-meta { display: flex; flex-wrap: wrap; gap: 0 14px; } .adv-meta a { color: inherit; } .rel-n[data-a="等你定"] { color: var(--bad); } .rel-n[data-a="做"] { color: #3c7a3a; }
+/* 设备卡上：两台直接传的文件 */
+.dev-send { margin-left: auto; } .dev-files:empty { display: none; } .dev-file { display: flex; gap: 14px; align-items: baseline; line-height: 1.8; } .df-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .df-s { color: var(--dim); } body.g-on #main .dev-card.over { background: #fdeec2; }
+/* 发行部：上传、反馈、翻译（shipui.js） */
+body.g-on.g-room #main > #rel:is([data-tab="upload"], [data-tab="feedback"], [data-tab="texts"]):not([hidden]) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+#rel .cal-head { white-space: nowrap; } #rel .rel-tabs { gap: 12px; } .ship-head { margin-left: auto; } .ship-foot { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; } .ship-foot .fb-last { overflow: hidden; text-overflow: ellipsis; } .ship-foot .bad, #rel .cal-side .bad { color: var(--bad); }
+.rel-facts .rel-way[data-bad] b { color: var(--bad); } #rel .up-h { margin: 8px 0 0; font-size: inherit; color: var(--dim); font-weight: 400; }
+.rel-long { flex: 1; min-height: 0; overflow: hidden; column-fill: auto; column-gap: 0; line-height: 1.6; user-select: text; } .rel-long p { margin: 0 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fb-files { flex: none; display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 6px 0; } .fb-files button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#rel .tx-zh { flex: none; margin: 0 0 8px; line-height: 1.5; white-space: pre-wrap; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }

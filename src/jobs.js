@@ -11,6 +11,7 @@ const crypto = require('crypto');
 const place = require('./place');
 const projects = require('./projects');
 const { redact, make: redactor, detector } = require('./redact');
+const { sizeText } = require('./transfer');
 
 const V = 1;      // job.json 的格式版本：比这个新的不领
 const CAP = 3;    // 登记在 devices/<id>.json 里的 jobs：1 = 会接活交回；2 = 还会读 ctl（停、问答）；3 = 还收插话
@@ -266,7 +267,7 @@ const PROMPT_RULES = [
 ];
 function promptFor(job, outDir, canAsk) {
   return (byUser(job) ? `${job.task}\n\n` : `同事「${job.from.name}」从另一台电脑请你帮忙：\n\n${job.task}\n\n`) +
-    `要给对方看的截图或文件，做完前复制到 ${outDir} ，会随交回一起带回去（单个 5MB、合计 20MB 以内，超了对方只拿得到路径）。没有就不用管。\n` +
+    `要给对方看的截图或文件，做完前复制到 ${outDir} ，会随交回一起带回去（单个 5MB、合计 20MB 以内；更大的会走局域网直接传过去，晚一点到）。没有就不用管。\n` +
     PROMPT_RULES[0] + PROMPT_RULES[canAsk ? 1 : 2] +
     `做完后把要交回的结果完整写在最后一条消息里，它会原样交给「${job.from.name}」。最后一条消息第一行先用一句话写结论，再写细节；只写对方用得上的，别铺开。`;
 }
@@ -811,6 +812,13 @@ function make(deps) {
         total += buf.length;
       }
       const lines = secret.map(f => clean(`${f.rel} 没带：像是含密钥，在 ${deviceName(d, deps.me())} 的 ${f.file}`));
+      // 太大的不进同步仓库，走局域网直接传过去（main.js sendBig；那台是旧版、没登记过就还是只写在哪）
+      const job = read(d, id), sent = [];
+      if (big.length && job && !job.unknown && job.from.device !== deps.me()) for (const f of [...big]) {
+        const at = deps.sendBig?.({ file: f.file, to: job.from.device, name: `${id}/${f.rel.replace(/\//g, '_')}` });
+        if (at) { sent.push(`- ${at}（${sizeText(f.size)}）`); big.splice(big.indexOf(f), 1); }
+      }
+      if (sent.length) lines.push('这几个文件大，正从局域网直接传到你这台，还没有就等一两分钟再看（两台都要开着）：', ...sent);
       if (big.length) lines.push(`这几个文件太大没带回来（单个 5MB、合计 20MB 以内才带），在 ${deviceName(d, deps.me())} 这台电脑上：`, ...big.map(f => `- ${f.file}（${(f.size / 1048576).toFixed(1)} MB）`));
       if (odd) lines.push(`有 ${odd} 个没带：不是普通文件（链接之类），或者名字是 .git* / *.tmp。`);
       return lines.length ? `\n${lines.join('\n')}\n` : '';
@@ -1167,4 +1175,4 @@ function make(deps) {
   };
 }
 
-module.exports = { make, read, list, readState, writeState, readResult, statusOf, isFinal, create, addCtl, ctlOf, askText, okJobId, withoutTemplate, V, CAP, ABANDON_MS, TIMES };
+module.exports = { SECRET_NAME, make, read, list, readState, writeState, readResult, statusOf, isFinal, create, addCtl, ctlOf, askText, okJobId, withoutTemplate, V, CAP, ABANDON_MS, TIMES };

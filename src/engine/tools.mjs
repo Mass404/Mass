@@ -2,8 +2,10 @@ import http from 'node:http';
 import calendar from '../calendar.js';
 import steamkeys from '../steamkeys.js';
 import contacts from '../contacts.js';
+import advice from '../advice.js';
 import toolbox from '../toolbox.js';
 import monid from '../monid.js';
+import video from '../video.js';
 
 // 外部引擎（Codex、Claude Code）用的 Mass 工具：一个只听本机的 MCP 服务，每段会话一个随机地址。
 export const sessions = new Map();   // 随机令牌 → { tools: Map(name → { def, call }), hook? }
@@ -120,9 +122,21 @@ export function minimaxTools(m) {
   ];
 }
 
+// 发行策略的建议：带着定策略、找机会这几件装备的才有
+export const adviceTools = run => (run ? [{ def: advice.TOOL, call: async a => json(await run(a || {})) }] : []);
 // 看外网公开内容：带着「看外网大家在说什么」的 bot 才有（hooks.social），只走 Monid 的免费档（src/monid.js 那张表）
 export const socialTools = read => (read ? [{ def: { name: 'social_read', description: '看 Reddit、YouTube、TikTok 上的公开内容：搜帖子和视频、看评论、拿视频字幕、看账号最近发了什么。免费，但每天所有 bot 一共 200 次，省着用。先只填 what，会告诉你要哪些参数；再带上 input 真查。查的词会发到外面：没公开的项目名、稿子、别人的邮箱都不能填。',
   inputSchema: obj({ what: { type: 'string', enum: Object.keys(monid.FREE), description: Object.entries(monid.FREE).map(([k, v]) => `${k} ${v}`).join('；') }, input: { type: 'object', description: '参数，照只填 what 时回的说明填；不填就是看说明' } }, ['what']) }, call: a => read(a || {}) }] : []);
+
+// 传文件到用户的另一台电脑：两台走局域网直接传（src/transfer.js）；有别的电脑能收时才有（hooks.sendFile）
+export const sendTools = run => (run ? [{ def: { name: 'send_file', description: '把这台电脑上的一个文件直接传到用户的另一台电脑（走局域网，视频这类大文件也行），回它在那台的路径。只在那台的人或同事要用时才传；交回里的小文件照旧放交回的文件夹。文件夹先打包成一个文件。', inputSchema: obj({ file: str('文件路径'), to: str('哪台电脑；只有一台别的电脑时不用填') }, ['file']) }, call: a => run(a || {}) }] : []);
+
+// 剪视频：带着「剪一段素材」的 bot 才有（hooks.video），在这台电脑上用 ffmpeg 做，不花钱
+export const videoTools = run => (run ? [{ def: { name: 'video_cut', description: '看和剪视频、音频文件。原文件不动，结果另存；不说存哪就放在原文件旁边。时间都用秒。长视频要几分钟。',
+  inputSchema: obj({ action: { type: 'string', enum: Object.keys(video.ACTIONS), description: Object.entries(video.ACTIONS).map(([k, v]) => `${k} ${v}`).join('；') }, file: str('原文件'), out: str('存到哪，不能是已有的文件；可以不填'),
+    from: { type: 'number', description: 'sheet、beats：从第几秒' }, to: { type: 'number', description: 'sheet、beats：到第几秒' }, every: { type: 'number' }, count: { type: 'number', description: '最多 60，默认 24' }, threshold: { type: 'number' },
+    min: { type: 'number', description: 'scenes：镜头最短几秒，默认 0.5；trim：安静多久才算空段，默认 0.5' }, noise: { type: 'number', description: 'trim：低于多少分贝算没声音，默认 -30' }, margin: { type: 'number', description: 'trim：有声音的段前后各多留几秒，默认 0.3' }, motion: { type: 'boolean' }, render: { type: 'boolean' },
+    ranges: { type: 'array', items: { type: 'array', items: { type: 'number' } }, description: 'cut：[[开始秒, 结束秒], …]，按这个顺序接' }, lufs: { type: 'number' }, tp: { type: 'number', description: 'loud：最高峰，默认 -1.5' } }, ['action', 'file']) }, call: a => run(a || {}) }] : []);
 
 export function massTools(hooks, mode, onAsk) {
   const tools = [
@@ -153,6 +167,9 @@ export function massTools(hooks, mode, onAsk) {
     ...checkupTools(hooks.checkup, hooks.maint),
     ...minimaxTools(hooks.minimax),
     ...socialTools(hooks.social),
+    ...videoTools(hooks.video),
+    ...sendTools(hooks.sendFile),
+    ...adviceTools(hooks.advice),
   ];
   if (mode === 'run') tools.push({
     def: { name: 'ask_user', description: '需要用户拍板或补充信息时用：问题放进用户的收件箱，这一轮随即结束；用户回复后你会带着回复接着做。不要为小事问。', inputSchema: obj({ question: str('要用户决定的事，带上做决定需要的信息'), options: { type: 'array', items: { type: 'string' }, description: '建议的回答，2-4 个' } }, ['question']) },

@@ -2,7 +2,10 @@
 // Claude Code 之类的 agent 用它给 bot 派活、看进度、回 bot 的问题、停下。活就是收件箱里的一次运行，用户在 Mass 里也看得到。
 const http = require('http');
 const CAL = require('./calendar').TOOL;
-const RELEASE = [require('./steamkeys').TOOL, require('./contacts').TOOL, require('./toolbox').TOOL];
+const RELEASE = [require('./steamkeys').TOOL, require('./contacts').TOOL, require('./advice').TOOL, require('./toolbox').TOOL];
+
+const SEND = { name: 'send_file', description: '把这台电脑上的一个文件直接传到用户的另一台电脑（两台 Mass 走局域网，视频这类大文件也行），回它在那台的路径。那台没开就排着，等它上线自动传；再调一次同样的参数看传到哪了。文件夹先打包成一个文件。',
+  inputSchema: { type: 'object', properties: { file: { type: 'string', description: '完整路径' }, to: { type: 'string', description: '哪台电脑；只有一台别的电脑时不用填' } }, required: ['file'] } };
 
 const PROTOCOL = '2025-06-18';
 
@@ -99,6 +102,7 @@ const TOOLS = [
     description: '看一件事的全貌：标题、状态、等谁，以及全部事件（谁、什么时候、做了什么、交回的用量）。',
     inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
   },
+  SEND,
   ...RELEASE.map(t => ({ ...t, inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties, who: { type: 'string', description: '你是谁，比如 Claude Code' } } } })),
   { ...CAL, inputSchema: { ...CAL.inputSchema, properties: { ...CAL.inputSchema.properties, who: { type: 'string', description: '你是谁，比如 Claude Code' } } } },
   {
@@ -152,7 +156,9 @@ function start({ port, token, api, onError }) {
     calendar: a => api.calendar(a),
     steam_keys: a => api.steamKeys(a),
     contacts: a => api.contacts(a),
+    release_advice: a => api.releaseAdvice(a),
     toolbox: a => api.toolbox(a),
+    send_file: a => api.sendFile(a),
     colab: a => api.colab(a),
     recall: a => api.recall(a),
     brain_propose: a => api.brainPropose(a),

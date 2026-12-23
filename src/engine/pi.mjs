@@ -11,7 +11,7 @@ import {
   getShellConfig,
 } from '@earendil-works/pi-coding-agent';
 import { execFile } from 'node:child_process';
-import { workTools, calendarTools, toolboxTools, releaseTools, checkupTools, minimaxTools, socialTools } from './tools.mjs';
+import { workTools, calendarTools, toolboxTools, releaseTools, checkupTools, minimaxTools, socialTools, videoTools, adviceTools, sendTools } from './tools.mjs';
 import secretenv from '../secretenv.js';
 import interns from '../interns.js';
 import * as providers from './providers.mjs';
@@ -240,7 +240,7 @@ function massTools(hooks, mode) {
     },
   }));
   // 管事的工具和 MCP 那边共用一份定义
-  for (const t of [...workTools(hooks.work), ...calendarTools(hooks.calendar), ...toolboxTools(hooks.toolbox), ...releaseTools(hooks.release), ...checkupTools(hooks.checkup, hooks.maint), ...minimaxTools(hooks.minimax), ...socialTools(hooks.social)]) tools.push(defineTool({
+  for (const t of [...workTools(hooks.work), ...calendarTools(hooks.calendar), ...toolboxTools(hooks.toolbox), ...releaseTools(hooks.release), ...checkupTools(hooks.checkup, hooks.maint), ...minimaxTools(hooks.minimax), ...socialTools(hooks.social), ...videoTools(hooks.video), ...adviceTools(hooks.advice), ...sendTools(hooks.sendFile)]) tools.push(defineTool({
     name: t.def.name, label: t.def.name, description: t.def.description, parameters: Type.Unsafe(t.def.inputSchema),
     async execute(_id, params) { return text(await t.call(params)); },
   }));
@@ -398,7 +398,7 @@ export async function ask(bot, { agentDir, system, prompt }) {
 
 /** 在 bot 跑命令用的那个 shell 里探测命令：跑得通 --version 才算有。返回 { 命令: 版本行 | null } */
 export function probeTools(cmds) {
-  const script = cmds.map(c => `if command -v ${c} >/dev/null 2>&1 && v=$(${c} --version 2>&1 </dev/null) && [ -n "$v" ]; then echo "${c}=$(printf %s "$v" | head -n1)"; else echo "${c}="; fi`).join('\n');
+  const script = cmds.map(c => `if command -v ${c} >/dev/null 2>&1 && v=$(${c} ${c === 'ffmpeg' ? '-version' : '--version'} 2>&1 </dev/null) && [ -n "$v" ]; then echo "${c}=$(printf %s "$v" | head -n1)"; else echo "${c}="; fi`).join('\n');
   const cfg = getShellConfig();
   const args = [...cfg.args];
   const env = secretenv.clean(process.env);

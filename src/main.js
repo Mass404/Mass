@@ -13,6 +13,12 @@ const boundary = require('./boundary');
 const calendar = require('./calendar');
 const steamkeys = require('./steamkeys');
 const contacts = require('./contacts');
+const advice = require('./advice');
+const transfer = require('./transfer');
+const plugins = require('./plugins');
+const upload = require('./upload');
+const feedback = require('./feedback');
+const translate = require('./translate');
 const toolbox = require('./toolbox');
 const repos = require('./repos');
 const { deeds } = require('./deeds');
@@ -40,6 +46,7 @@ globalThis.fetch = (input, init) => (/^https:\/\/generativelanguage\.googleapis\
 const workops = require('./workops');
 const minimax = require('./minimax');
 const monid = require('./monid');
+const video = require('./video');
 const monidApi = monid.make({ key: () => readKey('monid'), fetch: (u, o) => require('electron').net.fetch(u, o) });
 const minimaxApi = minimax.make({ key: () => readKey('minimax'), fetch: (u, o) => require('electron').net.fetch(u, o) });
 const workOps = workops.make(() => dataDir());
@@ -316,7 +323,7 @@ function registerDevice() {
   const dir = path.join(dataDir(), 'devices');
   fs.mkdirSync(dir, { recursive: true });
   gitVer = gitVer || sync.gitVersion();
-  fs.writeFileSync(path.join(dir, `${d.id}.json`), JSON.stringify({ id: d.id, name: d.name, app: app.getVersion(), jobs: jobs.CAP, claude: engine.claudeVersion?.() || '', tz: -new Date().getTimezoneOffset() * 60, git: gitVer, models: engine.runnableModels(), tools: d.tools || {}, notes: d.notes || [], health: healthOf(), quota: Object.fromEntries(Object.entries(quotas).filter(([, q]) => q.tiers || q.ids).map(([k, { error, ...q }]) => [k, q])), lastSeen: new Date().toISOString(), ...(linkServer?.port ? { lan: { ips: process.env.MASS_LINK_IPS ? process.env.MASS_LINK_IPS.split(',') : link.lanAddresses(), port: linkServer.port, key: linkKey() } } : {}) }, null, 2));
+  fs.writeFileSync(path.join(dir, `${d.id}.json`), JSON.stringify({ id: d.id, name: d.name, app: app.getVersion(), jobs: jobs.CAP, claude: engine.claudeVersion?.() || '', tz: -new Date().getTimezoneOffset() * 60, git: gitVer, models: engine.runnableModels(), tools: d.tools || {}, notes: d.notes || [], health: healthOf(), quota: Object.fromEntries(Object.entries(quotas).filter(([, q]) => q.tiers || q.ids).map(([k, { error, ...q }]) => [k, q])), lastSeen: new Date().toISOString(), ...(linkServer?.port ? { inbox: inboxDir(), lan: { ips: process.env.MASS_LINK_IPS ? process.env.MASS_LINK_IPS.split(',') : link.lanAddresses(), port: linkServer.port, key: linkKey() } } : {}) }, null, 2));
 }
 
 // 这台电脑上装了什么：在 bot 跑命令的那个 shell 里真跑一下 --version，跑得通才算有（Windows 的 python3 占位程序跑不通）
@@ -662,6 +669,7 @@ function usageLine(u) {
 // access：这次运行额外能碰的目录（jobQueue.runAccess）。readRoots 不给写文件的工具
 // imageDir：聊天里这个 bot 放附图的目录，只给 read 这一个工具（命令行也不给）
 const READ_TOOLS = new Set(['read', 'grep', 'find', 'ls', 'bash', 'powershell']);
+const advises = has => ['release-plan', 'daily-scout', 'festival-watch', 'rival-watch', 'sales-check'].some(has);   // 带这几件的能提发行建议
 function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
   const gate = boundary.askGate();
   const bot = () => store.get(dataDir(), botId, by.run ? by.run.work?.project : by.at);
@@ -670,6 +678,12 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
   const hooks = {
     ...(mm ? { minimax: { ...(voice ? { voices: mm.voices, speech: mm.speech } : {}), ...(draw ? { image: mm.image } : {}) } } : {}),
     ...(has('social-read') ? { social: monid.forBot(monidApi) } : {}),
+    ...(has('cut-video') ? { video: video.forBot(videoApi, { cwd: bot().workdir, guard: (t, i) => hooks.guard(t, i) }) } : {}),
+    ...(!interns.isFree(bot().model) && fileTargets().length ? { sendFile: a => {
+      const f = path.resolve(bot().workdir, String(a.file || '')), no = hooks.guard('read', { path: f, file_path: f });
+      if (no) throw new Error(no.reason);
+      return sendFile({ ...a, file: f }, bot().name);
+    } } : {}),
     askBot: (name, task, work) => delegation.delegate(bot(), name, task, depth, by, work),
     // 管事的工具：who 固定是这个 bot；开了新事而这次运行还没挂事，就挂上去
     work: workForBot(bot().name, ref => {
@@ -734,6 +748,7 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
       if (/agent-browser[^\n]*\btab new\b/.test(String(input?.command || ''))) tidyTabs();
       const extra = access ? [...access.roots, ...(READ_TOOLS.has(toolName) ? access.readRoots : [])] : [];
       if (imageDir && toolName === 'read') extra.push(imageDir);
+      if (READ_TOOLS.has(toolName)) extra.push(...inboxFor(b));   // 另一台传来的文件
       const hit = boundary.check(toolName, input, { cwd: b.workdir, roots: [...b.roots, ...extra], ownOutputs: READ_TOOLS.has(toolName) });
       if (!hit) return null;
       const mine = [...b.roots, ...(access?.roots || [])].join('、');
@@ -749,6 +764,7 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
     calendar: a => calAct(a, bot().name, true),
     ...(interns.isFree(bot().model) ? {} : { toolbox: a => boxAct(a, bot().name) }),
     // 激活码、别人的联系方式不给免费档看：免费档的内容会被拿去改进产品
+    ...(advises(has) && !interns.isFree(bot().model) ? { advice: a => relAct(advice, a, bot().name) } : {}),
     ...((has('send-keys') || has('outreach')) && !interns.isFree(bot().model) ? { release: { ...(has('send-keys') ? { keys: a => relAct(steamkeys, a, bot().name) } : {}), contacts: a => relAct(contacts, a, bot().name) } } : {}),
     scheduleAdd: input => { const s = store.addSchedule(bot(), input); notifyChanged(botId); return scheduleView(s); },
     scheduleList: () => store.schedules(bot()).map(scheduleView),
@@ -992,6 +1008,7 @@ function startLink() {
   linkServer = link.serve({
     port: +process.env.MASS_LINK_PORT || link.PORT, host: process.env.MASS_LINK_HOST || '0.0.0.0',
     key: () => linkKey(),
+    onFile: transfer.receiver({ dir: inboxDir, onDone: gotFile }),
     onEvent: e => {
       const bot = e && e.botId && store.list(dataDir()).find(b => b.id === e.botId);
       if (!bot || !everywhere(bot.id)) return;
@@ -1002,8 +1019,53 @@ function startLink() {
       }
     },
   });
+  setTimeout(() => outbox().pump(), 8000);   // 上次没传完的接着传
   setTimeout(registerDevice, 1500);   // 端口开好后把地址和钥匙登记上
 }
+// ---------------------------------------------------------------- 两台直接传文件（transfer.js）
+const inboxDir = () => path.join(app.getPath('userData'), 'received');   // 收到的文件
+/** 收件夹和插件：除了免费档模型，谁都能读、能用（没公开的片子不能给免费档） */
+const inboxFor = bot => (interns.isIntern(bot) ? [] : [...(fs.existsSync(inboxDir()) ? [inboxDir()] : []), ...plug.roots()]);
+const gotPath = () => path.join(app.getPath('userData'), 'received.json');
+const filesChanged = () => { if (win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'files' }); };
+function gotFile(x) {
+  const was = readJson(gotPath(), []);
+  fs.writeFileSync(gotPath(), JSON.stringify([{ ...x, at: Date.now() }, ...(Array.isArray(was) ? was : [])].slice(0, 30), null, 1));
+  if (x.by === '你') notifyUser('收到一个文件', x.name);
+  filesChanged();
+}
+let outboxOf = null;
+const outbox = () => (outboxOf ||= transfer.outbox({ file: path.join(app.getPath('userData'), 'outbox.json'), peers: () => devices(), changed: filesChanged }));
+/** 能收文件的别的电脑：登记过收件夹的（0.2.4 起） */
+const fileTargets = () => devices().filter(d => d.id !== device().id && d.lan && d.inbox);
+const deviceText = id => devices().find(d => d.id === id)?.name || id;
+/** bot 和外部 agent 用：排上队，等一会儿；没传完就先回它会在哪 */
+async function sendFile({ file, to }, by) {
+  const all = fileTargets(), d = to ? all.find(x => x.name === String(to).trim() || x.id === to) : all.length === 1 && all[0];
+  if (!d) throw new Error(all.length ? `传给哪台？to 填：${all.map(x => x.name).join('、')}` : '没有能收文件的电脑：那台的 Mass 要更新到能传文件的版本，并且开过一次');
+  if (path.basename(file).match(jobs.SECRET_NAME)) throw new Error('这个文件像是放密钥的，不传');
+  const x = await outbox().settle(outbox().add({ file, to: d.id, by }).key, 45000);
+  if (!x) return '用户在界面上点了不传';
+  if (x.state === '传完') return `传好了，在 ${d.name} 的 ${x.path}`;
+  if (x.state === '没传成') throw new Error(`没传成：${x.note}`);
+  const at = path.join(d.inbox, ...x.name.split('/'));
+  return x.note ? `排上了，${x.note}。传到后会在 ${d.name} 的 ${at}` : `还在传，${Math.floor(x.sent / x.size * 100)}%（共 ${transfer.sizeText(x.size)}）。传完会在 ${d.name} 的 ${at}`;
+}
+const filesOps = {
+  view: () => ({ out: outbox().list().reverse(), got: readJson(gotPath(), []).filter(x => fs.existsSync(x.path)), can: fileTargets().map(d => d.id), on: !!linkServer?.port }),
+  send: async ({ to, files }) => {
+    if (!fileTargets().some(d => d.id === to)) throw new Error('那台的 Mass 还是旧版，更新了才能收');
+    const list = files || (await dialog.showOpenDialog(win, { title: `传到 ${deviceText(to)}`, properties: ['openFile', 'multiSelections'] })).filePaths || [];
+    for (const f of list) outbox().add({ file: f, to, by: '你' });
+    return list.length;
+  },
+  again: ({ key }) => outbox().again(key), drop: ({ key }) => outbox().drop(key),
+  open: ({ path: p }) => {   // 只在文件夹里指给用户看，不替用户打开
+    if (p && readJson(gotPath(), []).some(x => x.path === p) && fs.existsSync(p)) return shell.showItemInFolder(p);
+    fs.mkdirSync(inboxDir(), { recursive: true });
+    return shell.openPath(inboxDir()).then(() => {});
+  },
+};
 function linkTyping(botId, chat, delta) {
   chat.typed = (chat.typed || '') + delta;
   if (chat.typingTimer) return;
@@ -1107,7 +1169,7 @@ async function openChat(botId, fresh, said = '') {
   const owner = Object.assign(delegation.owner(), { at });
   const imageDir = attach.dirFor(imagesRoot(), botId);
   fs.mkdirSync(imageDir, { recursive: true });   // Claude Code 的 --add-dir 要它已经在
-  const session = interns.isIntern(bot) ? await engine.open(bot, { agentDir: agentDir(), fresh: !sessionFile, sessionFile, intern: internSetup(bot, { imageDir }) }) : await engine.open({ ...standing(bot), readRoots: [imageDir], imageDir, kbText: kbText(bot) }, { agentDir: agentDir(), fresh: !sessionFile, sessionFile, recent: store.recentText(bot), colleagues: colleaguesText(botId), machine: machineText(), pinned: pinnedText(bot), hooks: hooksFor(botId, owner, undefined, 0, null, imageDir) });
+  const session = interns.isIntern(bot) ? await engine.open(bot, { agentDir: agentDir(), fresh: !sessionFile, sessionFile, intern: internSetup(bot, { imageDir }) }) : await engine.open({ ...standing(bot), readRoots: [...inboxFor(bot), imageDir], imageDir, kbText: kbText(bot) }, { agentDir: agentDir(), fresh: !sessionFile, sessionFile, recent: store.recentText(bot), colleagues: colleaguesText(botId), machine: machineText(), pinned: pinnedText(bot), hooks: hooksFor(botId, owner, undefined, 0, null, imageDir) });
   const chat = { session, owner, at, unsubscribe: null, lastAt: Date.now() };
   chat.unsubscribe = session.subscribe(e => {
     if (e.type === 'message_update' && e.assistantMessageEvent.type === 'text_delta') { send(botId, { type: 'delta', text: e.assistantMessageEvent.delta }); if (everywhere(botId)) linkTyping(botId, chat, e.assistantMessageEvent.delta); }
@@ -1138,6 +1200,10 @@ const jobQueue = jobs.make({
   say: (id, s) => delegation.say(id, s),
   stopRun: id => { const entry = running.get(id); if (entry) delegation.stop(entry).catch(e => console.error('停另一台派来的活出错', id, e.message)); },
   changed: botId => notifyChanged(botId),
+  sendBig: ({ file, to, name }) => {   // 交回里太大的：那台能收就排上队，回它会在那台的哪里
+    const d = fileTargets().find(x => x.id === to);
+    try { return d ? path.join(d.inbox, ...outbox().add({ file, to, name, by: '交回' }).name.split('/')) : ''; } catch (e) { console.error('大文件没排上', e.message); return ''; }
+  },
 });
 // 跨设备那几个时长在开发版里能用环境变量调短（双开实测用），正式版一律用默认值
 function jobTimes() {
@@ -1221,6 +1287,7 @@ async function execRun(bot, run, prompt, { fresh }) {
     // 谷歌论坛上的说法是个人套餐不支持没人看着的自动请求（没有官方条款原文），稳妥起见定时的活不走它，有候补就换候补
     if (run.scheduleId && using.model.startsWith('agy/')) throw new Error('Antigravity 不接定时的活，给这个 bot 配个别家的候补模型');
     const access = intern ? { roots: [], readRoots: [] } : jobQueue.runAccess(run), folder = workFolder(bot, run);
+    access.readRoots.push(...inboxFor(using));
     if (folder) access.roots.unshift(folder);
     const scoped = { workFolder: folder, ...(access.roots.length || access.readRoots.length ? { ...using, roots: [...bot.roots, ...access.roots], readRoots: access.readRoots } : using), kbText: kbText(bot) };
     session = intern ? await engine.open(using, { agentDir: agentDir(), mode: 'run', fresh: cast.fresh, sessionFile: cast.fresh ? null : run.sessionFile, intern: internSetup(bot, { run }) }) : await engine.open(scoped, {
@@ -1387,6 +1454,7 @@ function runSync() {
       const r = await sync.syncUntilPushed(dataDir(), { ...remote, deviceName: device().name, step });
       Object.assign(syncState, { at: new Date().toISOString(), error: null });
       if (r.pulled) { try { if (autoVault().imported) notifyChanged(''); } catch (e) { console.error('自动同步 key', e.message); } }
+      if (r.pulled) plugReady();   // 可能同步来了新插件
       if (r.pulled && win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'synced' });
       return r;
     } catch (error) {
@@ -2237,6 +2305,7 @@ handle('pieces:sure', (projectId, workId, platform, sent) => {
   const f = projects.find(dataDir(), String(workId)), w = f.work, p = String(platform || '');
   if (f.project.id !== projectId || ![...projects.doubts(w), ...projects.readyOn(w)].includes(p)) return false;
   projects.log(dataDir(), projectId, w.id, { who: '你', kind: '动手', text: sent ? `${p} 发出去了，链接还没记` : `${p} 没发出去，可以重新填`, ref: { platform: p, [sent ? 'sent' : 'notSent']: true } });
+  if (sent) wrapSent([{ project: projectId, work: projects.find(dataDir(), w.id).work }]);
   return true;
 });
 /** 点「这件事做完了」之前看一眼：还有哪几处没发 */
@@ -2246,6 +2315,18 @@ handle('works:left', workId => {
   const planned = calendar.entries(dataDir(), { offset: placeOffset() }).filter(e => e.work === w.id && e.kind === '发布' && e.platform && !e.done).map(e => e.platform);
   return { piece: true, left: editorial.unsent(w, planned) };
 });
+/** 要发的平台都发了、手上也没人在做的，自动收尾，不再挂着等谁。quiet：最后一条记录至少过了这么久，免得抢在编辑交回之前 */
+function wrapSent(list, quiet = 0) {
+  const d = dataDir(), on = team.takers(), plan = calendar.entries(d, { offset: placeOffset() });
+  for (const { project, work: w } of list) {
+    if (w.status === 'done' || Date.now() - Date.parse(w.updatedAt) < quiet || on(w).list.length) continue;
+    if (!editorial.finished(w, plan.filter(e => e.work === w.id && e.kind === '发布' && e.platform && !e.done).map(e => e.platform))) continue;
+    projects.done(d, project, w.id, { who: 'Mass', text: `${projects.sentOn(w).join('、')} 都发出去了，自动收尾`, ref: { auto: true } });
+    if (editorial.isPiece(w)) edArchive.soon();
+    notifyChanged('');
+  }
+}
+const wrapAll = () => wrapSent(projects.projects(dataDir()).flatMap(p => projects.works(dataDir(), p.id).map(work => ({ project: p.id, work }))), 10 * 60e3);
 /** 用户点了做完的稿子，清掉本机这份素材。每台各清各的，关着的开机后补上 */
 function sweepMedia() {
   const all = projects.projects(dataDir()).flatMap(p => projects.works(dataDir(), p.id));
@@ -2297,6 +2378,7 @@ handle('lead:ask', text => {
   execRun(lead, run, prompt, { fresh: true }).catch(e => console.error('主管出错', e.message));
   return run.id;
 });
+
 handle('inbox:list', () => inboxItems());
 handle('now:get', () => nowData());
 
@@ -2438,8 +2520,74 @@ handle('repos', (op, a) => { if (!Object.hasOwn(repoOps, op)) throw new Error('�
 const relSide = () => Math.max(0, [...new Set([device().id, ...place.latestPerName(dataDir()).map(d => d.id)])].sort().indexOf(device().id));
 const relChanged = () => send('', { type: 'release' });
 const relAct = (m, a, who) => { const r = m.act(dataDir(), a || {}, { who, side: relSide() }); if (!['list', 'find', 'check', 'get'].includes(a?.action || 'list')) relChanged(); return r; };
+// 上传、反馈、翻译（12-23 从工作台搬来）。都只有用户能点，bot 没有这些工具
+const uploads = upload.make({
+  dataDir: () => dataDir(), device: () => device().id, local: () => path.join(app.getPath('userData'), 'uploads'), tool: n => plug.tool(n),
+  script: (id, f) => path.join(dataDir(), 'plugins', id, f), changed: () => relChanged(),
+  notebook: () => { const n = plug.notebook(), f = n && path.join(n, '工作台命令.cmd'); return f && fs.existsSync(f) ? f : ''; },
+});
+const steamWeb = upload.steam({ key: () => { try { return fs.readFileSync(path.join(app.getPath('userData'), 'plugins', 'steam', 'publisher_key.txt'), 'utf8').trim(); } catch { return ''; } }, fetch: (u, o) => require('electron').net.fetch(u, o) });
+const feedbacks = feedback.make({ root: () => path.join(app.getPath('userData'), 'feedback'), fetch: (u, o) => require('electron').net.fetch(u, o), changed: () => relChanged() });
+const translator = translate.make({
+  home: id => { if (!/^[\w-]{1,40}$/.test(id)) throw new Error('没有这个游戏'); return path.join(dataDir(), 'translate', id); },
+  game: id => { const g = upload.config(dataDir()).apps.find(x => x.id === id); if (!g) throw new Error('没有这个游戏'); return { id, name: g.name, dir: g.dirs?.[device().id] || '', keys: g.textKeys || '' }; },
+  shared: () => { try { return fs.readFileSync(path.join(dataDir(), 'plugins', 'translate', 'rules.md'), 'utf8'); } catch { return ''; } },
+  ask: askText, changed: () => relChanged(),
+});
+/** 翻译问的模型：OpenCode Go 的 DeepSeek，用设置里那把 key；忙的时候等一下再试两次 */
+async function askText(system, user) {
+  const key = readKey('ocgo'); if (!key) throw new Error('先在机房填 OpenCode Go 的 key');
+  for (let n = 0; ; n++) {
+    const r = await require('electron').net.fetch('https://opencode.ai/zen/go/v1/chat/completions', { method: 'POST', signal: AbortSignal.timeout(5 * 60e3), headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'User-Agent': 'Mass/0.1', 'x-opencode-session': crypto.randomUUID() },
+      body: JSON.stringify({ model: 'deepseek-v4.1-flash', temperature: 0.3, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }) });
+    if ((r.status === 429 || r.status >= 500) && n < 2) { await new Promise(d => setTimeout(d, 5000 * (n + 1))); continue; }
+    if (!r.ok) throw new Error(r.status === 401 ? 'OpenCode Go 不认这把 key' : r.status === 429 ? 'OpenCode Go 太忙或额度用完了' : `OpenCode Go 回了 HTTP ${r.status}`);
+    return (await r.json()).choices?.[0]?.message?.content || '';
+  }
+}
+/** 反馈开成的事放哪：这个游戏自己的房间，没有就放发行部 */
+const feedbackRoom = id => { const ps = projects.projects(dataDir()); return ps.find(p => p.scope === id && posts.roomOf(p).room !== 'publishing') || ps.find(p => posts.roomOf(p).room === 'publishing'); };
+let uploadTimer = null;
+const uploadWatch = () => { if (!uploadTimer) uploadTimer = setInterval(() => { try { if (uploads.collect().length) relChanged(); if (!uploads.waiting()) { clearInterval(uploadTimer); uploadTimer = null; relChanged(); } } catch (e) { console.error('上传结果没收到', e.message); } }, 5000); };
+function shipOps() {
+  const app2 = () => upload.config(dataDir()).apps;
+  return {
+    upload: () => { uploads.collect(); const c = upload.config(dataDir()); return { targets: upload.targets(dataDir(), device().id), apps: c.apps.map(x => ({ id: x.id, name: x.name })), account: c.account, publishSteamId: c.publishSteamId, job: uploads.job, waiting: uploads.waiting(), key: steamWeb.ready() }; },
+    builds: a => steamWeb.list(upload.one(dataDir(), device().id, a.id).appId),
+    'upload-save': a => upload.save(dataDir(), a, device().id),
+    folder: async () => { const r = await dialog.showOpenDialog(win, { title: '选游戏文件夹', properties: ['openDirectory'] }); return r.canceled ? '' : r.filePaths[0] || ''; },
+    'upload-go': async a => { const t = upload.one(dataDir(), device().id, a.id); if (t.store === 'Steam') { await uploads.steamWindow(a.id, false); uploadWatch(); } else uploads.itch(a.id, false).catch(e => { Object.assign(uploads.job, { id: a.id, busy: false, error: e.message, done: '' }); relChanged(); }); },
+    'upload-login': async a => { const t = upload.one(dataDir(), device().id, a.id); if (t.store === 'Steam') await uploads.steamWindow(a.id, true); else uploads.itch(a.id, true).catch(e => { Object.assign(uploads.job, { id: a.id, busy: false, error: e.message, done: '' }); relChanged(); }); },
+    'upload-stop': () => uploads.stop(),
+    live: a => { const t = upload.one(dataDir(), device().id, a.id); return steamWeb.setLive({ appId: t.appId, build: String(a.build), branch: String(a.branch), confirm: `${t.appId}/${a.confirm}`, steamId: upload.config(dataDir()).publishSteamId }); },
+    feedback: () => { const has = feedbacks.apps(), names = Object.fromEntries(app2().map(x => [x.id, x.name])), l = Object.values(feedbacks.last).sort((x, y) => y.at.localeCompare(x.at)); return { list: feedbacks.all().map(({ ip, ...r }) => r), names, last: l.find(x => !x.ok) || l[0] || null, apps: [...new Set([...has, ...Object.keys(names)])].map(id => { const c = feedbacks.config(id); return { id, name: names[id] || id, url: c.url, keySet: !!c.key }; }) }; },
+    'feedback-save': a => feedbacks.setConfig(a.app, a),
+    'feedback-pull': async () => { const l = await Promise.all(feedbacks.apps().map(x => feedbacks.pull(x))); return { count: l.reduce((n, x) => n + x.count, 0), text: l.find(x => !x.ok)?.text || (l.length ? '' : '先在「设置」里填中转地址') }; },
+    'feedback-status': a => feedbacks.setStatus(a.app, a.id, a.status),
+    'feedback-file': async a => { const f = feedbacks.fileOf(a.app, a.id, a.name), { shell } = require('electron'); if (/\.(png|jpe?g)$/i.test(f)) await shell.openPath(f); else shell.showItemInFolder(f); },   // 玩家发来的，除了图片都只在文件夹里指给用户看，不直接打开
+    'feedback-task': a => {
+      const r = feedbacks.get(a.app, a.id); if (r.taskId) throw new Error('这条已经开成一件事了');
+      const room = feedbackRoom(a.app); if (!room) throw new Error('没有放它的房间');
+      let files = '';
+      if (r.files.length) { const to = path.join(inboxDir(), `玩家反馈 ${r.id}`); fs.mkdirSync(to, { recursive: true }); for (const f of r.files) fs.copyFileSync(feedbacks.fileOf(a.app, a.id, f.name), path.join(to, f.name)); files = `附件在 ${device().name} 的 ${to}：${r.files.map(f => f.name).join('、')}`; }
+      const w = projects.start(dataDir(), room.id, { title: feedbacks.titleOf(r), by: '你', text: feedbacks.brief(r, files) });
+      feedbacks.setTask(a.app, a.id, `mass:${room.id}/${w.id}`);
+      return { room: room.name };
+    },
+    texts: a => { const games = app2().filter(x => x.dirs?.[device().id] && translate.book({ dir: x.dirs[device().id], keys: '' }, path.join(dataDir(), 'translate', x.id))).map(x => [x.id, x.name]), id = games.some(g => g[0] === a.app) ? a.app : (translator.job.busy && translator.job.app) || games[0]?.[0]; return { games, job: translator.job, ...(id ? translator.view(id) : { app: '', found: false, items: [], locales: [], keys: 0, texts: 0 }) }; },
+    'texts-run': a => { const p = translator.run(a.app); p.catch(() => {}); return Promise.race([p, new Promise(d => setTimeout(d, 300))]).then(() => {}); },
+    'texts-stop': () => translator.stop(), 'texts-edit': a => translator.edit(a.app, a.key, a.locale, a.text), 'texts-ok': a => translator.approve(a.app, a.keys), 'texts-drop': a => translator.discard(a.app, a.keys),
+  };
+}
 const relOps = {
-  view: () => ({ ...steamkeys.view(dataDir()), editions: steamkeys.EDITIONS, colors: steamkeys.COLORS, sources: steamkeys.SOURCES, contacts: contacts.read(dataDir()).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))), contactKinds: contacts.KINDS, statuses: contacts.STATUSES, today: calendar.local(Date.now(), placeOffset()).date }),
+  view: () => ({ ...steamkeys.view(dataDir()), editions: steamkeys.EDITIONS, colors: steamkeys.COLORS, sources: steamkeys.SOURCES, contacts: contacts.read(dataDir()).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))), contactKinds: contacts.KINDS, statuses: contacts.STATUSES, advice: advice.sorted(advice.read(dataDir())), ship: { feedback: feedbacks.all().filter(x => x.status === feedback.NEW).length, texts: upload.config(dataDir()).apps.reduce((n, x) => n + translator.count(x.id), 0) }, today: calendar.local(Date.now(), placeOffset()).date }),
+  advice: () => advice.sorted(advice.read(dataDir())),
+  decide: a => {   // 点「做」就在发行部开一件事，派给谁由用户在那件事里点；改主意再点「做」不重复开
+    const x = advice.read(dataDir()).find(y => y.id === a.id), room = projects.projects(dataDir()).find(p => posts.roomOf(p).room === 'publishing');
+    let work = x?.work;
+    if (x && a.status === '做' && !work && room) work = { project: room.id, id: projects.start(dataDir(), room.id, { title: x.title, by: '你', text: advice.brief({ ...x, reply: a.reply }) }).id };
+    return advice.decide(dataDir(), a.id, { ...a, work });
+  },
   give: a => steamkeys.give(dataDir(), a, { who: '你', side: relSide() }).id,
   import: a => steamkeys.add(dataDir(), a), mark: a => steamkeys.mark(dataDir(), a.code, a), back: a => steamkeys.back(dataDir(), a.id), codes: a => steamkeys.codesOf(dataDir(), a.id),
   save: async a => {   // 导出的存成文本文件，一行一个
@@ -2449,31 +2597,42 @@ const relOps = {
     fs.writeFileSync(r.filePath, list.join('\r\n') + '\r\n');
     return list.length;
   },
+  ...shipOps(),
   contact: a => contacts.save(dataDir(), a).id, log: a => { contacts.log(dataDir(), a.id, a); }, 'del-contact': a => contacts.remove(dataDir(), a.id),
 };
-handle('release', (op, a) => {
+handle('release', async (op, a) => {
   if (!Object.hasOwn(relOps, op)) throw new Error('没有这个操作');
-  const r = relOps[op](a || {});
-  if (!['view', 'codes', 'save'].includes(op)) relChanged();
+  const r = await relOps[op](a || {});
+  if (!['view', 'advice', 'codes', 'save', 'upload', 'builds', 'folder', 'feedback', 'feedback-file', 'texts'].includes(op)) relChanged();
   return r;
 });
 
 // ---------------------------------------------------------------- 工具房的架子：工具箱、插件（src/toolbox.js）
 const boxFetch = (u, o) => require('electron').net.fetch(u, o), boxChanged = () => send('', { type: 'toolbox' });
-const boxAct = async (a, who) => { const r = await toolbox.act(dataDir(), a || {}, { who, device: device().id, fetch: boxFetch }); if (['add', 'edit'].includes(a?.action)) boxChanged(); return r; };
+// 我们自己的插件（plugins.js）：代码在数据目录/plugins，环境装在这台的 userData/plugins
+const plug = plugins.make({
+  code: () => path.join(dataDir(), 'plugins'), home: () => path.join(app.getPath('userData'), 'plugins'), changed: () => boxChanged(),
+  extra: () => {   // ffmpeg 用工具房「剪视频」装的那份；动作库还在工作台，告诉脚本工作台在哪
+    const ff = video.find(videoRoot()), at = toolbox.plugins(dataDir()).map(p => p.at?.[device().id] || '').find(p => /[\\/]plugins[\\/][^\\/]+$/.test(p) && fs.existsSync(path.join(p, '..', '..', 'app', 'Notebook.dll')));
+    return { tools: ff ? { ffmpeg: path.join(ff, 'ffmpeg.exe'), ffprobe: path.join(ff, 'ffprobe.exe') } : {}, notebook: at ? path.resolve(at, '..', '..') : '' };
+  },
+});
+const plugReady = () => { try { plug.prepare(); } catch (e) { console.error('插件没准备好', e.message); } };
+const boxAct = async (a, who) => { const r = await toolbox.act(dataDir(), a || {}, { who, device: device().id, fetch: boxFetch, own: plug.one }); if (['add', 'edit'].includes(a?.action)) boxChanged(); return r; };
 const boxOps = {
   view: () => ({
     items: toolbox.read(dataDir()).map(i => ({ ...i, stale: toolbox.staleOf(i.repo), github: !!toolbox.githubOf(i.url) })), statuses: toolbox.STATUSES, kinds: toolbox.KINDS, groups: toolbox.GROUPS, uses: toolbox.USES,
-    plugins: toolbox.plugins(dataDir()).map(p => ({ ...toolbox.placed(p, device().id), others: Object.keys(p.at || {}).filter(id => id !== device().id).map(id => place.latestPerName(dataDir()).find(d => d.id === id)?.name || '另一台') })),
+    plugins: toolbox.plugins(dataDir()).map(p => ({ ...toolbox.placed(p, device().id, plug.one(p.id)), others: Object.keys(p.at || {}).filter(id => id !== device().id).map(id => place.latestPerName(dataDir()).find(d => d.id === id)?.name || '另一台') })),
   }),
   save: async a => { if (a.id) return { id: toolbox.edit(dataDir(), a.id, a).id }; const r = await toolbox.addFilled(dataDir(), a, { by: '你', fetch: boxFetch }); return { id: r.item.id, existed: r.existed, note: r.note }; },
   refresh: async a => { const i = toolbox.get(dataDir(), a.id); toolbox.edit(dataDir(), a.id, {}, { repo: await toolbox.fetchRepo(i.url, boxFetch) }); },
   remove: a => toolbox.remove(dataDir(), a.id),
   pick: async () => { const r = await dialog.showOpenDialog(win, { title: '选插件的文件夹', properties: ['openDirectory'] }); return r.canceled || !r.filePaths[0] ? null : toolbox.plugFrom(r.filePaths[0]); },
   plugin: a => ({ id: toolbox.savePlugin(dataDir(), a, device().id).id }), 'drop-plugin': a => toolbox.dropPlugin(dataDir(), a.id),
+  install: a => { plug.install(String(a.id)).catch(e => { console.error('插件没装上', e.message); }); }, 'install-stop': a => plug.stop(String(a.id)),
   open: async a => {
     const { shell } = require('electron');
-    if (a.plugin) { const p = toolbox.placed(toolbox.plugins(dataDir()).find(x => x.id === a.plugin) || {}, device().id); if (!p.here) throw new Error('这台电脑上没有这个文件夹'); const e = await shell.openPath(p.path); if (e) throw new Error(e); return; }
+    if (a.plugin) { const p = toolbox.placed(toolbox.plugins(dataDir()).find(x => x.id === a.plugin) || {}, device().id, plug.one(String(a.plugin))); if (!p.here) throw new Error('这台电脑上没有这个文件夹'); const e = await shell.openPath(p.path); if (e) throw new Error(e); return; }
     const u = toolbox.get(dataDir(), a.id).url; if (/^https?:\/\//i.test(u)) await shell.openExternal(u);
   },
 };
@@ -2692,6 +2851,8 @@ function stepText(name, a = {}) {
   if (n === 'calendar') return a.action === 'add' ? `排进日历：${clip(a.title)}` : a.action === 'edit' ? '改了日历' : a.action === 'remove' ? '删了日历上一条' : '看了日历';
   if (n === 'steam_keys') return a.action === 'give' ? `取了激活码：给 ${clip(a.to)}` : a.action === 'mark' ? '记了激活码的情况' : a.action === 'back' ? '退回了激活码' : '看了激活码库存';
   if (n === 'toolbox') return a.action === 'add' ? `工具箱记了：${clip(a.name || a.url)}` : a.action === 'edit' ? '改了工具箱' : a.action === 'get' ? '看了工具房的一样东西' : `翻了工具房：${clip(a.q)}`;
+  if (n === 'send_file') return `传文件到另一台：${clip(path.basename(String(a.file || '')))}`;
+  if (n === 'release_advice') return a.action === 'add' ? `提了发行建议：${clip(a.title)}` : a.action === 'edit' ? '改了一条发行建议' : a.action === 'drop' ? '撤了一条发行建议' : '看了发行建议';
   if (n === 'contacts') return a.action === 'add' ? `加了联系人：${clip(a.name)}` : a.action === 'log' ? '记了一次联系' : a.action === 'edit' ? '改了联系人' : '看了联系人';
   if (n === 'work_start') return `开了事：${clip(a.title)}`;
   if (n === 'work_log') return `记了${a.kind || '一条'}：${clip(a.text)}`;
@@ -2926,7 +3087,9 @@ const mcpApi = {
   work: a => workOps.work(a),
   colab: a => colabAct(a),
   steamKeys: ({ who, ...a }) => relAct(steamkeys, a, String(who || '').trim().replace(/^你$/, '') || '外部 agent'),
+  releaseAdvice: ({ who, ...a }) => relAct(advice, a, String(who || '').trim().replace(/^你$/, '') || '外部 agent'),
   contacts: ({ who, ...a }) => relAct(contacts, a, String(who || '').trim().replace(/^你$/, '') || '外部 agent'),
+  sendFile: a => { if (!path.isAbsolute(String(a.file || ''))) throw new Error('file 要写完整路径'); return sendFile(a, '外部 agent'); },
   toolbox: ({ who, ...a }) => boxAct(a, String(who || '').trim().replace(/^你$/, '') || '外部 agent'),
   calendar: ({ who, ...a }) => calAct(a, String(who || '').trim().replace(/^你$/, '') || '外部 agent', false),
   list: ({ bot: name, n }) => {
@@ -3022,14 +3185,6 @@ async function installCodex() {
   }
 }
 
-/** 开一个看得见的控制台窗口跑命令（登录、安装这类要用户在浏览器里点的） */
-function openConsole(exe, args) {
-  const child = require('child_process').spawn(exe, args, { detached: true, stdio: 'ignore', windowsHide: false });
-  child.on('error', e => console.error('开窗口失败', exe, e.message));
-  child.unref();
-  return true;
-}
-
 // 登录（Claude Code / Codex / Antigravity）：在后台跑它们的登录命令，读输出拿登录网址；要授权码时设置页给输入框。
 // 不弹控制台（用户看不到）。登录完自己刷新状态。
 const logins = {};   // claude | codex → { child, url, needCode, error }
@@ -3108,23 +3263,34 @@ handle('codex:refresh', () => { registerDevice(); return codexFeature(); });
 // Claude Code：用这台电脑装好的那份（Claude 桌面版自带的也算），不打进 Mass。没登录就开 claude auth login。
 function claudeFeature() {
   const s = engine?.claudeState?.() || {};
-  return { installed: !!s.exe, loggedIn: !!s.loggedIn, ready: !!s.ready, login: loginView('claude'), old: devices().some(d => (d.claude || '').localeCompare(engine?.claudeVersion?.() || d.claude || '', undefined, { numeric: true }) > 0) };   // old：别台装的更新，这台认不出新型号
+  return { installed: !!s.exe, loggedIn: !!s.loggedIn, ready: !!s.ready, busy: claudeSetup.job.busy, step: claudeSetup.job.step, error: claudeSetup.job.error, login: loginView('claude'), old: devices().some(d => (d.claude || '').localeCompare(engine?.claudeVersion?.() || d.claude || '', undefined, { numeric: true }) > 0) };   // old：别台装的更新，这台认不出新型号
 }
 handle('claude:login', () => startLogin('claude'));
-// 没装：开一个看得见的 PowerShell 跑 Anthropic 官方的安装脚本（装到 ~/.local/bin），装完回到 Mass 会自动认出来
-handle('claude:install', () => {
-  return openConsole('powershell.exe', ['-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-Command', 'irm https://claude.ai/install.ps1 | iex']);
-});
+// 没装、旧了：后台跑 Anthropic 官方的安装脚本（装到 ~/.local/bin）
+const setupEnv = () => require('./secretenv').clean(process.env);
+const claudeSetup = require('./installer').make({ url: 'https://claude.ai/install.ps1', env: setupEnv, changed: () => updateFeatures(), found: async () => { await engine.refreshClaude(); registerDevice(); return !!engine.claudeState().exe; } });
+handle('claude:install', async () => { await applySystemProxy(); claudeSetup.install(); return true; });
 handle('claude:refresh', async () => { await engine.refreshClaude(); registerDevice(); return claudeFeature(); });
 
 // Antigravity 命令行：和 Claude Code 一样用这台装好的那份，不打进 Mass
 function agyFeature() {
   const s = engine?.agyState?.() || {};
-  return { installed: !!s.exe, loggedIn: !!s.loggedIn, ready: !!s.ready, models: (s.models || []).length, login: loginView('agy') };
+  return { installed: !!s.exe, loggedIn: !!s.loggedIn, ready: !!s.ready, models: (s.models || []).length, busy: agySetup.job.busy, step: agySetup.job.step, error: agySetup.job.error, login: loginView('agy') };
 }
 handle('agy:login', () => startLogin('agy'));
-// 没装：开一个看得见的 PowerShell 跑谷歌官方的安装脚本（装到 %LOCALAPPDATA%\agy），装完回到 Mass 会自动认出来
-handle('agy:install', () => openConsole('powershell.exe', ['-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-Command', 'irm https://antigravity.google/cli/install.ps1 | iex']));
+// 没装：后台跑谷歌官方的安装脚本（装到 %LOCALAPPDATA%\agy）
+// 剪视频用的 ffmpeg：点了才下载，装在这台电脑的程序目录里；装好后 bot 的命令行也能直接用
+const videoRoot = () => path.join(app.getPath('userData'), 'engines', 'ffmpeg');
+const videoApi = video.make({ bin: () => video.find(videoRoot()) });
+const videoSetup = video.installer({ root: videoRoot, fetch: u => require('electron').net.fetch(u), changed: () => updateFeatures(), done: () => { applyVideo(); plugReady(); probeTools().catch(e => console.error('探测工具失败', e.message)); } });
+function applyVideo() {
+  const dir = video.find(videoRoot()), all = (process.env.PATH || '').split(';').filter(Boolean);
+  if (dir && !all.includes(dir)) process.env.PATH = [...all, dir].join(';');
+}
+handle('files', (op, a) => { if (!Object.hasOwn(filesOps, op)) throw new Error('不会这个'); return filesOps[op](a || {}); });
+handle('video:install', () => { videoSetup.install(); return true; });
+const agySetup = require('./installer').make({ url: 'https://antigravity.google/cli/install.ps1', env: setupEnv, changed: () => updateFeatures(), found: async () => { await engine.refreshAgy(); registerDevice(); return !!engine.agyState().exe; } });
+handle('agy:install', async () => { await applySystemProxy(); agySetup.install(); return true; });
 handle('agy:refresh', async () => { await engine.refreshAgy(); registerDevice(); return agyFeature(); });
 
 const updateFeatures = () => { if (win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'features' }); };
@@ -3440,7 +3606,7 @@ function featureState() {
     shotStatus: readJson(shotStatusPath(), null), shotReady: fs.existsSync(shotExe()),
     browser: featureOn('browser'), browserReady: browserReady(), browserHeaded: s.browserHeaded === true,
     codex: codexFeature(), claude: claudeFeature(), agy: agyFeature(), deskflow: deskflow ? { ...deskflow.view(), me: device().id } : null,
-    weather: featureOn('weather'),
+    weather: featureOn('weather'), video: { ready: !!video.find(videoRoot()), ...videoSetup.job },
     colab: s.colab === true, colabReady: !!colabCli(), colabCap: Number(s.colabCap) || 0, colabNow: colabView(),
     mcp: featureOn('mcp'), mcpError: mcpState.error, mcpCommand: featureOn('mcp') ? mcpInfo().command : '',
   };
@@ -3608,6 +3774,8 @@ app.whenReady().then(async () => {
   freshModels();
   setInterval(freshModels, 3600e3);   // 里面自己看过没过一天
   recoverRuns();
+  applyVideo();
+  plugReady();
   probeTools().catch(e => console.error('探测工具失败', e.message));
   if (app.isPackaged && settings().autoStart === undefined) setAutoStart(true);
   applyKeepAwake();
@@ -3625,9 +3793,10 @@ app.whenReady().then(async () => {
   }
   setTimeout(tick, 5000);
   setInterval(tick, 30000);
-  const sweepSoon = () => { try { sweepMedia(); } catch (e) { console.error('素材没清掉', e.message); } };
+  const sweepSoon = () => { try { wrapAll(); sweepMedia(); } catch (e) { console.error('素材没清掉', e.message); } };
   setTimeout(sweepSoon, 90e3); setInterval(sweepSoon, 5 * 60e3);
   setInterval(() => { try { ringCalendar(); } catch (e) { console.error('日历提醒出错', e.message); } }, 30000);
+  setTimeout(() => feedbacks.tick(), 30e3); setInterval(() => feedbacks.tick(), 10 * 60e3);   // 玩家反馈：填了中转地址的才拉
   setInterval(() => repoAuto.tick().catch(e => console.error('自动提交出错', e.message)), 2 * 60e3);
   setInterval(() => { if (jobQueue.hasOpen()) pollJobs(); }, 15000);   // 有没结束的跨设备的单才勤看
 });
@@ -3636,6 +3805,10 @@ app.on('before-quit', () => {
   quitting = leaving = true;
   for (const session of live.values()) { try { session.dispose(); } catch { /* 掐不掉就算了 */ } }   // 不掐的话命令行还在后台接着做，重开后就有两份
   stopScreenshot();
+  videoApi.stop();
+  outboxOf?.stop();
+  plug.stop();
+  uploads.stop();
   deskflow?.shutdown();
   const left = colab?.leaving() || [];   // 云端机器开着就一直扣点
   if (left.length) colabRun.stopLater(left);

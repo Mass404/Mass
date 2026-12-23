@@ -141,6 +141,15 @@ ok('起大纲的回答：带图、不带图、表头线', JSON.stringify(ed.pars
     const post = p => ({ kind: '动手', who: '编辑', text: p + ' 已发布', ref: { platform: p, url: 'https://x/' + p } });
     const w = { events: [{ kind: '备注', text: '平台标题：\nX | 标题\n公众号 | 标题\n小红书 | 标题' }, { kind: '备注', text: '英文稿（X）：\n# T' }, post('X'), post('公众号')] };
     ok('没发的：小红书、英文版、贴图、日历上排的', ed.unsent(w, ['知乎', 'X']).join() === '小红书,X 英文版,公众号贴图,知乎', ed.unsent(w, ['知乎', 'X']).join());
+    const act = (platform, ref) => ({ kind: '动手', who: '编辑', at: '1', ref: { platform, ...ref } }), fin = (title, events, plan) => ed.finished({ title, status: 'open', events }, plan);
+    const gone = [act('X', { ready: true }), act('小红书', { ready: true }), act('X', { sent: true })];
+    ok('还有一处等你点：不收', !fin('沙海', gone));
+    ok('都发了：收', fin('沙海：X 一条，小红书一篇', [...gone, act('小红书', { sent: true })]));
+    ok('标题说还要发公众号：不收', !fin('黑话：发 X、小红书、公众号', [...gone, act('小红书', { sent: true })]));
+    ok('日历上还排着：不收', !fin('沙海', [act('X', { sent: true })], ['知乎']));
+    ok('发完又派了活、又重开：不收', !fin('沙海', [act('X', { sent: true }), { kind: '派活' }]) && !fin('沙海', [act('X', { sent: true }), { kind: '备注', text: '重开' }]));
+    ok('没发过的、发没发说不准的：不收', !fin('沙海', []) && !fin('沙海', [act('X', { url: 'u' }), act('小红书', { unsure: true })]));
+    ok('交回、备注在发出去之后：照收', fin('XBOX 那篇', [act('小黑盒', { url: 'u' }), { kind: '交回' }]));
     ok('没写平台标题的不瞎猜', ed.unsent({ events: [] }).length === 0);
   }
   fs.rmSync(tmp, { recursive: true, force: true });

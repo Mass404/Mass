@@ -1091,7 +1091,7 @@
     const [mo, da, dw, hh, mi] = U ? [d.getUTCMonth(), d.getUTCDate(), d.getUTCDay(), d.getUTCHours(), d.getUTCMinutes()] : [d.getMonth(), d.getDate(), d.getDay(), d.getHours(), d.getMinutes()];
     const wk = '日一二三四五六'[dw], due = window.MassCal?.due() || { late: 0, today: 0 };
     const html = `
-      <div class="g-brand"><i class="g-logo"></i><span>MASS 大楼</span></div>
+      <div class="g-brand" data-act="home" title="返回大楼"><i class="g-logo"></i><span>MASS 大楼</span></div>
       <div class="g-time">${mo + 1}/${da} 周${wk} ${String(hh).padStart(2, '0')}:${String(mi).padStart(2, '0')}${WX ? ` ${wxName()}${Math.round(WX.temp)}°` : ''}</div>
       <div class="g-stats">
       </div>
@@ -1126,6 +1126,7 @@
     // 内容少的两个并一行（半宽）；浏览器、截图东西多，各占一整行（wide）
     { name: '真实天气', icon: 'i_calendar', sw: '#f-weather', live: () => WX ? `${WX.city} · ${wxName()} ${Math.round(WX.temp)}°` : '跟着本机时钟' },
     { name: '不息屏', icon: 'i_energy', sw: '#f-awake' },
+    { name: '剪视频', icon: 'i_wrench', state: '#f-video-state', sw: ['#f-video-act'] },   // ffmpeg，点了才下载
     { name: '派活接口', icon: 'i_key', sw: '#f-mcp', state: '#f-mcp-state', more: ['#f-mcp-copy'] },
     { name: '键鼠共享', icon: 'i_wrench', state: '#f-df-state', more: ['#f-df-more'], sw: ['#f-df-act', '#f-df'], row: '#f-df-row', wide: true },   // 设置多，占一整行排成一排（半宽时挤成两行乱糟糟）
     { name: '浏览器', icon: 'i_search', sw: '#f-browser', more: ['#f-browser-site', '#f-browser-login', '#f-headed-row'], wide: true },
@@ -1306,7 +1307,7 @@
   document.addEventListener('change', e => { const px = PXS.get(e.target); if (px) syncPx(e.target, px); });
 
   let fitQueued = 0;
-  function queueFit() { if (!fitQueued) fitQueued = requestAnimationFrame(() => { fitQueued = 0; pixSelects(); fitPages(); }); }
+  function queueFit() { if (!fitQueued) fitQueued = requestAnimationFrame(() => { fitQueued = 0; note(); pixSelects(); fitPages(); }); }
   function enter(r, deskId) {
     const d = RK[r.kind];
     if (!d || d.inert || r.locked) return;
@@ -1326,11 +1327,51 @@
     soon();
   }
   const roomKey = r => `${r.kind}:${r.proj?.id || ''}`;
+  // ---- 走过的界面（12-22 用户：关窗口不要直接回大楼，回上一个界面）。界面 = 哪间房 + 谁的工位 + 房里点开的那一层（一件事、一个分页、代码仓库这类子页）
+  const SUB = { box: 'shop', rel: 'publishing', git: 'code' };   // 子页归哪间房；别的房里看到它，说明页面还在换
+  let trail = [];
+  function here() {
+    const s = { key: roomMode.key, desk: roomMode.deskId || '', sub: '', work: '', tab: '', editing: false }, own = roomMode.box?.proj?.id || projOf(roomMode.box)?.id;
+    if (s.desk) return s;
+    if (SUB[view] === roomMode.kind) s.sub = view;
+    else if (view === 'project' && proj.id && proj.id === own) Object.assign(s, { project: proj.id, work: proj.work || '', tab: proj.work ? '' : proj.mem ? 'mem' : proj.tab || '', editing: !!proj.editing });
+    return s;
+  }
+  const same = (a, b) => !!a && ['key', 'desk', 'sub', 'work', 'tab', 'editing'].every(k => a[k] === b[k]);
+  /** 界面换了就记一笔；换回来的是上一个（点了页面里的「‹ 返回」），就退一格 */
+  function note() {
+    if (!roomMode) return;
+    const s = here();
+    if (same(trail.at(-1), s)) return;
+    if (same(trail.at(-2), s)) trail.pop(); else trail.push(s);
+    if (trail.length > 30) trail.shift();
+    const x = $('#g-bar .g-close'), t = trail.length > 1 ? '回上一个界面（Esc）' : '返回大楼（Esc）';
+    if (x && x.title !== t) { x.title = t; x.setAttribute('aria-label', t); }
+  }
+  function show(s) {
+    if (s.key === 'cal:') { click('#cal-link'); focusRoom({ kind: 'cal' }); return true; }
+    const r = L.rooms.find(x => roomKey(x) === s.key);
+    if (!r || s.desk && !L.desks.get(s.desk)) return false;   // 项目删了、人走了：再往前退
+    if (s.sub) { focusRoom(r); ({ box: () => window.MassBox.open(), rel: () => window.MassRelease.open(), git: () => window.MassGit.open() })[s.sub](); return true; }
+    enter(r, s.desk || undefined);
+    if (s.tab === 'mem') s.tab = '';   // 记忆那页是从房里点开的，回来就到房里
+    if (s.work) openProject(s.project, s.work);
+    else if (s.tab) { proj.tab = s.tab; renderProject(); }
+    s.editing = false;   // 改到一半走开的表单不重开
+    return true;
+  }
+  function back() {
+    if (!roomMode) return;
+    note();
+    trail.pop();
+    while (trail.length) { if (show(trail.at(-1))) return; trail.pop(); }
+    leave();
+  }
   // 关窗口：先让窗口往下收、淡出（和镜头拉远同时），收完再真的藏起来
   let leaveTimer = 0;
   function leave() {
     if (!roomMode) return;
-    roomMode = null;
+    roomMode = null; trail = [];
     const body = document.body;
     if (still.matches) body.classList.remove('g-room');
     else {
@@ -1439,7 +1480,7 @@
     titleEl = bar.firstChild;
     document.body.append(cv, labels, askBar, hud);
     $('#main').prepend(bar);
-    bar.lastChild.addEventListener('click', leave);
+    bar.lastChild.addEventListener('click', back);
     bar.addEventListener('click', e => { const b = e.target.closest('[data-p]'); if (b) click($(`#project .proj-title [data-act="${b.dataset.p}"]`)); });
     hud.addEventListener('click', e => {
       const b = e.target.closest('[data-act], [data-go]');
@@ -1469,7 +1510,7 @@
       aim({ x: cam.tx ?? cam.x, y: homeY, s: cam.ts ?? cam.s }, true);
       soon();
     }, { passive: false });
-    cv.addEventListener('click', e => { const { r, desk } = hit(e); if (r) enter(r, desk); else if (roomMode) leave(); });
+    cv.addEventListener('click', e => { const { r, desk } = hit(e); if (r) enter(r, desk); else if (roomMode) back(); });
     relayout();
     home(true);
     loadWeather(); setInterval(loadWeather, 15 * 60e3);
@@ -1500,7 +1541,7 @@
       else home(true);
       soon();
     });
-    addEventListener('keydown', e => { if (e.key === 'Escape' && roomMode && !document.querySelector('dialog[open]')) leave(); });
+    addEventListener('keydown', e => { if (e.key === 'Escape' && roomMode && !document.querySelector('dialog[open]') && !e.target.matches?.('.work-title-input, .new-work, #f-hotkey, #f-chatkey')) back(); });   // 那几个框自己认 Esc
     window.mass?.onEvent?.(e => { if (['changed', 'synced', 'busy', 'idle'].includes(e?.type)) loadTeam(); });
     setInterval(() => { if (on() && cv && !document.hidden) loadTeam(); }, 20000);
     setInterval(() => { if (on() && cv) soon(); }, 1000);   // 钟、天色

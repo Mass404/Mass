@@ -8,7 +8,7 @@ const path = require('path');
 const { execFile, execFileSync } = require('child_process');
 const { clear } = require('./fsturn');
 
-const IGNORE = ['bots/*/sessions/', 'bots/*/runs/', 'bots/*/runs.json', '*.tmp', '*.theirs-*', ''].join('\n');
+const IGNORE = ['bots/*/sessions/', 'bots/*/runs/', 'bots/*/runs.json', '*.tmp', '*.theirs-*', 'plugins/*/bin', 'plugins/*/out', 'plugins/*/install.log', '__pycache__/', ''].join('\n');
 
 function git(dir, args, { allowFail = false, input, env, binary = false } = {}) {
   return new Promise((resolve, reject) => {
@@ -303,4 +303,4 @@ async function syncUntilPushed(dir, opts) {
   throw new Error(last ? `这次没合上，下一轮再来：${last}` : '别的设备一直在推，过会儿再试');
 }
 
-module.exports = { syncUntilPushed, mergeJson, mergeLines, gitVersion };
+module.exports = { IGNORE, syncUntilPushed, mergeJson, mergeLines, gitVersion };

@@ -27,7 +27,7 @@ function make(dataDir) {
     log: ({ work, who, kind, text, ref: r }) => {
       const f = projects.find(d(), String(work));
       // 放行、指纹、用户说的发没发，只由 Mass 自己记，谁报的都不认
-      if (r && typeof r === 'object') { r = { ...r }; delete r.approved; delete r.approvedAll; delete r.hash; delete r.sent; delete r.notSent; }
+      if (r && typeof r === 'object') { r = { ...r }; delete r.approved; delete r.approvedAll; delete r.hash; delete r.sent; delete r.notSent; delete r.auto; }
       return { id: projects.log(d(), f.project.id, f.work.id, { who, kind, text, ref: r }).id };
     },
     done: ({ work, who, text }) => {

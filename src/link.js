@@ -25,16 +25,18 @@ const newKey = () => crypto.randomBytes(24).toString('hex');
 const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
 /**
- * 开门。key() 给本机现在的钥匙；onEvent(body, from) 处理收到的一条。
+ * 开门。key() 给本机现在的钥匙；onEvent(body, from) 处理收到的一条；onFile(req, res) 收文件（transfer.js）。
  * 返回 { close, port }；端口被占（另一个 Mass 开着）时 port 为 0，不抛错。
  */
-function serve({ key, onEvent, port = PORT, host = '0.0.0.0' }) {
+function serve({ key, onEvent, onFile, port = PORT, host = '0.0.0.0' }) {
   const server = http.createServer((req, res) => {
     const done = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(body ? JSON.stringify(body) : ''); };
     if (!privateV4(req.socket.remoteAddress)) return done(403, { error: 'lan only' });
-    if (req.method !== 'POST' || req.url !== '/event') return done(404, { error: 'not found' });
+    const file = onFile && req.url.startsWith('/file/');
+    if (!file && (req.method !== 'POST' || req.url !== '/event')) return done(404, { error: 'not found' });
     const k = key();
     if (!k || !same(req.headers.authorization || '', `Bearer ${k}`)) return done(401, { error: 'unauthorized' });
+    if (file) return onFile(req, res);
     let size = 0; const chunks = [];
     req.on('data', c => { size += c.length; if (size > MAX_BODY) { req.destroy(); return; } chunks.push(c); });
     req.on('end', () => {

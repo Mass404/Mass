@@ -1124,6 +1124,23 @@ async function fileLimitTests() {
   ok('合计超 20MB：只进前四个', names.join() === 'a.bin,b.bin,c.bin,d.bin', names.join());
   ok('合计超 20MB：第五个在 result 里写路径', resultB(id).includes(path.join(out(id), 'e.bin')) && !onRemote().includes(`${id}/files/e.bin`));
 
+  // ---- 派活那台能收局域网直传（登记过收件夹）：太大的排进要传的清单，交回里写它在那台的哪里
+  const regA = path.join(DB.data, 'devices', `${DA.id}.json`), regWas = fs.readFileSync(regA, 'utf8');
+  json(regA, { ...JSON.parse(regWas), inbox: 'D:\\收件夹', lan: { ips: ['127.0.0.1'], port: 9, key: 'k' } });
+  script['远程'] = async ({ prompt }) => {
+    const jid = /jobs-out[\\/]([a-z0-9]+)/.exec(prompt)[1];
+    fs.mkdirSync(path.join(out(jid), '成片'), { recursive: true });
+    fs.writeFileSync(path.join(out(jid), '成片', '宣传片.mp4'), Buffer.alloc(6 * MB));
+    fs.writeFileSync(path.join(out(jid), 'video.keys.pem'), Buffer.alloc(6 * MB));
+    return '片子剪好了';
+  };
+  id = await sent();
+  await B.work();
+  const queue = read(path.join(DB.userData, 'outbox.json'));
+  ok('大文件直传：交回里写着在派活那台的路径', resultB(id).includes(path.join('D:\\收件夹', id, '成片_宣传片.mp4')) && !onRemote().includes('宣传片'), resultB(id));
+  ok('大文件直传：排进要传的清单，像密钥的不排', queue.length === 1 && queue[0].to === DA.id && queue[0].name === `${id}/成片_宣传片.mp4` && queue[0].size === 6 * MB, JSON.stringify(queue));
+  fs.writeFileSync(regA, regWas);
+
   // ---- 链接一律跳过
   const secret = path.join(root, 'secret-dir');
   fs.mkdirSync(secret, { recursive: true });

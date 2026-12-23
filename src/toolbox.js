@@ -1,6 +1,6 @@
 // 工具房的两个架子。
 // 工具箱：外面找到的开源库、工具、素材、数据集。数据目录/toolbox/<编号>.json，一样一个文件；工作台读写的是同一个文件夹，字段和规矩别单方面改。
-// 插件：我们自己的成套工具。数据目录/plugins.json：[{ id, name, group, what, how, at: { 电脑编号: 文件夹 }, createdAt, updatedAt }]，文件夹各台电脑不一样，按电脑记。
+// 插件：我们自己的成套工具。代码在 数据目录/plugins/<编号>/ 的由 plugins.js 管（own），别的只记文件夹。名单 数据目录/plugins.json：[{ id, name, group, what, how, at: { 电脑编号: 文件夹 }, createdAt, updatedAt }]，文件夹各台电脑不一样，按电脑记。
 const fs = require('./fsturn');
 const path = require('path');
 const crypto = require('crypto');
@@ -141,9 +141,9 @@ function plugins(dir) {
 }
 function writePlugins(dir, v) { fs.writeFileSync(plugFile(dir) + '.tmp', JSON.stringify(v, null, 1)); fs.renameSync(plugFile(dir) + '.tmp', plugFile(dir)); }
 /** 这台电脑上在哪、在不在，README 有没有 */
-function placed(p, device) {
-  const at = p.at?.[device] || '', here = !!at && fs.existsSync(at), readme = here && ['README.md', 'readme.md'].map(n => path.join(at, n)).find(f => fs.existsSync(f)) || '';
-  return { ...p, path: at, here, readme };
+function placed(p, device, own = null) {
+  const at = own?.dir || p.at?.[device] || '', here = !!at && fs.existsSync(at), readme = here && ['README.md', 'readme.md'].map(n => path.join(at, n)).find(f => fs.existsSync(f)) || '';
+  return { ...p, path: at, here, readme, ...(own ? { how: (own.how || p.how).replaceAll('{run}', own.cmd), own } : {}) };
 }
 function savePlugin(dir, a, device, now) {
   const all = plugins(dir), old = a.id ? all.find(p => p.id === a.id) : null, t = stamp(now);
@@ -168,17 +168,17 @@ function dropPlugin(dir, id) { const all = plugins(dir); if (!all.some(p => p.id
 const hit = (texts, q) => { const h = texts.join('\n').toLowerCase(); return str(q).toLowerCase().split(/[\s,，]+/).filter(Boolean).every(w => h.includes(w)); };
 const boxText = i => [i.name, i.summary, i.why, i.verdict, i.notes, i.kind, i.license, i.url, ...i.tags, ...i.projects, i.repo?.description], plugText = p => [p.id, p.name, p.group, p.what, p.how];
 const line = i => `${i.id}  ${i.name}  [${i.kind} · ${i.status} · ${i.use}]  ${i.summary.slice(0, 90)}${i.url ? `  ${i.url}` : ''}`;
-const plugLine = p => `${p.id}  ${p.name}  [插件 · ${p.here ? '这台电脑有' : '这台电脑没有'}]  ${p.what.slice(0, 90)}`;
-async function act(dir, a, { who, device, fetch }) {
+const plugLine = p => `${p.id}  ${p.name}  [插件 · ${p.own ? (p.own.state === '好了' ? '这台电脑能用' : `这台电脑${p.own.state}`) : p.here ? '这台电脑有' : '这台电脑没有'}]  ${p.what.slice(0, 90)}`;
+async function act(dir, a, { who, device, fetch, own = () => null }) {
   const action = a.action || 'find';
   if (action === 'find') {
-    const ps = plugins(dir).map(p => placed(p, device)).filter(p => hit(plugText(p), a.q)), is = read(dir).filter(i => hit(boxText(i), a.q) && (!a.kind || i.kind === a.kind) && (!a.status || i.status === a.status));
+    const ps = plugins(dir).map(p => placed(p, device, own(p.id))).filter(p => hit(plugText(p), a.q)), is = read(dir).filter(i => hit(boxText(i), a.q) && (!a.kind || i.kind === a.kind) && (!a.status || i.status === a.status));
     const rows = [...(a.kind || a.status ? [] : ps.map(plugLine)), ...is.map(line)], page = Math.max(1, Number(a.page) || 1), per = 15;
     return rows.length ? `${rows.slice((page - 1) * per, page * per).join('\n')}${rows.length > page * per ? `\n还有 ${rows.length - page * per} 样，page 填 ${page + 1}` : ''}` : '没有对得上的。少写几个词再试；真没有就去外面找，找到了记进来';
   }
   if (action === 'get') {
     const p = plugins(dir).find(x => x.id === a.id);
-    if (p) { const v = placed(p, device); return [`${v.name}（插件，${v.group}）`, v.what, v.how && `怎么用：${v.how}`, v.here ? `文件夹：${v.path}` : '这台电脑没有装', v.readme && `细节先读：${v.readme}`].filter(Boolean).join('\n'); }
+    if (p) { const v = placed(p, device, own(p.id)); return [`${v.name}（插件，${v.group}）`, v.what, v.how && `怎么用：${v.how}`, v.own && v.own.state !== '好了' && `这台电脑还不能用：${v.own.state}。要下载安装，请用户在工具房的插件里点`, v.here ? `文件夹：${v.path}` : '这台电脑没有装', v.readme && `细节先读：${v.readme}`].filter(Boolean).join('\n'); }
     const i = get(dir, a.id);
     return [line(i), i.why && `为什么记：${i.why}`, i.verdict && `心得：${i.verdict}`, `许可证：${i.license || '没写'}（${i.use}${i.useSet ? '，人定的' : `：${USES[i.use]}`}）`, staleOf(i.repo), i.projects.length && `用在：${i.projects.join('、')}`, i.notes && `备注：${i.notes}`].filter(Boolean).join('\n');
   }

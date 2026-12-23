@@ -841,6 +841,7 @@ async function renderProject() {
   const mem = proj.mem;
   const pro = p.pro ? await call(window.mass.roomWorks(p.room)) : null;
   proj.room = pro;
+  proj.advice = p.room === 'publishing' ? await window.mass.release('advice').then(r => (r.ok ? r.value : []), () => []) : [];
   await inboxLoad;   // 谁在做这件事从那里来
   [projData, projMem] = await Promise.all([fetchProjData(p), call(window.mass.projectMemory(p.id, mem ? { kind: mem.kind, q: mem.q } : {})), window.MassPosts?.load()]);
   if (view !== 'project' || proj.id !== id || proj.mem !== mem) return;
@@ -868,6 +869,12 @@ async function renderProject() {
   const field = box.querySelector('.work-title-input, .new-work');
   if (field) { field.focus(); field.select(); }
   if (work) loadEvTraces();
+}
+
+// 发行部：等你定的策略建议放最上面，点开看为什么、要花多少（releaseui.js）
+function adviceHtml() {
+  const l = (proj.advice || []).filter(x => x.status === '等你定');
+  return l.length ? `<h3>策略建议，等你定</h3>${l.slice(0, 3).map(x => `<div class="pw-row" data-act="p-rel" data-tab="advice" data-id="${esc(x.id)}"><span class="pw-title">${esc(x.title)}</span><span class="pw-wait">${esc(x.game)}</span></div>`).join('')}${l.length > 3 ? `<button class="link-quiet" data-act="p-rel" data-tab="advice">还有 ${l.length - 3} 条</button>` : ''}<h3>在做的事</h3>` : '';
 }
 
 // 进行中的事按 group 分组：没有 group 的放最前，组内按 order（有的话）再按最近动静排
@@ -916,7 +923,7 @@ function projectHtml(p) {
   const back = t => `<h3><button class="link-quiet" data-act="p-tab" data-tab="">‹ 返回</button>${t}</h3>`;
   const maint = p.room === 'legacy' ? projects.filter(x => x.maint) : [];
   const now = () => `<h3>${p.room === 'editorial' ? '稿件' : '进行中'}<button class="link-quiet h3-add" data-act="p-add">＋ ${p.room === 'editorial' ? '新开一篇' : '新开一件'}</button></h3>${proj.adding ? '<input class="new-work" autocomplete="off" aria-label="新事">' : ''}
-    ${mine.map(row).join('')}${openGroups(open.filter(w => !mine.includes(w)), row)}${open.length || proj.adding ? '' : '<p class="muted">没有进行中的事</p>'}
+    ${adviceHtml()}${mine.map(row).join('')}${openGroups(open.filter(w => !mine.includes(w)), row)}${open.length || proj.adding ? '' : '<p class="muted">没有进行中的事</p>'}
     ${p.room === 'legacy' ? `<h3>接管的项目</h3>${maint.map(x => `<div class="pw-row" data-act="p-goto" data-id="${esc(x.id)}"><span class="pw-title">${esc(x.name)}</span>${x.open ? `<span class="pw-wait">${x.open} 件没做完</span>` : ''}</div>`).join('') || '<p class="muted">还没有。项目「改」里选「不再开发新内容」就交过来了。</p>'}` : ''}`;
   // 专业办公室：不放自己的事，列这间的人手上没做完的，点开到那个项目里看
   const craft = () => `<h3>手上的活</h3>${(proj.room || []).map(w => `<div class="pw-row" data-act="p-goto" data-id="${esc(w.project)}" data-work="${esc(w.id)}"><span class="pw-title">${esc(w.title)}</span><span class="pw-wait">${esc(w.projectName)}</span></div>`).join('') || '<p class="muted">手上没有活。派活在项目的事里点「派给…」，或者跟主管说。</p>'}`;
@@ -927,7 +934,7 @@ function projectHtml(p) {
   return `<div class="pj" data-room="${esc(p.room)}"><div class="proj-title"><button data-act="p-edit">改</button><button data-act="p-new">＋ 新项目</button></div>
     <div class="pj-main">${main}</div>
     <aside class="pj-side">${window.MassPosts?.html(p.id) || ''}</aside>
-    <footer class="pj-foot">${p.room === 'publishing' ? '<button class="link-quiet" data-act="p-rel" data-tab="keys">激活码</button><button class="link-quiet" data-act="p-rel" data-tab="contacts">联系人</button>' : p.room === 'code' ? '<button class="link-quiet" data-act="p-git">代码仓库</button>' : ''}${done.length ? `<button class="link-quiet" data-act="p-tab" data-tab="done">做完的 ${done.length}</button>` : ''}${who.length ? `<button class="link-quiet" data-act="p-tab" data-tab="people">参与的人 ${who.length}</button>` : ''}${memN ? `<button class="link-quiet" data-act="p-mem" data-kind="${MEM_KINDS.find(k => projMem.counts[k])}">记忆 ${memN}</button>` : ''}${total ? `<span>${total}</span>` : ''}</footer></div>`;
+    <footer class="pj-foot">${p.room === 'publishing' ? '<button class="link-quiet" data-act="p-rel" data-tab="advice">策略建议</button><button class="link-quiet" data-act="p-rel" data-tab="keys">激活码</button><button class="link-quiet" data-act="p-rel" data-tab="contacts">联系人</button>' : p.room === 'code' ? '<button class="link-quiet" data-act="p-git">代码仓库</button>' : ''}${done.length ? `<button class="link-quiet" data-act="p-tab" data-tab="done">做完的 ${done.length}</button>` : ''}${who.length ? `<button class="link-quiet" data-act="p-tab" data-tab="people">参与的人 ${who.length}</button>` : ''}${memN ? `<button class="link-quiet" data-act="p-mem" data-kind="${MEM_KINDS.find(k => projMem.counts[k])}">记忆 ${memN}</button>` : ''}${total ? `<span>${total}</span>` : ''}</footer></div>`;
 }
 
 // 办公室的背景，game.js 按它画
@@ -1078,7 +1085,7 @@ $('#project').addEventListener('click', async e => {
       return;
     }
     if (act === 'p-git') return window.MassGit.open();
-    if (act === 'p-rel') return window.MassRelease.open(b.dataset.tab);
+    if (act === 'p-rel') return window.MassRelease.open(b.dataset.tab, b.dataset.id);
     if (act === 'p-tab') { proj.tab = b.dataset.tab; proj.editing = false; return renderProject(); }
     if (act === 'p-mem') { proj.mem = { kind: b.dataset.kind, q: proj.mem?.q || '', open: null }; return renderProject(); }
     if (act === 'p-mem-back') { proj.mem = null; return renderProject(); }
@@ -1201,8 +1208,10 @@ window.mass.onEvent(e => {
   if (e.type === 'chatReset') { if (e.botId === current && view === 'chat') selectBot(current); return; }
   if (e.type === 'update') { refreshVersion(); return; }
   if (e.type === 'features') { window.mass.features().then(r => r.ok && showFeatures(r.value)); return; }
+  if (e.type === 'files') { filesSoon(); return; }
   if (e.type === 'sync-step') { showSyncStep(e.step, e.state); return; }
   if (e.type === 'synced') {
+    if (view === 'settings' && document.activeElement?.id !== 's-note') refreshDevices();   // 别的电脑可能刚登记上来
     loadProjects(); loadBots().then(() => { loadInbox(); if (current && view === 'chat' && panel) loadPanel(); }); refreshAccount();
     // 「每台电脑」的 bot：别台刚说的同步过来了，没在出字就重新拿一遍对话
     const b = bots.find(x => x.id === current);
@@ -1626,6 +1635,25 @@ document.addEventListener('keydown', e => {
   if (save) { e.preventDefault(); e.target.form.requestSubmit(save); }
 });
 
+// 弹窗点外面也能关（12-22 用户）。按下和松开都在外面才算：在框里拖选文字、松手拖出去的不算。
+// 改过还没保存的先提醒一下，再点一次才关
+{
+  const outside = e => { const d = e.target; if (d.tagName !== 'DIALOG' || !d.open) return null; const r = d.getBoundingClientRect(); return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom ? d : null; };
+  let down = null;
+  const touch = e => { const d = e.target.closest?.('dialog'); if (d) { d.dataset.touched = '1'; delete d.dataset.warned; } };
+  document.addEventListener('pointerdown', e => { down = outside(e); }, true);
+  document.addEventListener('input', touch, true);
+  document.addEventListener('click', e => {
+    if (e.target.closest?.('.bd-pill, #bot-dialog [data-kind], #f-allow button, #f-allow-add, #f-pick')) touch(e);
+    const d = outside(e);
+    if (!d || d !== down) return;
+    const err = d.querySelector('.error'), save = d.querySelector('button[value="save"]');
+    if (save && err && d.dataset.touched && !d.dataset.warned) { d.dataset.warned = '1'; err.textContent = '改了还没保存，再点一次外面就不要了'; return; }
+    d.close();
+  }, true);
+  document.addEventListener('close', e => { if (e.target.tagName === 'DIALOG') { delete e.target.dataset.touched; delete e.target.dataset.warned; } }, true);
+}
+
 $('#bot-form').addEventListener('submit', async event => {
   if (event.submitter?.value !== 'save') return;
   event.preventDefault();
@@ -1697,9 +1725,43 @@ function renderDevices(state) {
       const notes = (d.notes || []).map((n, i) => `<span class="chip note">${esc(n)}<button type="button" data-note="${i}" aria-label="去掉">×</button></span>`).join('');
       body += line('备注', `${notes}<span class="note-add"><input id="s-note" autocomplete="off" placeholder="给 bot 记一条这台电脑的事"><button type="button" class="link-quiet" id="s-note-add">记一条</button></span>`);
     }
-    return `<div class="dev-card${me ? ' me' : ''}"><div class="dev-head"><b>${esc(d.name)}</b>${me ? '<span class="dev-tag">本机</span>' : ''}</div>${body}</div>`;
+    return `<div class="dev-card${me ? ' me' : ''}"><div class="dev-head"><b>${esc(d.name)}</b>${me ? '<span class="dev-tag">本机</span>' : ''}<button type="button" class="link-quiet dev-send" data-file="${me ? 'inbox' : 'send'}" data-to="${esc(d.id)}">${me ? '打开收到的文件' : '传文件过去'}</button></div>${body}<div class="dev-files" data-dev="${esc(d.id)}"></div></div>`;
   }).join('');
+  drawFiles();
 }
+
+/** 两台直接传的文件：要传的写在那台的卡上，收到的写在本机的卡上，各最多四行 */
+const bytes = n => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
+async function drawFiles() {
+  const r = await window.mass.files('view');
+  if (!r.ok) return;
+  const v = r.value, me = appState.device.id, going = x => ['在传', '排队'].includes(x.state);
+  const row = (name, side, act = '', title = '') => `<div class="dev-file"><span class="df-n" title="${esc(title || name)}">${esc(name)}</span><span class="df-s">${esc(side)}</span>${act}</div>`;
+  const btn = (act, key, text) => `<button type="button" class="link-quiet" data-file="${act}" data-key="${esc(key)}">${text}</button>`;
+  for (const el of document.querySelectorAll('#s-devices .dev-files')) {
+    const id = el.dataset.dev, send = el.closest('.dev-card').querySelector('.dev-send');
+    if (id === me) { el.innerHTML = v.got.slice(0, 4).map(x => row(x.name, bytes(x.size), btn('show', x.path, '在哪'), x.path)).join(''); continue; }
+    send.hidden = !v.can.includes(id);
+    const l = v.out.filter(x => x.to === id);
+    el.innerHTML = [...l.filter(going), ...l.filter(x => !going(x))].slice(0, 4).map(x => {
+      const name = x.name.split('/').pop();
+      if (x.state === '在传') return row(name, x.sent ? `${Math.floor(x.sent / Math.max(1, x.size) * 100)}%，共 ${bytes(x.size)}` : '准备中', btn('drop', x.key, '不传了'));
+      if (x.state === '排队') return row(name, x.note || '排队', btn('drop', x.key, '不传了'));
+      if (x.state === '传完') return row(name, `传好了，${bytes(x.size)}`, btn('drop', x.key, '划掉'), `在那台的 ${x.path}`);
+      return row(name, `没传成：${x.note}`, btn('again', x.key, '再试') + btn('drop', x.key, '划掉'));
+    }).join('');
+  }
+}
+let filesTimer = 0;
+const filesSoon = () => { if (view === 'settings' && !filesTimer) filesTimer = setTimeout(() => { filesTimer = 0; drawFiles(); }, 150); };
+// 文件拖到那台的卡上就传
+for (const t of ['dragover', 'dragleave', 'drop']) $('#s-devices').addEventListener(t, async e => {
+  const card = e.target.closest('.dev-card'), send = card?.querySelector('.dev-send[data-file="send"]:not([hidden])');
+  if (!send || !e.dataTransfer?.types.includes('Files')) return;
+  e.preventDefault();
+  card.classList.toggle('over', t === 'dragover');
+  if (t === 'drop') { await call(window.mass.files('send', { to: send.dataset.to, files: window.mass.pathsOf(e.dataTransfer.files) })); drawFiles(); }
+});
 
 async function refreshDevices() {
   appState = await call(window.mass.state());
@@ -1707,6 +1769,13 @@ async function refreshDevices() {
 }
 
 $('#s-devices').addEventListener('click', async e => {
+  const f = e.target.closest('[data-file]');
+  if (f) {
+    const { file: op, key, to } = f.dataset;
+    if (op === 'inbox') await call(window.mass.files('open')); else if (op === 'show') await call(window.mass.files('open', { path: key }));
+    else await call(window.mass.files(op, { key, to }));
+    return drawFiles();
+  }
   const x = e.target.closest('[data-note]');
   if (x) { await call(window.mass.removeDeviceNote(+x.dataset.note)); return refreshDevices(); }
   if (e.target.id === 's-note-add') {
@@ -1768,7 +1837,7 @@ function closeSettings() {
   else $('#inbox-link').click();
 }
 $('#settings-close').addEventListener('click', closeSettings);
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && view === 'settings' && !document.querySelector('dialog[open]')) closeSettings(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && view === 'settings' && !document.body.classList.contains('g-on') && !document.querySelector('dialog[open]')) closeSettings(); });
 
 // 同步进度：第几步 / 共几步 + 一条进度条；同步完换回「同步于 几点」
 function showSyncStep(step, st) {
@@ -2292,13 +2361,16 @@ function showFeatures(f) {
   $('#f-codex-act').textContent = !cx.installed ? '安装' : '登录';
   $('#f-codex-act').dataset.act = !cx.installed ? 'install' : 'login';
   const cc = f.claude || {};
-  $('#f-claude-state').textContent = !cc.installed ? '没装' : !cc.loggedIn ? '没登录' : cc.old ? '旧了，没有最新型号' : '可以用';
-  $('#f-claude-act').hidden = cc.installed && cc.loggedIn && !cc.old;
+  $('#f-claude-state').textContent = cc.busy ? cc.step : cc.error ? cc.error : !cc.installed ? '没装' : !cc.loggedIn ? '没登录' : cc.old ? '旧了，没有最新型号' : '可以用';
+  $('#f-claude-act').hidden = cc.busy || cc.installed && cc.loggedIn && !cc.old;
   $('#f-claude-act').textContent = !cc.installed ? '安装' : !cc.loggedIn ? '登录' : '更新';
   $('#f-claude-act').dataset.act = !cc.installed || cc.loggedIn ? 'install' : 'login';
   const ag = f.agy || {};
-  $('#f-agy-state').textContent = !ag.installed ? '没装' : !ag.loggedIn ? '没登录' : `${ag.models} 个模型`;
-  $('#f-agy-act').hidden = ag.installed && ag.loggedIn;
+  const vd = f.video || {};
+  $('#f-video-state').textContent = vd.busy ? vd.step : vd.error || (vd.ready ? '能用' : '没装');
+  $('#f-video-act').hidden = vd.busy || vd.ready;
+  $('#f-agy-state').textContent = ag.busy ? ag.step : ag.error ? ag.error : !ag.installed ? '没装' : !ag.loggedIn ? '没登录' : `${ag.models} 个模型`;
+  $('#f-agy-act').hidden = ag.busy || ag.installed && ag.loggedIn;
   $('#f-agy-act').textContent = !ag.installed ? '安装' : '登录';
   $('#f-agy-act').dataset.act = !ag.installed ? 'install' : 'login';
   // 正在登录：状态换成「等浏览器授权」，动作换成「打开」（浏览器没弹出来时用）；要授权码时多一行输入框
@@ -2438,6 +2510,7 @@ $('#f-claude-act').addEventListener('click', async e => {
   const act = e.target.dataset.act;
   await call(act === 'install' ? window.mass.installClaude() : act === 'open' ? window.mass.loginOpen('claude') : window.mass.loginClaude());
 });
+$('#f-video-act').addEventListener('click', () => call(window.mass.installVideo()));
 $('#f-agy-act').addEventListener('click', async e => {
   e.preventDefault();
   const act = e.target.dataset.act;

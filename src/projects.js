@@ -361,8 +361,8 @@ function log(dataDir, projectId, workId, { who, kind, text, ref, ...extra }, opt
   return e;
 }
 
-function done(dataDir, projectId, workId, { who, text } = {}) {
-  const e = makeEvent(who || '你', '完成', text || '完成');
+function done(dataDir, projectId, workId, { who, text, ref } = {}) {
+  const e = makeEvent(who || '你', '完成', text || '完成', { ref });
   return update(dataDir, projectId, workId, w => { w.events.push(e); w.status = 'done'; w.waiting = ''; });
 }
 

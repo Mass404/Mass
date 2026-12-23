@@ -195,6 +195,14 @@ async function mainTests() {
     ok('边界：.. 走不出去', !!g('read', { path: path.join(dir, '..', '..', 'keys.json') }));
     ok('边界：别的 bot 的附图读不到', !!g('read', { path: path.join(root, 'cx', 'abc12345.png') }));
     ok('边界：定时 / 同事的运行没有这一项', !!M.hooksFor('cc', M.delegation.owner()).guard('read', { path: file }));
+    // 另一台传来的文件（transfer.js 的收件夹）：正式模型能读不能写，免费档读不了
+    const inbox = path.join(userData, 'received'), clip = path.join(inbox, '片子.mp4'), can = t => !M.hooksFor('cc', M.delegation.owner()).guard(t, { path: clip });
+    const botFile = path.join(data, 'bots', 'cc', 'bot.json'), was = fs.readFileSync(botFile, 'utf8');
+    fs.mkdirSync(inbox); fs.writeFileSync(clip, 'x');
+    ok('收件夹：能读，不能写', can('read') && !can('write'));
+    fs.writeFileSync(botFile, JSON.stringify({ ...JSON.parse(was), model: 'gemini/x' }));
+    ok('收件夹：免费档读不了', !can('read'));
+    fs.writeFileSync(botFile, was); fs.rmSync(inbox, { recursive: true });
   } finally { os.tmpdir = real; }
 
   // ---- 界面和收尾看到的

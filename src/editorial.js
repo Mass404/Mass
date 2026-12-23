@@ -156,8 +156,22 @@ function unsent(w, planned = []) {
   return [...new Set([...want, ...planned])].filter(p => !sent.has(p));
 }
 
+// 标题里写着要发的平台：标题说发四处，就等四处都发了
+const NAMED = { 小黑盒: /小黑盒/, 公众号: /公众号/, 小红书: /小红书/, X: /(^|[^A-Za-z])X(?![A-Za-z])/, B站: /B ?站/, 抖音: /抖音/, 知乎: /知乎/, TikTok: /TikTok/i, YouTube: /YouTube/i };
+/**
+ * 都发出去了、可以收尾了（12-23 用户：发完的一直挂在稿件里）。要发的一处不剩，没有填好等点的、也没有说不准的；
+ * 最后一次发出去之后又派了活、又重开过的，是还有别的事，不收。
+ */
+function finished(w, planned = []) {
+  const ev = w.events || [], sent = projects.sentOn(w);
+  if (w.status === 'done' || !sent.length || projects.readyOn(w).length || projects.doubts(w).length || unsent(w, planned).length) return false;
+  if (Object.entries(NAMED).some(([p, re]) => re.test(w.title || '') && !sent.includes(p))) return false;
+  const last = [...ev].reverse().find(e => e.kind === '动手' && e.ref?.platform && (e.ref.url || e.ref.sent) || ['派活', '问'].includes(e.kind) || (e.kind === '备注' && e.text === '重开'));
+  return last?.kind === '动手';
+}
+
 const GRACE = 10 * 60e3;   // 点错了还来得及重开
-/** 清掉本机里已经做完的稿子的素材。只认用户自己点的完成：bot、外部 agent 标的不算。查不到是哪件事的、正有人做的不动。返回清了哪几件 */
+/** 清掉本机里已经做完的稿子的素材。只认用户自己点的完成，和各处都发完后 Mass 自动收的尾（ref.auto）：bot、外部 agent 标的不算。查不到是哪件事的、正有人做的不动。返回清了哪几件 */
 function sweep(localDir, { works, busy = () => false, now = Date.now() }) {
   const root = path.join(localDir, 'editorial-media'), gone = [];
   let names = [];
@@ -168,7 +182,7 @@ function sweep(localDir, { works, busy = () => false, now = Date.now() }) {
     const w = by.get(name);
     if (!w || w.status !== 'done' || busy(w.id)) continue;
     const end = [...w.events].reverse().find(e => e.kind === '完成');
-    if (end?.who !== '你' || !(now - Date.parse(end.at) >= GRACE)) continue;
+    if (!(end?.who === '你' || end?.ref?.auto) || !(now - Date.parse(end.at) >= GRACE)) continue;
     fs.rmSync(path.join(root, name), { recursive: true, force: true });
     gone.push(w.id);
   }
@@ -215,4 +229,4 @@ async function archive({ dir, transport, works, device = '' }) {
   throw new Error('推不上去：另一台一直在推，过会儿再试');
 }
 
-module.exports = { REPO, isPiece, pieceOf, fileOf, render, mediaDir, unsent, sweep, archive, safe, split, join, outlineOf, withTitle, plan, rewritePrompt, parseSections, applyPlan, titlesPrompt, parseTitles, outlinePrompt, parseOutline, versionsOf, draftOutline };
+module.exports = { REPO, isPiece, pieceOf, fileOf, render, mediaDir, unsent, finished, sweep, archive, safe, split, join, outlineOf, withTitle, plan, rewritePrompt, parseSections, applyPlan, titlesPrompt, parseTitles, outlinePrompt, parseOutline, versionsOf, draftOutline };
