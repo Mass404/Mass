@@ -1,6 +1,7 @@
 // 给实习生看网页用：只发 GET，不带登录和 cookie，只看公开网站，回文字。本机和内网的地址不看（Mass 自己的接口、路由器都在那边）。
 const dns = require('dns').promises;
 const netmod = require('net');
+const offlimits = require('./offlimits');
 
 const MAX_BYTES = 3e6, PAGE = 12000, HOPS = 5;
 
@@ -19,6 +20,8 @@ async function check(raw, lookup = h => dns.lookup(h, { all: true })) {
   try { u = new URL(String(raw).trim()); } catch { throw new Error('网址不对，要写全，比如 https://example.com/page'); }
   if (!['http:', 'https:'].includes(u.protocol)) throw new Error('只能看 http 和 https 的网页');
   if (u.username || u.password) throw new Error('网址里不能带用户名和密码');
+  const off = offlimits.check('web_read', { url: u.href });
+  if (off) throw new Error(off);
   const h = u.hostname.replace(/\.$/, '').toLowerCase(), no = '这是本机或内网的地址，不能看';
   if (netmod.isIP(h.replace(/^\[|\]$/g, ''))) { if (privateIp(h)) throw new Error(no); return u; }
   if (!h.includes('.') || /(^|\.)(localhost|local|lan|internal|intranet|home|test|arpa)$/.test(h)) throw new Error(no);

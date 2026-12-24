@@ -11,6 +11,7 @@ const store = require('./store');
 const place = require('./place');
 const boundary = require('./boundary');
 const chrome = require('./chrome');
+const offlimits = require('./offlimits');
 const calendar = require('./calendar');
 const steamkeys = require('./steamkeys');
 const contacts = require('./contacts');
@@ -256,7 +257,7 @@ let gitVer = '';   // 查到过就不再查；没装 git 的每次登记再看�
 
 // ---------------------------------------------------------------- 额度
 // 每 10 分钟问一次，跑完一件活、打开机房或人事部时也问（离上次不到 1 分钟就不问）。随设备登记同步，另一台的 bot 看那台的数。
-const quotas = {};   // { codex: { tiers, credits?, at, error? } }：问不到时留着上次的数，只记下为什么
+const quotas = {};   // { codex: { tiers, credits?, at, error?, none? } }：问不到时留着上次的数，只记下为什么；none 是官方本来就不给查，不算出错
 let quotaBusy = null, quotaAt = 0;
 // Claude Code 更新了就换新的，不用重启 Mass。一天看两次（12-22 用户定）；正用着的那版被更新删掉了就提前看，最多十分钟一次
 let claudeSeen = Date.now();   // 启动时引擎自己找过一次
@@ -276,7 +277,7 @@ function refreshQuota(minMs = 60e3) {
   const before = JSON.stringify(quotas);
   quotaBusy = Promise.all(Object.entries(asks).map(async ([k, ask]) => {
     try { quotas[k] = { ...await ask(), at: new Date().toISOString() }; }
-    catch (e) { quotas[k] = { ...quotas[k], ...(Object.keys(e.ids || {}).length ? { ids: e.ids } : {}), error: redact(e.message || String(e)), shape: e.shape || '' }; }
+    catch (e) { quotas[k] = { ...(e.none ? {} : quotas[k]), none: !!e.none, ...(Object.keys(e.ids || {}).length ? { ids: e.ids } : {}), error: redact(e.message || String(e)), shape: e.shape || '' }; }
   })).then(() => { quotaBusy = null; if (JSON.stringify(quotas) !== before) notifyChanged(''); return true; });
   return quotaBusy;
 }
@@ -317,7 +318,7 @@ function healthOf() {
   } catch { out.github = { login: null }; }
   out.sync = { on: !!syncTarget(), at: syncState.at, error: syncState.error || null };
   try { const v = vaultView(); out.keys = { has: Object.fromEntries(PROVIDERS.map(p => [p, !!readKey(p)])), vault: v.inRepo, auto: v.auto, stale: v.stale }; } catch {}
-  out.quotaErrors = Object.fromEntries(Object.entries(quotas).filter(([, q]) => q.error).map(([k, q]) => [k, String(q.error).slice(0, 120) + (q.shape ? `；它回的是：${q.shape}` : '')]));
+  out.quotaErrors = Object.fromEntries(Object.entries(quotas).filter(([, q]) => q.error && !q.none).map(([k, q]) => [k, String(q.error).slice(0, 120) + (q.shape ? `；它回的是：${q.shape}` : '')]));
   return out;
 }
 function registerDevice() {
@@ -467,13 +468,17 @@ async function browserGuard(command) {
   if (s === 'none') return '这台电脑没装 Chrome，用不了浏览器：停下来告诉用户';
   if (s === 'off') return '用户的 Chrome 还没打开连接开关。停下来告诉用户：到 Mass 工具房「浏览器」那一行点「连上」，照着勾上再叫你接着做。不要另开别的浏览器';
   if (s === 'closed') { openChrome(); return '用户的 Chrome 刚才没开，已经打开了，等 5 秒再跑一次这条命令'; }
+  const no = await joinChrome();
+  if (no === 'no') return '用户没允许连他的 Chrome。停下来告诉用户，不要再试';
+  if (no === 'late') return 'Chrome 弹窗等用户点「允许」，等了 4 分钟没人点。停下来告诉用户：点了允许再叫你接着做。不要再试';
   return chrome.refuse(command, tabsNow());
 }
-/** 命令跑完：用户自己开的页不给 bot 看；Chrome 在等用户点允许就提醒一声 */
-let asked = 0;
+/** 几个 bot 同时要用就等同一次；接上过就只问一下还连着没有（几十毫秒） */
+let joining = null;
+const joinChrome = () => (joining ||= chrome.connect(browserCli(), { onAsk: () => notifyUser('Chrome 在等你点「允许」', 'bot 要用你的 Chrome。去 Chrome 里点一下允许，它就接着做。') }).finally(() => { joining = null; }));
+/** 命令跑完：用户自己开的页不给 bot 看 */
 async function browserSeen(command, text) {
   if (!chrome.calls(command).length) return text;
-  if (/waiting for remote-debugging approval/.test(text) && Date.now() - asked > 60000) { asked = Date.now(); notifyUser('Chrome 在等你点「允许」', 'bot 要用你的 Chrome。点了允许它就接着做。'); }
   return chrome.hideTabs(command, text, tabsNow());
 }
 
@@ -490,12 +495,13 @@ function browserText() {
   if (!featureOn('browser') || !browserReady()) return '';
   return [
     '浏览器：用 agent-browser 命令上网。接的是用户自己平常用的 Chrome，用户登录过的网站都是登录状态。第一次用先跑 `agent-browser skills get core` 看用法。',
-    '里面有用户自己开着的页，只动你自己开的：`agent-browser tab new --label <短名> <网址>` 开新页（短名必须写），`agent-browser tab <短名>` 切回去，`agent-browser tab list` 看有哪些；查资料、预览这类临时页用完 `tab close <短名>`。开新页前先 tab list，已经开着的就切过去，别重复开。不要在 eval 里 window.open。',
+    '里面有用户自己开着的页，只动你自己开的：`agent-browser tab new --label <短名> <网址>` 开新页（短名必须写），`agent-browser tab <短名>` 切回去，`agent-browser tab list` 看有哪些（单独跑，不存文件不接管道）；查资料、预览这类临时页用完 `tab close <短名>`。开新页前先 tab list，已经开着的就切过去，别重复开。不要在 eval 里 window.open。',
     'Mass 已经接好：命令里不要加 --session、--profile、--cdp，不要 `agent-browser close`（会断开），不导出 cookies。所有 bot 共用这一个 Chrome。',
-    '第一次接上时 Chrome 会弹窗问用户允不允许。命令报「waiting for remote-debugging approval」就是在等用户点：隔一会儿再跑一次；三次都没人点就停下来告诉用户。',
+    '第一次接上时 Chrome 会弹窗问用户允不允许，Mass 会提醒用户、替你等（最多 4 分钟），这条命令慢是正常的，不要中途放弃重跑。',
     '遇到要登录、人机验证的页面：停下来告诉用户，在他的 Chrome 里那一页登录或点一下，不要自己填账号密码、不要反复刷新。',
     '不要改浏览器的可视区域（set viewport）；要整页图用 screenshot --full。',
     '要用户审核或确认的页面（发布、提交、付款这类）：填好就停，不点最后那个按钮，标签页留着给用户。',
+    '小红书不许碰：不打开、不搜索、不填写、不看数据（它警告过账号用工具自动操作）。只备材料，由用户自己发。',
     '下载视频用 yt-dlp（-o 指到你能用的文件夹）；要登录才能下的就告诉用户。',
   ].join('\n');
 }
@@ -751,6 +757,8 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
     ...(kbOn(bot()) ? { note: a => { const r = kb.note(dataDir(), { ...a, by: bot().name }, bot().profile.gear || []); notifyChanged(botId); return r; } } : {}),
     // 用浏览器的命令要先问 Chrome 哪些页是谁的，回的是 Promise；别的照旧当场回
     guard: (toolName, input) => {
+      const off = offlimits.check(toolName, input);
+      if (off) return { reason: off };
       const no = pathGuard(toolName, input);
       if (no || !input?.command || !chrome.calls(String(input.command)).length) return no;
       return browserGuard(String(input.command)).then(reason => { if (reason) return { reason }; if (/\btab new\b/.test(input.command)) tidyTabs(); return null; });

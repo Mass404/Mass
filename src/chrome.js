@@ -22,7 +22,7 @@ function state(dir = userData(), has = exe()) {
   return on ? 'closed' : 'off';
 }
 
-const env = () => ({ AGENT_BROWSER_SESSION: SESSION, AGENT_BROWSER_AUTO_CONNECT: '1', AGENT_BROWSER_PIN_TAB: '1' });
+const env = () => ({ AGENT_BROWSER_SESSION: SESSION, AGENT_BROWSER_AUTO_CONNECT: '1', AGENT_BROWSER_PIN_TAB: '1', AGENT_BROWSER_IDLE_TIMEOUT_MS: '0' });   // 闲着也不断开：断一次用户就得再点一次允许
 
 /** 命令行里每一次 agent-browser 调用：[{ flags, args }]。引号里的内容当一个词 */
 function calls(command) {
@@ -71,7 +71,10 @@ async function refuse(command, { tabs = () => null, mine = new Set() } = {}) {
     if (NEVER[sub]) return NEVER[sub];
     if (sub === 'set' && op === 'viewport') return '不要改窗口大小：这是用户自己的 Chrome。要整页图用 screenshot --full';
     if (sub !== 'tab') continue;
-    if (!op || op === 'list') continue;
+    if (!op || op === 'list') {   // 转存、接管道、塞进变量都会绕过 hideTabs（12-23 编辑存成文件再读，看到了用户的页）
+      if (/[|>`]|\$\(/.test(command.replace(/\d?>&\d|\d?>\s*\/dev\/null|\|\|/g, ''))) return 'tab list 要直接单独跑，不存文件、不接管道、不和别的命令写在一起：里面有用户自己的页，Mass 要先去掉。--json 也是直接跑';
+      continue;
+    }
     if (op === 'new') { if (!flags.some(f => /^--label(=|$)/.test(f))) return '开新页要起短名：agent-browser tab new --label <短名> <网址>。没有短名的页都当成用户自己的，之后就切不回去了'; continue; }
     const ref = op === 'close' ? args[2] : op === 'keep' ? args[3] : op;
     if (!ref) { if (op === 'close') return '关页要写明关哪个：agent-browser tab close <短名>'; continue; }
@@ -116,4 +119,25 @@ const listTabs = (ab, timeout = 8000) => new Promise(done => {
   });
 });
 
-module.exports = { SWITCH, SESSION, exe, state, env, calls, refuse, hideTabs, listTabs, userData };
+/**
+ * 接上用户的 Chrome。agent-browser 每次只等 20 秒，那时弹窗就作废了，用户来不及点：这里先提醒，再一遍遍试，弹窗一直在。
+ * 返回 ''（接上了，或者是别的毛病，让命令自己去报）/ 'no'（用户点了不允许）/ 'late'（等到头没人点）
+ */
+async function connect(ab, { onAsk = () => {}, wait = 240000, run, now = Date.now, soon = 2500 } = {}) {
+  const once = run || (() => new Promise(done => execFile(ab, ['tab', 'list', '--json'], { windowsHide: true, timeout: 40000, env: { ...process.env, ...env() } }, (e, out, err) => done(e ? String(err || out || e.message) : ''))));
+  const start = now();
+  let told = false;
+  const tell = () => { if (!told) { told = true; onAsk(); } };
+  for (;;) {
+    const at = now(), timer = setTimeout(tell, soon);
+    const text = await once();
+    clearTimeout(timer);
+    const asking = /waiting for remote-debugging approval/.test(text);
+    if (!asking && !/no response came back/.test(text)) return '';
+    if (asking && now() - at < 15000) return 'no';   // 没等满就断了：用户点了不允许，别再弹
+    tell();
+    if (now() - start >= wait) return 'late';
+  }
+}
+
+module.exports = { connect, SWITCH, SESSION, exe, state, env, calls, refuse, hideTabs, listTabs, userData };

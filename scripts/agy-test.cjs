@@ -49,6 +49,7 @@ const call = (name, args, i = 1) => ({ toolCall: { id: `t${i}`, name, args }, st
 
 (async () => {
   const A = await import(pathToFileURL(path.join(__dirname, '..', 'src', 'engine', 'agy.mjs')).href);
+  { const { parseModels: pm } = await import(pathToFileURL(path.join(__dirname, '..', 'src', 'engine', 'agy.mjs')).href); const got = pm('gemini-helium-high\tGemini Helium (High)\ngemini-pro-orchestrator\tGemini Pro Orchestrator\nclaude-opus-5-5\tClaude Opus 5.5\n'); ok('1.6 用制表符隔开的模型列表也认', got.join() === 'gemini-helium-high,claude-opus-5-5', got.join()); }
   const agentDir = path.join(tmp, 'agent'), work = path.join(tmp, 'work'); fs.mkdirSync(work, { recursive: true });
   fs.mkdirSync(path.join(agentDir, 'agy', '上次没收走的'), { recursive: true });
   A.setHome(agentDir);

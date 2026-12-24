@@ -115,10 +115,16 @@ export function fromCommandCode({ credits, subscription, summary }) {
   const kind = v => (v && typeof v === 'object' ? `{${Object.keys(v).join()}}` : v === undefined ? '没有' : typeof v === 'boolean' ? String(v) : v === null ? 'null' : typeof v);
   return { tiers, gap: '5 小时、周：官方没给', shape: `credits${kind(c)} windowLimits=${c.windowLimits ? Object.entries(c.windowLimits).map(([k, v]) => `${k}:${kind(v)}`).join(' ') : kind(c.windowLimits)}`.slice(0, 400) };
 }
-// MiniMax：只有 M Plan 套餐的 key 查得到（platform.minimax.cn/docs/m-plan/usage-rules ，2026-12-22 看的）；按量付费的 key 官方没给查余额的接口
+// MiniMax：只有 M Plan 套餐的 key 查得到（platform.minimax.cn/docs/m-plan/usage-rules ，2026-12-24 看的）。按量付费的余额要另外申请的 Admin Key 才能查
+// （platform.minimax.cn/docs/api-reference/admin/overview ，定向开放），普通 key 不行。
+// 错误码：1003 是 key 没这个权限；1016（还有别的接口用的 1004、2049）是 key 无效，那是真有问题。none：本来就查不了，底层排查不当问题报
+const mmNone = () => Object.assign(new Error('查不到：这个 key 不是包月套餐的，官方只给套餐查额度'), { none: true });
 export function fromMiniMax(j) {
   const code = j?.base_resp?.status_code;
-  if (code) throw new Error([1003, 1004, 1016, 2049].includes(code) ? '查不到：这个 key 不是包月套餐的，官方只给套餐查额度' : `MiniMax 回了 ${code} ${j.base_resp.status_msg || ''}`.trim());
+  if (code === 1003) throw mmNone();
+  if (code) throw new Error([1004, 1016, 2049].includes(code) ? 'key 不对' : `MiniMax 回了 ${code} ${j.base_resp.status_msg || ''}`.trim());
+  // 没报错，也没给任何一条额度：key 是好的，只是没有套餐。多出别的字段就不算，那可能是接口改了，照样往下报
+  if (j?.base_resp && !j.model_remains?.length && Object.keys(j).every(k => k === 'base_resp' || k === 'model_remains')) throw mmNone();
   const m = (j?.model_remains || []).find(x => x.model_name === 'general') || j?.model_remains?.[0];
   const one = (key, label, used, total, status, end) => {   // status：1 在用、2 用完、3 不限
     const all = parseFloat(total) || 100;
@@ -137,7 +143,7 @@ export function fromMiniMax(j) {
 export async function askMiniMax(key, fetch = globalThis.fetch) {
   const r = await fetch('https://api.minimax.cn/backend/account/token_plan/remains_percent', { headers: { Authorization: `Bearer ${key}`, 'User-Agent': 'Mass/0.1' }, redirect: 'error', signal: AbortSignal.timeout(20000) });
   const j = await r.json().catch(() => null);
-  if (!j?.base_resp && !r.ok) throw new Error([401, 403].includes(r.status) ? '查不到：这个 key 不是包月套餐的，官方只给套餐查额度' : `MiniMax 回了 ${r.status}`);
+  if (!j?.base_resp?.status_code && !r.ok) throw new Error(r.status === 401 ? 'key 不对' : `MiniMax 回了 ${r.status}`);
   return fromMiniMax(j);
 }
 export async function askCommandCode(key, fetch = globalThis.fetch) {

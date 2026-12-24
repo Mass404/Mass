@@ -43,9 +43,11 @@ function short(text) {
 }
 
 /** 派给这个人，该算哪一步：要重做的 → 断了的 → 没开始的 → 交回了又返工的 → 还没定人的 */
+// 没定人的步骤：他名下没有步骤、没定人的又只有一步，才算他的；拿不准就不认（12-24：重贴一段字被算成了「配语音」）
+const free = (steps, mine) => { const open = steps.filter(s => !s.who && s.state === 'todo'); return !mine.length && open.length === 1 ? open[0] : null; };
 function pick(steps, bot) {
   const mine = steps.filter(s => s.who === bot);
-  if (steps.some(s => !s.loose)) return ['redo', 'broke', 'todo', 'check'].map(st => mine.find(s => s.state === st)).find(Boolean) || steps.find(s => !s.who && s.state === 'todo') || null;
+  if (steps.some(s => !s.loose)) return ['redo', 'broke', 'todo', 'check'].map(st => mine.find(s => s.state === st)).find(Boolean) || free(steps, mine);
   const last = steps[steps.length - 1]; return last && last.who === bot && last.state !== 'doing' ? last : null;   // 没列步骤的：同一个人接着返工算同一步
 }
 
@@ -137,10 +139,10 @@ function changeEvents(w, who, { ops = [], redo = [] }) {
 // ---------------------------------------------------------------- 给做的人看的
 /** 派活时自动带上：现在的要求、有哪几步、你做哪一步 */
 function note(w, stepId, bot) {
-  const v = view(w), on = v.brief.filter(b => b.on), planned = v.steps.some(s => !s.loose), me = v.steps.find(s => s.id === stepId) || (planned ? v.steps.find(s => s.who === bot && !ENDED.has(s.state)) : null);
+  const v = view(w), on = v.brief.filter(b => b.on), planned = v.steps.some(s => !s.loose), me = v.steps.find(s => s.id === stepId) || (planned ? pick(v.steps, bot) : null);
   return [on.length && `现在的要求（以这份为准，和别处冲突的听这份）：\n${on.map(b => `- ${b.text}`).join('\n')}`,
     planned && `这件事分 ${v.steps.length} 步：${v.steps.map((s, i) => `${i + 1}. ${s.text}（${s.who || '还没定人'}，${STATES[s.state]}）`).join('；')}`,
-    me && `你做的是「${me.text}」这一步，别的步骤不用管。`].filter(Boolean).join('\n\n');
+    me ? `你做的是「${me.text}」这一步，别的步骤不用管。` : planned && '你只做上面派给你的活。步骤是给你看全局的，哪一步没做、谁在做都不用你管，也不用为这个停下来问。'].filter(Boolean).join('\n\n');
 }
 /** 某个时间以后变了的要求（正在做的人只收变了的） */
 function changedSince(w, since) {

@@ -41,6 +41,11 @@ try {
   ops.plan({ work: id, who: '你', op: 'edit', id: now.steps[1].id, to: '编辑' }); ops.plan({ work: id, who: '你', op: 'drop', id: now.steps[4].id }); now = ops.work({ id }).now; ok(now.steps[1].who === '编辑' && now.steps.length === 4, '换人、去掉');
   ops.plan({ work: id, who: '你', op: 'set', steps: [{ text: '只剩这步', who: '编辑' }] }); now = ops.work({ id }).now; ok(now.steps.map(s => s.text).join() === '写文字,只剩这步', '重列不丢开过工的');
   const bot = workops.forBot(ops, '主笔'); bot.brief({ work: id, ops: [{ op: 'add', text: '别的' }], who: '你', force: true }); ok(ops.work({ id }).events.at(-1).who === '主笔', 'bot 冒充不了用户');
+  // 派活没说是哪一步：拿不准就不认，也告诉他别管步骤单（12-24 主笔重贴一段字被算成「配语音」）
+  const step = (id, who, state) => ({ id, text: id, who, state }), three = [step('写', '主笔', 'done'), step('配音', '', 'todo'), step('剪', '', 'todo')];
+  ok(S.pick(three, '主笔') === null && S.pick(three, '视频') === null && S.pick(three.slice(0, 2), '视频').id === '配音' && S.pick(three.slice(0, 2), '主笔') === null, '没定人的步骤不乱认');
+  const vague = { status: 'open', events: [ev('提出', '你'), ev('步骤', '主管', { op: 'set', steps: [{ id: 'a', text: '配音' }, { id: 'b', text: '剪' }] }), ev('派活', '主管', { run: 'v1', bot: '视频' })] };
+  ok(S.view(vague).steps.filter(s => !s.loose).every(s => s.state === 'todo') && S.note(vague, '', '主笔').includes('只做上面派给你的活'), '派的活单独算，不占别的步骤');
   // 两台各改一条，合起来都在
   const a = ops.work({ id }), ea = S.changeEvents(a, '你', { ops: [{ op: 'add', text: '甲' }] })[0], eb = S.changeEvents(a, '你', { ops: [{ op: 'add', text: '乙' }] })[0];
   ok(S.view({ ...a, events: [...a.events, { ...ea, id: '1', at: '2027' }, { ...eb, id: '2', at: '2027' }] }).brief.filter(b => ['甲', '乙'].includes(b.text)).length === 2, '两台各加的都在');

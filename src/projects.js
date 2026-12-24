@@ -240,15 +240,15 @@ function update(dataDir, projectId, workId, fn) {
 }
 
 // 提交的正文要完整留着（稿件各平台版本、互动原文），其他事件一句话就够
-// 英文稿、小红书稿记成备注，也是整篇稿子（12-22：英文稿存到 2000 字就断了，没人发现）
-const textLimit = (kind, text) => (/^(英文稿|小红书稿)/.test(text.trim()) ? 20000 : kind === '提交' ? 8000 : 2000);
+// 备注里也放整篇稿子（12-22 英文稿、12-24 视频旁白都存到 2000 字就断了，没人发现），所以提交和备注一样长
+const textLimit = kind => (kind === '提交' || kind === '备注' ? 20000 : 2000);
 
 /** 一条提交的内容指纹：正文加上互动的平台、目标、动作；用户通过时认的是它，改了任何一处就对不上 */
 const submitHash = (text, ref) => crypto.createHash('sha1').update(JSON.stringify([text, ref?.platform || '', ref?.target || '', ref?.action || ''])).digest('hex').slice(0, 16);
 
 function makeEvent(who, kind, text, extra = {}) {
   if (!KINDS.includes(kind)) throw new Error(`事件类型不对：${kind}（可用：${KINDS.join('、')}）`);
-  const e = { id: newId(), at: new Date().toISOString(), who: String(who || '').trim() || '未署名', kind, text: clip(redact(String(text || '')), textLimit(kind, String(text || ''))) };
+  const e = { id: newId(), at: new Date().toISOString(), who: String(who || '').trim() || '未署名', kind, text: clip(redact(String(text || '')), textLimit(kind)) };
   for (const [k, v] of Object.entries(extra)) if (v != null && v !== '') e[k] = k === 'ref' ? redact(v) : v;
   if (kind === '提交') e.ref = { ...(e.ref || {}), hash: submitHash(e.text, e.ref) };
   return e;

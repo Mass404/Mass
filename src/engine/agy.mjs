@@ -42,8 +42,8 @@ export async function refresh() {
   if (auth) { const r = await run(['models']); const got = parseModels(r.out); if (r.ok && got.length) list = got; }
   return auth;
 }
-/** 一行一个：编号、两个以上空格、名字。会自己派一堆分身的 orchestrator 不要 */
-export const parseModels = out => String(out).split(/\r?\n/).map(l => /^\s*([a-z][a-z0-9.-]+)\s{2,}\S/.exec(l)?.[1]).filter(s => s && !/orchestrator/.test(s));
+/** 一行一个：编号、名字，中间两个以上空格（1.6 起是一个制表符）。会自己派一堆分身的 orchestrator 不要 */
+export const parseModels = out => String(out).split(/\r?\n/).map(l => /^\s*([a-z][a-z0-9.-]+)(?:\t|\s{2,})\s*\S/.exec(l)?.[1]).filter(s => s && !/orchestrator/.test(s));
 
 const LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 /** 它把思考强度写在编号末尾（gemini-helium-high）：拆成模型 + 档位 */
@@ -93,13 +93,14 @@ export function judge({ name, args = {} }, guard, ownDir = '') {
     for (const p of ps) { if (ownDir && path.isAbsolute(p) && inside(p, ownDir)) continue; const r = guard?.(kind, { path: p }); if (r) return r; }
     return null;
   }
+  if (/^read_url/.test(name)) return guard?.('web_fetch', args) || null;
   return PLAIN.test(name) ? null : { reason: `Mass 还不认识 ${name} 这个工具，不让用，换个做法` };
 }
 
 // ---------------------------------------------------------------- 跑一轮
 const NO_MASS = '{"decision":"deny","reason":"Mass did not answer, so nothing may be touched. Stop here."}';
 /** 钩子命令：把它给的 JSON 交给 Mass，连不上就自己回 otherwise（钩子要是报错退出，它会当成放行） */
-const ask4 = (url, otherwise) => `curl.exe -sf --noproxy "*" -m 60 -H "Content-Type: application/json" --data-binary @- "${url}" || echo ${otherwise}`;
+const ask4 = (url, otherwise) => `curl.exe -sf --noproxy "*" -m 290 -H "Content-Type: application/json" --data-binary @- "${url}" || echo ${otherwise}`;
 
 /** 这段会话自己的小文件夹：钩子、工具地址 */
 function prepare(reg) {
@@ -107,7 +108,7 @@ function prepare(reg) {
   fs.mkdirSync(agents, { recursive: true });
   const hook = reg.url.replace(/\/mcp$/, '/hook');
   fs.writeFileSync(path.join(agents, 'hooks.json'), JSON.stringify({ mass: {
-    PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: ask4(hook, NO_MASS), timeout: 90 }] }],
+    PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: ask4(hook, NO_MASS), timeout: 300 }] }],
     PreInvocation: [{ type: 'command', command: ask4(hook, '{}'), timeout: 90 }],
   } }, null, 2));
   fs.writeFileSync(path.join(agents, 'mcp_config.json'), JSON.stringify({ mcpServers: { mass: { serverUrl: reg.url, timeoutSeconds: 3600 } } }, null, 2));

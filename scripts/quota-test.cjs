@@ -47,7 +47,28 @@ const errOf = async fn => { try { await fn(); return ''; } catch (e) { return e.
   q = await Q.askMiniMax('mk', net(200, mm()));
   ok('MiniMax：5 小时和每周，key 只送国内站', keys(q) === '5h:8 week:19' && q.tiers[0].resetsAt === soon && sent.url.startsWith('https://api.minimax.cn/') && sent.o.headers.Authorization === 'Bearer mk' && sent.o.redirect === 'error', JSON.stringify(q));
   ok('MiniMax：用完算 100，不限的不列', keys(Q.fromMiniMax(mm({ current_interval_status: 2, current_weekly_status: 3 }))) === '5h:100');
-  ok('MiniMax：按量付费的 key 说清楚查不到', /不是包月套餐/.test(await errOf(() => Q.askMiniMax('x', net(200, { base_resp: { status_code: 1003, status_msg: 'x' } })))) && /不是包月套餐/.test(await errOf(() => Q.askMiniMax('x', net(401, null)))) && /没说额度/.test(await errOf(() => Q.fromMiniMax({}))));
+  const boom = async fn => { try { await fn(); return {}; } catch (e) { return e; } }, mmErr = (status, body) => boom(() => Q.askMiniMax('x', net(status, body)));
+  for (const [what, body] of [['只回 base_resp', { base_resp: { status_code: 0, status_msg: 'success' } }], ['base_resp 里连状态号都没有', { base_resp: {} }], ['model_remains 是空的', { base_resp: { status_code: 0 }, model_remains: [] }], ['1003 没权限', { base_resp: { status_code: 1003, status_msg: 'x' } }]]) {
+    const e = await mmErr(200, body);
+    ok(`MiniMax：不是套餐的 key（${what}）说清楚查不到，不算出错`, /不是包月套餐/.test(e.message) && e.none === true, e.message);
+  }
+  for (const [what, status, body, want] of [['key 无效 1016', 200, { base_resp: { status_code: 1016, status_msg: 'invalid api key' } }, /^key 不对$/], ['401', 401, null, /^key 不对$/], ['别的错误码', 200, { base_resp: { status_code: 1002, status_msg: 'rate limit' } }, /回了 1002 rate limit/], ['500', 500, null, /回了 500/], ['500 带空 base_resp', 500, { base_resp: {} }, /回了 500/], ['不是 JSON', 200, null, /没说额度/], ['空的', 200, {}, /没说额度/], ['多出不认识的字段', 200, { base_resp: { status_code: 0 }, plan_remains: [1] }, /没说额度/]]) {
+    const e = await mmErr(status, body);
+    ok(`MiniMax：${what}，照样算出错`, want.test(e.message) && !e.none, e.message);
+  }
+  const down = await boom(() => Q.askMiniMax('x', async () => { throw new Error('net::ERR_INTERNET_DISCONNECTED'); }));
+  ok('MiniMax：断网照样算出错', /DISCONNECTED/.test(down.message) && !down.none, down.message);
+  {   // 接到 main.js：官方不给查的不进底层排查，也不留旧套餐的数；真出错的照报
+    const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8').replace(/\r\n/g, '\n'), cut = n => src.match(new RegExp(`^function ${n}\\([\\s\\S]*?^}`, 'm'))[0];
+    let reply;
+    const c = { engine: { quotaAsks: () => ({ minimax: () => Q.askMiniMax('x', reply) }) }, readKey: () => '', redact: s => s, notifyChanged() {}, readJson: () => ({}), githubPath: () => '', gh: {}, syncTarget: () => null, syncState: {}, vaultView: () => ({}), PROVIDERS: [] };
+    require('vm').runInNewContext(`const quotas = {}; let quotaBusy = null, quotaAt = 0;\n${cut('refreshQuota')}\n${cut('healthOf')}\nthis.quotas = quotas; this.refreshQuota = refreshQuota; this.healthOf = healthOf;`, c);
+    const round = async f => { reply = f; await c.refreshQuota(-1); return c.healthOf().quotaErrors.minimax; };
+    ok('底层排查：查到额度时没问题', await round(net(200, mm())) === undefined && c.quotas.minimax.tiers.length === 2);
+    ok('底层排查：断网报问题，留着上次的数', /断了/.test(await round(async () => { throw new Error('断了'); })) && c.quotas.minimax.tiers.length === 2);
+    ok('底层排查：不是套餐的 key 不报问题，机房仍写着原因，旧数不留', await round(net(200, { base_resp: { status_code: 0 } })) === undefined && /不是包月套餐/.test(c.quotas.minimax.error) && !c.quotas.minimax.tiers);
+    ok('底层排查：之后 key 坏了照样报', /key 不对/.test(await round(net(200, { base_resp: { status_code: 1016 } }))));
+  }
   const odd = (() => { try { Q.fromMiniMax({ base_resp: { status_code: 0 }, model_remains: [{ model_name: 'general', left_count: 777 }] }); } catch (e) { return e; } })();
   ok('MiniMax：看不懂的回话记下字段名，不记数', /left_count/.test(odd.shape) && !/777/.test(odd.shape), odd.shape);
   const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.html'), 'utf8'), js = fs.readFileSync(path.join(__dirname, '..', 'src', 'quotaui.js'), 'utf8');

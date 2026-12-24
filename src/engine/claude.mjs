@@ -99,7 +99,7 @@ function permissionTool(hooks, onStop) {
     def: { name: 'permission', description: 'Mass 的权限检查（Claude Code 用，bot 不要自己调）。', inputSchema: { type: 'object', properties: { tool_name: { type: 'string' }, input: { type: 'object' }, tool_use_id: { type: 'string' } }, required: ['tool_name', 'input'] } },
     call: async ({ tool_name: name, input = {} }) => {
       const g = GUARD[name];
-      const r = g && input[g[1]] != null ? await hooks?.guard?.(g[0], { [g[1] === 'command' ? 'command' : 'path']: input[g[1]] }) : null;
+      const r = name === 'WebFetch' ? await hooks?.guard?.('web_fetch', input) : g && input[g[1]] != null ? await hooks?.guard?.(g[0], { [g[1] === 'command' ? 'command' : 'path']: input[g[1]] }) : null;
       if (!r) return JSON.stringify({ behavior: 'allow', updatedInput: input });
       if (r.terminate) onStop();
       return JSON.stringify({ behavior: 'deny', message: r.reason });

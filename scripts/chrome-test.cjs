@@ -40,6 +40,18 @@ ok('开关开了、Chrome 没开', C.state(dir, 'x') === 'closed');
 fs.writeFileSync(path.join(dir, 'DevToolsActivePort'), '9222\n/devtools/browser/x');
 ok('能接', C.state(dir, 'x') === 'on');
 fs.rmSync(dir, { recursive: true, force: true });
+  // 转存成文件再读就绕过遮挡了
+  for (const c of ['agent-browser tab list > a.txt', 'agent-browser tab list 2>&1 | cat -A', 'x=$(agent-browser tab list); echo $x', '{ agent-browser tab; } > a.txt', 'agent-browser tab list --json | jq .', 'bash -c "agent-browser tab list > a"']) ok(`不让转存：${c}`, (await C.refuse(c, { tabs: () => [] })).includes('单独跑'));
+  for (const c of ['agent-browser tab list 2>&1', 'agent-browser tab list --json 2>/dev/null', 'agent-browser tab list || echo x']) ok(`照常能跑：${c}`, await C.refuse(c, { tabs: () => [] }) === '');
+  // 接上：弹窗只活 20 秒，要一遍遍试到用户点
+  const ASK = 'Chrome is waiting for remote-debugging approval on port 9222.';
+  const trial = async (answers, wait) => { let t = 0, told = 0, n = 0; const r = await C.connect('x', { wait, now: () => t, onAsk: () => told++, run: async () => { const [ms, text] = answers[Math.min(n++, answers.length - 1)]; t += ms; return text; } }); return [r, told, n]; };
+  ok('本来就连着：不提醒', JSON.stringify(await trial([[50, '']])) === '["",0,1]');
+  ok('第三次弹窗才点：只提醒一次，接上', JSON.stringify(await trial([[20000, ASK], [20000, ASK], [5000, '']])) === '["",1,3]');
+  ok('点了不允许：不再弹', JSON.stringify(await trial([[3000, ASK]])) === '["no",0,1]');
+  ok('一直没人点：到时候停', JSON.stringify(await trial([[20000, ASK]], 60000)) === '["late",1,3]');
+  ok('没回话也算在等', JSON.stringify(await trial([[30000, 'the command reached the daemon but no response came back'], [100, '']])) === '["",1,2]');
+  ok('别的毛病：让命令自己去报', (await trial([[100, 'No running Chrome']]))[0] === '');
 console.log(fail ? `\n${fail} 个没过` : '\n全过');
 process.exit(fail ? 1 : 0);
 })();

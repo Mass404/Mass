@@ -214,6 +214,7 @@ ok('窗口有焦点不装', !shouldAutoInstall({ ...base0, focused: true }));
   const sub1 = bot.log({ work: w.id, kind: '提交', text: 'X：第一版\n小红书：第一版' });
   const hash1 = projects.find(dir, w.id).work.events.find(e => e.id === sub1.id).ref.hash;
   ok('提交记正文哈希', /^[0-9a-f]{16}$/.test(hash1) && ops.pieceStatus({ work: w.id }).hash === hash1);
+  ok('备注里的整篇稿子也不截', (bot.log({ work: w.id, kind: '备注', text: '视频旁白（英文）' + '长'.repeat(9000) }), projects.find(dir, w.id).work.events.at(-1).text.length === 9008));
   ok('长正文不截到 2000', (bot.log({ work: w.id, kind: '提交', text: '长'.repeat(5000) }), projects.find(dir, w.id).work.events.at(-1).text.length === 5000));
   bot.log({ work: w.id, kind: '提交', text: 'X：第一版\n小红书：第一版' });
   const approve = answer => projects.log(dir, brand.id, w.id, { who: '你', kind: '答', text: answer, ref: projects.approvalRef(projects.find(dir, w.id).work, answer) });
