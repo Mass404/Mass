@@ -89,6 +89,8 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
 .tools[open] .tools-last { display: none; }
 .tools > .tool { margin: 4px 0 0 14px; width: calc(100% - 14px); }
 .msg.error { color: var(--danger); font-size: 13px; }
+.path-link { color: inherit; text-decoration: underline; text-decoration-color: var(--muted); text-underline-offset: 3px; cursor: pointer; overflow-wrap: anywhere; }
+.path-link:hover { text-decoration-color: currentColor; }
 .msg code, .run-text code { background: var(--code); padding: 1px 4px; border-radius: 4px; font-family: Consolas, monospace; font-size: 13px; }
 .code { background: var(--code); padding: 10px 12px; border-radius: 6px; overflow: auto; font: 13px/1.45 Consolas, monospace; white-space: pre; margin: 6px 0; }
 

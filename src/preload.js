@@ -26,6 +26,8 @@ contextBridge.exposeInMainWorld('mass', {
   installAgy: () => ipcRenderer.invoke('agy:install'),
   // 两台直接传文件：op 见 main.js filesOps；拖进来的文件在这边换成路径
   files: (op, a) => ipcRenderer.invoke('files', op, a),
+  showPath: p => ipcRenderer.invoke('path:show', p),
+  openLink: url => ipcRenderer.invoke('link:open', url),
   pathsOf: files => [...files].map(f => webUtils.getPathForFile(f)).filter(Boolean),
   installVideo: () => ipcRenderer.invoke('video:install'),
   refreshAgy: () => ipcRenderer.invoke('agy:refresh'),

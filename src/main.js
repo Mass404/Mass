@@ -1036,8 +1036,17 @@ const filesChanged = () => { if (win && !win.isDestroyed()) win.webContents.send
 function gotFile(x) {
   const was = readJson(gotPath(), []);
   fs.writeFileSync(gotPath(), JSON.stringify([{ ...x, at: Date.now() }, ...(Array.isArray(was) ? was : [])].slice(0, 30), null, 1));
-  if (x.by === '你') notifyUser('收到一个文件', x.name);
+  if (x.by === '你') notifyUser('收到一个文件', `${x.name}\n点这里看它在哪`, () => { try { reveal(x.path); } catch { showWindow(); } });
   filesChanged();
+}
+/** 在资源管理器里指给用户看，不替他打开、运行。直接叫 explorer：Electron 自带的那个打不开时不报错，用户只看到点了没反应 */
+function reveal(p) {
+  const at = path.normalize(String(p || ''));
+  if (!/^[A-Za-z]:\\/.test(at) || /["\n]/.test(at)) throw new Error('这不是这台电脑上的路径');
+  const stat = fs.statSync(at, { throwIfNoEntry: false });
+  if (!stat) throw new Error(`这台电脑上没有：${at}。可能在另一台上，或者已经挪走了`);
+  require('child_process').spawn('explorer.exe', [stat.isDirectory() ? `"${at}"` : `/select,"${at}"`], { windowsVerbatimArguments: true, detached: true, stdio: 'ignore' }).on('error', e => console.error('资源管理器没打开', e.message)).unref();
+  return at;
 }
 let outboxOf = null;
 const outbox = () => (outboxOf ||= transfer.outbox({ file: path.join(app.getPath('userData'), 'outbox.json'), peers: () => devices(), changed: filesChanged }));
@@ -1066,9 +1075,9 @@ const filesOps = {
   },
   again: ({ key }) => outbox().again(key), drop: ({ key }) => outbox().drop(key),
   open: ({ path: p }) => {   // 只在文件夹里指给用户看，不替用户打开
-    if (p && readJson(gotPath(), []).some(x => x.path === p) && fs.existsSync(p)) return shell.showItemInFolder(p);
+    if (p) return reveal(p);
     fs.mkdirSync(inboxDir(), { recursive: true });
-    return shell.openPath(inboxDir()).then(() => {});
+    return reveal(inboxDir());
   },
 };
 function linkTyping(botId, chat, delta) {
@@ -1220,11 +1229,11 @@ function jobTimes() {
   }
   return out;
 }
-function notifyUser(title, body) {
+function notifyUser(title, body, onClick) {
   if (!Notification.isSupported() || !(app.isPackaged || process.env.MASS_DEV_NOTIFY)) return;
   const note = new Notification({ title, body: String(body || '').slice(0, 200) });
   notes.add(note);   // 留着引用，不然点通知时它可能已经被回收
-  note.on('click', () => { notes.delete(note); showWindow(true); });
+  note.on('click', () => { notes.delete(note); if (onClick) onClick(); else showWindow(true); });
   note.on('close', () => notes.delete(note));
   note.show();
 }
@@ -3453,6 +3462,8 @@ function applyVideo() {
   const dir = video.find(videoRoot()), all = (process.env.PATH || '').split(';').filter(Boolean);
   if (dir && !all.includes(dir)) process.env.PATH = [...all, dir].join(';');
 }
+handle('path:show', p => reveal(p));   // 文字里的路径（textlinks.js）
+handle('link:open', url => { if (!/^https?:\/\//i.test(String(url))) throw new Error('只能开网页地址'); return require('electron').shell.openExternal(String(url)); });
 handle('files', (op, a) => { if (!Object.hasOwn(filesOps, op)) throw new Error('不会这个'); return filesOps[op](a || {}); });
 handle('video:install', () => { videoSetup.install(); return true; });
 const agySetup = require('./installer').make({ url: 'https://antigravity.google/cli/install.ps1', env: setupEnv, changed: () => updateFeatures(), found: async () => { await engine.refreshAgy(); registerDevice(); return !!engine.agyState().exe; } });

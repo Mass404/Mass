@@ -38,13 +38,20 @@ function toast(text) {
 }
 
 // ---------------------------------------------------------------- 文字
-// 够用的 Markdown：代码块、行内代码、粗体；其余原样（保留换行）
+// 够用的 Markdown：代码块、行内代码、粗体、链接和文件路径（textlinks.js）；其余原样（保留换行）
 function md(text) {
   const parts = String(text).split(/```[^\n]*\n?/);
   return parts.map((p, i) => i % 2
     ? `<pre class="code">${esc(p.replace(/\n$/, ''))}</pre>`
-    : esc(p).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')).join('');
+    : window.MassLinks.links(esc(p))).join('');
 }
+// 文字里的路径：在资源管理器里指出来；网址用自己的浏览器开。抢在卡片自己的点击前面，免得同时把卡片翻过去
+document.addEventListener('click', e => {
+  const a = e.target.closest?.('a.path-link');
+  if (!a) return;
+  e.preventDefault(); e.stopPropagation();
+  call(a.dataset.path ? window.mass.showPath(a.dataset.path) : window.mass.openLink(a.dataset.url)).catch(x => toast(x.message));
+}, true);
 
 // ---------------------------------------------------------------- 列表
 // 线条图标（16px，跟字的颜色走）
@@ -1763,8 +1770,10 @@ $('#s-devices').addEventListener('click', async e => {
   const f = e.target.closest('[data-file]');
   if (f) {
     const { file: op, key, to } = f.dataset;
-    if (op === 'inbox') await call(window.mass.files('open')); else if (op === 'show') await call(window.mass.files('open', { path: key }));
-    else await call(window.mass.files(op, { key, to }));
+    try {
+      if (op === 'inbox') await call(window.mass.files('open')); else if (op === 'show') await call(window.mass.files('open', { path: key }));
+      else await call(window.mass.files(op, { key, to }));
+    } catch (x) { toast(x.message); }
     return drawFiles();
   }
   const x = e.target.closest('[data-note]');
