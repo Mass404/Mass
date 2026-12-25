@@ -142,7 +142,8 @@ function note(w, stepId, bot) {
   const v = view(w), on = v.brief.filter(b => b.on), planned = v.steps.some(s => !s.loose), me = v.steps.find(s => s.id === stepId) || (planned ? pick(v.steps, bot) : null);
   return [on.length && `现在的要求（以这份为准，和别处冲突的听这份）：\n${on.map(b => `- ${b.text}`).join('\n')}`,
     planned && `这件事分 ${v.steps.length} 步：${v.steps.map((s, i) => `${i + 1}. ${s.text}（${s.who || '还没定人'}，${STATES[s.state]}）`).join('；')}`,
-    me ? `你做的是「${me.text}」这一步，别的步骤不用管。` : planned && '你只做上面派给你的活。步骤是给你看全局的，哪一步没做、谁在做都不用你管，也不用为这个停下来问。'].filter(Boolean).join('\n\n');
+    // 没列过步骤的，步骤名就是上一回派的活，不能拿来说这一回（12-24 老克发版，末尾附了上一件的「只看，不改」）
+    me?.loose ? '' : me ? `你做的是「${me.text}」这一步，别的步骤不用管。` : planned && '你只做上面派给你的活。步骤是给你看全局的，哪一步没做、谁在做都不用你管，也不用为这个停下来问。'].filter(Boolean).join('\n\n');
 }
 /** 某个时间以后变了的要求（正在做的人只收变了的） */
 function changedSince(w, since) {

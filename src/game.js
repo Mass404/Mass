@@ -5,6 +5,7 @@
 (() => {
   const $ = s => document.querySelector(s);
   const on = () => document.documentElement.dataset.theme === 'pixel';
+  if (!on()) return;   // 轻界面（shell.js）：大楼整个不启动
   const still = matchMedia('(prefers-reduced-motion: reduce)');
 
   // ================================================================ 素材
@@ -1124,6 +1125,8 @@
     { name: '工具箱', icon: 'i_book', live: () => boxCount('items'), act: ['打开', () => window.MassBox.open('items')] },
     { name: '插件', icon: 'i_wrench', live: () => boxCount('plugins'), act: ['打开', () => window.MassBox.open('plugins')] },
     // 内容少的两个并一行（半宽）；浏览器、截图东西多，各占一整行（wide）
+    { name: '桌面上的球', icon: 'i_energy', sw: '#f-orb' },
+    { name: '像素大楼', icon: 'i_book', sw: '#f-skin' },
     { name: '真实天气', icon: 'i_calendar', sw: '#f-weather', live: () => WX ? `${WX.city} · ${wxName()} ${Math.round(WX.temp)}°` : '跟着本机时钟' },
     { name: '不息屏', icon: 'i_energy', sw: '#f-awake' },
     { name: '剪视频', icon: 'i_wrench', state: '#f-video-state', sw: ['#f-video-act'] },   // ffmpeg，点了才下载

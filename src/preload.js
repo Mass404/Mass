@@ -150,5 +150,7 @@ contextBridge.exposeInMainWorld('mass', {
   runTrace: (id, runId) => ipcRenderer.invoke('inbox:trace', id, runId),
   seen: (id, runId) => ipcRenderer.invoke('inbox:seen', id, runId),
   reply: (id, runId, answer) => ipcRenderer.invoke('inbox:reply', id, runId, answer),
+  orb: (op, a) => ipcRenderer.invoke('orb', op, a),   // 桌面上的球（orb/window.js）
+  onOrb: fn => ipcRenderer.on('orb', (_e, data) => fn(data)),
   onEvent: fn => ipcRenderer.on('chat:event', (_e, data) => fn(data)),
 });

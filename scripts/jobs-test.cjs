@@ -1863,12 +1863,12 @@ async function askRestart() {
 
 // ---------------------------------------------------------------- 等某台、看过程、心跳、没领的提醒
 /** 「现在」页下半：从 app.js 里截出真的渲染函数跑一遍 */
-function renderNow(info) {
+function renderNow(info, lite = false) {
   const app = fs.readFileSync(path.join(SRC, 'app.js'), 'utf8');
   const cut = (from, to) => app.slice(app.indexOf(from), app.indexOf(to));
-  const src = [cut('const JOB_ACTS', '// 要你处理的排个先后'), cut('function nowHtml', 'function renderInbox'), 'return nowHtml(false);'].join('\n');
-  return vm.compileFunction(src, ['nowInfo', 'esc', 'avatar', 'ago', 'usageText', 'inbox', 'needsMe', 'olderOpen', 'RECENT_MS', 'setInterval', 'window'])(
-    info, String, () => '', () => 'AGO', () => '', [], () => false, '', 3 * 86400000, () => {}, { MassSteps: { STATE: { doing: '在做', ask: '等回答', check: '待检查' }, time: () => '<i>平常多久</i>' } });
+  const src = [cut('const JOB_ACTS', '// 要你处理的排个先后'), cut('const yourWorks', 'function renderInbox'), 'const now = nowHtml(); return LITE ? { now, yours: yourRows } : now;'].join('\n');
+  return vm.compileFunction(src, ['nowInfo', 'esc', 'avatar', 'ago', 'usageText', 'inbox', 'needsMe', 'olderOpen', 'RECENT_MS', 'setInterval', 'window', 'LITE'])(
+    info, String, () => '', () => 'AGO', () => '', [], () => false, '', 3 * 86400000, () => {}, { MassSteps: { STATE: { doing: '在做', ask: '等回答', check: '待检查' }, time: () => '<i>平常多久</i>' } }, lite);
 }
 const rowsIn = html => html.split('<div class="now-row').slice(1);
 
@@ -1898,6 +1898,15 @@ function nowRows() {
   ok('现在页：很久没动静但有单在等的事不折进「更早」，没单的照折', rows.length === 1 && rows[0].includes('事-w1') && rows[0].includes('更早的 1 件'));
   rows = render([w('w1', { waiting: '某人', s: null })], []);
   ok('现在页：没有单的事行照旧显示 waiting', rows.length === 1 && rows[0].includes('某人') && rows[0].includes('AGO') && !rows[0].includes('job-act'));
+
+  // 轻界面：标着等你的单独挑出来，其余没在动的收成一行字
+  const s = (state, extra = {}) => ({ state, text: '填表', who: '远程', key: 'j9', n: 1, of: 1, ...extra });
+  const open = [w('动'), w('查', { waiting: '你', s: s('check') }), w('断', { waiting: '你', s: s('broke') }), w('别人', { waiting: 'Claude Code', s: s('check') }), w('没开始', { waiting: '你', idle: true, s: s('todo') }), w('问', { waiting: '你', s: s('ask', { key: 'j1' }) })];
+  const lite = renderNow({ open, away: [j('j1', '问', { state: 'ask', action: 'stop' })], done: [], loose: [], today: {} }, true), yours = rowsIn(lite.yours), now = rowsIn(lite.now);
+  ok('轻界面：等你的 = 待检查、断了、问着的，没开始的不算', yours.length === 3 && ['查', '断', '问'].every(t => lite.yours.includes(`事-${t}<`)), lite.yours);
+  ok('轻界面：等你的不在「在做的」里重复', now.length === 1 && now[0].includes('事-动') && !['查', '断', '问'].some(t => lite.now.includes(`事-${t}<`)), lite.now);
+  ok('轻界面：问着的在「等你的」里也有停', yours.find(r => r.includes('事-问')).includes('data-action="stop"'));
+  ok('轻界面：等别人的、没开始的收成一行', lite.now.includes('>停着的 1<') && lite.now.includes('>没开始的 1<'), lite.now);
 }
 
 async function waitRemind() {

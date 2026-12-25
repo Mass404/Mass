@@ -65,6 +65,7 @@ const envKeys = require('./secretenv').take(process.env);
 if (!app.requestSingleInstanceLock()) app.exit(0);
 
 let win = null;
+let orb = null, bigTo = null;   // 桌面上的球；大窗口开出来要直接去哪
 let engine = null;
 const chats = new Map();   // bot 编号 → { session, unsubscribe }
 
@@ -619,8 +620,13 @@ function chatView(session, imageDir = '') {
   return { messages: out, streaming };
 }
 
+/** 告诉页面：大窗口和桌面上的球各一份 */
+function toPages(body) {
+  if (win && !win.isDestroyed()) win.webContents.send('chat:event', body);
+  orb?.tell(body);
+}
 function send(botId, event) {
-  if (win && !win.isDestroyed()) win.webContents.send('chat:event', { botId, ...event });
+  toPages({ botId, ...event });
 }
 
 function closeChat(botId) {
@@ -1032,7 +1038,7 @@ const inboxDir = () => path.join(app.getPath('userData'), 'received');   // 收�
 /** 收件夹和插件：除了免费档模型，谁都能读、能用（没公开的片子不能给免费档） */
 const inboxFor = bot => (interns.isIntern(bot) ? [] : [...(fs.existsSync(inboxDir()) ? [inboxDir()] : []), ...plug.roots()]);
 const gotPath = () => path.join(app.getPath('userData'), 'received.json');
-const filesChanged = () => { if (win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'files' }); };
+const filesChanged = () => { toPages({ type: 'files' }); };
 function gotFile(x) {
   const was = readJson(gotPath(), []);
   fs.writeFileSync(gotPath(), JSON.stringify([{ ...x, at: Date.now() }, ...(Array.isArray(was) ? was : [])].slice(0, 30), null, 1));
@@ -1229,7 +1235,8 @@ function jobTimes() {
   }
   return out;
 }
-function notifyUser(title, body, onClick) {
+function notifyUser(title, body, onClick, item) {
+  if (orb?.say(title, String(body || '').slice(0, 200), onClick, item)) return;   // 桌面上有球：从球上冒一句，不走系统通知
   if (!Notification.isSupported() || !(app.isPackaged || process.env.MASS_DEV_NOTIFY)) return;
   const note = new Notification({ title, body: String(body || '').slice(0, 200) });
   notes.add(note);   // 留着引用，不然点通知时它可能已经被回收
@@ -1409,7 +1416,7 @@ async function execRun(bot, run, prompt, { fresh }) {
   store.addActivity(bot, 'run', `「${run.title}」${run.status === 'ask' ? `问你：${run.question}` : remote ? '等另一台交回' : run.status === 'failed' ? `出错：${run.text}` : (run.text || '').split('\n').find(l => l.trim()) || '完成'}`);
   notifyChanged(bot.id);
   if (!run.via && !jobRun && !remote && (!run.from || run.status === 'ask')) {   // 同事之间的活不打扰你，除非要你拍板
-    notifyUser(`${bot.name}${run.status === 'ask' ? ' 需要你' : run.status === 'failed' ? ' 出错了' : ''}`, (run.status === 'ask' ? run.question : run.text) || run.title);
+    notifyUser(`${bot.name}${run.status === 'ask' ? ' 需要你' : run.status === 'failed' ? ' 出错了' : ''}`, (run.status === 'ask' ? run.question : run.text) || run.title, null, `r:${run.id}`);
   }
   return run;
 }
@@ -1478,12 +1485,12 @@ function runSync() {
     try {
       // 手填的地址走原来的路，拿不到 token；只有登录后选的仓库才走 transport
       const remote = target.github ? { transport: ghTransport(target.github) } : { remote: target.remote };
-      const step = (i, text) => { syncState.step = { i, n: 4, text }; if (win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'sync-step', step: syncState.step }); };
+      const step = (i, text) => { syncState.step = { i, n: 4, text }; toPages({ type: 'sync-step', step: syncState.step }); };
       const r = await sync.syncUntilPushed(dataDir(), { ...remote, deviceName: device().name, step });
       Object.assign(syncState, { at: new Date().toISOString(), error: null });
       if (r.pulled) { try { if (autoVault().imported) notifyChanged(''); } catch (e) { console.error('自动同步 key', e.message); } }
       if (r.pulled) plugReady();   // 可能同步来了新插件
-      if (r.pulled && win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'synced' });
+      if (r.pulled) toPages({ type: 'synced' });
       return r;
     } catch (error) {
       syncState.error = error.message;
@@ -1491,7 +1498,7 @@ function runSync() {
     } finally {
       lastSync = Date.now();
       syncState.step = null;
-      if (win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'sync-step', step: null, state: syncState });
+      toPages({ type: 'sync-step', step: null, state: syncState });
     }
   });
   syncChain = job.catch(() => {});
@@ -1859,7 +1866,7 @@ function ghTransport({ owner, repo }) {
   });
 }
 
-const githubChanged = () => { if (win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'github' }); };
+const githubChanged = () => { toPages({ type: 'github' }); };
 
 function githubView() {
   const saved = readJson(githubPath(), {}), l = ghLogin.view(), repo = settings().syncGitHub;
@@ -1882,7 +1889,7 @@ function ghSelect(repo) {
   runSync().then(() => {
     for (const b of store.list(dataDir())) notifyChanged(b.id);
   }, () => {}).finally(() => {
-    if (win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'synced' });
+    toPages({ type: 'synced' });
   });
 }
 
@@ -2498,7 +2505,7 @@ function sendStep(work, id) {
 }
 handle('steps:go', sendStep);
 
-const roomEvent = body => { if (win && !win.isDestroyed()) win.webContents.send('chat:event', body); };
+const roomEvent = body => { toPages(body); };
 const roomTyping = (project, name, on) => roomEvent({ type: 'room-typing', project, name, on });
 function roomCrew(project) {
   const d = dataDir();
@@ -3470,7 +3477,7 @@ const agySetup = require('./installer').make({ url: 'https://antigravity.google/
 handle('agy:install', async () => { await applySystemProxy(); agySetup.install(); return true; });
 handle('agy:refresh', async () => { await engine.refreshAgy(); registerDevice(); return agyFeature(); });
 
-const updateFeatures = () => { if (win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'features' }); };
+const updateFeatures = () => { toPages({ type: 'features' }); };
 
 // ---------------------------------------------------------------- 窗口、托盘、自启
 // 关窗口只是藏到托盘，定时照跑；托盘菜单里「退出」才真的退出。
@@ -3485,6 +3492,24 @@ function liftPriority() {
   if (process.platform !== 'win32') return;
   for (const m of app.getAppMetrics()) if (['Browser', 'Tab', 'GPU'].includes(m.type)) try { os.setPriority(m.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL); } catch { /* 刚好退了 */ }
 }
+
+const orbOn = () => (process.env.MASS_ORB ? process.env.MASS_ORB === '1' : featureOn('orb'));   // 设置里能关；开发时用环境变量定
+function startOrb() {
+  orb = require('./orb/window').make({
+    preload: path.join(__dirname, 'preload.js'), file: path.join(app.getPath('userData'), 'orb.json'),
+    onBig: goBig, onOpen: () => { winShown = true; },
+    menu: () => [{ label: '打开大窗口', click: () => goBig(null) }, { label: '设置', click: () => goBig({ page: 'settings' }) }, { label: '先藏起来', click: () => orb?.hide() }, { type: 'separator' }, ...trayMenu().slice(app.isPackaged ? 0 : -1)],
+  });
+  orb.start();
+}
+/** 从球上开大窗口，直接到那一页 */
+function goBig(to) { bigTo = to; showBig(false); if (to) toPages({ type: 'big', to }); }
+/** 设置里开关球：开了就摆出来（大窗口留着，关掉才走）；关了回到只有大窗口 */
+function applyOrb() {
+  if (orbOn() && !orb) startOrb();
+  else if (!orbOn() && orb) { const o = orb; orb = null; if (win) showBig(false); else open(); o.stop(); }
+}
+handle('orb', (op, a) => { if (op === 'to') { const t = bigTo; bigTo = null; return t; } if (!orb) throw new Error('球没开'); return orb.act(op, a); });
 
 function open() {
   Menu.setApplicationMenu(null);   // 不要 File / Edit 那排菜单
@@ -3502,16 +3527,19 @@ function open() {
   win.webContents.on('did-finish-load', liftPriority);
   win.loadFile(path.join(__dirname, 'index.html'));
   win.on('show', () => { winShown = true; });
-  win.once('ready-to-show', () => { if (!startHidden) win.show(); });
+  win.once('ready-to-show', () => { if (!startHidden || orb) win?.show(); });   // 有球时大窗口都是点出来的，开机自启的也要露面
   win.on('close', event => {
-    if (quitting) return;
+    if (quitting || orb) return;   // 有球在，大窗口关了就真的关，不占内存
     event.preventDefault();
     win.hide();
   });
+  win.on('closed', () => { win = null; });
 }
 
-function showWindow(inbox) {
-  if (!win) return;
+/** 托盘、再点一次 Mass、点通知：有球就张开球，没有就开大窗口 */
+function showWindow(inbox) { if (orb) orb.pop(); else showBig(inbox); }
+function showBig(inbox) {
+  if (!win) { if (orb) open(); return; }
   cancelCapture();   // 选区卡住、窗口还透明着：从托盘或再双击 Mass 能救回来
   if (win.isMinimized()) win.restore();
   win.show();
@@ -3558,18 +3586,18 @@ function updateTray() {
   const n = pendingCount();
   tray.setImage(trayImage(n > 0));
   tray.setToolTip(n ? `Mass · ${n}` : 'Mass');
-  tray.setContextMenu(Menu.buildFromTemplate([
+  tray.setContextMenu(Menu.buildFromTemplate([...(orb ? [{ label: '大窗口', click: () => showBig(false) }] : []), ...trayMenu(n)]));
+}
+const trayMenu = (n = 0) => [
     ...(update.ready ? [{ label: `更新到 ${update.ready}`, click: () => installUpdate() }, { type: 'separator' }] : []),
-    { label: '打开', click: () => showWindow(false) },
-    { label: `收件箱${n ? ` (${n})` : ''}`, click: () => showWindow(true) },
+    ...(orb ? [] : [{ label: '打开', click: () => showWindow(false) }, { label: `收件箱${n ? ` (${n})` : ''}`, click: () => showWindow(true) }]),
     { type: 'separator' },
     { label: '开机自启', type: 'checkbox', checked: autoStart(), enabled: app.isPackaged, click: item => setAutoStart(item.checked) },
     { label: '不息屏', type: 'checkbox', checked: featureOn('keepAwake'), click: item => setFeature({ keepAwake: item.checked }) },
     { label: '截图', type: 'checkbox', checked: featureOn('screenshot'), click: item => setFeature({ screenshot: item.checked }) },
     { type: 'separator' },
     { label: '退出', click: () => { quitting = true; app.quit(); } },
-  ]));
-}
+];
 
 // 开机自启：只对装好的版本设（开发时 exe 是 electron.exe，不能注册）。第一次运行默认打开。
 function autoStart() {
@@ -3684,7 +3712,7 @@ async function captureShot(botId) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   capture = {};
   // 让开用透明而不是隐藏：Mass 还是前台，它起的选区窗口才拿得到键盘（Esc、回车）
-  win.setOpacity(0);
+  win?.setOpacity(0);
   try {
     const code = await new Promise((resolve, reject) => {
       // --parent：万一是旧版的截图程序（不认 --capture），它会安静退出，不会去叫别的 Mass 的那份
@@ -3778,7 +3806,7 @@ function colabAct({ action, id, inbox, ...job }) {
 function featureState() {
   const s = settings();
   return {
-    keepAwake: featureOn('keepAwake'), screenshot: featureOn('screenshot'), awake: awakeId !== null && powerSaveBlocker.isStarted(awakeId),
+    orb: orbOn(), keepAwake: featureOn('keepAwake'), screenshot: featureOn('screenshot'), awake: awakeId !== null && powerSaveBlocker.isStarted(awakeId),
     shotHotkey: s.shotHotkey || 'Alt+A', shotDir: s.shotDir || '', chatShotKey: s.chatShotKey || 'Ctrl+Shift+A',
     shotStatus: readJson(shotStatusPath(), null), shotReady: fs.existsSync(shotExe()),
     browser: featureOn('browser'), browserReady: browserReady(), browserState: chrome.state(),
@@ -3791,7 +3819,7 @@ function featureState() {
 
 function setFeature(patch) {
   const s = settings();
-  for (const k of ['keepAwake', 'screenshot', 'browser', 'mcp', 'weather', 'colab']) if (k in patch) s[k] = !!patch[k];
+  for (const k of ['orb', 'keepAwake', 'screenshot', 'browser', 'mcp', 'weather', 'colab']) if (k in patch) s[k] = !!patch[k];
   if ('colabCap' in patch) {
     const n = Number(patch.colabCap);
     if (!(n >= 0 && n <= 1000)) throw new Error('每天最多花多少点，填 0 到 1000 的数');
@@ -3802,6 +3830,7 @@ function setFeature(patch) {
   if ('chatShotKey' in patch) s.chatShotKey = String(patch.chatShotKey || '').trim() || 'Ctrl+Shift+A';
   if ('shotHotkey' in patch || 'chatShotKey' in patch) checkShotKeys(s.shotHotkey || 'Alt+A', s.chatShotKey || 'Ctrl+Shift+A');
   saveSettings(s);
+  if ('orb' in patch) setImmediate(applyOrb);
   if ('keepAwake' in patch) applyKeepAwake();
   if ('browser' in patch) applyBrowser();
   if ('mcp' in patch) applyMcp();
@@ -3835,7 +3864,7 @@ let updater = null;
 
 function updateChanged() {
   updateTray();
-  if (win && !win.isDestroyed()) win.webContents.send('chat:event', { type: 'update' });
+  toPages({ type: 'update' });
 }
 
 function initUpdater() {
@@ -3863,7 +3892,7 @@ function initUpdater() {
   setInterval(() => {   // 每分钟看一眼：刚开机还没露面，或者人走开了，且没有 bot 在跑，就把下好的新版装上
     const state = {
       ready: update.ready, idleSeconds: require('electron').powerMonitor.getSystemIdleTime(), activeCount: active.size,
-      focused: !!win && !win.isDestroyed() && win.isFocused(),
+      focused: (!!win && !win.isDestroyed() && win.isFocused()) || !!orb?.isOpen(),
       unseen: startHidden && !winShown, triedOnStart: readJson(triedFile, {}).version,
     };
     const reason = blockReason(state);
@@ -3963,7 +3992,7 @@ app.whenReady().then(async () => {
   applyMcp();
   applyColab();
   initUpdater();
-  open();
+  if (orbOn()) { startOrb(); if (!store.list(dataDir()).length || vaultView().prompt && !startHidden) goBig(null); } else open();   // 还没建过 bot、要填同步口令：这些在大窗口里做
   if (app.isPackaged || process.env.MASS_DEV_TRAY) {   // 开发版不挂托盘，免得和装好的那份并排两个图标
     tray = new Tray(trayImage(false));
     tray.on('click', () => showWindow(false));
@@ -3994,5 +4023,5 @@ app.on('before-quit', () => {
   for (const id of [...chats.keys()]) closeChat(id);
 });
 
-// 窗口只会藏不会关，走到这里说明在退出
-app.on('window-all-closed', () => app.quit());
+// 有球时窗口能真的关：球被 Alt+F4 关掉会自己摆回来，不算退出
+app.on('window-all-closed', () => { if (!orb || quitting) app.quit(); });

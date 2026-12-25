@@ -1,0 +1,143 @@
+/* 轻界面：左边一列字，右边是页面。大楼的样式和图都不加载，布局沿用 rooms.css。
+   规矩：整个界面只有一种颜色会喊你，就是红（等你的、出错的）；其余全是墨色深浅。没有框、没有底图、没有投影。
+   像素只留在 bot 的脸上。 */
+:root[data-theme="light"] {
+  --bg: light-dark(#fcfdfd, #181d21); --side: light-dark(#eef1f3, #1f252a); --card: var(--bg); --field: light-dark(#eef1f3, #242b31);
+  --hover: light-dark(#e2e7ea, #2a3238); --line: light-dark(#dfe5e8, #2c353b);
+  --ink: light-dark(#1d2830, #e2e8eb); --soft: light-dark(#44525c, #b4bfc6); --muted: light-dark(#6a7882, #8a97a0);
+  --accent: var(--ink); --accent-ink: var(--bg); --danger: light-dark(#c2392c, #ff8272); --user: light-dark(#e6ecef, #29323a); --code: var(--field);
+  --call: light-dark(#c2392c, #ff8272); --run: light-dark(#23774b, #6fc795); --edge: var(--line);
+  --fs: 14px; --fs2: 16px;
+}
+body.lite {
+  --dim: var(--muted); --rule: var(--line); --wait: var(--call); --bad: var(--call); --act: var(--ink); --pick: var(--hover);
+  grid-template-columns: 200px minmax(0, 1fr);
+}
+body.lite, body.lite :is(button, input, textarea, select), body.lite dialog :is(h2, label, .post-limits, p, span, em) { font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif !important; }
+
+/* ---------------------------------------------------------------- 左栏 */
+.lite #side { padding: 14px 10px 0; gap: 0; overflow: auto; scrollbar-width: none; }
+.lite .nav-item { flex: none; width: 100%; margin: 0; padding: 5px 10px; color: var(--ink); }
+.lite .nav-item .ico { display: none; }
+.lite :is(.nav-item, .bot-item).active, .lite[data-view="rel"] #rel-link, .lite[data-view="box"] #box-link { background: var(--hover); font-weight: 600; }
+.lite #inbox-count { color: var(--call); font-size: 13px; }
+.lite .side-group { flex: none; display: flex; align-items: center; justify-content: space-between; height: 28px; margin: 14px 0 2px; padding: 0 4px 0 10px; font-size: 12px; color: var(--muted); }
+.lite .side-group .icon { width: 24px; height: 24px; opacity: 1; }
+.lite #projects { flex: none; padding: 0; }
+.lite #projects .proj-item { padding: 4px 10px; justify-content: space-between; color: var(--ink); }
+.lite #projects .proj-item:is([data-room="code"], [data-room="art"], [data-room="plan"], [data-room="test"], [data-room="legacy"], [data-room="intern"], [data-room="publishing"]) { display: none; }
+.lite #projects .count { color: var(--muted); font-weight: 400; }
+.lite #bots { flex: 1 0 auto; padding: 0; display: grid; grid-template-columns: 1fr 1fr; align-content: start; gap: 2px; overflow: hidden; }
+.lite #bots .bot-item { padding: 3px; gap: 5px; min-width: 0; color: var(--ink); font-size: 13px; }
+.lite #bots .bot-name { min-width: 0; }
+.lite #bots .bot-nm { flex: 1 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lite #bots .bot-doing { display: none; }
+.lite #bots .avatar { width: 22px; height: 22px; flex: none; background: none; border-radius: 0; }
+.lite #bots .bot-item.working .bot-nm { color: var(--run); }
+.lite #side footer { position: sticky; bottom: 0; background: var(--side); flex: none; justify-content: space-between; align-items: center; padding: 8px 0 10px; }
+.lite #side footer #open-settings { width: auto; padding: 0 10px; font-size: 14px; color: var(--ink); }
+.lite .version { color: var(--muted); font-size: 12px; }
+.lite .avatar.pix { background: none; border-radius: 0; box-shadow: none; } .lite .avatar.pix img { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+
+/* ---------------------------------------------------------------- 现在 */
+body.lite.g-room #inbox { padding: 0; }
+body.lite.g-room #inbox #inbox-list { display: block; flex: 1; min-height: 0; overflow: auto; scrollbar-width: none; padding: 22px max(28px, calc((100% - 860px) / 2)) 28px; }
+body.lite #main #lead-form { order: 2; flex: none; margin: 0; padding: 10px max(28px, calc((100% - 860px) / 2)) 16px; max-width: none; width: 100%; }
+.hm + .hm { margin-top: 28px; }
+.hm > h2 { display: flex; align-items: baseline; justify-content: space-between; margin: 0 0 4px; font-size: 15px; font-weight: 600; }
+.hm > h2 .link-quiet { font-weight: 400; }
+.hm-none { margin: 6px 0; color: var(--muted); }
+.hm-row { display: grid; grid-template-columns: 5em minmax(0, 1fr) auto; align-items: center; gap: 16px; width: 100%; min-height: 36px; padding: 0; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; cursor: pointer; }
+.hm-row:hover { background: var(--hover); }
+.hm-p { grid-template-columns: 7em minmax(0, 1fr) 9em 8em; }
+.lite .hm:not(:has(.hm-g:not(:empty))) .hm-p { grid-template-columns: 7em minmax(0, 1fr) 8em; } .hm:not(:has(.hm-g:not(:empty))) .hm-g { display: none; }
+.hm-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(.hm-day, .hm-n, .hm-s, .hm-g) { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .hm-n { text-align: right; } .hm-g { order: 1; } .hm-n { order: 2; } .hm-g:is(.wait, .bad) { color: var(--call); }
+body.lite.g-room #inbox .now-wrap { display: block; height: auto; overflow: visible; }
+body.lite #main #inbox :is(.now-row, .run-row) { min-height: 36px; padding: 0; }
+body.lite #main #inbox .run { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+body.lite #main #inbox .run.open { padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+body.lite #main #inbox .run.open .run-row { border-bottom-color: transparent !important; } body.lite #main #inbox .run-body { padding: 4px 0 0 40px; max-width: 760px; }
+.now-folds { display: flex; gap: 24px; padding: 8px 0; } body.lite #main .now-folds .link-quiet { color: var(--muted) !important; } body.lite #main .now-folds .link-quiet.on { color: var(--ink) !important; font-weight: 600; }
+.lite .now-foot { margin: 0; padding: 2px 0 0; }
+
+/* ---------------------------------------------------------------- 各页共用 */
+body.lite #main { min-width: 0; min-height: 0; overflow: hidden; }
+body.lite #main > section { min-width: 0; min-height: 0; }
+body.lite #main h3 { font-size: 14px; font-weight: 600; color: var(--ink); }
+body.lite #main .link-quiet:hover { color: var(--ink) !important; }
+body.lite #main .link-quiet.danger { color: var(--call) !important; }
+body.lite :is(input:not([type="checkbox"]), select, textarea):not(.composer *, .reply *, .search *) { border: 0 !important; border-radius: 6px; background: var(--field) !important; box-shadow: none !important; }
+body.lite :is(input, select, textarea):focus-visible { box-shadow: inset 0 0 0 1px var(--ink) !important; }
+/* 一排里选一个：字，选中的加粗加一道线 */
+body.lite #main :is(.tab, .rel-tabs button, .box-kinds button, .box-sts button, .dk-tabs button) { padding: 4px 0 5px; border: 0 !important; border-radius: 0; background: none !important; box-shadow: none !important; color: var(--muted); cursor: pointer; }
+body.lite #main :is(.tab, .rel-tabs button, .box-kinds button, .box-sts button, .dk-tabs button):hover { color: var(--ink); }
+body.lite #main :is(.tab.on, .rel-tabs button.on, .box-kinds button.on, .box-sts button.on, .dk-tabs button.on, [aria-pressed="true"]:is(.rel-tabs *, .box-kinds *, .box-sts *)) { color: var(--ink) !important; font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink) !important; }
+body.lite #main .rel-tabs { gap: 20px; } body.lite #main .box-kinds { gap: 2px 14px; } .lite .box-n { font-weight: 400; }
+body.lite #main :is(.box-kinds button b, .box-kinds button span) { margin-left: 5px; font-weight: 400; color: var(--muted); }
+body.lite .button { border-radius: 6px; } body.lite .button:not(.primary) { background: var(--field); color: var(--ink); box-shadow: none; } body.lite .button.primary { background: var(--ink); color: var(--bg); } body.lite .button:hover { opacity: .85; }
+body.lite .chip-btn { border: 0; border-radius: 6px; background: var(--field); color: var(--ink); } body.lite .chip-btn.primary { background: var(--ink); color: var(--bg); }
+
+/* ---------------------------------------------------------------- 一页一页的小差别 */
+body.lite.g-room #main > :is(#cal, #rel, #git, #box):not([hidden]) { flex: 1; padding: 16px 28px 16px; }
+body.lite #main .cal-row { height: 56px; } body.lite .cal-dot { border-radius: 50%; background: var(--line); }
+body.lite .cal-d.today .cal-n b { border-radius: 4px; background: var(--ink); color: var(--bg); } body.lite .cal-d.on { background: var(--field); }
+body.lite #main .cal-e { border-radius: 4px; background: var(--hover); } body.lite #main .cal-e.late { background: none; color: var(--call); } body.lite #main :is(.cal-e.done, .cal-e.sent) { background: none; }
+body.lite #project { padding: 0; max-width: none; overflow: hidden; }
+body.lite #main #project .proj-body { flex: 1; width: 100%; max-width: none; min-height: 0; height: 100%; margin: 0; padding: 0; overflow: hidden; }
+body.lite .pj { max-width: 1100px; margin: 0 auto; padding: 18px 28px 12px; } body.lite .pj-main, body.lite .wk-main { overflow: auto; scrollbar-width: none; }
+body.lite #main .pw-row { min-height: 36px; padding: 0 0 0 16px; } body.lite #main .pw-row.need::before { left: 2px; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--call); }
+body.lite .proj-title.proj-title { display: none !important; }
+body.lite #hr:not([hidden]) { flex: 1; padding: 14px 28px; } body.lite .hr-list { overflow: auto; scrollbar-width: none; } body.lite .hr-row { min-height: 48px; padding: 0; }
+body.lite .hr-row { grid-template-columns: 18px 32px 4.6em minmax(5em, .8fr) minmax(130px, 2fr) minmax(90px, 1.6fr) 5.4em 5.4em; } body.lite .hr-head { min-height: 30px; border-bottom: 1px solid var(--line); }
+body.lite .hr-face { width: 32px; height: 32px; background: none; box-shadow: none; } body.lite .hr-check { width: 14px; height: 14px; border-radius: 4px; background: none; box-shadow: inset 0 0 0 1px var(--muted); } body.lite .hr-check[aria-pressed="true"] { background: var(--ink); }
+body.lite .hr-name { text-decoration: none; font-weight: 600; } body.lite :is(.hr-cell, .hr-effort-tag) { box-shadow: none !important; background: none; color: var(--ink); } body.lite .hr-cell:hover { background: var(--hover); border-radius: 4px; }
+body.lite .hr-pop { border-radius: 8px; background: var(--bg); box-shadow: 0 0 0 1px var(--line), 0 6px 20px rgb(0 0 0 / .12); }
+body.lite .settings-body { scrollbar-width: none; } body.lite :is(.mv-row, .mv-few) i { border-radius: 4px; background: var(--field); }
+body.lite #brain-list { overflow: auto; scrollbar-width: none; } body.lite #main .brain-item .run-row { min-height: 36px; padding: 0; }
+body.lite :is(.log, .proj-body, .cal-list, .panel, .memory) { scrollbar-width: none; }
+body.lite dialog { border: 0; border-radius: 10px; background: var(--bg); color: var(--ink); box-shadow: 0 0 0 1px var(--line), 0 12px 40px rgb(0 0 0 / .2); } body.lite dialog::backdrop { background: rgb(10 16 20 / .35); }
+body.lite :is(#rel, #box, #git) .cal-head > [data-act="home"], body.lite #f-weather-row { display: none; }   /* 没有房间可回；天气是大楼背景用的 */
+/* 额度：细条，只有快用完的才红 */
+body.lite :is(.q-row, .q-lines) { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 16px; padding: 0; } body.lite :is(.q-cell, .q-line) { display: flex; flex: none; align-items: center; gap: 6px; min-height: 22px; white-space: nowrap; }
+body.lite .q-bar { display: inline-block; width: 44px; height: 4px; min-width: 0; padding: 0; border-radius: 2px; background: var(--line); box-shadow: none; overflow: hidden; } body.lite .q-bar u { display: block; height: 100%; background: var(--muted); } body.lite .q-bar.low u { background: var(--call); }
+body.lite :is(.q-cell, .q-line) em { font-style: normal; color: var(--muted); } body.lite :is(.q-cell, .q-line) b { font-weight: 400; } body.lite :is(.q-none, .q-line > span) { color: var(--muted); } body.lite .q-err { color: var(--call); }
+body.lite #main .work-title { font-size: 16px; font-weight: 600; } body.lite .cal-main > footer { gap: 16px; } body.lite .proj-edit input[name="name"] { font-size: 14px; font-weight: 400; }
+
+/* ---------------------------------------------------------------- bot 的编辑窗口：背包换成一排排名字 */
+body.lite #bot-dialog.bag-dlg { width: min(820px, 94vw); max-height: 92vh; overflow: auto; scrollbar-width: none; border-radius: 10px; background: var(--bg); box-shadow: 0 0 0 1px var(--line), 0 12px 40px rgb(0 0 0 / .2); }
+body.lite #bot-dialog.bag-dlg #bot-form { padding: 20px 24px; }
+body.lite #bot-dialog :is(#bot-form, .bd-hero, .bd-box, .bd-strip, .bd-set, .bd-tab, .bag-tab, .bag-slot, .bag-pg, .gp-chip, .bd-pills button, menu .button.subtle, menu .button.primary) { border: 0; border-image: none; image-rendering: auto; text-shadow: none; filter: none; clip-path: none; }
+body.lite #bot-dialog :is(.bd-title, .bd-cap, .bd-tname, .bag-spg, .error, #bot-del, .bd-set label, .bd-post) { color: var(--muted) !important; text-shadow: none !important; }
+body.lite #bot-dialog .bd-title { color: var(--ink) !important; font-size: 16px; font-weight: 600; } body.lite #bot-dialog :is(.error, #bot-del) { color: var(--call) !important; }
+body.lite #bot-dialog .bd-post { margin: 0 0 10px; padding: 0; background: none; box-shadow: none; }
+body.lite #bot-dialog .bd-tabs { top: 18px; right: 24px; gap: 20px; }
+body.lite #bot-dialog :is(.bd-tab, .bag-tab) { width: auto; min-width: 0; height: auto; padding: 4px 0 5px; background: none; color: var(--muted); font-size: 14px; box-shadow: none; }
+body.lite #bot-dialog :is(.bd-tab, .bag-tab)[aria-pressed="true"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
+body.lite #bot-dialog .bd-main { grid-template-columns: 96px minmax(0, 1fr); gap: 16px 24px; } body.lite #bot-dialog .bd-shelf { grid-column: 1 / -1; }
+body.lite #bot-dialog .bd-hero { padding: 0; background: none; } body.lite #bot-dialog .bd-hero #bd-char { width: 72px; height: auto; } body.lite #bot-dialog .bd-floor { display: none; }
+body.lite #bot-dialog .bd-ribbon { order: 2; width: 100%; height: auto; margin: 8px 0 0; background: none; } body.lite #bot-dialog .bd-ribbon input { width: 100%; padding: 5px 8px; color: var(--ink); text-align: center; text-shadow: none; }
+body.lite #bot-dialog .bd-box { gap: 6px; padding: 0; background: none; } body.lite #bot-dialog .bag-tabs { display: flex; flex-wrap: wrap; gap: 2px 18px; width: auto; }
+body.lite #bot-dialog .bag-grid { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 6px; }
+body.lite #bot-dialog .bag-slot { display: block; width: auto; height: auto; padding: 4px 10px; border-radius: 6px; background: var(--field); color: var(--ink); box-shadow: none; } body.lite #bot-dialog .bag-slot > * { display: none; } body.lite #bot-dialog .bag-slot::after { content: attr(aria-label); }
+body.lite #bot-dialog .bag-slot.empty { display: none; } body.lite #bot-dialog .bag-slot:hover { background: var(--hover); } body.lite #bot-dialog .bag-slot.worn { color: var(--muted); } body.lite #bot-dialog .bag-slot.sel { outline: 1px solid var(--ink); outline-offset: 0; }
+body.lite #bot-dialog :is(.gp-chip, .bd-pills button) { width: auto; min-width: 0; height: auto; padding: 4px 10px; border-radius: 6px; background: var(--field) !important; color: var(--ink) !important; box-shadow: none !important; font-size: 13px; }
+body.lite #bot-dialog :is(.gp-chip, .bd-pills button)[aria-pressed="true"] { background: var(--ink) !important; color: var(--bg) !important; }
+body.lite #bot-dialog .bd-strip { min-height: 40px; margin: 12px 0 8px; padding: 0; background: none; } body.lite #bot-dialog .bag-hint { color: var(--muted); }
+body.lite #bot-dialog .bd-set { min-height: 0; padding: 12px 0 0; background: none; } body.lite #bot-dialog .bag-pg { color: var(--ink); }
+body.lite #bot-dialog menu :is(.button.subtle, .button.primary) { min-width: 72px; height: 34px; border-radius: 6px; font-size: 14px; text-shadow: none; } body.lite #bot-dialog menu .button.subtle { background: var(--field); color: var(--ink); } body.lite #bot-dialog menu .button.primary { background: var(--ink); color: var(--bg); }
+body.lite #bot-dialog.bag-dlg { box-shadow: 0 0 0 1px var(--line), 0 12px 40px rgb(0 0 0 / .2) !important; }
+body.lite #bot-dialog .bag-slot, body.lite #bot-dialog #f-gear .bag-slot[data-id] { border: 0 !important; border-image: none !important; background: var(--field) !important; box-shadow: none !important; opacity: 1; } body.lite #bot-dialog .bag-slot:hover { background: var(--hover) !important; }
+body.lite #bot-dialog.bag-dlg menu .button.subtle { background: var(--field) !important; } body.lite #bot-dialog.bag-dlg menu .button.primary { background: var(--ink) !important; }
+/* 点开的一条、回复框 */
+body.lite #inbox .run .run-body, body.lite #inbox .run .run-body * { opacity: 1; } body.lite .reply { align-items: center; padding: 4px 6px 4px 12px; border-radius: 8px; background: var(--field); }
+/* 审稿桌、下拉 */
+body.lite #main .desk .dk-btn { border-radius: 6px !important; background: var(--field) !important; box-shadow: none !important; color: var(--ink) !important; } body.lite #main .desk .dk-btn:hover:not(:disabled) { background: var(--hover) !important; } body.lite #main .desk .dk-btn.go { background: var(--ink) !important; color: var(--bg) !important; }
+body.lite .dk-paper { box-shadow: none; border-left: 1px solid var(--line); border-right: 1px solid var(--line); background: var(--bg); } body.lite .dk-tabs { border-bottom: 1px solid var(--line); }
+body.lite .desk :is(.dk-item, .dk-t, .dk-card) { border-radius: 6px; background: var(--field); box-shadow: none; } body.lite .desk :is(.dk-item, .dk-t).on { background: var(--hover); }
+body.lite select { min-height: 32px; padding: 0 8px; } body.lite input.switch { border: 0; } body.lite input.switch:not(:checked) { background: var(--line); }
+body.lite #bot-dialog.bag-dlg #bot-form { padding-bottom: 20px; } body.lite #bot-dialog.bag-dlg menu { margin-bottom: 0; }
+body.lite .wk-flows { flex-wrap: wrap; white-space: nowrap; gap: 4px 18px; }
+@media (max-width: 1040px) { body.lite .wk { grid-template-columns: minmax(0, 1fr) minmax(220px, 32%); column-gap: 24px; } body.lite .wk-usual, body.lite .wk-time { display: none; } }
+/* 红的只留给要你动手的：等别人回答、别人那边断了的不红 */
+body.lite .wk-now:not(.me):is(.s-you, .s-ask, .s-broke) .wk-state { color: var(--muted); } body.lite .wk-now.me .wk-state { color: var(--call); }

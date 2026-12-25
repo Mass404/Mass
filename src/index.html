@@ -6,9 +6,6 @@
   <title>Mass</title>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="team.css">
-  <link rel="stylesheet" href="theme-pixel.css">
-  <link rel="stylesheet" href="game.css">
-  <link rel="stylesheet" href="rooms.css">
   <script src="theme.js"></script>
 </head>
 <body>
@@ -121,7 +118,9 @@
         </details>
 
         <h2>功能</h2>
-        <label class="set-row"><span class="set-name">真实天气</span><span class="set-value">大楼背景跟所在地的天气走</span><input type="checkbox" class="switch" id="f-weather"></label>
+        <label class="set-row"><span class="set-name">桌面上的球</span><span class="set-value"></span><input type="checkbox" class="switch" id="f-orb"></label>
+        <label class="set-row"><span class="set-name">像素大楼</span><span class="set-value"></span><input type="checkbox" class="switch" id="f-skin"></label>
+        <label class="set-row" id="f-weather-row"><span class="set-name">真实天气</span><span class="set-value">大楼背景跟所在地的天气走</span><input type="checkbox" class="switch" id="f-weather"></label>
         <div class="set-row"><span class="set-name">剪视频</span><span id="f-video-state" class="set-value"></span><button type="button" id="f-video-act" class="link-quiet">安装</button></div>
         <label class="set-row"><span class="set-name">不息屏</span><span class="set-value"></span><input type="checkbox" class="switch" id="f-awake"></label>
         <label class="set-row"><span class="set-name">浏览器</span><span class="set-value"><select id="f-browser-site" title="要登录的网站"><option value="https://x.com/login">X</option><option value="https://creator.xiaohongshu.com/login">小红书</option><option value="https://mp.weixin.qq.com/">公众号</option><option value="https://www.xiaoheihe.cn/">小黑盒</option><option value="https://passport.bilibili.com/login">B站</option><option value="https://creator.douyin.com/">抖音</option><option value="https://studio.youtube.com/">YouTube</option><option value="https://www.reddit.com/login">Reddit</option><option value="https://partner.steamgames.com/">Steamworks</option><option value="">空白页（自己输网址）</option></select> <button type="button" id="f-browser-login" class="link-quiet">登录</button></span><input type="checkbox" class="switch" id="f-browser"></label>
@@ -232,6 +231,7 @@
   <script src="gitui.js"></script>
   <script src="boxui.js"></script>
   <script src="desk.js"></script>
+  <script src="shell.js"></script>
   <script src="game.js"></script>
 </body>
 </html>

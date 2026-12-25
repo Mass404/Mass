@@ -44,6 +44,8 @@ try {
   // 派活没说是哪一步：拿不准就不认，也告诉他别管步骤单（12-24 主笔重贴一段字被算成「配语音」）
   const step = (id, who, state) => ({ id, text: id, who, state }), three = [step('写', '主笔', 'done'), step('配音', '', 'todo'), step('剪', '', 'todo')];
   ok(S.pick(three, '主笔') === null && S.pick(three, '视频') === null && S.pick(three.slice(0, 2), '视频').id === '配音' && S.pick(three.slice(0, 2), '主笔') === null, '没定人的步骤不乱认');
+  const again = { status: 'open', events: [ev('提出', '你'), ev('派活', '你', { run: 'a1', bot: '老克' }), ev('交回', '老克', { run: 'a1' })] }; again.events[1].text = '只看，不改任何东西';
+  ok(!S.note(again, S.pick(S.view(again).steps, '老克')?.id, '老克').includes('只看'), '同一件事派第二个活，不附上一个活的话');
   const vague = { status: 'open', events: [ev('提出', '你'), ev('步骤', '主管', { op: 'set', steps: [{ id: 'a', text: '配音' }, { id: 'b', text: '剪' }] }), ev('派活', '主管', { run: 'v1', bot: '视频' })] };
   ok(S.view(vague).steps.filter(s => !s.loose).every(s => s.state === 'todo') && S.note(vague, '', '主笔').includes('只做上面派给你的活'), '派的活单独算，不占别的步骤');
   // 两台各改一条，合起来都在
