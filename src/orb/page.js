@@ -48,7 +48,7 @@
     await orb('open'); body.classList.add('open'); hole.open(true); dot();
     if (!stack.length || at) await turn(0, '', at); else draw();
     setTimeout(() => { orb('opened'); if (isOpen) sky.nap(true); }, 560);
-    try { await full(); refresh(at); } catch (e) { toast(e.message); }
+    try { await again(); refresh(at); } catch (e) { toast(e.message); }
   }
   async function hide() {
     if (!isOpen) return; isOpen = false;
@@ -106,7 +106,7 @@
     if (stack.length) saved.set(cat, stack[0].item);
     const c = CATS[cat = i]; 
     if (c.key === 'say') { stack = [{ name: c.name, say: true }]; return draw(way); }
-    stack = [level({ name: c.name, none: c.none, source: c.items }, item || saved.get(i))]; draw(way);
+    stack = [level({ name: c.name, none: c.none, source: c.items, load: c.load }, item || saved.get(i))]; draw(way);
     if (c.load) try { await c.load(); if (cat === i) refresh(); } catch (e) { toast(e.message); }
   }
   function level(L, item) { if (L.source) { L.items = L.source(); L.sig = JSON.stringify(L.items); } L.pos = L.to = Math.max(0, L.items.findIndex(x => x.id === item)); L.item = L.items[L.pos]?.id; return L; }
@@ -130,6 +130,8 @@
     const L = top(); if (!L?.steps || L.live() || L.over) return; L.over = true;
     try { const p = await L.after(); if (top() !== L) return; stack.pop(); if (p) into(p, ''); else draw('out'); } catch { /* 停在原来的步骤上 */ }
   }
+  /** 全读一遍，连开着的这几层自己的 */
+  async function again() { await full(); for (const L of [...stack]) await L.load?.(); }
   /** 往里开一页：全文、说话、填表 */
   function into(p, way = 'in') { stack.push({ name: p.title, page: true, ...p }); draw(way); }
   function back() { if (stack.length > 1) { stack.pop(); draw('out'); } else hide(); }
@@ -158,7 +160,7 @@
     else if (has) { const h = make('div', it.ring === 'work' ? 'hero run' : 'hero'); h.append(img(it.face)); card.append(h); }
     const t = make('div', 'top'), about = it.top.filter(Boolean); for (const x of has && it.state ? about.slice(0, it.ring === 'work' ? 2 : 1) : about) t.append(make('span', '', x)); if (it.state && !it.big) t.append(make('span', `tag${it.call ? ' call' : ''}`, it.state));
     const h = make('h2', '', it.text), p = make('p', '', dash(it.more)), acts = make('div', 'acts');
-    buttons(acts, it.acts, async () => { await full(); await stack.at(-1).load?.(); refresh(); });
+    buttons(acts, it.acts, async () => { await again(); refresh(); });
     card.append(t, h, p, acts); p.hidden = !it.more; if (it.go || it.level) { card.style.cursor = 'pointer'; card.addEventListener('click', e => { e.stopPropagation(); enter(i); }); }
     row.append(line, card); L.box.append(row);
     const r = { row, line, card, p, it, h: 0 }; r.h = card.offsetHeight; L.rows.set(i, r); return r;
@@ -279,7 +281,7 @@
     else if (e.type === 'say') speak(e); else if (e.type === 'hush') hush(); else if (e.type === 'pop') show();
   });
   let soon = 0;
-  const later = ms => { clearTimeout(soon); soon = setTimeout(async () => { try { await (isOpen ? full() : light()); dot(); if (isOpen) refresh(); } catch { /* 下次再读 */ } }, ms); };
+  const later = ms => { clearTimeout(soon); soon = setTimeout(async () => { try { await (isOpen ? again() : light()); dot(); if (isOpen) refresh(); } catch { /* 下次再读 */ } }, ms); };
   const TOOL = { bash: '跑命令', read: '看文件', edit: '改文件', write: '写文件', grep: '找东西', websearch: '搜网页', webfetch: '看网页', ask_bot: '找同事' };
   api.onEvent(async e => {
     if (!e) return; if (['changed', 'synced', 'release', 'toolbox', 'repos'].includes(e.type)) { stale(e.type); later(800); }

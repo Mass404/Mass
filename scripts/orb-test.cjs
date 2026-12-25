@@ -101,6 +101,13 @@ async function cats() {
   const keys = of('rel').items()[1].level().source(); ok('激活码：红的不能给', keys[0].acts.length === 1 && keys[1].acts.length === 0); keys[0].acts[0].fn(); const f = x.opened.at(-1); ok('黄码写明不能卖', /不能卖/.test(f.sub));
   await f.submit({ to: '小李', note: '' }); ok('取出来：一次一个，进剪贴板', x.calls.some(c => c[0] === 'release' && c[1] === 'give' && c[2].count === 1 && c[2].to === '小李' && c[2].kind === 'k1') && x.clip.join() === 'AAAAA');
   const r = await f.submit({ to: '老王', note: '' }); ok('拿过的：先说一声，不直接再给', r === 'stay' && /已经拿过/.test(x.said.at(-1)) && x.opened.at(-1).done === '再给一个' && x.clip.length === 1);
+  x.data.toolbox = { kinds: ['声音', '其他'], items: [{ id: 'i1', name: '音效库', kind: '声音', summary: '' }], plugins: [
+    { id: 'motion', name: '动作制作', group: '画面', what: '做动作', how: '跑 motion.py', here: true, path: 'D:/x', own: { state: '好了' } }, { id: 'live2d', name: '立绘转 Live2D', group: '画面', what: '立绘会动', here: false, own: { state: '没装', setup: true } }] };
+  await of('box').load(); const box = of('box').items(), shelf = box[0].level().source(); ok('工具：自己的插件排最前，没东西的类不列', box.map(i => i.id).join() === 'k:plugins,k:声音' && box[0].tail === 2);
+  const how = await shelf[0].go(); ok('插件：能用的打开文件夹，点进去看怎么用', shelf[0].acts.map(a => a.t).join() === '打开文件夹' && shelf[0].state === '' && /motion\.py/.test(how.text) && how.big.tab === 'plugins');
+  await shelf[1].acts[0].fn(); ok('插件：没装的能装', shelf[1].state === '这台没装' && shelf[1].acts.map(a => a.t).join() === '安装' && x.calls.some(c => c[0] === 'toolbox' && c[1] === 'install' && c[2].id === 'live2d'));
+  x.data.toolbox = { ...x.data.toolbox, plugins: [{ ...x.data.toolbox.plugins[1], own: { state: '没装', setup: true, job: { busy: true, step: '在下载' } } }] };
+  const lv = box[0].level(); o.stale('toolbox'); ok('插件：报进度时列表不变空', lv.source().length === 2); await lv.load(); ok('插件：读到新的再换，显示在装', lv.source().length === 1 && lv.source()[0].state === '在装' && lv.source()[0].acts.length === 0);
   await x.opened.at(-1).submit({ to: '老王', note: '' }); ok('再点才给', x.clip.length === 2); ok('记忆：通过、不要', of('brain').n() === 1 && of('brain').items()[0].acts.length === 2);
 }
 /** 12-25 出过的两个：鼠标一放上去球就跑偏（scale 会把 transform 里的位移一起放大）；点球刚张开又被「点外面」收掉 */

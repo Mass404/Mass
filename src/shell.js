@@ -105,7 +105,7 @@
   readFaces().catch(() => {});
   if (view === 'inbox') renderInbox();
   // 从桌面上的球点过来的：直接去那一页
-  const go = to => { if (to?.project) openProject(to.project, to.work); else if (to?.page === 'settings') openSettings(); else if (to?.page === 'git') { leave(); window.MassGit.open(); } else if (to?.page) $(`#${to.page}-link`)?.click(); };
+  const go = to => { if (to?.project) openProject(to.project, to.work); else if (to?.page === 'settings') openSettings(); else if (to?.page === 'git') { leave(); window.MassGit.open(); } else if (to?.page === 'box') { leave(); window.MassBox.open(to.tab); } else if (to?.page) $(`#${to.page}-link`)?.click(); };
   window.mass.onEvent(e => { if (e?.type === 'big') { go(e.to); window.mass.orb('to'); } });
   window.mass.orb('to').then(async r => { if (!r.ok || !r.value) return; for (let i = 0; i < 50 && !projects.length; i++) await new Promise(f => setTimeout(f, 100)); go(r.value); });   // 项目读出来了才认得去哪
 })();
