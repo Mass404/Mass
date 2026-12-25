@@ -12,6 +12,9 @@ const root = path.resolve(import.meta.dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const { owner, repo } = pkg.build.publish[0];
 const version = pkg.version, tag = `v${version}`, onGitHub = !!process.env.GITHUB_ACTIONS;
+// 在 GitHub 上没成：把原因写成标注。日志要登录才看得到，标注谁都能读，scripts/ship.mjs 靠它说出为什么
+const why = t => { if (onGitHub) console.log(`::error title=没发成::${String(t).replace(/\x1b\[[\d;]*m/g, '').trim().slice(-1500).replace(/%/g, '%25').replace(/\r/g, '').replace(/\n/g, '%0A')}`); };
+process.on('uncaughtException', e => { console.error(e); why(e.stack || e); process.exit(1); });
 if (onGitHub && process.env.GITHUB_REF_NAME !== tag) { console.error(`标签是 ${process.env.GITHUB_REF_NAME}，package.json 里是 ${version}`); process.exit(1); }
 // 远端地址里写了用户名（https://Mass404@github.com/...）就按它取：凭据管理器里有几个 GitHub 账号时，不带用户名会弹窗选账号、卡在那里
 const user = (() => {
@@ -38,7 +41,11 @@ if (!process.argv.includes('--upload-only')) {
   const cache = path.join(root, '.cache');
   const env = { ...process.env, ELECTRON_BUILDER_CACHE: path.join(cache, 'eb'), TEMP: path.join(cache, 'tmp'), TMP: path.join(cache, 'tmp') };   // AppData 里的缓存在这台电脑上复制会失败
   for (const d of [env.ELECTRON_BUILDER_CACHE, env.TEMP]) fs.mkdirSync(d, { recursive: true });
-  const run = (cmd, args) => { const r = spawnSync(cmd, args, { cwd: root, env, stdio: 'inherit', shell: true }); if (r.status !== 0) process.exit(r.status || 1); };
+  const run = (cmd, args) => { 
+    const r = spawnSync(cmd, args, { cwd: root, env, stdio: onGitHub ? 'pipe' : 'inherit', shell: true, encoding: 'utf8', maxBuffer: 256 * 1048576 });
+    if (onGitHub) console.log(r.stdout, r.stderr);
+    if (r.status !== 0) { why(`${args.join(' ')}\n${r.error || ''}${(r.stdout + r.stderr).split('\n').filter(l => l.trim()).slice(-14).join('\n')}`); process.exit(r.status || 1); }
+  };
   run('npm', ['run', 'fetch:tools']);
   run('npm', ['run', 'build:shot']);
   run('npx', ['electron-builder', '--win', 'nsis', '--publish', 'never']);
@@ -52,7 +59,7 @@ if (!process.argv.includes('--upload-only')) {
     for (const m of fs.readFileSync(path.join(root, 'src', f), 'utf8').matchAll(/\.\.\/(assets\/[\w/.-]*?)(?:\$\{|[`'")\s])/g)) used.add(m[1].replace(/\/[^/]*$/, ''));
   }
   const missing = [...used].filter(d => ![...packed].some(f => f.startsWith('/' + d + '/')));
-  if (missing.length) { console.error('安装包里缺这些素材目录（改 package.json 的 build.files）：', missing.join('、')); process.exit(1); }
+  if (missing.length) { console.error('安装包里缺这些素材目录（改 package.json 的 build.files）：', missing.join('、')); why(`安装包里缺 ${missing.join('、')}`); process.exit(1); }
   console.log('素材目录都在安装包里：', [...used].join('、'));
   if (process.argv.includes('--pack-only')) process.exit(0);   // 只试打包，不传
 }

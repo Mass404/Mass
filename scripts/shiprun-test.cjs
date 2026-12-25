@@ -9,13 +9,18 @@ const save = m => { g(A, 'add', 'src', 'scripts'); g(A, 'commit', '-q', '-m', m)
 let fail = 0; const ok = (n, c, more = '') => { console.log(`${c ? 'ok  ' : 'FAIL'} ${n}${c ? '' : ' ' + more}`); if (!c) fail++; };
 
 // 假 GitHub：标签到了才有打包任务，问第二次才发好
-const hub = { latest: '0.0.1', bad: false, asked: 0 };
+const PUSHED = path.join(top, 'pushed.txt'), hub = { latest: '0.0.1', bad: false, asked: 0, deaf: false, out: new Set(['0.2.9']) };
+// 装聋：头一次推的标签不理，撤掉重推的才认
+const heard = () => !hub.deaf || fs.readFileSync(PUSHED, 'utf8').split('\n').filter(l => /^0+ .* refs\/tags\//.test(l)).length > 1;
 const server = http.createServer((q, r) => {
-  const v = /branch=v([\d.]+)/.exec(q.url)?.[1];
-  if (q.url.includes('/latest.yml')) { if (++hub.asked > 1 && !hub.bad && tags(O)) hub.latest = g(O, 'log', '-1', '--format=%s', 'main'); return r.end(`version: ${hub.latest}\nfiles:\n`); }
-  r.end(JSON.stringify({ workflow_runs: v && tags(O).includes(`v${v}`) ? [{ status: hub.bad ? 'completed' : 'in_progress', conclusion: hub.bad ? 'failure' : null, html_url: 'https://github.com/x/y/actions/runs/7' }] : [] }));
+  const v = /branch=v([\d.]+)/.exec(q.url)?.[1], one = /releases\/download\/v([\d.]+)\//.exec(q.url)?.[1];
+  if (one) { r.statusCode = hub.out.has(one) ? 200 : 404; return r.end(); }
+  if (q.url.endsWith('/runs/7/jobs')) return r.end(JSON.stringify({ jobs: [{ id: 8, conclusion: 'failure' }] }));
+  if (q.url.endsWith('/check-runs/8/annotations')) return r.end(JSON.stringify([{ title: '', message: 'exit 1' }, { title: '没发成', message: 'electron-builder\n  盘满了' }]));
+  if (q.url.includes('/latest.yml')) { if (++hub.asked > 1 && !hub.bad && tags(O) && heard()) hub.out.add(hub.latest = JSON.parse(g(O, 'show', 'main:package.json')).version); return r.end(`version: ${hub.latest}\nfiles:\n`); }
+  r.end(JSON.stringify({ workflow_runs: v && tags(O).includes(`v${v}`) && heard() ? [{ id: 7, head_sha: g(O, 'rev-parse', `v${v}`), status: hub.bad ? 'completed' : 'in_progress', conclusion: hub.bad ? 'failure' : null, html_url: 'https://github.com/x/y/actions/runs/7' }] : [] }));
 });
-const env = () => ({ ...process.env, NO_PROXY: '127.0.0.1', MASS_SHIP_WEB: hub.url, MASS_SHIP_API: hub.url, MASS_SHIP_EVERY: '50', FAKE_RUNS: RUNS, FAKE_MODE: MODE });
+const env = () => ({ ...process.env, NO_PROXY: '127.0.0.1', MASS_SHIP_WEB: hub.url, MASS_SHIP_API: hub.url, MASS_SHIP_EVERY: '50', MASS_SHIP_DEAF: '400', FAKE_RUNS: RUNS, FAKE_MODE: MODE });
 const ship = (...a) => { hub.asked = 0; return new Promise(done => { const c = spawn(process.execPath, [path.join(A, 'scripts/ship.mjs'), ...a], { cwd: top, env: env(), windowsHide: true }); let out = ''; for (const s of [c.stdout, c.stderr]) s.setEncoding('utf8').on('data', d => { out += d; }); c.on('close', code => done({ code, out, why: /^✗ (.+)$/m.exec(out)?.[1] || '' })); }); };
 
 (async () => {
@@ -52,10 +57,15 @@ console.log('过    b                1s');`);
   g(A, 'tag', 'v0.3.1'); execFileSync('npm version 0.3.1 --no-git-tag-version', { cwd: A, shell: true, stdio: 'ignore', windowsHide: true }); g(A, 'commit', '-q', '-am', '0.3.1');
   r = await ship(); ok('断在半路再点：接着发同一个号，测过的不重测', r.code === 0 && ver() === '0.3.1' && tested() === n && r.out.includes('这份代码测过了') && g(O, 'rev-parse', 'v0.3.1') === head() && g(A, 'rev-parse', 'HEAD~1') === h, r.out);
 
-  put('src/a.js', '4'); save('再来'); hub.bad = true; r = await ship(); ok('GitHub 打包没成：给出那一页', r.code === 1 && r.why.includes('/actions/runs/7') && tags(O).includes('v0.3.2'), r.out); hub.bad = false;
+  put('src/a.js', '4'); save('再来'); hub.bad = true; r = await ship(); ok('GitHub 打包没成：给出那一页', r.code === 1 && r.why.includes('/actions/runs/7') && r.why.includes('（盘满了）') && tags(O).includes('v0.3.2'), r.out); hub.bad = false;
+  put('src/a.js', '4 修好'); save('修好'); r = await ship();
+  ok('改好再发：号不变，标签挪到新的提交', r.code === 0 && ver() === '0.3.2' && g(O, 'rev-parse', 'v0.3.2') === head() && g(O, 'rev-parse', 'main') === head() && g(A, 'log', '-1', '--format=%s') === '修好' && r.out.includes('0.3.2 发好了'), r.out);
   g(top, 'clone', '-q', O, '乙'); g(B, 'config', 'user.name', 't'); g(B, 'config', 'user.email', 't@t'); put('src/b.js', 'b', B); g(B, 'add', '-A'); g(B, 'commit', '-q', '-m', '那边的'); g(B, 'push', '-q');
   put('src/a.js', '5'); save('这边的'); r = await ship(); ok('那边有新提交：先叫拉取', r.code === 1 && /先拉取/.test(r.why) && ver() === '0.3.2', r.out);
-  g(A, 'pull', '-q', '--rebase'); r = await ship('0.9.9'); ok('能指定版本号', r.code === 0 && ver() === '0.9.9', r.out);
+  g(A, 'pull', '-q', '--rebase'); r = await ship('0.9.8'); ok('能指定版本号', r.code === 0 && ver() === '0.9.8', r.out);
+  put('hooks/post-receive', `#!/bin/sh\ncat >> "${PUSHED.replace(/\\/g, '/')}"\n`, O); fs.chmodSync(path.join(O, 'hooks/post-receive'), 0o755);
+  hub.deaf = true; put('src/a.js', '聋'); save('装聋'); r = await ship(); const p = fs.readFileSync(PUSHED, 'utf8').split('\n').filter(l => l.includes('refs/tags/'));
+  ok('GitHub 没接到标签：自己重推一次，还是同一个提交', r.code === 0 && r.out.includes('标签重推一次') && p.length === 3 && g(O, 'rev-parse', 'v0.9.9') === head(), r.out + p.join('|')); hub.deaf = false;
   put('src/a.js', '6'); save('又来');
 
   const S = require('../src/shiprun'), said = [], end = []; hub.asked = 0;

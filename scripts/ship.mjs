@@ -11,7 +11,7 @@ import path from 'node:path';
 const root = path.resolve(import.meta.dirname, '..'), BRANCH = 'main', PKG = ['package.json', 'package-lock.json'];
 const { say: plain } = createRequire(import.meta.url)('../src/repos.js');
 const WEB = process.env.MASS_SHIP_WEB || 'https://github.com', API = process.env.MASS_SHIP_API || 'https://api.github.com';   // 测试里换成假的
-const EVERY = Number(process.env.MASS_SHIP_EVERY) || 60e3, GIVE_UP = Number(process.env.MASS_SHIP_GIVE_UP) || 45 * 60e3;   // 不登录问 GitHub，一小时最多 60 次
+const EVERY = Number(process.env.MASS_SHIP_EVERY) || 60e3, GIVE_UP = Number(process.env.MASS_SHIP_GIVE_UP) || 45 * 60e3, DEAF = Number(process.env.MASS_SHIP_DEAF) || 4 * 60e3;   // 不登录问 GitHub，一小时最多 60 次
 const say = t => console.log(`» ${t}`);
 class Stop extends Error {}
 const stop = t => { throw new Stop(t); };
@@ -52,6 +52,15 @@ async function test() {
   fs.mkdirSync(path.dirname(seen), { recursive: true }); fs.writeFileSync(seen, JSON.stringify({ commit: head }));
 }
 
+/** 发出去没有：没有 / 有 / 没连上（null） */
+async function published(v) {
+  http.setGlobalProxyFromEnv?.();   // 设了代理的电脑照着走
+  const { owner, repo } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).build.publish[0];
+  try { const r = await fetch(`${WEB}/${owner}/${repo}/releases/download/v${v}/latest.yml`, { signal: AbortSignal.timeout(20000), cache: 'no-store' }); return r.ok ? true : r.status === 404 ? false : null; } catch { return null; }
+}
+/** 上次打包没成、改好了再发：号不变，标签挪到现在的提交上（那个号谁都没下到过） */
+function repush(v) { say(`${v} 上次没打成，还用这个号`); git('tag', '-f', `v${v}`); git('push', '-q', '--atomic', 'origin', `HEAD:refs/heads/${BRANCH}`, `+refs/tags/v${v}`); }
+
 function push(v) {
   say(`推 ${v}`);
   execSync(`npm version ${v} --no-git-tag-version --ignore-scripts`, { cwd: root, stdio: 'ignore', windowsHide: true });
@@ -65,14 +74,27 @@ function push(v) {
 
 /** 等 GitHub 发好。连不上不算没成，接着等 */
 async function wait(v) {
-  http.setGlobalProxyFromEnv?.();   // 设了代理的电脑照着走
-  const { owner, repo } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).build.publish[0], t0 = Date.now(), page = `${WEB}/${owner}/${repo}/actions`;
+  http.setGlobalProxyFromEnv?.();
+  const at0 = git('rev-parse', 'HEAD'), { owner, repo } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).build.publish[0], t0 = Date.now(), page = `${WEB}/${owner}/${repo}/actions`;
   const get = async url => { try { const r = await fetch(url, { signal: AbortSignal.timeout(20000), cache: 'no-store', headers: { 'User-Agent': 'mass-ship' } }); return r.ok ? await r.text() : ''; } catch { return ''; } };
+  let again = false;
   say(`${v} 推上去了，等 GitHub 打包`);
   for (;;) {
     if (/^version: (.+)$/m.exec(await get(`${WEB}/${owner}/${repo}/releases/latest/download/latest.yml`))?.[1].trim() === v) return say(`${v} 发好了`);
-    let job = null; try { job = JSON.parse(await get(`${API}/repos/${owner}/${repo}/actions/runs?event=push&branch=v${v}&per_page=1`)).workflow_runs[0]; } catch { /* 没连上，或者还没开始 */ }
-    if (job?.status === 'completed' && job.conclusion !== 'success') stop(`GitHub 打包没成，点开看，能在那里重跑：${job.html_url}`);
+    let job = null, asked = false; try { job = JSON.parse(await get(`${API}/repos/${owner}/${repo}/actions/runs?event=push&branch=v${v}&per_page=1`)).workflow_runs.find(x => x.head_sha === at0); asked = true; } catch { /* 没连上 */ }
+    // 0.3.1 碰到的：标签推上去了，GitHub 一直没建任务，同一个标签撤掉重推一次就动了。只补一次
+    if (asked && !job && !again && Date.now() - t0 > DEAF) {
+      again = true; const at = remoteTag(v);
+      if (at) { say(`GitHub 没接到，把 ${v} 的标签重推一次`); git('push', '-q', 'origin', `:refs/tags/v${v}`); git('push', '-q', 'origin', `${at}:refs/tags/v${v}`); }
+    }
+    if (job?.status === 'completed' && job.conclusion !== 'success') {
+      let why = ''; try {
+        const j = JSON.parse(await get(`${API}/repos/${owner}/${repo}/actions/runs/${job.id}/jobs`)).jobs.find(x => x.conclusion !== 'success');
+        why = JSON.parse(await get(`${API}/repos/${owner}/${repo}/check-runs/${j.id}/annotations`)).find(x => x.title === '没发成').message;
+      } catch { /* 没写原因 */ }
+      if (why) console.log(why);
+      stop(`GitHub 打包没成${why ? `（${why.split('\n').filter(l => l.trim()).pop().trim().slice(0, 200)}）` : ''}，点开看，能在那里重跑：${job.html_url}`);
+    }
     if (Date.now() - t0 > GIVE_UP) stop(`推上去了，但一直没等到发好，去看一眼：${job?.html_url || page}`);
     const min = Math.round((Date.now() - t0) / 60e3); if (min) say(`${v} ${job ? 'GitHub 在打包' : '等 GitHub 打包'}，${min} 分钟了`);
     await new Promise(r => setTimeout(r, EVERY));
@@ -92,7 +114,8 @@ try {
   const last = remoteTag(now);
   if (last && tryGit('rev-list', '--count', `${last}..HEAD`) === '0') await wait(now);   // 没有新东西：上次推完没等到的，接着等
   else {
-    const v = want || after(now); if (remoteTag(v)) stop(`${v} 已经发过了`);
-    await test(); push(v); await wait(v);
+    const redo = !want && last && await published(now) === false, v = redo ? now : want || after(now);
+    if (!redo && remoteTag(v)) stop(`${v} 已经发过了`);
+    await test(); if (redo) repush(v); else push(v); await wait(v);
   }
 } catch (e) { console.error(`✗ ${e instanceof Stop ? e.message : e.stack}`); process.exitCode = 1; }
