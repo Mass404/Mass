@@ -1,4 +1,4 @@
-// 工具房的架子：工具箱（许可证判断、去重、改、和工作台同一种文件）、插件（按电脑记文件夹）。node scripts/toolbox-test.cjs
+// 「工具」页的架子：工具箱（许可证判断、去重、改、和工作台同一种文件）、插件（按电脑记文件夹）。node scripts/toolbox-test.cjs
 const fs = require('fs'), os = require('os'), path = require('path');
 const T = require('../src/toolbox');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'toolbox-'));

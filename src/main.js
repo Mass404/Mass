@@ -22,7 +22,9 @@ const upload = require('./upload');
 const feedback = require('./feedback');
 const translate = require('./translate');
 const toolbox = require('./toolbox');
+const ais = require('./ais');
 const repos = require('./repos');
+const shiprun = require('./shiprun');
 const { deeds } = require('./deeds');
 const sync = require('./sync');
 const brain = require('./brain');
@@ -55,7 +57,7 @@ const steps = require('./steps');
 const POST_OF = { writer: 'editorial-writer', editor: 'editorial-editor', dev: 'code-lead', art: 'art-artist' };
 const workOps = workops.make(() => dataDir(), { changed: (ref, at) => tellWorkers(ref, at), nameOf: key => { const id = posts.list(dataDir()).find(p => p.id === POST_OF[key])?.bot; return (id && store.list(dataDir()).find(b => b.id === id)?.name) || ''; } });
 const workForBot = (name, onStart) => workops.forBot(workOps, name, onStart);
-const { blockReason, appendLog } = require('./autoinstall');
+const { blockReason, appendLog, lastLook, follow, landed } = require('./autoinstall');
 // 环境变量里的 key（测试用）读一次就从 process.env 删掉、不再放回，bot 的 shell 继承不到
 const envKeys = require('./secretenv').take(process.env);
 
@@ -118,7 +120,8 @@ redactMod.setSource(() => {
   const saved = Object.values(readJson(keysPath(), {})).map(v => {
     try { return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(String(v), 'base64')) : ''; } catch { return ''; }
   });
-  return [...Object.values(envKeys), ...saved, ghToken(), ghSecret('refresh')];
+  // 自己加的那几家，地址和 key 存在一条里：要遮的是里面的 key
+  return [...Object.values(envKeys), ...saved.flatMap(v => { if (!v.startsWith('{')) return [v]; try { return [JSON.parse(v).key || '']; } catch { return [v]; } }), ghToken(), ghSecret('refresh')];
 });
 
 // ---------------------------------------------------------------- 密钥保险箱
@@ -128,6 +131,11 @@ redactMod.setSource(() => {
 // settings.vaultStale：key 是在这台改的、仓库里的密文还是旧的。下次输口令时是「写上去」，没有这个标记时是「拿下来」。
 const MODEL_KEYS = ['ocgo', 'cmdcode', 'gemini'];   // 和 engine/providers.mjs 里的对得上
 const PROVIDERS = [...MODEL_KEYS, 'minimax', 'monid'];   // 要存 key 的；后两个不是 bot 的模型，是工具：配音出图、看外网
+// 名册里用户自己加的（ais.js 的 x-…）：这台存着的，加上别台同步来、还没解出来的
+const ownIds = () => [...new Set([...Object.keys(readJson(keysPath(), {})), ...vault.providers(dataDir())])].filter(p => ais.OWN.test(p));
+const keyIds = () => [...PROVIDERS, ...ownIds()];
+/** 这台能用的那几家：带 key，只在主进程和引擎的内存里 */
+const ownAis = () => ownIds().map(id => ais.unpack(id, savedKey(id))).filter(d => d && (!d.device || d.device === device().id));
 
 function savedKey(provider) {   // 只看本机存的，不看环境变量（开发时的环境变量 key 不往仓库写）
   const saved = readJson(keysPath(), {})[provider];
@@ -160,17 +168,17 @@ function autoVault() {
   let repo;
   try { repo = vault.readAll(dataDir(), pass); } catch { rememberPass(''); return { imported: 0, forgot: true }; }   // 口令在别台换过
   const local = localKeys(), stale = staleKeys();
-  const up = Object.fromEntries(PROVIDERS.filter(p => local[p] && (!repo[p] || stale.includes(p))).map(p => [p, local[p]]));
+  const up = Object.fromEntries(keyIds().filter(p => local[p] && (!repo[p] || stale.includes(p))).map(p => [p, local[p]]));
   if (Object.keys(up).length) vault.write(dataDir(), pass, up);
   if (stale.length) setStale(null);
-  const imported = importKeys(Object.fromEntries(PROVIDERS.filter(p => repo[p] && !up[p]).map(p => [p, repo[p]])));
+  const imported = importKeys(Object.fromEntries(keyIds().filter(p => repo[p] && !up[p]).map(p => [p, repo[p]])));
   return { imported, written: Object.keys(up).length };
 }
 
-const localKeys = () => Object.fromEntries(PROVIDERS.map(p => [p, savedKey(p)]));
+const localKeys = () => Object.fromEntries(keyIds().map(p => [p, savedKey(p)]));
 
 // 记的是哪几家的 key 在这台改过：只有这几家写上去，别家可能是另一台更新的。老版本记的 true 当全部
-const staleKeys = () => { const v = settings().vaultStale; return v === true ? PROVIDERS : Array.isArray(v) ? v : []; };
+const staleKeys = () => { const v = settings().vaultStale; return v === true ? keyIds() : Array.isArray(v) ? v : []; };
 function setStale(provider) {
   const s = settings();
   if (provider) s.vaultStale = [...new Set([...staleKeys(), provider])]; else delete s.vaultStale;
@@ -184,8 +192,10 @@ function openVault(pass) {
 /** 解出来的 key 存到本机；返回存了几个 */
 function importKeys(keys) {
   let n = 0;
-  for (const p of PROVIDERS) if (keys[p] && keys[p] !== savedKey(p)) { saveKey(p, keys[p]); n++; }
+  let own = false;
+  for (const p of keyIds()) if (keys[p] && keys[p] !== savedKey(p)) { saveKey(p, keys[p]); n++; own = own || ais.OWN.test(p); }
   if (n) { for (const p of MODEL_KEYS) engine?.setKey(p, readKey(p)); registerDevice(); }
+  if (own) applyOwn(true).catch(e => console.error('名册没换上', e.message));
   return n;
 }
 
@@ -207,7 +217,7 @@ function setVaultPass(pass) {
     return { imported: 0, written: true };
   }
   const repo = openVault(pass);
-  const up = Object.fromEntries(PROVIDERS.filter(p => !repo[p] || staleKeys().includes(p)).map(p => [p, local[p]]));
+  const up = Object.fromEntries(keyIds().filter(p => !repo[p] || staleKeys().includes(p)).map(p => [p, local[p]]));
   const written = vault.write(dataDir(), pass, up);
   const imported = importKeys({ ...repo, ...Object.fromEntries(Object.entries(up).filter(([, k]) => k)) });
   setStale(null);
@@ -222,7 +232,7 @@ function changeVaultPass(old, next) {
   if (!safeStorage.isEncryptionAvailable()) throw new Error('这台电脑上系统加密用不了');
   if (!vault.providers(dataDir()).length) throw new Error('仓库里还没有加密的 key');
   const keys = openVault(String(old || ''));
-  for (const p of PROVIDERS) if (savedKey(p) && (!keys[p] || staleKeys().includes(p))) keys[p] = savedKey(p);
+  for (const p of keyIds()) if (savedKey(p) && (!keys[p] || staleKeys().includes(p))) keys[p] = savedKey(p);
   vault.write(dataDir(), next, keys);
   importKeys(keys);
   setStale(null);
@@ -257,7 +267,7 @@ function saveDevice(d) {
 let gitVer = '';   // 查到过就不再查；没装 git 的每次登记再看一眼
 
 // ---------------------------------------------------------------- 额度
-// 每 10 分钟问一次，跑完一件活、打开机房或人事部时也问（离上次不到 1 分钟就不问）。随设备登记同步，另一台的 bot 看那台的数。
+// 每 10 分钟问一次，跑完一件活、打开「AI」页或团队页时也问（离上次不到 1 分钟就不问）。随设备登记同步，另一台的 bot 看那台的数。
 const quotas = {};   // { codex: { tiers, credits?, at, error?, none? } }：问不到时留着上次的数，只记下为什么；none 是官方本来就不给查，不算出错
 let quotaBusy = null, quotaAt = 0;
 // Claude Code 更新了就换新的，不用重启 Mass。一天看两次（12-22 用户定）；正用着的那版被更新删掉了就提前看，最多十分钟一次
@@ -467,7 +477,7 @@ async function browserGuard(command) {
   if (!featureOn('browser')) return '用户没开浏览器这个功能，不用它做';
   const s = chrome.state();
   if (s === 'none') return '这台电脑没装 Chrome，用不了浏览器：停下来告诉用户';
-  if (s === 'off') return '用户的 Chrome 还没打开连接开关。停下来告诉用户：到 Mass 工具房「浏览器」那一行点「连上」，照着勾上再叫你接着做。不要另开别的浏览器';
+  if (s === 'off') return '用户的 Chrome 还没打开连接开关。停下来告诉用户：到 Mass 的「设置」里「连接 Chrome」那一行点「连上」，照着勾上再叫你接着做。不要另开别的浏览器';
   if (s === 'closed') { openChrome(); return '用户的 Chrome 刚才没开，已经打开了，等 5 秒再跑一次这条命令'; }
   const no = await joinChrome();
   if (no === 'no') return '用户没允许连他的 Chrome。停下来告诉用户，不要再试';
@@ -1119,7 +1129,7 @@ function threadReply(botId, chat, text = '') {
 
 // ---- 实习生（免费档，规矩在 interns.js）
 const duty = interns.desk(path.join(app.getPath('userData'), 'interns.json'));
-const clock = t => { const d = new Date(t), hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; return d.toDateString() === new Date().toDateString() ? hm : `${d.getMonth() + 1}-${d.getDate()} ${hm}`; };
+const clock = t => { const at = x => new Date(+new Date(x) + placeOffset() * 1000).toISOString(), d = at(t); return d.slice(0, 10) === at(Date.now()).slice(0, 10) ? d.slice(11, 16) : `${+d.slice(5, 7)}-${+d.slice(8, 10)} ${d.slice(11, 16)}`; };   // 人在的地方的钟点
 /** 报错是到限额了：记下几时回来，返回那条；不是就 null */
 function dutyHit(model, error) {
   const hit = error && interns.limitOf(model, error);
@@ -1620,7 +1630,7 @@ const modelPrefsPath = () => path.join(dataDir(), 'models.json');
 function hiddenModels(all = engine.knownModels()) {
   const { hidden = {}, shown = {} } = readJson(modelPrefsPath(), {});
   const first = engine.firstModels && new Set(engine.firstModels());
-  return all.filter(m => hidden[m] || (first && !shown[m] && !first.has(m) && MODEL_KEYS.includes(m.split('/')[0])));
+  return all.filter(m => hidden[m] || (first && !shown[m] && !first.has(m) && (MODEL_KEYS.includes(m.split('/')[0]) || ais.OWN.test(m.split('/')[0]))));
 }
 const shownModels = list => { const off = new Set(hiddenModels(list)); return list.filter(m => !off.has(m)); };   // 给 bot 看的：藏着的不说，不然一台就是上百个
 const allModels = () => [...new Set([...engine.knownModels(), ...devices().flatMap(d => d.models || [])])];
@@ -1635,7 +1645,7 @@ handle('models:setHidden', (model, hide) => {
 });
 
 handle('app:state', () => ({
-  version: app.getVersion(), dataDir: dataDir(), hasKey: MODEL_KEYS.some(p => readKey(p)), keys: Object.fromEntries(PROVIDERS.map(p => [p, !!readKey(p)])),
+  version: app.getVersion(), dataDir: dataDir(), offset: placeOffset(), hasKey: MODEL_KEYS.some(p => readKey(p)) || ownAis().length > 0, engines: Object.fromEntries(ownAis().map(d => [d.id, d.name])), keys: Object.fromEntries(PROVIDERS.map(p => [p, !!readKey(p)])),
   device: device(), modelIds: modelIds(), models: allModels(), runnable: engine.runnableModels(), hiddenModels: hiddenModels(allModels()), free: Object.keys(interns.FREE), interns: duty.view(), outside: engine.outsideModels?.() || [], efforts: engine.modelEfforts?.() || {}, devices: devices(),
   syncRemote: settings().syncRemote || '', sync: syncState, github: githubView(),
   update: { ...update }, packaged: app.isPackaged,
@@ -1766,7 +1776,7 @@ handle('settings:setSync', async remote => {
   return syncState;
 });
 handle('sync:now', async () => { await runSync(); return syncState; });
-handle('settings:setKey', async (provider, key) => {
+async function setAiKey(provider, key) {
   if (!PROVIDERS.includes(provider)) throw new Error('没有这个模型服务');
   setOwnKey(provider, String(key || '').trim());
   if (MODEL_KEYS.includes(provider)) engine.setKey(provider, readKey(provider));
@@ -1782,7 +1792,8 @@ handle('settings:setKey', async (provider, key) => {
   if (provider === 'monid' && readKey(provider)) try { await monidApi.whoami(); } catch (e) { throw new Error(`key 存了，但试连没过：${e.message}`); }
   if (provider === 'minimax' && readKey(provider)) try { await minimaxApi.voices(); } catch (e) { throw new Error(`key 存了，但试连没过：${e.message}`); }
   return true;
-});
+}
+handle('settings:setKey', setAiKey);
 handle('settings:setVault', pass => { const r = setVaultPass(pass); runSync().catch(() => {}); return r; });
 handle('settings:changeVault', (old, next) => { const r = changeVaultPass(old, next); runSync().catch(() => {}); return r; });
 // 新电脑拉完有密文、本机没 key：自动弹一次输口令。弹出来就记下，之后只在设置里输
@@ -2244,7 +2255,7 @@ function edBot() {
   const run = engine.runnableModels();
   if (run.includes(bot.model)) return bot;
   const other = [bot.fallback, 'cmdcode/google/gemini-helium', 'ocgo/gemini-4-argon'].filter(x => /gemini/i.test(x || '')).find(m => run.includes(m));
-  if (!other) throw new Error('这台电脑跑不了 Gemini，去机房填 key');
+  if (!other) throw new Error('这台电脑跑不了 Gemini，去「AI」页填 key');
   return { ...bot, model: other, effort: '' };
 }
 async function edAsk(workId, doing, bot, prompt, then) {
@@ -2428,7 +2439,7 @@ handle('inbox:list', () => inboxItems());
 handle('now:get', () => nowData());
 
 // 「现在」页要的一切，一次取齐：没做完的事（跨项目）、今天做完的事、没挂在事上的运行、忙着的 bot、今天的用量
-/** 大堂和工位上用的：这件事现在到哪一步、谁、多久了 */
+/** 「现在」页和球用的：这件事现在到哪一步、谁、多久了 */
 function nowStep(w, alive) {
   const v = stepsOf(w, alive), s = v.now;
   return s ? { state: s.state, text: s.text, who: s.who, key: s.key || '', n: v.n, of: v.of, from: s.from || 0, askAt: s.askAt || 0, held: s.held || 0, usual: s.usual } : null;
@@ -2590,58 +2601,30 @@ workOps.room = async ({ action, project, work, text, n, wait, who, kind }) => {
   return e.to ? '说了，对方在回，过会儿用 read 看' : '说了';
 };
 
-// 「团队」页（src/team.js）
+// 谁在、在做什么（团队页、球、派活都用它）
 const teamData = require('./teamdata');
 const team = teamData.make({
   dataDir, store, place, canRun, active, jobQueue, syncOn, firstLineOf,
   chatting: id => !!chats.get(id)?.session.isStreaming,
   syncedAt: () => Date.parse(syncState.at) || 0,
-  facesFile: () => path.join(app.getPath('userData'), 'team-faces.json'), offDuty: bot => offDuty(bot),
+  offDuty: bot => offDuty(bot),
 });
-// 大楼背景的天气：按本机公网 IP 估所在地（ipwho.is），再取 Open-Meteo 的当前天气和日出日落。都不要钥匙；
-// 地点一天取一次，天气 15 分钟取一次；设置里关了「真实天气」就不联网，背景只跟本机时钟走。
-const weatherCache = { at: 0, value: null, place: null, placeAt: 0 };
-async function getJson(url) {
-  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 8000);
-  try { const r = await fetch(url, { signal: ctl.signal }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return await r.json(); }
-  finally { clearTimeout(t); }
-}
-async function weatherNow() {
-  if (!featureOn('weather')) return null;
-  const now = Date.now();
-  if (weatherCache.value && now - weatherCache.at < 15 * 60e3) return weatherCache.value;
-  if (!weatherCache.place || now - weatherCache.placeAt > 24 * 3600e3) {
-    const g = await getJson('https://ipwho.is/?fields=success,city,latitude,longitude');
-    if (!g.success) throw new Error('定位失败');
-    weatherCache.place = { city: g.city || '', lat: g.latitude, lon: g.longitude }; weatherCache.placeAt = now;
-  }
-  const { lat, lon, city } = weatherCache.place;
-  const w = await getJson(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code,cloud_cover,precipitation,wind_speed_10m,is_day&daily=sunrise,sunset&timezone=auto&forecast_days=1`);
-  const c = w.current || {};
-  weatherCache.value = {
-    city, temp: c.temperature_2m, code: c.weather_code, cloud: c.cloud_cover, rain: c.precipitation, wind: c.wind_speed_10m, day: c.is_day === 1,
-    sunrise: w.daily?.sunrise?.[0] || '', sunset: w.daily?.sunset?.[0] || '', offset: w.utc_offset_seconds || 0,
-  };
-  weatherCache.at = now;
-  return weatherCache.value;
-}
-handle('weather:get', weatherNow);
-
 // ---------------------------------------------------------------- 日历（src/calendar.js）
-// 时间按所在地算，和顶栏的钟一样；还没取到天气时用上次记下的，从没取到过就用电脑的
+// 时间按人在的地方算，不按这台电脑的 Windows 时区。按公网 IP 问一次 ipwho.is，记在本机，之后不再自己问：
+// 开着代理再问，问到的是代理那头的（12-25 试过，成了洛杉矶）。搬了地方，在设置里关一下再开就重新问；关着就用电脑的时区，也不联网。
 const tzFile = () => path.join(app.getPath('userData'), 'place-offset.json');
-function placeOffset() {
-  const saved = readJson(tzFile(), null);
-  if (weatherCache.value) {
-    if (saved?.offset !== weatherCache.value.offset) fs.writeFileSync(tzFile(), JSON.stringify({ offset: weatherCache.value.offset }));
-    return weatherCache.value.offset;
-  }
-  return featureOn('weather') && Number.isFinite(saved?.offset) ? saved.offset : -new Date().getTimezoneOffset() * 60;
+const zoneOn = () => { const s = settings(); return (s.zone ?? s.weather) !== false; };   // weather：以前的「真实天气」，关过的照样算关
+const savedZone = () => { const n = readJson(tzFile(), null)?.offset; return Number.isFinite(n) ? n : null; };
+const placeOffset = () => (zoneOn() ? savedZone() : null) ?? -new Date().getTimezoneOffset() * 60;
+async function askZone() {
+  const g = await (await fetch('https://ipwho.is/?fields=success,timezone.offset', { signal: AbortSignal.timeout(8000) })).json();
+  if (!g.success || !Number.isFinite(g.timezone?.offset)) throw new Error('没查到所在地的时区');
+  fs.writeFileSync(tzFile(), JSON.stringify({ offset: g.timezone.offset }));
 }
 /** 只告诉日历页：发 changed 会让收件箱、项目、团队全重取一遍，要等两秒 */
 const calChanged = () => send('', { type: 'calendar' });
 /** 从没取到过所在地的时区：先等一下，不然钟点会按电脑的时区存错 */
-const zoneReady = async () => { if (!weatherCache.value && !Number.isFinite(readJson(tzFile(), {}).offset)) await weatherNow().catch(() => null); };
+const zoneReady = async () => { if (zoneOn() && savedZone() === null) await askZone().catch(() => null); };
 const calAct = async (a, who, isBot) => { await zoneReady(); const r = calendar.act(dataDir(), a || {}, { who, offset: placeOffset(), bot: isBot }); if ((a?.action || 'list') !== 'list') calChanged(); return r; };
 handle('calendar:get', async (from, to) => {
   await zoneReady();
@@ -2662,12 +2645,14 @@ handle('calendar:remove', id => { calendar.remove(dataDir(), id); calChanged(); 
 // ---------------------------------------------------------------- 代码仓库（src/repos.js）：名单在本机设置 repos: [{ path, auto }]
 const repoList = () => (settings().repos || []).filter(r => r?.path);
 const repoOf = p => { const r = repoList().find(x => repos.same(x.path, String(p || ''))); if (!r) throw new Error('名单里没有这个仓库'); return r; };
-const repoAuto = repos.auto({ list: () => repoList().filter(r => r.auto).map(r => r.path), tell: (name, why) => notifyUser(`${name} 自动提交没成`, why), changed: () => send('', { type: 'repos' }) });
+// 发版（src/shiprun.js）：在后台跑仓库自己的 ship 命令。发着的时候不自动提交，免得测的和推的不是同一份
+const ships = shiprun.make({ env: () => require('./secretenv').clean(process.env), changed: () => send('', { type: 'repos' }), done: (dir, fail, text) => notifyUser(fail ? `${path.basename(dir)} 没发成` : `${path.basename(dir)} ${text}`, fail, () => goBig({ page: 'git' })) });
+const repoAuto = repos.auto({ list: () => repoList().filter(r => r.auto && !ships.of(r.path).on).map(r => r.path), tell: (name, why) => notifyUser(`${name} 自动提交没成`, why), changed: () => send('', { type: 'repos' }) });
 // 一个仓库一次只跑一样；自动那边撞上 index.lock 会自己让开
 const gitTurns = new Map();
 const repoTurn = async (p, fn) => { const k = path.resolve(p).toLowerCase(), wait = gitTurns.get(k) || Promise.resolve(), run = wait.catch(() => {}).then(fn); gitTurns.set(k, run); try { return await run; } finally { if (gitTurns.get(k) === run) gitTurns.delete(k); } };
 const repoOps = {
-  list: async () => { const all = repoList(), out = []; for (let i = 0; i < all.length; i += 4) out.push(...await Promise.all(all.slice(i, i + 4).map(async r => ({ ...await repos.status(r.path), auto: !!r.auto, fail: r.auto ? repoAuto.error(r.path) : '' })))); return out; },
+  list: async () => { const all = repoList(), out = []; for (let i = 0; i < all.length; i += 4) out.push(...await Promise.all(all.slice(i, i + 4).map(async r => ({ ...await repos.status(r.path), auto: !!r.auto, ship: shiprun.canShip(r.path), shipping: ships.of(r.path), fail: r.auto ? repoAuto.error(r.path) : '' })))); return out; },
   add: async () => {
     const r = await dialog.showOpenDialog(win, { title: '选项目文件夹', properties: ['openDirectory'] });
     if (r.canceled || !r.filePaths[0]) return null;
@@ -2681,6 +2666,8 @@ const repoOps = {
   fetch: async () => { const bad = []; await Promise.all(repoList().map(r => repoTurn(r.path, () => repos.peek(r.path)).catch(() => bad.push(path.basename(r.path))))); return bad; },
   commit: a => { const r = repoOf(a.path); return repoTurn(r.path, async () => { const v = await repos.commit(r.path, { message: a.message, only: Array.isArray(a.only) ? a.only : null }); if (!v) throw new Error('没有要提交的'); return v.count; }); },
   push: a => { const r = repoOf(a.path); return repoTurn(r.path, () => repos.push(r.path)); },
+  ship: a => ships.start(repoOf(a.path).path),
+  unship: a => ships.stop(repoOf(a.path).path),
   pull: a => { const r = repoOf(a.path); return repoTurn(r.path, () => repos.pull(r.path)); },
   resolve: a => { const r = repoOf(a.path); return repoTurn(r.path, () => repos.resolve(r.path, a.side)); },
 };
@@ -2707,7 +2694,7 @@ const translator = translate.make({
 });
 /** 翻译问的模型：OpenCode Go 的 DeepSeek，用设置里那把 key；忙的时候等一下再试两次 */
 async function askText(system, user) {
-  const key = readKey('ocgo'); if (!key) throw new Error('先在机房填 OpenCode Go 的 key');
+  const key = readKey('ocgo'); if (!key) throw new Error('先在「AI」页填 OpenCode Go 的 key');
   for (let n = 0; ; n++) {
     const r = await require('electron').net.fetch('https://opencode.ai/zen/go/v1/chat/completions', { method: 'POST', signal: AbortSignal.timeout(5 * 60e3), headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'User-Agent': 'Mass/0.1', 'x-opencode-session': crypto.randomUUID() },
       body: JSON.stringify({ model: 'deepseek-v4.1-flash', temperature: 0.3, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }) });
@@ -2778,12 +2765,12 @@ handle('release', async (op, a) => {
   return r;
 });
 
-// ---------------------------------------------------------------- 工具房的架子：工具箱、插件（src/toolbox.js）
+// ---------------------------------------------------------------- 「工具」页：工具箱、插件（src/toolbox.js）
 const boxFetch = (u, o) => require('electron').net.fetch(u, o), boxChanged = () => send('', { type: 'toolbox' });
 // 我们自己的插件（plugins.js）：代码在数据目录/plugins，环境装在这台的 userData/plugins
 const plug = plugins.make({
   code: () => path.join(dataDir(), 'plugins'), home: () => path.join(app.getPath('userData'), 'plugins'), changed: () => boxChanged(),
-  extra: () => {   // ffmpeg 用工具房「剪视频」装的那份；动作库还在工作台，告诉脚本工作台在哪
+  extra: () => {   // ffmpeg 用设置里「剪视频」装的那份；动作库还在工作台，告诉脚本工作台在哪
     const ff = video.find(videoRoot()), at = toolbox.plugins(dataDir()).map(p => p.at?.[device().id] || '').find(p => /[\\/]plugins[\\/][^\\/]+$/.test(p) && fs.existsSync(path.join(p, '..', '..', 'app', 'Notebook.dll')));
     return { tools: ff ? { ffmpeg: path.join(ff, 'ffmpeg.exe'), ffprobe: path.join(ff, 'ffprobe.exe') } : {}, notebook: at ? path.resolve(at, '..', '..') : '' };
   },
@@ -2807,6 +2794,98 @@ const boxOps = {
     const u = toolbox.get(dataDir(), a.id).url; if (/^https?:\/\//i.test(u)) await shell.openExternal(u);
   },
 };
+// ---------------------------------------------------------------- AI 名册（src/ais.js）
+const netFetch = (u, o) => require('electron').net.fetch(u, o), aisChanged = () => toPages({ type: 'ais' });
+/** 自己加的那几家变了：换给引擎，重拉列表。list：新来的那家，或 true = 都拉 */
+async function applyOwn(list) {
+  const own = ownAis();
+  interns.setOwn(Object.fromEntries(own.filter(d => d.free).map(d => [d.id, d.name])));
+  if (!engine?.setOwn) return;
+  await engine.setOwn(own);
+  if (list) await engine.refreshModels({ fetch: netFetch, ...(list === true ? {} : { force: true, only: list }) });
+  registerDevice(); updateFeatures(); aisChanged(); tick();
+}
+function aiRoster() {
+  const f = { codex: codexFeature(), claude: claudeFeature(), agy: agyFeature() }, c = colabView(), all = allModels(), use = duty.view(), here = store.list(dataDir());
+  return ais.roster({
+    own: ownAis(), notes: ais.notes(dataDir()), plugins: plug.list().filter(p => p.ai.length).map(p => ({ id: p.id, name: p.name, what: p.what, ai: p.ai, ready: p.state === '好了' })),
+    login: f, colab: { on: settings().colab === true, ready: !!colabCli() }, has: id => !!readKey(id), models: all, hidden: hiddenModels(all), sees: m => engine.canSee(m),
+    quota: id => { const q = quotas[id], v = quotaView.view(q); return q ? { ...(v || { tiers: [] }), tight: quotaView.tightest(v), error: q.error || '' } : null; },
+    off: id => duty.off(`${id}/`), bots: here.map(b => ({ name: b.name, model: b.model, fallback: readJson(path.join(b.dir, 'bot.json'), {}).fallback || '' })), devices: devices(), me: device().id,
+  }).map(e => ({ ...e, fact: e.id === 'colab' && c.on ? [`今天花了 ${c.spent} 点`, c.balance === null ? '' : `余额 ${c.balance}`].filter(Boolean).join('，') : e.free && e.way !== 'note' && use[e.id] ? `今天 ${use[e.id].n || 0} 件` : '', login: f[e.id]?.login || null, busy: !!f[e.id]?.busy, installed: f[e.id]?.installed, loggedIn: f[e.id]?.loggedIn, old: !!f[e.id]?.old }));
+}
+const aiOf = id => { const e = aiRoster().find(x => x.id === id); if (!e) throw new Error('名册里没有这一家了'); return e; };
+const aiOps = {
+  view: () => ({ items: aiRoster(), can: ais.CAN, vendors: ais.vendors(engine.vendors?.() || {}) }),
+  /** 加一家：先试连，通了才存 */
+  add: async a => {
+    const v = ais.vendors(engine.vendors?.() || {}).find(x => x.id === a.from), key = String(a.key || '').trim();
+    if (a.from && !v) throw new Error('没有这家');
+    const at = v ? { base: v.base, here: v.local } : ais.cleanUrl(a.url);
+    if (!key && !at.here) throw new Error('填 key');
+    if (/[^\x21-\x7e]/.test(key)) throw new Error('key 里有空格或中文，重新贴一次');
+    if (!safeStorage.isEncryptionAvailable()) throw new Error('这台电脑上系统加密用不了');
+    const got = await ais.probe({ base: at.base, key, api: v?.api, fetch: netFetch });
+    const used = ownIds().filter(id => savedKey(id) !== ais.GONE), id = ais.newId(a.from, got.base, used);
+    const name = String(a.name || '').trim() || v?.name || new URL(got.base).host;
+    setOwnKey(id, ais.pack({ name: ownAis().some(d => d.name === name) ? `${name} ${id.split('-').pop()}` : name, base: got.base, api: got.api, key, from: a.from, free: a.free === true, device: at.here ? device().id : '' }));
+    await applyOwn(got.n ? id : null);
+    const n = aiOf(id).models.length;
+    if (!n) { await dropOwn(id); throw new Error('连上了，但没有能聊天的模型'); }
+    return { id, n };
+  },
+  key: async a => {
+    const id = String(a.id || ''), key = String(a.key || '').trim();
+    if (!ais.OWN.test(id)) return void await setAiKey(id, key);
+    const d = ownAis().find(x => x.id === id);
+    if (!d) throw new Error('名册里没有这一家了');
+    await ais.probe({ base: d.base, key, api: d.api, fetch: netFetch });
+    setOwnKey(id, ais.pack({ ...d, key }));
+    await applyOwn();
+  },
+  drop: async a => {
+    const e = aiOf(String(a.id || ''));
+    if (e.way === 'note') return void ais.dropNote(dataDir(), e.id);
+    if (e.way !== 'own') throw new Error('这家移不掉');
+    const using = [...new Set([...e.bots, ...e.spare])];
+    if (using.length) throw new Error(`${using.join('、')} 还在用，先换掉`);
+    await dropOwn(e.id);
+  },
+  note: a => ({ id: ais.saveNote(dataDir(), a) }),
+  open: async a => { const u = aiOf(String(a.id || '')).url; if (/^https?:\/\//i.test(u || '')) await require('electron').shell.openExternal(u); },
+  /** 重新看一遍：登录的重新认，key 的重拉列表和额度 */
+  refresh: async a => {
+    const id = String(a.id || '');
+    if (id === 'codex') registerDevice(); else if (id === 'claude') await engine.refreshClaude(); else if (id === 'agy') await engine.refreshAgy();
+    else if (MODEL_KEYS.includes(id) || ais.OWN.test(id)) await engine.refreshModels({ fetch: netFetch, force: true, only: id });
+    await refreshQuota(5e3); registerDevice();
+  },
+  /** 真问一句，看它回不回：最多等一分半 */
+  try: async a => {
+    const e = aiOf(String(a.id || '')), t = Date.now(), done = text => ({ text: String(text).trim().slice(0, 200), ms: Date.now() - t });
+    if (e.id === 'minimax') return done(`${(await minimaxApi.voices()).length} 个音色能用`);
+    if (e.id === 'monid') { await monidApi.whoami(); return done('认得这个 key'); }
+    const model = e.models.includes(a.model) ? a.model : e.lit[0] || e.models[0];
+    if (!model) throw new Error('没有能试的模型');
+    const dir = path.join(app.getPath('userData'), 'try'); fs.mkdirSync(dir, { recursive: true });
+    let timer;
+    const text = await Promise.race([engine.ask({ id: 'try', name: '试一句', dir, model }, { agentDir: agentDir(), system: '用一句话回答，不超过二十个字。', prompt: '你是哪个模型？' }), new Promise((_, no) => { timer = setTimeout(() => no(new Error('一分半没回')), 90e3); })]).finally(() => clearTimeout(timer));
+    if (!String(text || '').trim()) throw new Error('它没回话');
+    return { ...done(text), model };
+  },
+};
+/** 仓库里有加密的 key：留个空条同步过去，另一台也跟着没有；没有就直接删 */
+async function dropOwn(id) {
+  if (vault.providers(dataDir()).length) setOwnKey(id, ais.GONE); else saveKey(id, '');
+  await applyOwn();
+}
+handle('ais', async (op, a) => {
+  if (!Object.hasOwn(aiOps, op)) throw new Error('没有这个操作');
+  const r = await aiOps[op](a || {});
+  if (['key', 'drop', 'note', 'refresh'].includes(op)) { aisChanged(); runSync().catch(() => {}); }
+  return r;
+});
+
 handle('toolbox', async (op, a) => {
   if (!Object.hasOwn(boxOps, op)) throw new Error('没有这个操作');
   const r = await boxOps[op](a || {});
@@ -3022,7 +3101,7 @@ function stepText(name, a = {}) {
   if (n === 'schedule_list') return '看了定时列表';
   if (n === 'calendar') return a.action === 'add' ? `排进日历：${clip(a.title)}` : a.action === 'edit' ? '改了日历' : a.action === 'remove' ? '删了日历上一条' : '看了日历';
   if (n === 'steam_keys') return a.action === 'give' ? `取了激活码：给 ${clip(a.to)}` : a.action === 'mark' ? '记了激活码的情况' : a.action === 'back' ? '退回了激活码' : '看了激活码库存';
-  if (n === 'toolbox') return a.action === 'add' ? `工具箱记了：${clip(a.name || a.url)}` : a.action === 'edit' ? '改了工具箱' : a.action === 'get' ? '看了工具房的一样东西' : `翻了工具房：${clip(a.q)}`;
+  if (n === 'toolbox') return a.action === 'add' ? `工具箱记了：${clip(a.name || a.url)}` : a.action === 'edit' ? '改了工具箱' : a.action === 'get' ? '看了工具箱里的一样东西' : `翻了工具箱：${clip(a.q)}`;
   if (n === 'send_file') return `传文件到另一台：${clip(path.basename(String(a.file || '')))}`;
   if (n === 'release_advice') return a.action === 'add' ? `提了发行建议：${clip(a.title)}` : a.action === 'edit' ? '改了一条发行建议' : a.action === 'drop' ? '撤了一条发行建议' : '看了发行建议';
   if (n === 'contacts') return a.action === 'add' ? `加了联系人：${clip(a.name)}` : a.action === 'log' ? '记了一次联系' : a.action === 'edit' ? '改了联系人' : '看了联系人';
@@ -3273,6 +3352,7 @@ const mcpApi = {
   contacts: ({ who, ...a }) => relAct(contacts, a, String(who || '').trim().replace(/^你$/, '') || '外部 agent'),
   sendFile: a => { if (!path.isAbsolute(String(a.file || ''))) throw new Error('file 要写完整路径'); return sendFile(a, '外部 agent'); },
   toolbox: ({ who, ...a }) => boxAct(a, String(who || '').trim().replace(/^你$/, '') || '外部 agent'),
+  ais: async a => { await refreshQuota().catch(() => {}); return ais.brief(aiRoster(), a); },
   calendar: ({ who, ...a }) => calAct(a, String(who || '').trim().replace(/^你$/, '') || '外部 agent', false),
   list: ({ bot: name, n }) => {
     const out = [];
@@ -3509,7 +3589,7 @@ function applyOrb() {
   if (orbOn() && !orb) startOrb();
   else if (!orbOn() && orb) { const o = orb; orb = null; if (win) showBig(false); else open(); o.stop(); }
 }
-handle('orb', (op, a) => { if (op === 'to') { const t = bigTo; bigTo = null; return t; } if (!orb) throw new Error('球没开'); return orb.act(op, a); });
+handle('orb', (op, a) => { if (op === 'to') { const t = bigTo; bigTo = null; return t; } if (!orb) throw new Error('球没开'); if (op === 'ready' && arrived) setTimeout(sayLanded, 1500); return orb.act(op, a); });
 
 function open() {
   Menu.setApplicationMenu(null);   // 不要 File / Edit 那排菜单
@@ -3796,7 +3876,7 @@ handle('colab:pick', async () => {
 });
 function colabAct({ action, id, inbox, ...job }) {
   if (action === 'status') return { ...colabView(), cap: Number(settings().colabCap) || 0 };
-  if (!colab) throw new Error('这台电脑的云端机器没开：请用户去工具房打开');
+  if (!colab) throw new Error('这台电脑的云端机器没开：请用户在设置里打开');
   if (action === 'send') return colab.send(job);
   if (action === 'result') return colab.result(String(id || ''));
   if (action === 'cancel') { colab.cancel(String(id || '')); return '取消了'; }
@@ -3811,7 +3891,7 @@ function featureState() {
     shotStatus: readJson(shotStatusPath(), null), shotReady: fs.existsSync(shotExe()),
     browser: featureOn('browser'), browserReady: browserReady(), browserState: chrome.state(),
     codex: codexFeature(), claude: claudeFeature(), agy: agyFeature(), deskflow: deskflow ? { ...deskflow.view(), me: device().id } : null,
-    weather: featureOn('weather'), video: { ready: !!video.find(videoRoot()), ...videoSetup.job },
+    zone: zoneOn(), zoneName: calendar.zone(placeOffset()), video: { ready: !!video.find(videoRoot()), ...videoSetup.job },
     colab: s.colab === true, colabReady: !!colabCli(), colabCap: Number(s.colabCap) || 0, colabNow: colabView(),
     mcp: featureOn('mcp'), mcpError: mcpState.error, mcpCommand: featureOn('mcp') ? mcpInfo().command : '',
   };
@@ -3819,7 +3899,7 @@ function featureState() {
 
 function setFeature(patch) {
   const s = settings();
-  for (const k of ['orb', 'keepAwake', 'screenshot', 'browser', 'mcp', 'weather', 'colab']) if (k in patch) s[k] = !!patch[k];
+  for (const k of ['orb', 'keepAwake', 'screenshot', 'browser', 'mcp', 'zone', 'colab']) if (k in patch) s[k] = !!patch[k];
   if ('colabCap' in patch) {
     const n = Number(patch.colabCap);
     if (!(n >= 0 && n <= 1000)) throw new Error('每天最多花多少点，填 0 到 1000 的数');
@@ -3847,6 +3927,7 @@ handle('browser:login', url => openBrowserLogin(url));
 handle('browser:switch', () => openBrowserSwitch());
 handle('features:set', async patch => {
   setFeature(patch || {});
+  if (patch?.zone) await askZone().catch(() => { throw new Error('没连上，没查到所在地的时区'); });
   if ('screenshot' in (patch || {}) || 'shotHotkey' in (patch || {})) await new Promise(r => setTimeout(r, 1200));   // 等它把快捷键注册结果写出来
   return featureState();
 });
@@ -3856,11 +3937,11 @@ handle('features:chooseShotDir', async () => {
 });
 
 // ---------------------------------------------------------------- 自动更新
-// 只对装好的版本：启动时、之后每 15 分钟、电脑睡醒后去 GitHub Release（Mass404/Mass，公开）看有没有新版，有就后台下好；
-// 托盘和左下角出现「更新到 x」，点了就装（静默装完自动重启）；不点，空闲够久也会自动装，再不然等下次退出时装。
+// 只对装好的版本：启动时、之后每 15 分钟、电脑睡醒后去 GitHub Release（Mass404/Mass，公开）看有没有新版，有就后台下好（下好以后又出了更新的，换成更新的）；
+// 托盘和左下角出现「更新到 x」，点了就装（静默装完自动重启）；不点，空闲够久也会自动装，再不然等下次退出时装。装完重开，冒一句「更新到 x 了」。
 // 状态给左下角的版本号用：checking 正在问 / downloading 在下（percent）/ ready 下好了 / latest 刚问过、已是最新
 const update = { ready: null, downloading: null, percent: 0, checking: false, latest: false, error: null };
-let updater = null;
+let updater = null, look = null;
 
 function updateChanged() {
   updateTray();
@@ -3870,33 +3951,22 @@ function updateChanged() {
 function initUpdater() {
   if (!app.isPackaged) return;
   updater = require('electron-updater').autoUpdater;
-  updater.autoDownload = true;
-  updater.autoInstallOnAppQuit = true;
-  updater.on('checking-for-update', () => { Object.assign(update, { checking: true, latest: false, error: null }); updateChanged(); });
-  updater.on('update-not-available', () => { Object.assign(update, { checking: false, latest: true }); updateChanged(); });
-  updater.on('update-available', info => { Object.assign(update, { checking: false, downloading: info.version, percent: 0 }); updateChanged(); });
-  updater.on('download-progress', p => {
-    const pct = Math.floor(p.percent || 0);
-    if (pct !== update.percent) { update.percent = pct; updateChanged(); }
-  });
-  updater.on('update-downloaded', info => {
-    Object.assign(update, { ready: info.version, downloading: null, checking: false });
-    updateChanged();   // 不弹通知：左下角出现「更新到 x」，空闲时自动装
-  });
-  updater.on('error', e => { Object.assign(update, { checking: false, downloading: null, error: e.message }); console.error('检查更新失败', e.message); updateChanged(); });
-  const quiet = () => { try { checkUpdate(); } catch { /* 开发版 */ } };
+  look = follow(updater, update, updateChanged);   // 不弹通知：左下角出现「更新到 x」，空闲时自动装
+  const quiet = () => { look(true); };
   setTimeout(quiet, 20000);
   setInterval(quiet, 15 * 60 * 1000);   // 每 15 分钟问一次：只是读一个很小的 latest.yml
   const logFile = path.join(app.getPath('userData'), 'autoinstall.log');
   const triedFile = path.join(app.getPath('userData'), 'autoinstall.json');   // 开机直接装每个版本只试一次，装不上不反复重启
   setInterval(() => {   // 每分钟看一眼：刚开机还没露面，或者人走开了，且没有 bot 在跑，就把下好的新版装上
     const state = {
-      ready: update.ready, idleSeconds: require('electron').powerMonitor.getSystemIdleTime(), activeCount: active.size,
+      ready: update.ready, idleSeconds: require('electron').powerMonitor.getSystemIdleTime(), activeCount: active.size + ships.count(),
       focused: (!!win && !win.isDestroyed() && win.isFocused()) || !!orb?.isOpen(),
       unseen: startHidden && !winShown, triedOnStart: readJson(triedFile, {}).version,
     };
     const reason = blockReason(state);
     if (reason) { appendLog(logFile, `${app.getVersion()} 不装：${reason}${update.error ? `；上次检查出错：${update.error}` : ''}`); return; }
+    const first = lastLook(update);
+    if (first !== 'install') { appendLog(logFile, `${app.getVersion()} 先看有没有比 ${update.ready} 更新的`); if (first === 'ask') quiet(); return; }
     if (state.unseen) {
       try { fs.writeFileSync(triedFile, JSON.stringify({ version: update.ready })); }
       catch (e) { appendLog(logFile, `${app.getVersion()} 不装：记不下尝试记录 ${e.message}`); return; }
@@ -3909,12 +3979,18 @@ function initUpdater() {
 
 function checkUpdate() {
   if (!updater) throw new Error('开发版不更新');
-  if (update.ready || update.downloading || update.checking) return update;
-  updater.checkForUpdates().catch(e => { Object.assign(update, { checking: false, error: e.message }); updateChanged(); });
-  return update;
+  return look();
 }
 
 handle('update:check', () => checkUpdate());
+
+/** 刚换了新版：说一声。人走开时装的，球旁边那句会一直留到他回来看过 */
+let arrived = null;
+function sayLanded() {
+  const a = arrived; arrived = null; if (!a) return;
+  const t = a.at ? new Date(a.at) : new Date();
+  notifyUser(`更新到 ${a.version} 了`, `${clock(t)} 装的`, orb ? null : () => showWindow(false));   // 有球：点它就张开
+}
 
 function installUpdate() {
   if (!updater || !update.ready) return false;
@@ -3974,7 +4050,8 @@ app.whenReady().then(async () => {
   try { gear.ensure(dataDir()); } catch (e) { console.error('装备文件没写成', e.message); }   // 职业和装备：缺的补上，已有的不动
   dropSavedPass();
   engine = await import(pathToFileURL(path.join(__dirname, 'engine', 'index.mjs')).href);
-  await engine.init({ agentDir: agentDir(), keys: Object.fromEntries(MODEL_KEYS.map(p => [p, readKey(p)])), codexExe: codexExe(), onModels: () => { registerDevice(); updateFeatures(); tick(); } });
+  interns.setOwn(Object.fromEntries(ownAis().filter(d => d.free).map(d => [d.id, d.name])));
+  await engine.init({ agentDir: agentDir(), own: ownAis(), keys: Object.fromEntries(MODEL_KEYS.map(p => [p, readKey(p)])), codexExe: codexExe(), onModels: () => { registerDevice(); updateFeatures(); tick(); } });
   registerDevice();
   startLink();
   const freshModels = () => engine.refreshModels({ fetch: (url, o) => require('electron').net.fetch(url, o) }).then(changed => { if (changed) { registerDevice(); updateFeatures(); tick(); } }).catch(e => console.error('换模型列表失败', e.message));
@@ -3993,6 +4070,8 @@ app.whenReady().then(async () => {
   applyColab();
   initUpdater();
   if (orbOn()) { startOrb(); if (!store.list(dataDir()).length || vaultView().prompt && !startHidden) goBig(null); } else open();   // 还没建过 bot、要填同步口令：这些在大窗口里做
+  if (app.isPackaged || process.env.MASS_DEV_NOTIFY) arrived = landed({ file: path.join(app.getPath('userData'), 'version.json'), logFile: path.join(app.getPath('userData'), 'autoinstall.log'), version: app.getVersion() });
+  if (!orb && arrived) setTimeout(sayLanded, 8000);
   if (app.isPackaged || process.env.MASS_DEV_TRAY) {   // 开发版不挂托盘，免得和装好的那份并排两个图标
     tray = new Tray(trayImage(false));
     tray.on('click', () => showWindow(false));

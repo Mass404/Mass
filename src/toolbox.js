@@ -1,4 +1,4 @@
-// 工具房的两个架子。
+// 「工具」页的两个架子。
 // 工具箱：外面找到的开源库、工具、素材、数据集。数据目录/toolbox/<编号>.json，一样一个文件；工作台读写的是同一个文件夹，字段和规矩别单方面改。
 // 插件：我们自己的成套工具。代码在 数据目录/plugins/<编号>/ 的由 plugins.js 管（own），别的只记文件夹。名单 数据目录/plugins.json：[{ id, name, group, what, how, at: { 电脑编号: 文件夹 }, createdAt, updatedAt }]，文件夹各台电脑不一样，按电脑记。
 const fs = require('./fsturn');
@@ -178,7 +178,7 @@ async function act(dir, a, { who, device, fetch, own = () => null }) {
   }
   if (action === 'get') {
     const p = plugins(dir).find(x => x.id === a.id);
-    if (p) { const v = placed(p, device, own(p.id)); return [`${v.name}（插件，${v.group}）`, v.what, v.how && `怎么用：${v.how}`, v.own && v.own.state !== '好了' && `这台电脑还不能用：${v.own.state}。要下载安装，请用户在工具房的插件里点`, v.here ? `文件夹：${v.path}` : '这台电脑没有装', v.readme && `细节先读：${v.readme}`].filter(Boolean).join('\n'); }
+    if (p) { const v = placed(p, device, own(p.id)); return [`${v.name}（插件，${v.group}）`, v.what, v.how && `怎么用：${v.how}`, v.own && v.own.state !== '好了' && `这台电脑还不能用：${v.own.state}。要下载安装，请用户在「工具」页的插件里点`, v.here ? `文件夹：${v.path}` : '这台电脑没有装', v.readme && `细节先读：${v.readme}`].filter(Boolean).join('\n'); }
     const i = get(dir, a.id);
     return [line(i), i.why && `为什么记：${i.why}`, i.verdict && `心得：${i.verdict}`, `许可证：${i.license || '没写'}（${i.use}${i.useSet ? '，人定的' : `：${USES[i.use]}`}）`, staleOf(i.repo), i.projects.length && `用在：${i.projects.join('、')}`, i.notes && `备注：${i.notes}`].filter(Boolean).join('\n');
   }
@@ -189,7 +189,7 @@ async function act(dir, a, { who, device, fetch, own = () => null }) {
 const s = description => ({ type: 'string', description });
 const TOOL = {
   name: 'toolbox',
-  description: '工具房：我们自己的插件，和外面找到的开源库、工具、素材、数据集。要用现成的东西先来 find；外面新找到的用 add 记一条，写清为什么记和许可证。',
+  description: '工具箱和插件：我们自己的插件，和外面找到的开源库、工具、素材、数据集。要用现成的东西先来 find；外面新找到的用 add 记一条，写清为什么记和许可证。',
   inputSchema: { type: 'object', required: ['action'], properties: {
     action: { type: 'string', enum: ['find', 'get', 'add', 'edit'] }, q: s('find：关键词，空格隔开，都要有'), page: { type: 'integer', description: 'find：第几页' }, id: s('get / edit：哪一个'),
     url: s('主页，GitHub 的会自己补名字、简介、许可证'), name: s('名字'), summary: s('一句话，它是干什么的'), why: s('想拿它干什么'), kind: { type: 'string', enum: KINDS }, status: { type: 'string', enum: STATUSES },

@@ -19,6 +19,8 @@ export async function init(opts) {
 }
 
 export const setKey = pi.setKey;
+export const setOwn = pi.setOwn;
+export const vendors = pi.vendors;
 export const refreshModels = pi.refreshModels;
 export const canSee = model => engineOf(model) !== 'pi' || pi.canSee(model);
 // 模型服务的列表很长，默认只列推荐的几个；Codex、Claude 的都列

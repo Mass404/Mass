@@ -103,11 +103,16 @@ async function cats() {
   const r = await f.submit({ to: '老王', note: '' }); ok('拿过的：先说一声，不直接再给', r === 'stay' && /已经拿过/.test(x.said.at(-1)) && x.opened.at(-1).done === '再给一个' && x.clip.length === 1);
   x.data.toolbox = { kinds: ['声音', '其他'], items: [{ id: 'i1', name: '音效库', kind: '声音', summary: '' }], plugins: [
     { id: 'motion', name: '动作制作', group: '画面', what: '做动作', how: '跑 motion.py', here: true, path: 'D:/x', own: { state: '好了' } }, { id: 'live2d', name: '立绘转 Live2D', group: '画面', what: '立绘会动', here: false, own: { state: '没装', setup: true } }] };
-  await of('box').load(); const box = of('box').items(), shelf = box[0].level().source(); ok('工具：自己的插件排最前，没东西的类不列', box.map(i => i.id).join() === 'k:plugins,k:声音' && box[0].tail === 2);
+  const none = { bots: [], spare: [], elsewhere: [], can: ['文字'], state: '' };
+  x.data.ais = new Error('读不出来'); await of('box').load(); ok('AI 读不出来：工具照样打得开', of('box').items().map(i => i.id).join() === 'k:plugins,k:声音');
+  x.data.ais = { items: [{ ...none, id: 'ocgo', name: 'OpenCode Go', tone: 'ok', url: 'https://a.example/', bots: ['小桔'], quota: { tight: { label: '每周', left: 9 } } }, { ...none, id: 'codex', name: 'Codex', tone: 'off', state: '没登录', installed: true, loggedIn: false }, { ...none, id: 'claude', name: 'Claude Code', tone: 'off', state: '没装', elsewhere: ['那台'] }] };
+  o.stale('ais'); await of('box').load(); const box = of('box').items(), ai = box[0].level().source(), shelf = box[1].level().source(); ok('工具：AI 和自己的插件排最前，没东西的类不列', box.map(i => i.id).join() === 'k:ais,k:plugins,k:声音' && box[0].tail === 1 && box[1].tail === 2, box.map(i => i.id).join());
+  ok('AI：剩多少、谁在用；没登录的能登录；别的电脑有的说在哪', ai[0].big.n === 9 && ai[0].ring === 'low' && ai[0].more === '小桔' && ai[1].acts[0].t === '登录' && ai[2].state === '那台 能用' && ai.at(-1).text === '加一家');
+  await ai[1].acts[0].fn(); ok('AI：点登录就去登', x.calls.some(c => c[0] === 'loginCodex'));
   const how = await shelf[0].go(); ok('插件：能用的打开文件夹，点进去看怎么用', shelf[0].acts.map(a => a.t).join() === '打开文件夹' && shelf[0].state === '' && /motion\.py/.test(how.text) && how.big.tab === 'plugins');
   await shelf[1].acts[0].fn(); ok('插件：没装的能装', shelf[1].state === '这台没装' && shelf[1].acts.map(a => a.t).join() === '安装' && x.calls.some(c => c[0] === 'toolbox' && c[1] === 'install' && c[2].id === 'live2d'));
   x.data.toolbox = { ...x.data.toolbox, plugins: [{ ...x.data.toolbox.plugins[1], own: { state: '没装', setup: true, job: { busy: true, step: '在下载' } } }] };
-  const lv = box[0].level(); o.stale('toolbox'); ok('插件：报进度时列表不变空', lv.source().length === 2); await lv.load(); ok('插件：读到新的再换，显示在装', lv.source().length === 1 && lv.source()[0].state === '在装' && lv.source()[0].acts.length === 0);
+  const lv = box[1].level(); o.stale('toolbox'); ok('插件：报进度时列表不变空', lv.source().length === 2); await lv.load(); ok('插件：读到新的再换，显示在装', lv.source().length === 1 && lv.source()[0].state === '在装' && lv.source()[0].acts.length === 0);
   await x.opened.at(-1).submit({ to: '老王', note: '' }); ok('再点才给', x.clip.length === 2); ok('记忆：通过、不要', of('brain').n() === 1 && of('brain').items()[0].acts.length === 2);
 }
 /** 12-25 出过的两个：鼠标一放上去球就跑偏（scale 会把 transform 里的位移一起放大）；点球刚张开又被「点外面」收掉 */

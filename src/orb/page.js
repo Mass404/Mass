@@ -52,7 +52,7 @@
   }
   async function hide() {
     if (!isOpen) return; isOpen = false;
-    clearInterval(watching); await orb('close'); sky.nap(false); body.classList.remove('open'); $('#globe').classList.remove('near'); hole.open(false); dot();
+    clearInterval(watching); await orb('close'); sky.nap(false); body.classList.remove('open'); aim({ near: false, h: -1 }); hole.open(false); dot();
     setTimeout(() => { if (!isOpen) { hole.land(); orb('closed'); } }, 300);
   }
 
@@ -80,7 +80,7 @@
   });
   function rim() {
     [...$('#rim').children].forEach((b, i) => { const c = CATS[i], n = c.call ? c.n() : 0; b.classList.toggle('on', i === cat); b.classList.toggle('hot', i === hot); b.setAttribute('aria-label', n ? `${c.name}，${n} 件等你` : c.name); });
-    $('#here').textContent = CATS[cat].name; $('#globe').classList.toggle('inner', stack.length > 1); hole.beam(angle(hot < 0 ? cat : hot), hot < 0 ? .46 : .56); glow();
+    $('#globe').classList.toggle('inner', stack.length > 1); hole.beam(angle(hot < 0 ? cat : hot), hot < 0 ? .46 : .56); glow();
     $('#up').hidden = stack.length < 2; if (stack.length > 1) $('#up').replaceChildren(ico(0xE76B), stack.at(-2).name);
   }
   /** 看到第几件：右边一小条。转的时候才亮，上下两件也才露出来；停了就只剩正中这一件 */
@@ -90,13 +90,27 @@
     th.strokeDasharray = `${len * 4.57} 1700`; th.transform = `rotate(${(-12 + (24 - len) * Math.max(0, Math.min(1, L.pos / (n - 1)))).toFixed(2)}deg)`;
     if (!rolling && L.pos === L.to) return; $('#globe').classList.add('rolling'); clearTimeout(dialTimer); dialTimer = setTimeout(() => $('#globe').classList.remove('rolling'), 420);
   }
-  const ringOf = e => { const r = $('#globe').getBoundingClientRect(), x = (e.clientX - r.left) / Z - 270, y = (e.clientY - r.top) / Z - 270; const d = Math.hypot(x, y); return d > 172 && d < 270 && !top()?.page ? Math.round((Math.atan2(y, x) * 180 / Math.PI + 90 + 360) / 45) % 8 : -1; };
-  const aim = h => { if (h === hot) return; hot = h; [...$('#rim').children].forEach((b, i) => b.classList.toggle('hot', i === hot)); $('#globe').classList.toggle('near', hot >= 0); hole.beam(angle(hot < 0 ? cat : hot), hot < 0 ? .46 : .56); };   // 光跟着手走
-  $('#globe').addEventListener('mouseleave', () => aim(-1));
-  $('#globe').addEventListener('mousemove', e => { const h = ringOf(e); if (h !== hot) { aim(h); $('#globe').style.cursor = hot < 0 ? '' : 'pointer'; } });
-  $('#globe').addEventListener('click', e => { if (!e.detail || e.target.closest('button, input, textarea')) return; const h = ringOf(e); if (h >= 0) pick(h); });
+  // 点外圈只看手在哪个方向、离圆心多远，不用压在字上；冲出圆边一点也算。中间的字和按钮先算它们自己的
+  const NEAR = 118, RING = 146, SURE = 172, PAST = 306;
+  function spot(e) {
+    const r = $('#globe').getBoundingClientRect(), x = (e.clientX - r.left) / Z - 270, y = (e.clientY - r.top) / Z - 270, d = Math.hypot(x, y), t = e.target?.closest ? e.target : null;
+    if (!isOpen || top()?.page || d > PAST || d < NEAR) return { near: false, h: -1 };
+    const own = t?.closest('input, textarea, button:not(#rim button)') || (d < SURE && t?.closest('h2, p, .big, .top, .hero'));
+    return { near: true, h: d < RING || own ? -1 : Math.round((Math.atan2(y, x) * 180 / Math.PI + 90 + 360) / 45) % 8 };
+  }
+  function aim({ near, h }) {   // 光跟着手走
+    $('#globe').classList.toggle('near', near); if (h === hot) return; hot = h; [...$('#rim').children].forEach((b, i) => b.classList.toggle('hot', i === hot));
+    $('#globe').classList.toggle('aim', hot >= 0); body.style.cursor = hot < 0 ? '' : 'pointer'; hole.beam(angle(hot < 0 ? cat : hot), hot < 0 ? .46 : .56);
+  }
+  document.documentElement.addEventListener('mouseleave', () => aim({ near: false, h: -1 }));
+  addEventListener('mousemove', e => aim(spot(e)));
+  // 按下去就换，不等松手：按着滑开一点也不会落空。跟在后面的那次 click 不再算
+  let took = false;
+  addEventListener('pointerdown', e => { took = false; if (e.button) return; const at = spot(e); if (at.h < 0) return; took = true; aim(at); pick(at.h); }, true);
+  addEventListener('mousedown', e => { if (took) e.preventDefault(); }, true);   // 不然点「说」以后光标被这一按抢走，打不了字
+  addEventListener('click', e => { if (!took || !e.detail) return; took = false; e.stopImmediatePropagation(); e.preventDefault(); }, true);
   addEventListener('click', e => { if (isOpen && e.detail && !e.target.closest('#globe, #ball, #said')) hide(); });   // 点在影子上也算点外面；点球、点那句话是张开
-  function pick(i) { if (i === cat) { if (stack.length > 1) { stack.length = 1; draw('out'); } return; } const d = ((i - cat + 12) % 8) - 4; turn(i, d >= 0 ? 'r' : 'l'); }
+  function pick(i) { if (i === cat) { if (stack.length > 1) { stack.length = 1; draw('out'); } else if (top()?.items?.length) go(0); return; } const d = ((i - cat + 12) % 8) - 4; turn(i, d >= 0 ? 'r' : 'l'); }
 
   // ---------------------------------------------------------------- 一层一层：stack[0] 是这一类，往里点一层加一层
   const saved = new Map();   // 每一类转到哪了
@@ -284,7 +298,7 @@
   const later = ms => { clearTimeout(soon); soon = setTimeout(async () => { try { await (isOpen ? again() : light()); dot(); if (isOpen) refresh(); } catch { /* 下次再读 */ } }, ms); };
   const TOOL = { bash: '跑命令', read: '看文件', edit: '改文件', write: '写文件', grep: '找东西', websearch: '搜网页', webfetch: '看网页', ask_bot: '找同事' };
   api.onEvent(async e => {
-    if (!e) return; if (['changed', 'synced', 'release', 'toolbox', 'repos'].includes(e.type)) { stale(e.type); later(800); }
+    if (!e) return; if (['changed', 'synced', 'release', 'toolbox', 'repos', 'ais', 'features'].includes(e.type)) { stale(e.type); later(800); }
     if (e.type === 'synced') team().then(dot).catch(() => {}); if (['busy', 'idle'].includes(e.type)) later(300);
     const L = stack.find(x => x.talk && x.bot === e.botId); if (!L) return;
     if (e.type === 'busy') Object.assign(L, { busy: true, live: '', tool: '', fail: '' });

@@ -65,15 +65,16 @@ function writeModels() {
 }
 
 /** 准备 pi：agentDir 放 Mass 自己的（不碰本机 ~/.pi），写好 models.json。 */
-export async function init({ agentDir, keys }) {
+export async function init({ agentDir, keys, own = [] }) {
   fs.mkdirSync(agentDir, { recursive: true });
   home = agentDir;
+  providers.setOwn(own);
   cat = providers.catalog(home, []);
   writeModels();
   runtime = await ModelRuntime.create({ authPath: path.join(agentDir, 'auth.json'), modelsPath: path.join(agentDir, 'models.json') });
   known = runtime.getModels().filter(m => !providers.PROVIDERS[m.provider]);
   await reload();
-  for (const p of Object.keys(providers.PROVIDERS)) await setKey(p, keys[p]);
+  for (const [p, x] of Object.entries(providers.PROVIDERS)) await setKey(p, x.own ? x.own.key : keys[p]);
   return { agentDir };
 }
 
@@ -93,10 +94,20 @@ export async function refreshModels(opts) {
   return true;
 }
 
+/** 自己加的那几家变了：去掉的收走 key，留下的重新摆好 */
+export async function setOwn(own) {
+  for (const p of providers.setOwn(own)) { delete keyed[p]; delete listKeys[p]; keyReady = keyReady.then(() => runtime.removeRuntimeApiKey(p)).catch(() => {}); fs.rmSync(path.join(home, `models-${p}.json`), { force: true }); }
+  await reload();
+  for (const d of own) await setKey(d.id, d.key);
+}
+export const vendors = () => providers.vendorsOf(known);
+
 export function setKey(provider, key) {
-  if (!providers.PROVIDERS[provider]) return keyReady;
+  const x = providers.PROVIDERS[provider];
+  if (!x) return keyReady;
+  if (x.own && !key) key = 'none';   // 本机的服务不要 key，pi 要有个东西占着
   keyed[provider] = !!key;
-  if (providers.PROVIDERS[provider].auth) listKeys[provider] = key || '';
+  if (x.auth) listKeys[provider] = key || '';
   keyReady = keyReady
     .then(() => (key ? runtime.setRuntimeApiKey(provider, key) : runtime.removeRuntimeApiKey(provider)))
     .catch(error => console.error('pi 收 key 失败', provider, error.message));

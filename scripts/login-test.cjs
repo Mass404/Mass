@@ -43,6 +43,8 @@ process.env.GIT_CONFIG_NOSYSTEM = '1';
 process.env.GIT_TERMINAL_PROMPT = '0';
 delete process.env.GIT_ASKPASS;
 delete process.env.SSH_ASKPASS;
+// 两半互不相干：MASS_TEST_PART=1/2 只跑那一半（scripts/test.mjs 同时跑），不设就全跑
+const PART = Number(process.env.MASS_TEST_PART) || 0, part = i => !PART || PART === i;
 for (const k of Object.keys(process.env)) if (/^(MASS_|(HTTPS?|ALL)_PROXY$)/i.test(k)) delete process.env[k];
 
 const git = (dir, ...args) => cp.execFileSync('git', args, { cwd: dir, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -409,7 +411,15 @@ function boot({ env = {}, packaged = false, encryption = true, userData, clientI
   return m;
 }
 
+/** 单跑后一半时没有前一半推上去的仓库：建一个，里面有一次提交 */
+function seedRemote() {
+  const remote = path.join(gitRoot, 'octo', 'MassData.git'), dir = path.join(root, 'seed'); if (fs.existsSync(remote)) return;
+  fs.mkdirSync(path.dirname(remote), { recursive: true }); git(gitRoot, 'init', '-q', '--bare', '-b', 'main', remote); git(root, 'init', '-q', '-b', 'main', dir);
+  put(dir, 'note.md', 'from A\n'); put(dir, 'b.md', 'from B\n'); git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'A 改动'); git(dir, 'push', '-q', remote, 'main');
+}
+
 async function mainWiring(apiBase, gitBase, evilBase) {
+  seedRemote();
   const env = { MASS_DEV_SYNC: '1', MASS_GITHUB_CLIENT_ID: 'cid', MASS_GITHUB_LOGIN_BASE: apiBase, MASS_GITHUB_API_BASE: apiBase, MASS_GITHUB_GIT_BASE: gitBase };
   const scene = (answers, repo) => Object.assign(fake, { answers, device: {}, polls: 0, codes: 0, repo, posts: [], paths: [] });
   const mine = { name: 'MassData', private: true, owner: { login: 'octo' } };
@@ -688,13 +698,17 @@ function ui() {
     const apiBase = await listen(fakeGitHub);
     const gitBase = (await listen(smartHttp)) + '/';
     const evilBase = await listen(evilServer);
-    await deviceFlow(apiBase);
-    await repos(apiBase);
-    await askpassServer();
-    await gitSync(gitBase, evilBase);
-    await mainWiring(apiBase, gitBase, evilBase);
-    await passphrase();
-    ui();
+    if (part(1)) {
+      await deviceFlow(apiBase);
+      await repos(apiBase);
+      await askpassServer();
+      await gitSync(gitBase, evilBase);
+    }
+    if (part(2)) {
+      await mainWiring(apiBase, gitBase, evilBase);
+      await passphrase();
+      ui();
+    }
   } catch (e) {
     fail++;
     console.log('FAIL 测试自己出错', e.stack);

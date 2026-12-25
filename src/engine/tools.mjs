@@ -99,7 +99,7 @@ export function workTools(w) {
 /** 日历：看和改排期（hooks.calendar），pi 和 Claude / Codex 共用 */
 /** 发行部的激活码、联系人：带着「发一批激活码」「做一轮外联」的 bot 才有（hooks.release） */
 export const releaseTools = r => [...(r?.keys ? [{ def: steamkeys.TOOL, call: async a => json(await r.keys(a || {})) }] : []), ...(r?.contacts ? [{ def: contacts.TOOL, call: async a => json(await r.contacts(a || {})) }] : [])];
-/** 工具房（hooks.toolbox）：插件、工具箱 */
+/** 工具箱（hooks.toolbox）：插件、工具箱 */
 export const toolboxTools = run => (run ? [{ def: toolbox.TOOL, call: a => run(a || {}) }] : []);
 export const calendarTools = run => (run ? [{ def: calendar.TOOL, call: a => run(a || {}) }] : []);
 

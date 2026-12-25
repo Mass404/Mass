@@ -33,7 +33,7 @@ function make({ code, home, changed = () => {}, extra = () => ({}), limit = 60 *
     const lost = Object.values(m.tools || {}).filter(t => !fs.existsSync(path.join(dirOf(id), t)));
     // 没有安装脚本的只用公共 Python；它没装好，这个也用不了
     const needs = id !== 'python' && entry(id).endsWith('.py') ? one('python') : null, state = !setup ? (needs?.state === '没装' ? '先装 Python 环境' : '好了') : !had || lost.length ? '没装' : had !== want ? '要升级' : '好了';
-    return { id, name: String(m.name || id), what: String(m.description || ''), size: String(m.size || ''), how: String(m.how || ''), dir: dirOf(id), setup, had, want, state, tools: m.tools || {}, cmd: id === 'python' ? cmdOf('py') : entry(id) ? cmdOf(id) : '', job: jobs.get(id) || null };
+    return { id, name: String(m.name || id), what: String(m.description || ''), size: String(m.size || ''), how: String(m.how || ''), ai: [].concat(m.ai || []).map(String), dir: dirOf(id), setup, had, want, state, tools: m.tools || {}, cmd: id === 'python' ? cmdOf('py') : entry(id) ? cmdOf(id) : '', job: jobs.get(id) || null };
   }
   const list = () => ids().map(one).filter(Boolean);
 
@@ -65,7 +65,7 @@ function make({ code, home, changed = () => {}, extra = () => ({}), limit = 60 *
     const say = s => `@echo off\r\nsetlocal\r\nchcp 65001 >nul\r\nset PYTHONUTF8=1\r\nset "MASS_PLUGINS_HERE=${path.join(home(), 'here.json')}"\r\n${s}\r\nexit /b %errorlevel%\r\n`;
     for (const id of all) {
       const f = entry(id);
-      if (f) put(cmdOf(id), say(f.endsWith('.py') ? `if not exist "${py}" (echo 先在 Mass 工具房的插件里装「Python 环境」 1>&2 & exit /b 1)\r\n"${py}" "${f}" %*` : `powershell -NoProfile -ExecutionPolicy Bypass -File "${f}" %*`));
+      if (f) put(cmdOf(id), say(f.endsWith('.py') ? `if not exist "${py}" (echo 先在 Mass「工具」页的插件里装「Python 环境」 1>&2 & exit /b 1)\r\n"${py}" "${f}" %*` : `powershell -NoProfile -ExecutionPolicy Bypass -File "${f}" %*`));
     }
     put(cmdOf('py'), say(`"${py}" %*`));   // 用公共 Python 跑别的脚本
   }

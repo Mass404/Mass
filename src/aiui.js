@@ -1,0 +1,158 @@
+// AI 名册：左边一家一行（能干什么、还剩多少、谁在用），右边选中的那家：登录、填 key、点亮模型、试一句。规矩在 ais.js。
+(() => {
+  const page = $('#ai'), run = (op, a) => call(window.mass.ais(op, a));
+  const BY = {   // 要登录的三家各走各的安装和登录
+    codex: { install: window.mass.installCodex, login: window.mass.loginCodex, look: window.mass.refreshCodex },
+    claude: { install: window.mass.installClaude, login: window.mass.loginClaude, look: window.mass.refreshClaude },
+    agy: { install: window.mass.installAgy, login: window.mass.loginAgy, look: window.mass.refreshAgy },
+  };
+  let data = null, at = '', can = '', form = null, q = '', pg = { list: 0, chips: 0 }, busy = '', armed = false, said = {}, order = { id: '', list: [] };
+  const Q = window.MassQuota, cur = () => data.items.find(x => x.id === at), shown = () => data.items.filter(e => !can || e.can.includes(can));
+  const btn = (act, text, cls = 'link-quiet', more = '') => `<button type="button" class="${cls}" data-act="${act}" ${more}${busy === act ? ' disabled' : ''}>${busy === act ? '…' : text}</button>`;
+  const pager = w => `<i class="hr-gap"></i><span class="cal-pager" data-w="${w}" hidden><button type="button" class="cal-turn" data-pg="-1" aria-label="上一页">‹</button><span></span><button type="button" class="cal-turn" data-pg="1" aria-label="下一页">›</button></span>`;
+  function turn(w, pages) {
+    const i = pg[w] = Math.max(0, Math.min(pg[w], pages - 1)), el = page.querySelector(`.cal-pager[data-w="${w}"]`);
+    if (el) { el.hidden = pages < 2; el.children[1].textContent = `${i + 1} / ${pages}`; el.firstElementChild.disabled = !i; el.lastElementChild.disabled = i === pages - 1; }
+    return i;
+  }
+
+  // ---------------------------------------------------------------- 左边
+  const backAt = iso => { const d = iso && placeTime(iso); return !d ? '' : d.day === placeTime(Date.now()).day ? d.hm : `${d.mo}/${d.da} ${d.hm}`; };
+  const stateOf = e => (e.tone === 'off' && e.elsewhere.length ? `${e.elsewhere.join('、')} 能用` : e.back ? `${e.state}，${backAt(e.back)} 恢复` : e.state);
+  const who = e => [e.bots.join('、'), e.spare.length ? `${e.spare.join('、')}的候补` : ''].filter(Boolean).join('，');
+  const rowHtml = e => `<button type="button" class="ai-row${e.id === at ? ' on' : ''}" data-act="pick" data-id="${esc(e.id)}" data-t="${e.tone}"><b>${esc(e.name)}</b><span class="ai-can">${e.can.map(c => `<i>${c}</i>`).join('')}</span><span class="ai-left">${e.tone === 'ok' && e.quota?.tiers?.length ? Q.row({ tiers: [e.quota.tight] }) : esc(stateOf(e))}</span><small>${esc(who(e))}</small></button>`;
+  function drawList() {
+    const el = page.querySelector('.ai-list'), rows = shown().map(rowHtml);
+    el.innerHTML = rows[0] || '';
+    if (!rows.length) return turn('list', 1);
+    const per = Math.max(1, Math.floor(el.clientHeight / (el.firstElementChild.offsetHeight || 1))), i = turn('list', Math.ceil(rows.length / per));
+    el.innerHTML = rows.slice(i * per, i * per + per).join('');
+    Q.paint(el);
+  }
+  function drawMain() {
+    page.querySelector('.ai-cans').innerHTML = ['', ...data.can].map(c => { const n = data.items.filter(e => !c || e.can.includes(c)).length; return n ? `<button type="button" class="mem-kind ${c === can ? 'on' : ''}" data-act="can" data-c="${c}">${c || '全部'}<b>${n}</b></button>` : ''; }).join('');
+    drawList();
+  }
+
+  // ---------------------------------------------------------------- 右边
+  const line = (name, html) => (html ? `<div class="ai-line"><span>${name}</span><div>${html}</div></div>` : '');
+  function actions(e) {
+    if (e.login?.active) return btn('go', '打开登录页', 'button primary');
+    if (e.busy) return '';
+    if (BY[e.id]) return !e.installed ? btn('install', '安装', 'button primary') : !e.loggedIn ? btn('login', '登录', 'button primary') : e.old ? btn('install', '更新', 'button primary') : '';
+    if (e.id === 'colab') return btn('colab', '去设置');
+    return e.way === 'key' && e.tone === 'off' ? btn('key', '填 key', 'button primary') : e.way === 'key' || e.way === 'own' ? btn('key', '换 key') : '';
+  }
+  const canTry = e => ['ok', 'bad', 'out'].includes(e.tone) && (e.models.length || ['minimax', 'monid'].includes(e.id));
+  function sideHtml(e) {
+    const words = e.login?.active ? (e.login.needCode ? '粘贴授权码' : '等浏览器授权') : e.login?.error || stateOf(e) || (e.tone === 'ok' ? '能用' : ''), say = said[e.id];
+    return `<h3>${esc(e.name)}</h3><div class="ai-facts">
+      <div class="ai-act"><span class="ai-state" data-t="${e.login?.error ? 'bad' : e.tone}">${esc(words)}</span>${actions(e)}</div>
+      ${form?.key === e.id ? `<form class="ai-key" data-form="key"><input name="key" type="password" autocomplete="off" placeholder="贴上 key" aria-label="key"><button class="button primary">存</button><p class="error"></p></form>` : ''}
+      ${e.login?.needCode ? '<form class="ai-key" data-form="code"><input name="code" autocomplete="off" spellcheck="false" placeholder="授权码" aria-label="授权码"><button class="button primary">提交</button><p class="error"></p></form>' : ''}
+      ${line('能干', e.can.map(c => `<i class="ai-tag">${c}</i>`).join('') + (e.free ? '<i class="ai-tag free">免费档</i>' : ''))}
+      ${line('还剩', e.quota ? Q.full(e.quota) : esc(e.fact || ''))}
+      ${line('谁在用', esc(who(e)))}
+      ${line('说明', esc(e.note || ''))}
+      ${say ? line('试了', `<span class="${say.bad ? 'bad' : ''}">${esc(say.text)}</span>${say.ms ? `<small>${say.model ? `${esc(modelShort(say.model))} · ` : ''}${(say.ms / 1000).toFixed(1)} 秒</small>` : ''}`) : ''}</div>
+      ${e.models.length ? `<div class="ai-models"><header><span>模型</span><b>${e.lit.length}</b> / ${e.models.length}${e.models.length > 12 ? `<input id="ai-q" type="search" placeholder="搜模型" aria-label="搜模型" autocomplete="off" spellcheck="false" value="${esc(q)}">` : ''}</header><div class="ai-chips"></div></div>` : '<div class="ai-models"></div>'}
+      <footer>${canTry(e) ? btn('try', '试一句') : ''}${e.url && e.way !== 'own' ? btn('open', '打开网页') : ''}${e.plugin ? btn('plugin', '去插件') : ''}${e.way === 'note' ? btn('edit', '改') : ''}${['own', 'note'].includes(e.way) ? btn('drop', armed ? '再点一次移出' : '移出', 'link-quiet danger') : ''}${pager('chips')}</footer>`;
+  }
+  function drawChips() {
+    const el = page.querySelector('.ai-chips'), e = data && cur(); if (!el || !e) return;
+    // 亮着的排前面，套餐外的排最后；点亮、翻页时不重排，免得点一下就跑了
+    const key = `${e.id} ${e.models.length}`, lit = new Set(e.lit), out = new Set(appState?.outside || []);
+    if (order.id !== key) order = { id: key, list: [...e.models].sort((a, b) => lit.has(b) - lit.has(a) || out.has(a) - out.has(b)) };
+    const list = order.list.filter(m => m.toLowerCase().includes(q.trim().toLowerCase()));
+    const per = Math.max(2, Math.floor((el.clientHeight + 6) / 40) * 2), i = turn('chips', Math.max(1, Math.ceil(list.length / per)));
+    el.innerHTML = list.slice(i * per, i * per + per).map(m => `<button type="button" class="model-chip${out.has(m) ? ' outside' : ''}" data-act="model" data-model="${esc(m)}" aria-pressed="${lit.has(m)}" title="${esc(m.split('/').slice(1).join('/'))}${out.has(m) ? '，不在套餐里' : ''}">${esc(modelShort(m))}</button>`).join('') || '<span class="muted">没有这个模型</span>';
+  }
+
+  // 加一家：选了认识的只要 key；「别的」多填网址；「没有接口」只记一笔
+  function formHtml(f) {
+    const v = data.vendors.find(x => x.id === f.from), note = f.from === '-note', other = f.from === '-url';
+    return `<form class="cal-form ai-form" data-form="add"><h3>${f.id ? '改' : '加一家'}</h3>
+      ${f.id ? '' : `<label>哪家<select name="from"><option value="">选一家</option><optgroup label="填 key 就能用">${data.vendors.filter(x => !x.local).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}<option value="-url">别的，填网址</option></optgroup><optgroup label="这台电脑上跑的">${data.vendors.filter(x => x.local).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</optgroup><optgroup label="没有接口"><option value="-note">只记一笔，自己打开用</option></optgroup></select></label>`}
+      ${other || note ? `<label>${note ? '网址' : '接口地址'}<input name="url" autocomplete="off" spellcheck="false" placeholder="https://…" value="${esc(f.url || '')}"></label>` : ''}
+      ${other || note || v ? `<label>名字<input name="name" autocomplete="off" maxlength="30" placeholder="${esc(v?.name || '')}" value="${esc(f.name || '')}"></label>` : ''}
+      ${(v && !v.local) || other ? '<label>key<input name="key" type="password" autocomplete="off"></label><label class="rel-check"><input type="checkbox" name="free">免费档，只给实习生用</label>' : ''}
+      ${note ? `<fieldset class="ai-pick">${data.can.map(c => `<label><input type="checkbox" name="can" value="${c}"${(f.can || []).includes(c) ? ' checked' : ''}>${c}</label>`).join('')}</fieldset><label class="cal-note">备注<textarea name="note" spellcheck="false">${esc(f.note || '')}</textarea></label>` : ''}
+      <p class="error"></p><menu><i class="hr-gap"></i>${btn('back', '取消', 'button subtle')}<button class="button primary"${f.from ? '' : ' disabled'}>${note ? '记下' : '试连并加上'}</button></menu></form>`;
+  }
+  function drawSide(force) {
+    const box = page.querySelector('.cal-side');
+    if (!force && box.contains(document.activeElement) && document.activeElement.matches('input, textarea, select')) return;   // 正在填：别冲掉
+    if (form?.from !== undefined) { box.innerHTML = formHtml(form); const s = box.querySelector('select'); if (s) s.value = form.from; return; }
+    const e = cur();
+    box.innerHTML = e ? sideHtml(e) : '';
+    if (e) { Q.paint(box); drawChips(); }
+  }
+  function draw() { if (data && view === 'ai') { drawMain(); drawSide(); } }
+  async function load() {
+    data = await run('view');
+    if (!cur()) at = (data.items.find(e => e.bots.length) || data.items[0])?.id || '';
+    draw();
+  }
+  const say = (id, e) => { said[id] = { text: e.message, bad: true }; };
+
+  page.innerHTML = `<div class="cal-main"><header class="cal-head"><nav class="ai-cans"></nav></header><div class="ai-list"></div><footer><button type="button" class="button primary" data-act="add">加一家</button>${pager('list')}</footer></div><aside class="cal-side"></aside>`;
+  page.addEventListener('change', ev => { if (ev.target.name === 'from') { form = { from: ev.target.value }; drawSide(true); page.querySelector('.ai-form input')?.focus(); } });
+  page.addEventListener('input', ev => { if (ev.target.id === 'ai-q') { q = ev.target.value; pg.chips = 0; drawChips(); } });
+  page.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const f = ev.target, kind = f.dataset.form, ok = f.querySelector('.primary'), v = Object.fromEntries(new FormData(f)), text = ok.textContent, id = at;
+    if (ok.disabled) return;
+    ok.disabled = true; ok.textContent = '…';
+    try {
+      if (kind === 'code') { if (!v.code.trim()) return f.elements.code.focus(); await call(window.mass.loginCode(id, v.code.trim())); }
+      else if (kind === 'key') { if (!v.key.trim()) return f.elements.key.focus(); await run('key', { id, key: v.key }); form = null; delete said[id]; toast('key 存好了'); }
+      else {
+        const r = form.from === '-note' ? await run('note', { id: form.id, name: v.name, url: v.url, note: v.note, can: new FormData(f).getAll('can') }) : await run('add', { from: form.from === '-url' ? '' : form.from, url: v.url, name: v.name, key: v.key, free: v.free === 'on' });
+        toast(r.n ? `加上了，${r.n} 个模型` : '记下了'); form = null; at = r.id; can = ''; pg = { list: 0, chips: 0 };
+      }
+      await readState(); await load(); drawSide(true);
+    } catch (e) { if (f.isConnected) f.querySelector('.error').textContent = e.message; else toast(e.message); }
+    finally { ok.disabled = false; ok.textContent = text; }
+  });
+  page.addEventListener('click', async ev => {
+    const b = ev.target.closest('button'); if (!b || b.type === 'submit' || !data) return;
+    const act = b.dataset.act, e = cur();
+    if (b.dataset.pg) { const w = b.closest('.cal-pager').dataset.w; pg[w] += +b.dataset.pg; return w === 'list' ? drawList() : drawChips(); }
+    if (act !== 'drop') armed = false;
+    if (act === 'can') { can = b.dataset.c; pg.list = 0; return drawMain(); }
+    if (act === 'pick') { at = b.dataset.id; form = null; q = ''; pg.chips = 0; drawList(); return drawSide(true); }
+    if (act === 'add') { form = { from: '' }; return drawSide(true); }
+    if (act === 'edit') { form = { from: '-note', ...e }; return drawSide(true); }
+    if (act === 'back') { form = null; return drawSide(true); }
+    if (act === 'key') { form = form?.key ? null : { key: e.id }; drawSide(true); return page.querySelector('.ai-key input')?.focus(); }
+    if (act === 'plugin') return window.MassBox.open('plugins');
+    if (act === 'colab') return openSettings();
+    if (act === 'drop' && !armed) { armed = true; return drawSide(true); }
+    if (act === 'model') {
+      const on = b.getAttribute('aria-pressed') === 'true';
+      b.setAttribute('aria-pressed', String(!on));
+      try { appState.hiddenModels = await call(window.mass.setModelHidden(b.dataset.model, on)); } catch (err) { toast(err.message); }
+      return load();
+    }
+    if (busy) return;
+    busy = act; drawSide(true);
+    try {
+      if (act === 'try') { delete said[e.id]; said[e.id] = await run('try', { id: e.id }); }
+      else if (act === 'open') await run('open', { id: e.id });
+      else if (act === 'drop') { armed = false; await run('drop', { id: e.id }); at = ''; await readState(); }
+      else if (act === 'go') await call(window.mass.loginOpen(e.id));
+      else await call(BY[e.id][act]());
+    } catch (err) { if (act === 'try') say(e.id, err); else toast(err.message); }
+    busy = '';
+    await load().catch(() => {}); drawSide(true);
+  });
+
+  let timer = 0;
+  const soon = () => { if (view !== 'ai') return; clearTimeout(timer); timer = setTimeout(() => load().catch(() => {}), 200); };
+  window.mass.onEvent(e => { if (['ais', 'features', 'synced', 'toolbox'].includes(e?.type)) soon(); });
+  window.addEventListener('focus', () => { if (view === 'ai') Promise.all(Object.values(BY).map(x => x.look())).then(soon); });   // 在浏览器里登录完切回来
+  const ask = () => { if (view === 'ai') window.mass.quota().then(soon).catch(() => {}); };
+  setInterval(ask, 60e3);
+  new ResizeObserver(() => { if (data && view === 'ai') { drawList(); drawChips(); } }).observe(page);
+  window.MassAi = { open: async id => { if (id) at = id; form = null; showView('ai'); try { await load(); drawSide(true); ask(); } catch (e) { toast(e.message); } } };
+})();

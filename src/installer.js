@@ -1,4 +1,4 @@
-// 在后台跑官方的安装脚本（Claude Code、Antigravity），进度和结果写回机房那一行。
+// 在后台跑官方的安装脚本（Claude Code、Antigravity），进度和结果写回「AI」页那一行。
 // 以前是开一个 PowerShell 窗口让用户看（12-22 用户：点安装一直没反应）：从 Mass 里开的那个窗口一启动就退，命令没跑，也不报错。
 const { spawn, execFile } = require('child_process');
 

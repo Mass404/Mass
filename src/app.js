@@ -14,10 +14,7 @@ let inbox = [];
 let nowInfo = { open: [], done: [], loose: [], busy: {}, today: { input: 0, output: 0, cost: 0 }, intervene: { today: { count: 0, works: 0 }, week: { count: 0, works: 0, perWork: 0 } } };   // 「现在」页的数据（main 的 now:get）
 let showAll = false;
 let olderOpen = '';           // 「现在」页里更早的事是否展开
-const RECENT_MS = 7 * 86400000;
 let listMode = false;          // 收件箱：false = 一张张卡片看要处理的；true = 全部列表
-let cardIndex = 0;
-let lastCard = '';             // 上次画的是哪张：同一张重画（后台刷新）不再播动效
 let appState = null;          // 版本、本机、模型、设备
 const running = new Set();   // 正在跑定时的 bot
 const busy = new Set();      // 正在干活的 bot
@@ -79,12 +76,11 @@ function paintIcons(root = document) { for (const el of root.querySelectorAll('i
 
 // 头像：名字第一个字，颜色按名字算（同名同色，换电脑也一样）
 function hue(name) { let h = 0; for (const c of String(name)) h = (h * 31 + c.codePointAt(0)) % 360; return h; }
-// 大楼（游戏外壳）开着时，认识的 bot 用像素头像（assets/team/b/face_N.png），和楼里的小人是同一个人
-const LITE = document.documentElement.dataset.theme === 'light';   // 轻界面（shell.js），不是像素大楼
-const pixFace = name => (document.body.classList.contains('g-on') ? window.MassGame?.faceOf?.(name) ?? null : null);
-const picOf = n => (LITE ? `../assets/team/planet/${n ?? 0}.png` : `../assets/team/c/face_${n ?? 0}.png`), facePic = b => picOf(LITE ? b?.look : b?.face);   // 轻界面里一人一颗星球
+// 认识的 bot 一人一颗星球（assets/team/planet，teamdata.js 的 looksFor）；不认识的画名字第一个字
+const faceOf = name => window.MassLite?.faceOf(name) ?? null;
+const picOf = n => `../assets/team/planet/${n ?? 0}.png`, facePic = b => picOf(b?.look);
 const avatar = (name, cls = '') => {
-  const f = pixFace(name);
+  const f = faceOf(name);
   if (f !== null) return `<span class="avatar pix ${cls}"><img src="${picOf(f)}" alt="" draggable="false"></span>`;
   return `<span class="avatar ${cls}" data-h="${hue(name)}">${esc([...String(name || '?')][0] || '?')}</span>`;
 };
@@ -253,7 +249,7 @@ function setBusy(id, on) {
 
 // 主管室：左边是主管在做的、做完的、接下来的，右边是对话（12-22 用户：要显示主管做的那些事情）
 let deedOpen = '';
-const deedAt = at => { const d = new Date(at), t = new Date(), days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5), hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; return `${({ 0: '今天', '-1': '昨天', 1: '明天' })[days] || `${d.getMonth() + 1}/${d.getDate()}`} ${hm}`; };
+const deedAt = at => { const d = placeTime(at); if (!d) return ''; const n = d.day - placeTime(Date.now()).day; return `${({ 0: '今天', '-1': '昨天', 1: '明天' })[n] || `${d.mo}/${d.da}`} ${d.hm}`; };
 async function loadDeeds() {
   const box = $('#deeds'), bot = bots.find(b => b.id === current), lead = !!bot?.lead;
   $('#chat').classList.toggle('is-lead', lead);
@@ -302,16 +298,15 @@ async function selectBot(id) {
 
 function showView(v) {
   view = v;
-  document.body.dataset.view = v;   // 轻界面的左栏按它标出在哪一页
+  document.body.dataset.view = v;   // 左栏按它标出在哪一页
   $('#inbox').hidden = v !== 'inbox';
-  $('#team').hidden = v !== 'team';
-  $('#team-link').classList.toggle('active', v === 'team');
   $('#hr').hidden = v !== 'hr';
   $('#hr-link').classList.toggle('active', v === 'hr');
   $('#cal').hidden = v !== 'cal';
   $('#rel').hidden = v !== 'rel';
   $('#git').hidden = v !== 'git';
   $('#box').hidden = v !== 'box';
+  $('#ai').hidden = v !== 'ai';
   $('#cal-link').classList.toggle('active', v === 'cal');
   $('#brain').hidden = v !== 'brain';
   $('#project').hidden = v !== 'project';
@@ -378,7 +373,7 @@ $('#schedule-list').addEventListener('click', async e => {
 
 // ---------------------------------------------------------------- 收件箱
 const needsMe = r => (r.status === 'ask' && !r.via) || (r.status !== 'running' && !r.seen);   // 外部 agent 派的活有问题也由它来答
-// 12-21 用户：每个项目自己管自己。挂在项目的事上的提问、交回留在那个项目的房间里（房间牌子变黄、点进那件事回答），大堂只放不属于哪个项目的
+// 12-21 用户：每个项目自己管自己。挂在项目的事上的提问、交回留在那个项目里（点进那件事回答），「现在」只放不属于哪个项目的
 const ownRoom = r => !!(r.work?.project && r.work.title);
 const lobbyNeeds = r => needsMe(r) && !ownRoom(r);
 const roomNeeds = projectId => inbox.filter(r => needsMe(r) && ownRoom(r) && r.work.project === projectId);
@@ -392,23 +387,23 @@ async function readInbox() {
   for (const r of inbox) if (r.status === 'running') running.add(r.botId);
   for (const id of stopSent) if (!inbox.some(r => r.id === id && stoppable(r))) stopSent.delete(id);
   renderRunStops();
-  const n = inbox.filter(r => lobbyNeeds(r) && !(LITE && r.type === 'brain')).length + yourWorks().length;   // 轻界面：待验收的记忆不算「等你」，在记忆页看
+  const n = inbox.filter(r => lobbyNeeds(r) && r.type !== 'brain').length + yourWorks().length;   // 待验收的记忆不算「等你」，在记忆页看
   $('#inbox-count').hidden = !n;
   $('#inbox-count').textContent = n;
   renderBots();
   try { if (projects.length) renderProjects(); } catch { /* 项目还没载入 */ }
-  window.dispatchEvent(new Event('mass-asks'));
   if (view === 'inbox') renderInbox();
 }
 
+/** 界面上的钟点都从这里取：人在的地方的年月日时分，不是电脑设的那个时区 */
+window.MassZone = () => appState?.offset;
+function placeTime(t) {
+  const d = new Date(+new Date(t) + (window.MassZone() ?? -new Date().getTimezoneOffset() * 60) * 1000), p = x => String(x).padStart(2, '0');
+  return Number.isNaN(+d) ? null : { mo: d.getUTCMonth() + 1, da: d.getUTCDate(), hm: `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`, day: Math.floor(d / 864e5) };
+}
 function when(iso) {
-  const d = new Date(iso);
-  const p = x => String(x).padStart(2, '0');
-  // 和顶栏的钟同一个时区（按所在地的天气来的）；没有天气就用电脑的
-  const off = window.MassGame?.offset?.();
-  const at = x => (off == null ? [x.getFullYear(), x.getMonth() + 1, x.getDate(), x.getHours(), x.getMinutes()] : (y => [y.getUTCFullYear(), y.getUTCMonth() + 1, y.getUTCDate(), y.getUTCHours(), y.getUTCMinutes()])(new Date(+x + off * 1000)));
-  const [y, mo, da, h, mi] = at(d), n = at(new Date());
-  return y === n[0] && mo === n[1] && da === n[2] ? `${p(h)}:${p(mi)}` : `${mo}-${p(da)}`;
+  const d = placeTime(iso);
+  return !d ? '' : d.day === placeTime(Date.now()).day ? d.hm : `${d.mo}-${String(d.da).padStart(2, '0')}`;
 }
 
 // 多久了：刚刚 / N 分钟 / N 小时 / N 天
@@ -419,13 +414,16 @@ function ago(iso) {
 
 const ENGINES = { ocgo: 'OpenCode Go', cmdcode: 'Command Code', gemini: 'Gemini API', codex: 'Codex', claude: 'Claude Code', agy: 'Antigravity' };
 const engineId = m => String(m || '').split('/')[0];
+/** 名册里自己加的几家也要有名字：每次拿到新的 appState 就对一遍 */
+function nameEngines(own = {}) { for (const k of Object.keys(ENGINES)) if (k.startsWith('x-') && !own[k]) delete ENGINES[k]; Object.assign(ENGINES, own); }
+async function readState() { appState = await call(window.mass.state()); nameEngines(appState.engines); return appState; }
 // 服务自己的编号里还有厂名（deepseek/…），只留最后一段；Claude 的简称换成那台电脑上实际的版本（claude-opus-5.6），还没报上来就照写简称
 const modelShort = (m, dev) => {
   const all = appState?.modelIds || {};   // 这台没登录 Claude 就查不到，拿别台报的
   const id = all[dev && dev !== '*' ? dev : appState?.device?.id]?.[m] || Object.values(all).find(x => x?.[m])?.[m];
   return id ? id.replace(/-\d{8}$/, '').replace(/-(\d+)-(\d+)$/, '-$1.$2') : String(m || '').split('/').slice(1).pop() || m;
 };
-const modelLabel = (m, dev) => (['codex', 'cmdcode', 'gemini', 'agy'].includes(engineId(m)) ? `${ENGINES[engineId(m)]} · ` : '') + modelShort(m, dev);
+const modelLabel = (m, dev) => (['codex', 'cmdcode', 'gemini', 'agy'].includes(engineId(m)) || engineId(m).startsWith('x-') ? `${ENGINES[engineId(m)] || engineId(m)} · ` : '') + modelShort(m, dev);
 const firstLine = s => String(s || '').split('\n').find(l => l.trim()) || '';
 
 // 一次运行的用量：「1.2 万 token · $0.03」，没花费就不带花费
@@ -534,66 +532,13 @@ function cardQueue() {
   return inbox.filter(lobbyNeeds).sort((a, b) => cardRank(a) - cardRank(b) || (b.updatedAt || '').localeCompare(a.updatedAt || ''));
 }
 
-// 大堂一屏（12-22 改版）：左边是等你的单子，右边是选中那件；「进行中」单独一页
-let lobbyTab = '', lobbyPer = 8;   // lobbyTab 空着：有等你的先看等你的
-function lobbyHtml() {
-  const all = cardQueue(), of = { ask: all.filter(r => r.type !== 'brain'), brain: all.filter(r => r.type === 'brain') };
-  const now = nowHtml(), tabs = [['ask', '等你', of.ask.length], ['brain', '记忆待你定', of.brain.length], ['now', '进行中', now ? nowInfo.open.filter(w => !w.idle).length + nowInfo.loose.length : 0]].filter(t => t[2] || (t[0] === 'now' && now));
-  const tab = tabs.some(t => t[0] === lobbyTab) ? lobbyTab : tabs[0]?.[0] || 'now', queue = of[tab] || [];
-  const nav = `<nav class="lb-tabs">${tabs.map(([id, name, n]) => `<button class="tab${id === tab ? ' on' : ''}" data-act="lobby-tab" data-tab="${id}">${name} ${n || ''}</button>`).join('')}</nav>`;
-  if (!queue.length) return `<div class="lb solo">${nav}${now || '<p class="muted">没有要处理的，也没有在跑的</p>'}</div>`;
-  cardIndex = Math.max(0, Math.min(cardIndex, queue.length - 1));
-  const r = queue[cardIndex], page = Math.floor(cardIndex / lobbyPer), pages = Math.ceil(queue.length / lobbyPer);
-  const name = x => (x.type === 'brain' ? firstLine(x.question || x.title) : runTask(x, 60));
-  const rows = queue.slice(page * lobbyPer, (page + 1) * lobbyPer).map((x, i) => `<button class="lb-row${x === r ? ' on' : ''}" data-act="card-pick" data-i="${page * lobbyPer + i}">${x.type === 'brain' ? '' : avatar(x.botName, 'sm')}<span class="lb-name">${esc(name(x))}</span><span class="run-time">${when(x.updatedAt || x.startedAt)}</span></button>`).join('');
-  const o = runOrigin(r), u = usageText(r.usage);
-  const sub = [r.type === 'brain' ? esc(r.title) : `${o ? `${esc(o.name)} → ` : ''}${esc(r.botName)}`, when(r.updatedAt || r.startedAt), u].filter(Boolean).join(' · ');
-  const work = r.work?.title ? `<button class="link-quiet" data-act="to-work" data-project="${esc(r.work.project)}" data-work="${esc(r.work.id)}">${esc(r.work.projectName)} · ${esc(r.work.title)}</button>` : '';
-  return `<div class="lb">${nav}<div class="lb-list"><div class="lb-rows">${rows}</div>${pages > 1 ? `<div class="g-pager"><button data-act="lobby-page" data-d="-1" aria-label="上一页" ${page ? '' : 'disabled'}>‹</button><span>${page + 1} / ${pages}</span><button data-act="lobby-page" data-d="1" aria-label="下一页" ${page < pages - 1 ? '' : 'disabled'}>›</button></div>` : ''}</div>
-    <article class="run card open ${r.status} ${r.id === lastCard ? '' : 'enter-fade'}" data-run="${esc(r.id)}" data-bot="${esc(r.botId)}">
-      <h1 class="card-title">${esc(r.type === 'brain' ? firstLine(r.question || r.title) : runTask(r))}</h1>
-      <div class="lb-sub">${sub}${work}</div>
-      ${runBody(r)}
-      ${r.type !== 'brain' && r.status !== 'ask' ? '<div class="card-actions"><button class="chip-btn primary" data-act="card-ok">知道了</button></div>' : ''}
-    </article></div>`;
-}
-function renderCard() {
-  const box = $('#inbox-list'), old = box.querySelector('.card .reply textarea'), was = lastCard, draft = old?.value, typing = old && document.activeElement === old;
-  box.innerHTML = lobbyHtml();
-  // 一页放几行看左边有多高
-  const list = box.querySelector('.lb-list'), one = box.querySelector('.lb-row');
-  if (list?.clientHeight && one) {
-    const per = Math.max(3, Math.floor((list.clientHeight - 48) / one.offsetHeight));
-    if (per !== lobbyPer) { lobbyPer = per; box.innerHTML = lobbyHtml(); }
-  }
-  const card = box.querySelector('.card'), t = card?.querySelector('.reply textarea');
-  lastCard = card?.dataset.run || '';
-  if (!card) return;
-  fitCard();
-  loadTraces();
-  if (t && draft && was === lastCard) t.value = draft;   // 同步来了重画：写了一半的回答留着
-  if (t && (typing || (was !== lastCard && card.classList.contains('ask')))) t.focus();
-}
-
-// 正文放不下：滚轮能翻，底下也有「往下看」，到底了回开头；不画滚动条
-function fitCard() {
-  const c = document.querySelector('#inbox .run.card'), t = c?.querySelector('.run-text');
-  if (!t) return;
-  c.classList.remove('tight'); c.querySelector('.card-down')?.remove();
-  if (t.scrollHeight <= t.clientHeight + 2) return;
-  c.classList.add('tight');
-  t.insertAdjacentHTML('afterend', '<button class="link-quiet card-down" data-act="card-down">往下看</button>');
-}
-window.addEventListener('resize', () => { clearTimeout(fitCard.t); fitCard.t = setTimeout(() => { if (view === 'inbox' && !listMode && !LITE) renderCard(); }, 120); });
-
-/** 轻界面：标着等你、又没在动的事（待检查、断了的），和提问一起摆在「等你的」。已经有提问或结果摆着的不重复 */
-const yourWorks = () => (LITE ? nowInfo.open.filter(w => w.waiting === '你' && !w.idle && w.s?.state !== 'doing' && !inbox.some(r => needsMe(r) && r.work?.id === w.id)) : []);
+/** 标着等你、又没在动的事（待检查、断了的），和提问一起摆在「等你的」。已经有提问或结果摆着的不重复 */
+const yourWorks = () => nowInfo.open.filter(w => w.waiting === '你' && !w.idle && w.s?.state !== 'doing' && !inbox.some(r => needsMe(r) && r.work?.id === w.id));
 let yourRows = '';   // nowHtml 顺手排好，shell.js 拿去摆
 // 「现在」页下半：进行中 / 今天做完的 / 页底用量（有等你的卡片时接在卡片下面）
 function nowHtml() {
   const yours = yourWorks(), open = nowInfo.open.filter(w => !yours.includes(w)), { done, loose, stops = [], away = [], today } = nowInfo;
   const tag = w => `<span class="now-proj">${esc(w.projectName)}</span>`;
-  const cutoff = new Date(Date.now() - RECENT_MS).toISOString();
   // 一行一件事：谁、现在这一步、第几步、多久了（12-23 用户：「谁在干什么活看不出来，也不知道做到哪一步，要多久」）
   const jobsOn = new Map(nowInfo.open.map(w => [w.id, []]));
   for (const j of [...away].sort((a, b) => (a.at || '').localeCompare(b.at || ''))) jobsOn.get(j.work.id)?.push(j);
@@ -606,10 +551,9 @@ function nowHtml() {
     return `<div class="now-row wk-now s-${s?.state || 'none'}${w.waiting === '你' ? ' me' : ''}" data-act="now-work" data-project="${esc(w.projectId)}" data-work="${esc(w.id)}"><span class="now-who first">${name ? avatar(name, 'xs') : ''}${esc(name)}</span>${s && !same(s.text, w.title) ? `<span class="wk-step">${esc(s.text)}</span>` : ''}<span class="now-title${s && same(s.text, w.title) ? ' one' : ''}">${esc(w.title)}</span>${s && s.of > 1 ? `<span class="wk-of">${s.n}/${s.of}</span>` : ''}${s ? `<span class="wk-state">${job?.state === 'queued' ? `等 ${esc(job.device)}` : window.MassSteps.STATE[s.state]}</span>` : ''}${act}${(job && jobTime(job)) || (s && window.MassSteps.time(s)) || `<span class="run-time">${ago(w.lastEventAt)}</span>`}</div>${more}`;
   };
   const RANK = { you: 0, ask: 0, doing: 1, check: 2, broke: 3, redo: 3, todo: 4 }, rank = w => RANK[w.s?.state] ?? 5;
-  const going = w => w.s?.state === 'doing' || jobsOn.get(w.id).length > 0 || stops.some(r => r.work === w.id), fresh = w => going(w) || (LITE ? ['ask', 'you'].includes(w.s?.state) : !w.idle && (w.lastEventAt || '') >= cutoff);   // 轻界面只摆真在跑的和在等你的，其余收起来
+  const going = w => w.s?.state === 'doing' || jobsOn.get(w.id).length > 0 || stops.some(r => r.work === w.id), fresh = w => going(w) || ['ask', 'you'].includes(w.s?.state);   // 只摆真在跑的和在等你的，其余收起来
   const recent = open.filter(fresh).sort((a, b) => rank(a) - rank(b) || (b.lastEventAt || '').localeCompare(a.lastEventAt || '')), older = open.filter(w => !fresh(w) && !w.idle), idle = open.filter(w => !fresh(w) && w.idle);
-  const fold = (key, name, list) => (list.length ? [`<button class="link-quiet fold ${olderOpen === key ? 'open' : ''}" data-act="now-older" data-key="${key}">${name} ${list.length} 件</button>`, ...(olderOpen === key ? list.map(rowOf) : [])] : []);
-  const openRows = [...recent.map(rowOf), ...(LITE ? [] : [...fold('idle', '没开始的', idle), ...fold('older', '更早的', older)])];
+  const openRows = recent.map(rowOf);
   yourRows = yours.sort((a, b) => (b.lastEventAt || '').localeCompare(a.lastEventAt || '')).map(rowOf).join('');
   const looseRows = loose.map(r => `<div class="now-row" data-act="now-run" data-run="${esc(r.id)}"><span class="now-who first">${avatar(r.botName, 'xs')}${esc(r.botName)}</span><span class="now-title">${esc(runTask(r, 60))}</span>${runAct(r.id)}<span class="run-time">${ago(r.startedAt)}</span></div>`);
   const awayRows = away.filter(j => !jobsOn.has(j.work.id)).map(j => jobRow(j, false));   // 事已经不在进行中的（标了完成、删了）：单自己占一行
@@ -617,16 +561,16 @@ function nowHtml() {
     const u = usageText(w.usage);
     return `<div class="now-row" data-act="now-work" data-project="${esc(w.projectId)}" data-work="${esc(w.id)}">${tag(w)}<span class="now-title">${esc(w.title)}</span><span class="now-note">${esc(w.conclusion)}</span>${u ? `<span class="run-usage">${u}</span>` : ''}</div>`;
   });
-  // 轻界面：没在动的几摞收成一行字，点开哪摞看哪摞
+  // 没在动的几摞收成一行字，点开哪摞看哪摞
   const piles = [['older', '停着的', older, rowOf], ['idle', '没开始的', idle, rowOf], ['done', '今天做完的', doneRows, x => x]].filter(p => p[2].length), pile = piles.find(p => p[0] === olderOpen);
-  const folds = LITE && piles.length ? `<div class="now-folds">${piles.map(([k, name, l]) => `<button class="link-quiet${k === olderOpen ? ' on' : ''}" data-act="now-older" data-key="${k}">${name} ${l.length}</button>`).join('')}</div>${pile ? pile[2].map(pile[3]).join('') : ''}` : '';
+  const folds = piles.length ? `<div class="now-folds">${piles.map(([k, name, l]) => `<button class="link-quiet${k === olderOpen ? ' on' : ''}" data-act="now-older" data-key="${k}">${name} ${l.length}</button>`).join('')}</div>${pile ? pile[2].map(pile[3]).join('') : ''}` : '';
   const processed = inbox.filter(r => !needsMe(r) && !['running', 'waiting', 'remote'].includes(r.status)).length;
   const sum = usageText(today);
   const iv = nowInfo.intervene;
   const ivText = iv && (iv.week.works || iv.today.count) ? `<span>你介入 ${iv.today.count} 次</span>${iv.week.works ? `<span>近 7 天 ${iv.week.perWork.toFixed(1)} 次/件</span>` : ''}` : '';
   const foot = sum || processed || ivText ? `<div class="now-foot">${sum ? `<span>今天 ${sum}</span>` : ''}${ivText}${processed ? `<button class="link-quiet" data-act="processed">已处理 ${processed}</button>` : ''}</div>` : '';
   const html = (openRows.length + looseRows.length + awayRows.length ? [...openRows, ...looseRows, ...awayRows].join('') : '')
-    + (LITE ? folds : doneRows.length ? `<h3>今天做完的</h3>${doneRows.join('')}` : '') + foot;
+    + folds + foot;
   return html ? `<div class="now-wrap">${html}</div>` : '';
 }
 
@@ -651,7 +595,7 @@ function runRow(r) {
 
 function renderInbox() {
   const queue = cardQueue();
-  if (!listMode) return LITE ? window.MassLite?.home() : renderCard();   // 轻界面的「现在」页在 shell.js
+  if (!listMode) return window.MassLite?.home();   // 「现在」页在 shell.js
   const openLogs = new Set([...document.querySelectorAll('.run-log[open]')].map(x => x.closest('.run').dataset.run));
   const drafts = new Map([...document.querySelectorAll('.run textarea')].map(t => [t.closest('.run').dataset.run, t.value]));
   const shown = showAll ? inbox : inbox.filter(r => needsMe(r) || ['running', 'waiting', 'remote'].includes(r.status) || expanded.has(r.id));
@@ -673,25 +617,7 @@ async function loadRunLog(details) {
   details.querySelector('.log').innerHTML = messages.map(itemHtml).join('');
 }
 
-// 楼顶夜空的确认条（game.js 画）：所有等你点头的提问，不管属于哪个项目（12-21 用户：有要我确认的就直接在上面弹）
 window.MassMaint = () => projects.filter(p => p.maint).map(p => p.id);
-window.MassAsks = {
-  list: () => inbox.filter(r => r.status === 'ask' && needsMe(r)).sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')),
-  async answer(id, answer) {
-    const r = inbox.find(x => x.id === id);
-    if (!r || !String(answer || '').trim()) return false;
-    let ok = true;
-    try { await call(window.mass.reply(r.botId, r.id, String(answer).trim())); } catch (error) { ok = false; toast(error.message); }
-    await loadInbox();
-    return ok;
-  },
-  open(id) {   // 去看来龙去脉：属于项目的进那件事，其它的进大堂
-    const r = inbox.find(x => x.id === id), p = r?.work?.project && findProject(r.work.project);
-    if (p) { window.MassGame?.go(p.room === 'dev' ? 'dev' : p.room, p.id); openProject(p.id, r.work.id); }
-    else window.MassGame?.go('lobby');
-  },
-};
-
 // 干活中途补一句话：哪一页的「插话」都走这里
 let sayTo = '';
 document.addEventListener('click', e => {
@@ -727,16 +653,6 @@ $('#inbox-list').addEventListener('click', async e => {
   if (btn.dataset.act === 'job-act') { doJobAct(btn); return; }
   if (btn.dataset.act === 'run-stop') { doRunStop(btn); return; }
   if (btn.dataset.act === 'all') { showAll = !showAll; renderInbox(); return; }
-  if (btn.dataset.act === 'card-down') {
-    const t = btn.closest('.card').querySelector('.run-text'), end = t.scrollTop + t.clientHeight >= t.scrollHeight - 2;
-    t.scrollTop = end ? 0 : t.scrollTop + t.clientHeight - 48;
-    btn.textContent = t.scrollTop + t.clientHeight >= t.scrollHeight - 2 ? '回到开头' : '往下看';
-    btn.closest('.card').classList.toggle('at-end', btn.textContent === '回到开头');
-    return;
-  }
-  if (btn.dataset.act === 'card-pick') { cardIndex = +btn.dataset.i; renderInbox(); return; }
-  if (btn.dataset.act === 'lobby-tab') { lobbyTab = btn.dataset.tab; cardIndex = 0; renderInbox(); return; }
-  if (btn.dataset.act === 'lobby-page') { cardIndex = (Math.floor(cardIndex / lobbyPer) + +btn.dataset.d) * lobbyPer; renderInbox(); return; }
   if (btn.dataset.act === 'processed') { listMode = true; showAll = true; renderInbox(); return; }
   if (btn.dataset.act === 'now-older') { olderOpen = olderOpen === btn.dataset.key ? '' : btn.dataset.key; renderInbox(); return; }
   if (btn.dataset.act === 'now-work') { jumpToWork(btn.dataset.project, btn.dataset.work); return; }
@@ -745,8 +661,7 @@ $('#inbox-list').addEventListener('click', async e => {
     document.querySelector(`.run[data-run="${CSS.escape(btn.dataset.run)}"]`)?.scrollIntoView({ block: 'nearest' });
     return;
   }
-  if (btn.dataset.act === 'cards') { listMode = false; cardIndex = 0; renderInbox(); return; }
-  if (btn.dataset.act === 'card-ok') { const run = btn.closest('.run'); await call(window.mass.seen(run.dataset.bot, run.dataset.run)); loadInbox(); return; }
+  if (btn.dataset.act === 'cards') { listMode = false; renderInbox(); return; }
   if (btn.dataset.act === 'to-work') { jumpToWork(btn.dataset.project, btn.dataset.work); return; }
   if (btn.dataset.act === 'brain-group') { brainGroupOpen = !brainGroupOpen; renderInbox(); return; }
   const run = btn.closest('.run');
@@ -955,15 +870,12 @@ function projectHtml(p) {
   const main = p.pro && !proj.tab ? craft() : proj.editing ? projectEditHtml(p) : proj.tab === 'done' ? back(`做完的 ${done.length}`) + done.map(row).join('') : proj.tab === 'room' ? `${back('聊天室')}<div class="pj-talk">${window.MassSteps.talkHtml(p.id, '')}</div>` : proj.tab === 'people' ? back(`参与的人 ${who.length}`) + ppl() : now();
   const total = usageText(who.reduce((a, x) => ({ input: a.input + x.input, output: a.output + x.output, cost: a.cost + x.cost }), { input: 0, output: 0, cost: 0 }));
   const memN = p.room === 'intern' ? 0 : MEM_KINDS.reduce((n, k) => n + (projMem.counts[k] || 0), 0);
-  // 「改」「新项目」在窗口标题栏上（game.js），点的就是这里藏着的两个
   return `<div class="pj" data-room="${esc(p.room)}"><div class="proj-title"><button data-act="p-edit">改</button><button data-act="p-new">＋ 新项目</button></div>
     <div class="pj-main">${main}</div>
     <aside class="pj-side">${window.MassPosts?.html(p.id) || ''}</aside>
     <footer class="pj-foot">${p.pro || p.room === 'intern' ? '' : `<button class="link-quiet" data-act="p-tab" data-tab="room">聊天室${window.MassSteps.news(p.id, p.lastSaid) ? '<b class="tk-new"></b>' : ''}</button>`}${p.room === 'publishing' ? '<button class="link-quiet" data-act="p-rel" data-tab="advice">策略建议</button><button class="link-quiet" data-act="p-rel" data-tab="keys">激活码</button><button class="link-quiet" data-act="p-rel" data-tab="contacts">联系人</button><button class="link-quiet" data-act="p-rel" data-tab="upload">上传</button><button class="link-quiet" data-act="p-rel" data-tab="feedback">反馈</button><button class="link-quiet" data-act="p-rel" data-tab="texts">翻译</button>' : p.room === 'code' ? '<button class="link-quiet" data-act="p-git">代码仓库</button>' : ''}${done.length ? `<button class="link-quiet" data-act="p-tab" data-tab="done">做完的 ${done.length}</button>` : ''}${who.length ? `<button class="link-quiet" data-act="p-tab" data-tab="people">参与的人 ${who.length}</button>` : ''}${memN ? `<button class="link-quiet" data-act="p-mem" data-kind="${MEM_KINDS.find(k => projMem.counts[k])}">记忆 ${memN}</button>` : ''}${total ? `<span>${total}</span>` : ''}</footer></div>`;
 }
 
-// 办公室的背景，game.js 按它画
-const LOOKS = [['dev', '白板'], ['dev4', '岛屿地图'], ['dev2', '星图'], ['dev3', '小动物'], ['devhvz', '荒诞日常'], ['devbench', '计划板']];
 function projectEditHtml(p) {
   const places = p.places?.length ? p.places : [{ id: '', name: '', here: true, dirs: p.dirs || [] }];
   const box = d => `<textarea data-device="${esc(d.id)}" rows="${places.length > 1 ? 2 : 3}" spellcheck="false">${esc(d.dirs.join('\n'))}</textarea>`;
@@ -973,7 +885,6 @@ function projectEditHtml(p) {
     ${places.length > 1 ? places.map(d => f(`文件夹 ${esc(deviceLabel(d, places))}`, box(d))).join('') : f('文件夹', box(places[0]))}
     ${f('记忆范围', `<select name="scope"><option value="">无</option>${projScopes.map(s => `<option ${s === p.scope ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>`)}
     ${p.room === 'dev' ? f('状态', `<select name="maint"><option value="">还在开发新内容</option><option value="1" ${p.maint ? 'selected' : ''}>不再开发新内容：交给老项目维护</option></select>`) : ''}
-    ${p.room === 'dev' ? f('办公室背景', `<select name="look"><option value="">自动</option>${LOOKS.map(([id, name]) => `<option value="${id}" ${id === p.look ? 'selected' : ''}>${name}</option>`).join('')}</select>`) : ''}
     <div class="proj-acts"><button class="button primary" type="submit">保存</button><button class="link-quiet" type="button" data-act="p-cancel">取消</button><button class="link-quiet danger" type="button" data-act="p-del">${proj.confirmDel ? '再点一次删除' : '删除项目'}</button></div>
   </form>`;
 }
@@ -998,7 +909,7 @@ $('#project').addEventListener('input', e => {
 // ---- 一件事
 const EV_REF = e => [e.ref?.commit ? `提交 ${String(e.ref.commit).slice(0, 8)}` : '', e.ref?.version ? `版本 ${e.ref.version}` : '', e.ref?.files ? `${[].concat(e.ref.files).join('、')}` : ''].filter(Boolean).join(' · ');
 
-// 这件事上等你的：提问（带选项就点，没有就写一句）、交回的结果。在项目房间里处理，不去大堂
+// 这件事上等你的：提问（带选项就点，没有就写一句）、交回的结果。在项目页里处理
 // 发到哪了：填好等你点的、没法确认的，一个平台一行，点了就记下（稿件页的「没法确认」由 desk.js 画）
 const SEND_ASK = { ready: ['填好了，等你点发布', [['1', '发了']]], unsure: ['发没发？', [['1', '发了'], ['0', '没发']]] };
 const sendRows = (w, kinds, cls) => (w.status === 'done' ? [] : kinds).flatMap(k => (w.sends?.[k] || []).map(p => `<div class="send-row ${k}"><b>${esc(p)} ${SEND_ASK[k][0]}</b>${SEND_ASK[k][1].map(([v, t]) => `<button type="button" class="${cls}" data-act="pc-sure" data-platform="${esc(p)}" data-sent="${v}">${t}</button>`).join('')}</div>`)).join('');
@@ -1092,7 +1003,7 @@ $('#project').addEventListener('click', async e => {
   const p = projects.find(x => x.id === proj.id);
   try {
     if (act === 'p-new') return $('#new-project').click();
-    if (act === 'p-goto') { const to = projects.find(x => x.id === b.dataset.id); if (b.dataset.work && to) window.MassGame?.go(to.room, to.id); return openProject(b.dataset.id, b.dataset.work || null); }
+    if (act === 'p-goto') { const to = projects.find(x => x.id === b.dataset.id); return openProject(b.dataset.id, b.dataset.work || null); }
     if (act === 'p-edit') { projScopes = await call(window.mass.projectScopes()); proj.editing = true; return renderProject(); }
     if (act === 'p-cancel') { proj.editing = false; proj.confirmDel = false; return renderProject(); }
     if (act === 'p-del') {
@@ -1167,7 +1078,7 @@ $('#project').addEventListener('submit', async e => {
     if (f.matches('.proj-edit')) {
       // 只送改过的那几台，没碰的不写回去
       const places = Object.fromEntries([...f.querySelectorAll('textarea[data-device]')].filter(t => t.value !== t.defaultValue).map(t => [t.dataset.device, t.value.split('\n')]));
-      await call(window.mass.saveProject({ id: f.dataset.id, name: f.name.value, places, scope: f.scope.value || null, ...(f.look ? { look: f.look.value } : {}), ...(f.maint ? { maint: f.maint.value === '1' } : {}) }));
+      await call(window.mass.saveProject({ id: f.dataset.id, name: f.name.value, places, scope: f.scope.value || null, ...(f.maint ? { maint: f.maint.value === '1' } : {}) }));
       proj.editing = false;
       await loadProjects();
     }
@@ -1479,11 +1390,11 @@ function showBotPaths() {
   renderAllow();
 }
 
-// 职业和装备（12-18）：RPG 背包。选职业带一套默认装备；身上的格子点一下卸下，工具房的格子点一下装上；鼠标停在哪件，下面一行写它是干什么的
+// 职业和装备（12-18）：选职业带一套默认装备；身上的格子点一下卸下，下面的格子点一下装上；鼠标停在哪件，下面一行写它是干什么的
 let botPost = null, gearDraft = null, bagTab = '', bagSel = '', wornPage = 0, shelfPage = 0;
-const PAGE = 12;   // 身上 4×3、工具房 6×2，放不下就翻页（不滚动）
+const PAGE = 12;   // 身上 4×3、能装的 6×2，放不下就翻页（不滚动）
 const pager = (kind, page, pages) => pages > 1 ? `<span class="bag-pager"><button type="button" class="bag-pg" data-pg="${kind}" data-d="-1" ${page ? '' : 'disabled'} aria-label="上一页">‹</button>${page + 1}/${pages}<button type="button" class="bag-pg" data-pg="${kind}" data-d="1" ${page < pages - 1 ? '' : 'disabled'} aria-label="下一页">›</button></span>` : '';
-const BAG_ROWS = 3, BAG_COLS = 4;   // 身上 3×4、工具房每页 3×4，不滚动
+const BAG_ROWS = 3, BAG_COLS = 4;   // 身上 3×4、能装的每页 3×4，不滚动
 function gearIcon(g) {
   return `<img class="bag-img" src="../assets/gear/${esc(g.id)}.png" alt="" draggable="false" data-ph="${esc([...g.name][0] || '?')}">`;
 }
@@ -1505,9 +1416,8 @@ function renderGearPick() {
   const wPages = Math.max(1, Math.ceil(mine.length / PAGE)); wornPage = Math.min(wornPage, wPages - 1);
   $('#f-gear').innerHTML = Array.from({ length: cap }, (_, i) => slot(mine[wornPage * PAGE + i], 'gear')).join('');
   $('#bag-n').innerHTML = `${mine.length} 件${pager('worn', wornPage, wPages)}`;
-  const face = window.MassGame?.faceOf?.(editing?.name || '') ?? (editing ? 0 : bots.length % 6);
-  $('#bd-char').src = LITE ? picOf(face) : `../assets/team/c/char_${face}.png`; $('#bd-char').hidden = LITE && !editing;   // 新来的还没编号，定不了是哪颗
-  // 工具房：按组分页
+  $('#bd-char').src = picOf(faceOf(editing?.name || '')); $('#bd-char').hidden = !editing;   // 新来的还没编号，定不了是哪颗
+  // 能装的：按组分页
   const groups = [...new Set([...cat.jobs.map(j => j.name), ...cat.items.map(g => g.group)])].filter(gr => cat.items.some(g => g.group === gr));   // 按职业的顺序
   if (!groups.includes(bagTab)) bagTab = groups[0] || '';
   $('#bag-tabs').innerHTML = groups.map(gr => `<button type="button" class="bag-tab" data-tab="${esc(gr)}" aria-pressed="${gr === bagTab}">${esc(gr)}</button>`).join('');
@@ -1520,7 +1430,7 @@ function renderGearPick() {
     return g ? slot(g, 'shelf').replace('class="bag-slot', `class="bag-slot${on.includes(g.id) ? ' worn' : ''}`) : '<span class="bag-slot empty"></span>';
   }).join('');
   const g = byId.get(bagSel);
-  $('#bag-info').innerHTML = g ? `<b>${esc(g.name)}</b>　${esc(g.in)} → ${esc(g.out)}<span class="bag-hint">${on.includes(g.id) ? '点身上那格卸下' : '点一下装上'}</span>` : '<span class="bag-hint">鼠标停在道具上看它管什么活；点身上的卸下，点工具房的装上</span>';
+  $('#bag-info').innerHTML = g ? `<b>${esc(g.name)}</b>　${esc(g.in)} → ${esc(g.out)}<span class="bag-hint">${on.includes(g.id) ? '点身上那格卸下' : '点一下装上'}</span>` : '<span class="bag-hint">鼠标停在上面看它管什么活；身上的点一下卸下，没装的点一下装上</span>';
   $('#f-limits').innerHTML = cat.limits.map(l => chip('limit', l.id, l.name, d.limits.has(l.id))).join('');
   $('#f-talk').innerHTML = cat.talk.map(t => chip('talk', t.id, t.name, d.talk.has(t.id))).join('');
 }
@@ -1586,7 +1496,7 @@ function renderModelPick(chosen) {
 $('#f-engine').addEventListener('change', () => { renderModelPick(editing?.model); renderEfforts($('#f-model').value, $('#f-effort').value); });
 
 async function openBotDialog(bot) {
-  appState = await call(window.mass.state());   // 设备列表可能刚同步变过
+  await readState();   // 设备列表可能刚同步变过
   editing = bot;
   myPathsDraft = null;
   $('#bot-dialog-title').textContent = bot ? '编辑 bot' : '新建 bot';
@@ -1613,7 +1523,7 @@ async function openBotDialog(bot) {
   showBotPaths();
   const chosen = bot?.model || appState.runnable[0] || appState.models[0];
   $('#f-lead').checked = !!bot?.lead;
-  // 机房「模型列表」里藏起来的不列；这个 bot 正在用的总留着，不然一打开设置就被换掉
+  // 「AI」页里藏起来的不列；这个 bot 正在用的总留着，不然一打开设置就被换掉
   // 免费档只坐实习生办公室：在岗的按岗位列，没上岗的都列，选了免费档就是实习生
   const free = m => (appState.free || []).includes(engineId(m)), seat = bot?.lead ? 'other' : botPost?.room;
   pickable = appState.models.filter(m => m === chosen || (!(appState.hiddenModels || []).includes(m) && (!seat || (seat === 'intern') === free(m)) && !(free(m) && (appState.outside || []).includes(m))));
@@ -1774,7 +1684,7 @@ for (const t of ['dragover', 'dragleave', 'drop']) $('#s-devices').addEventListe
 });
 
 async function refreshDevices() {
-  appState = await call(window.mass.state());
+  await readState();
   renderDevices(appState);
 }
 
@@ -1801,26 +1711,9 @@ $('#s-devices').addEventListener('keydown', e => {
   if (e.target.id === 's-note' && e.key === 'Enter') { e.preventDefault(); $('#s-note-add').click(); }
 });
 
-/** 每个 key 框标上填没填过，机房照它写「没填 key / 填 key / 换 key」。只改标记，不动正在输的字 */
-function keyMarks(state) {
-  for (const el of document.querySelectorAll('.s-key')) {
-    const has = !!state.keys?.[el.dataset.provider];
-    el.placeholder = has ? '贴新的 key，回车' : '贴上 key，回车';
-    el.dataset.has = has ? '1' : '';
-  }
-}
-
-/** 免费档没法查还剩多少：只写今天做了几件、几点被限、几点回来 */
-function internUse(state) {
-  const x = state.interns?.gemini || {}, at = t => { const d = new Date(t), hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; return d.toDateString() === new Date().toDateString() ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`; };
-  $('#s-gemini-use').textContent = ['只给实习生用', `今天 ${x.n || 0} 件`, x.until ? `下班了，${at(x.until)} 回来` : x.hitAt ? `上次用完 ${at(x.hitAt)}` : ''].filter(Boolean).join(' · ');
-}
 async function openSettings() {
-  const state = appState = await call(window.mass.state());
+  const state = await readState();
   renderDevices(state);
-  for (const el of document.querySelectorAll('.s-key')) { el.value = ''; el.classList.remove('show'); }
-  keyMarks(state);
-  internUse(state);
   $('#s-data').value = state.dataDir;
   $('#s-sync').value = shownRemote = state.syncRemote;
   $('#s-vault').value = '';
@@ -1839,17 +1732,17 @@ function closeSettings() {
   const { view: v, current: id } = beforeSettings;
   if (v === 'chat' && id && bots.some(b => b.id === id)) selectBot(id);
   else if (v === 'brain') $('#brain-link').click();
-  else if (v === 'team') $('#team-link').click();
   else if (v === 'hr') $('#hr-link').click();
   else if (v === 'cal') $('#cal-link').click();
   else if (v === 'rel') window.MassRelease.open('keys');
   else if (v === 'git') window.MassGit.open();
   else if (v === 'box') window.MassBox.open();
+  else if (v === 'ai') window.MassAi.open();
   else if (v === 'project' && proj.id) openProject(proj.id, proj.work);
   else $('#inbox-link').click();
 }
 $('#settings-close').addEventListener('click', closeSettings);
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && view === 'settings' && !document.body.classList.contains('g-on') && !document.querySelector('dialog[open]')) closeSettings(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && view === 'settings' && !document.querySelector('dialog[open]')) closeSettings(); });
 
 // 同步进度：第几步 / 共几步 + 一条进度条；同步完换回「同步于 几点」
 function showSyncStep(step, st) {
@@ -1861,7 +1754,7 @@ function showSyncStep(step, st) {
 }
 
 function showSyncState(st, on) {
-  const at = st?.at ? new Date(st.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+  const at = st?.at ? placeTime(st.at)?.hm || '' : '';
   $('#s-sync-state').textContent = !on ? '' : st?.error ? st.error : at ? `同步于 ${at}` : '';
 }
 
@@ -1891,8 +1784,8 @@ function showAccount(state) {
 }
 
 async function refreshAccount() {
-  appState = await call(window.mass.state());
-  if (view === 'settings') { showAccount(appState); keyMarks(appState); }
+  await readState();
+  if (view === 'settings') { showAccount(appState); }
   maybePromptVault(appState);
 }
 
@@ -1961,7 +1854,7 @@ $('#s-sync-now').addEventListener('click', async () => {
   showSyncState(r.ok ? r.value : { error: r.error }, !!(state.syncRemote || state.github.repo));
 });
 
-for (const id of ['s-key-ocgo', 's-key-cmdcode', 's-key-gemini', 's-key-minimax', 's-key-monid', 's-sync', 's-vault']) {
+for (const id of ['s-sync', 's-vault']) {
   $('#' + id).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
   $('#' + id).addEventListener('change', () => saveSettings(id));
 }
@@ -1977,16 +1870,6 @@ async function saveSettings(which) {
   }
   if (which === 's-sync') return refreshAccount();
   const pass = which === 's-vault' && !vaultChange ? $('#s-vault').value : '';
-  const box = which.startsWith('s-key-') ? $('#' + which) : null, key = box?.value.trim();
-  if (key) {
-    const r = await window.mass.setKey(box.dataset.provider, key);   // 试连没过也算存了，页面照样要跟着变
-    box.value = '';
-    box.classList.remove('show');
-    await refreshAccount();
-    renderDevices(appState);
-    if (current) selectBot(current);
-    toast(r.ok ? 'key 已保存' : r.error);
-  }
   if (pass) {
     $('#s-vault').value = '';   // 用完即弃，错了重新输
     try {
@@ -2014,7 +1897,7 @@ $('#new-bot').addEventListener('click', () => openBotDialog(null));
 $('#bot-name').addEventListener('click', async () => { await loadBots(); openBotDialog(bots.find(b => b.id === current)); });
 $('#open-settings').addEventListener('click', () => (view === 'settings' ? closeSettings() : openSettings()));
 for (const b of document.querySelectorAll('[data-panel]')) b.addEventListener('click', () => { panel = panel === b.dataset.panel ? null : b.dataset.panel; loadPanel(); });
-$('#inbox-link').addEventListener('click', () => { current = null; renderProjects(); expanded.clear(); showAll = false; listMode = false; cardIndex = 0; lobbyTab = ''; lastCard = ''; showView('inbox'); renderBots(); renderInbox(); });
+$('#inbox-link').addEventListener('click', () => { current = null; renderProjects(); expanded.clear(); showAll = false; listMode = false; showView('inbox'); renderBots(); renderInbox(); });
 $('#new-chat').addEventListener('click', async () => {
   if (!current || busy.has(current)) return;
   const { messages } = await call(window.mass.open(current, true));
@@ -2038,13 +1921,13 @@ $('#stop').addEventListener('click', async e => {
 $('#run-stops').addEventListener('click', e => { const b = e.target.closest('[data-act="run-stop"]'); if (b) doRunStop(b); });
 
 (async () => {
-  appState = await call(window.mass.state());
+  await readState();
   showVersion(appState);
   await loadBots();
   await loadInbox();
   loadProjects();
   const state = await call(window.mass.state());
-  if (!state.hasKey) openSettings();
+  if (!state.hasKey) window.MassAi.open();
   else $('#inbox-link').click();
   maybePromptVault(state);
 })();
@@ -2265,141 +2148,19 @@ $('#brain-list').addEventListener('click', async ev => {
 });
 $('#brain-list').addEventListener('submit', e => e.preventDefault());
 
-// ---------------------------------------------------------------- 机房：模型列表。亮着 = bot 设置里能选。一家一页签，多了分页，能搜
-const MODEL_COLS = 4, MODEL_ROW = 34, MODEL_GAP = 6;
-const modelView = { engine: '', page: 0, q: '', all: false };
-async function renderModels() {
-  if (!$('#s-models')) return;
-  appState = await call(window.mass.state());
-  drawModels();
-}
-/** 高度不够时每家只留一排，放不下的收成 +N（点它看全部）；一家一排也放不下，就并成一段，每家只写有几个 */
-function foldModels(box) {
-  const counts = [...box.querySelectorAll('.mv-row')].map(r => `<i>${r.firstElementChild.textContent} ${r.lastElementChild.children.length}</i>`);
-  if (!box.clientHeight || box.scrollHeight <= box.clientHeight) return;
-  for (const row of box.querySelectorAll('.mv-row > div')) {
-    const chips = [...row.children], top = chips[0].offsetTop, keep = chips.filter(c => c.offsetTop === top);
-    if (keep.length === chips.length) continue;
-    chips.slice(keep.length).forEach(c => c.remove());
-    const more = document.createElement('button');
-    more.type = 'button'; more.className = 'link-quiet'; more.dataset.models = 'all';
-    row.append(more);
-    const count = () => { more.textContent = `+${chips.length - keep.length}`; };
-    count();
-    while (more.offsetTop > top + 8 && keep.length > 1) { keep.pop().remove(); count(); }
-  }
-  if (box.scrollHeight <= box.clientHeight) return;
-  for (const r of box.querySelectorAll('.mv-row')) r.remove();
-  box.insertAdjacentHTML('beforeend', `<div class="mv-few">${counts.join('')}</div>`);
-}
-function drawModels() {
-  const box = $('#s-models'), st = appState, hidden = new Set(st.hiddenModels || []), v = modelView;
-  const of = e => st.models.filter(m => engineId(m) === e);
-  const engines = Object.keys(ENGINES).filter(e => of(e).length);
-  const lit = st.models.filter(m => !hidden.has(m));
-  if (!v.all) {
-    box.innerHTML = `<div class="mv-head"><span>在用的模型 ${lit.length}</span><button type="button" class="link-quiet" data-models="all">＋ 加模型</button></div>
-      ${engines.map(e => [e, lit.filter(m => engineId(m) === e)]).filter(x => x[1].length).map(([e, ms]) => `<div class="mv-row"><span>${ENGINES[e]}</span><div>${ms.map(m => `<i>${esc(modelShort(m))}</i>`).join('')}</div></div>`).join('')}`;
-    foldModels(box);
-    return;
-  }
-  if (!engines.includes(v.engine)) v.engine = engines.find(e => of(e).some(m => st.runnable.includes(m))) || engines[0] || '';
-  // 亮着的排前面，套餐外的排最后；翻页、点亮时不重排，免得点一下就跑了
-  const key = `${v.engine} ${of(v.engine).length}`;
-  if (v.sorted !== key) { v.sorted = key; const out = new Set(st.outside || []);
-    v.order = of(v.engine).sort((a, b) => hidden.has(a) - hidden.has(b) || out.has(a) - out.has(b)); }
-  const list = v.order.filter(m => m.toLowerCase().includes(v.q.trim().toLowerCase()));
-  // 一页几排跟着窗口高度走：放得下就多放，放不满就把格子拉高一点
-  const search = v.order.length > 12;
-  const room = box.clientHeight - 36 - (search ? 42 : 0);   // 去掉页签和搜索那两行
-  const rows = box.clientHeight ? Math.max(2, Math.floor((room + MODEL_GAP) / (MODEL_ROW + MODEL_GAP))) : 6, per = rows * MODEL_COLS;
-  const pages = Math.max(1, Math.ceil(list.length / per));
-  v.page = Math.min(Math.max(0, v.page), pages - 1);
-  const tabs = engines.map(e => { const all = of(e); return `<button type="button" class="model-tab" data-engine="${e}" aria-pressed="${e === v.engine}">${ENGINES[e]} ${all.filter(m => !hidden.has(m)).length}/${all.length}</button>`; }).join('');
-  const used = pages > 1 ? rows : Math.max(1, Math.ceil(v.order.length / MODEL_COLS));
-  const high = Math.max(26, Math.min(40, Math.floor((room + MODEL_GAP) / Math.min(rows, used)) - MODEL_GAP));
-  const chips = list.slice(v.page * per, (v.page + 1) * per).map(m => {
-    const out = st.outside?.includes(m);
-    return `<button type="button" class="model-chip${out ? ' outside' : ''}" data-model="${esc(m)}" aria-pressed="${!hidden.has(m)}"${out ? ' title="不在 GOAT 套餐里"' : ''}>${esc(modelShort(m))}</button>`;
-  }).join('');
-  const tools = search ? `<div class="model-tools"><input id="s-model-q" autocomplete="off" spellcheck="false" placeholder="搜模型" value="${esc(v.q)}">${pages < 2 ? '' : `<button type="button" class="link-quiet" data-page="-1" aria-label="上一页" ${v.page ? '' : 'disabled'}>‹</button><span>${v.page + 1} / ${pages}</span><button type="button" class="link-quiet" data-page="1" aria-label="下一页" ${v.page < pages - 1 ? '' : 'disabled'}>›</button>`}</div>` : '';
-  box.innerHTML = `<div class="model-tabs"><button type="button" class="link-quiet" data-models="">‹ 返回</button>${tabs}</div><div class="model-chips">${chips || '<span class="muted">没有这个模型</span>'}</div>${tools}`;
-  box.querySelector('.model-chips').style.gridAutoRows = `${high}px`;   // CSP 不让写 style 属性
-}
-let modelBoxH = 0;
-new ResizeObserver(() => {   // 打开机房、拉窗口：高度变了才重排
-  const h = $('#s-models').clientHeight;
-  if (!h || h === modelBoxH || !appState) return;
-  modelBoxH = h;
-  if (document.activeElement?.id !== 's-model-q') drawModels();
-}).observe($('#s-models'));
-document.addEventListener('input', e => {
-  if (e.target.id !== 's-model-q' || e.isComposing) return;
-  modelView.q = e.target.value; modelView.page = 0;
-  const at = e.target.selectionStart;
-  drawModels();
-  const q = $('#s-model-q'); q.focus(); q.setSelectionRange(at, at);
-});
-document.addEventListener('click', async e => {
-  const all = e.target.closest?.('[data-models]');
-  if (all) { Object.assign(modelView, { all: !!all.dataset.models, page: 0, q: '', sorted: '' }); return drawModels(); }
-  const tab = e.target.closest?.('.model-tab'), turn = e.target.closest?.('.model-tools [data-page]');
-  if (tab) { Object.assign(modelView, { engine: tab.dataset.engine, page: 0, q: '' }); return drawModels(); }
-  if (turn) { modelView.page += Number(turn.dataset.page); return drawModels(); }
-  const b = e.target.closest?.('.model-chip');
-  if (!b) return;
-  const on = b.getAttribute('aria-pressed') === 'true';
-  b.setAttribute('aria-pressed', String(!on));
-  try { appState.hiddenModels = await call(window.mass.setModelHidden(b.dataset.model, on)); }
-  catch (err) { toast(String(err.message || err)); }
-  drawModels();
-});
-
 // ---------------------------------------------------------------- 设置：不息屏 / 截图（改了马上生效）
 function showFeatures(f) {
-  renderModels().catch(() => {});
+  $('#f-zone').checked = f.zone; $('#f-zone-name').textContent = f.zoneName;
   $('#f-awake').checked = f.keepAwake; $('#f-orb').checked = f.orb;
-  $('#f-weather').checked = f.weather !== false;
   $('#f-shot').checked = f.screenshot;
   $('#f-colab').checked = f.colab;
   $('#f-colab').disabled = !f.colabReady;
   $('#f-colab-pick').hidden = f.colabReady;
   if (document.activeElement !== $('#f-colab-cap')) $('#f-colab-cap').value = f.colabCap || '';
   showColab(f.colabNow, f);
-  const cx = f.codex || {};
-  // 引擎两行一个样：中间是状态，右边一个动作（安装 / 登录）
-  $('#f-codex-state').textContent = cx.busy ? cx.step : cx.error ? cx.error : !cx.installed ? '没装' : !cx.loggedIn ? '没登录' : `${cx.models} 个模型`;
-  $('#f-codex-act').hidden = cx.busy || (cx.installed && cx.loggedIn);
-  $('#f-codex-act').textContent = !cx.installed ? '安装' : '登录';
-  $('#f-codex-act').dataset.act = !cx.installed ? 'install' : 'login';
-  const cc = f.claude || {};
-  $('#f-claude-state').textContent = cc.busy ? cc.step : cc.error ? cc.error : !cc.installed ? '没装' : !cc.loggedIn ? '没登录' : cc.old ? '旧了，没有最新型号' : '可以用';
-  $('#f-claude-act').hidden = cc.busy || cc.installed && cc.loggedIn && !cc.old;
-  $('#f-claude-act').textContent = !cc.installed ? '安装' : !cc.loggedIn ? '登录' : '更新';
-  $('#f-claude-act').dataset.act = !cc.installed || cc.loggedIn ? 'install' : 'login';
-  const ag = f.agy || {};
   const vd = f.video || {};
   $('#f-video-state').textContent = vd.busy ? vd.step : vd.error || (vd.ready ? '能用' : '没装');
   $('#f-video-act').hidden = vd.busy || vd.ready;
-  $('#f-agy-state').textContent = ag.busy ? ag.step : ag.error ? ag.error : !ag.installed ? '没装' : !ag.loggedIn ? '没登录' : `${ag.models} 个模型`;
-  $('#f-agy-act').hidden = ag.busy || ag.installed && ag.loggedIn;
-  $('#f-agy-act').textContent = !ag.installed ? '安装' : '登录';
-  $('#f-agy-act').dataset.act = !ag.installed ? 'install' : 'login';
-  // 正在登录：状态换成「等浏览器授权」，动作换成「打开」（浏览器没弹出来时用）；要授权码时多一行输入框
-  for (const [k, e] of [['codex', cx], ['claude', f.claude || {}], ['agy', ag]]) {
-    const lg = e.login;
-    const row = $(`#f-${k}-code-row`);
-    row.hidden = !lg?.needCode;
-    if (!lg) continue;
-    if (lg.active) {
-      $(`#f-${k}-state`).textContent = lg.needCode ? '粘贴授权码' : '等浏览器授权';
-      $(`#f-${k}-act`).hidden = !lg.url;
-      $(`#f-${k}-act`).textContent = '打开';
-      $(`#f-${k}-act`).dataset.act = 'open';
-    } else if (lg.error) {
-      $(`#f-${k}-state`).textContent = lg.error;
-    }
-  }
   $('#f-mcp').checked = f.mcp;
   $('#f-mcp-copy').hidden = !f.mcp || !!f.mcpError;
   $('#f-mcp-copy').dataset.command = f.mcpCommand || '';
@@ -2509,38 +2270,11 @@ $('#f-colab-stop').addEventListener('click', async e => {   // 先关 Mass 自�
   b.disabled = false; b.textContent = label;
 });
 $('#f-orb').addEventListener('change', e => setFeature({ orb: e.target.checked }));
+$('#f-zone').addEventListener('change', async e => { await setFeature({ zone: e.target.checked }); await readState(); });
 $('#f-awake').addEventListener('change', e => setFeature({ keepAwake: e.target.checked }));
 // 界面用哪种（theme.js 认）：换了整页重开
-$('#f-skin').checked = document.documentElement.dataset.theme === 'pixel';
-$('#f-skin').addEventListener('change', e => { if (e.target.checked) localStorage.setItem('mass.skin', 'pixel'); else localStorage.removeItem('mass.skin'); location.reload(); });
-$('#f-weather').addEventListener('change', e => { setFeature({ weather: e.target.checked }); window.MassGame?.weather?.(); });
 $('#f-browser').addEventListener('change', e => setFeature({ browser: e.target.checked }));
-$('#f-codex-act').addEventListener('click', async e => {
-  e.preventDefault();
-  if (e.target.dataset.act === 'install') await call(window.mass.installCodex());
-  else if (e.target.dataset.act === 'open') await call(window.mass.loginOpen('codex'));
-  else await call(window.mass.loginCodex());
-});
-window.addEventListener('focus', () => { if (view === 'settings') Promise.all([window.mass.refreshCodex(), window.mass.refreshClaude(), window.mass.refreshAgy()]).then(() => window.mass.features().then(f => f.ok && showFeatures(f.value))); });   // 登录完回来刷新
-$('#f-claude-act').addEventListener('click', async e => {
-  e.preventDefault();
-  const act = e.target.dataset.act;
-  await call(act === 'install' ? window.mass.installClaude() : act === 'open' ? window.mass.loginOpen('claude') : window.mass.loginClaude());
-});
 $('#f-video-act').addEventListener('click', () => call(window.mass.installVideo()));
-$('#f-agy-act').addEventListener('click', async e => {
-  e.preventDefault();
-  const act = e.target.dataset.act;
-  await call(act === 'install' ? window.mass.installAgy() : act === 'open' ? window.mass.loginOpen('agy') : window.mass.loginAgy());
-});
-$('#settings').addEventListener('click', async e => {
-  const k = e.target.dataset?.code;
-  if (!k) return;
-  const v = $(`#f-${k}-code`).value.trim();
-  if (!v) return $(`#f-${k}-code`).focus();
-  await call(window.mass.loginCode(k, v));
-  $(`#f-${k}-code`).value = '';
-});
 $('#f-mcp').addEventListener('change', e => setFeature({ mcp: e.target.checked }));
 $('#f-mcp-copy').addEventListener('click', async e => {
   e.preventDefault();
@@ -2592,10 +2326,5 @@ $('#version').addEventListener('click', async () => {
   if (u.downloading || u.checking) return;
   try { checkAsked = true; await call(window.mass.checkUpdate()); } catch (error) { checkAsked = false; toast(error.message); }
 });
-async function refreshVersion() { appState = await call(window.mass.state()); showVersion(appState); }
+async function refreshVersion() { await readState(); showVersion(appState); }
 
-document.addEventListener('keydown', e => {
-  if (view !== 'inbox' || listMode || e.target?.matches?.('input, textarea') || document.querySelector('dialog[open]')) return;
-  const d = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[e.key];
-  if (d && document.querySelector('.lb-row')) { e.preventDefault(); cardIndex += d; renderInbox(); }
-});

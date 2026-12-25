@@ -161,7 +161,6 @@ async function main() {
   const html = fs.readFileSync(path.join(SRC, 'index.html'), 'utf8'), js = fs.readFileSync(path.join(SRC, 'hr.js'), 'utf8');
   ok('页面载入了人事部', html.includes('<script src="hr.js">') && html.includes('<section id="hr" hidden>') && html.includes('id="hr-link"'));
   ok('hr.js 不写内联 style 属性', !/style\s*=|setAttribute\(\s*['"]style/.test(js));
-  ok('房间底图在', fs.existsSync(path.join(SRC, '..', 'assets', 'building', 'hd', 'hr_half.png')));
 }
 main().catch(e => { console.error(e); fail++; }).then(async () => {
   await Promise.resolve(A.chain()).catch(() => {});

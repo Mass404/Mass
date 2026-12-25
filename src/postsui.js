@@ -51,7 +51,7 @@
     dlg.querySelector('.bd-pills').innerHTML = (appState.gear?.limits || []).map(l => `<button type="button" class="gp-chip bd-pill" data-limit="${esc(l.id)}" aria-pressed="${limits.has(l.id)}">${esc(l.name)}</button>`).join('');
   }
   async function open(projectId, id) {
-    appState = await call(window.mass.state());
+    await readState();
     await Promise.all([load(), loadBots()]);
     const p = projects.find(x => x.id === projectId);
     post = id ? list.find(x => x.id === id) : { id: '', project: projectId, name: '', job: '', limits: ['no-password'], note: '', gearAdd: [], gearOff: [], bot: '' };

@@ -1,4 +1,4 @@
-// 工具房的两个架子：工具箱（外面找到的）、插件（自己的）。从工具房进。左边一样一行，右边选中的那样。数据和规矩在 toolbox.js。
+// 「工具」页的两个架子：工具箱（外面找到的）、插件（自己的）。左边一样一行，右边选中的那样。数据和规矩在 toolbox.js。
 (() => {
   const page = $('#box'), run = (op, a) => call(window.mass.toolbox(op, a));
   let data = null, tab = 'items', at = '', form = null, pageNo = { main: 0, text: 0 }, q = '', kind = '', busy = false, armed = false;
@@ -32,7 +32,7 @@
     const box = page.querySelector('.cal-main'), n = shown().length;
     if (box.dataset.tab !== tab) {
       box.dataset.tab = tab;
-      box.innerHTML = `<header class="cal-head"><button type="button" class="link-quiet" data-act="home">‹ 工具房</button><span class="rel-tabs"></span>
+      box.innerHTML = `<header class="cal-head"><span class="rel-tabs"></span>
         <input id="box-q" type="search" placeholder="搜名字、用途" aria-label="搜" autocomplete="off" value="${esc(q)}"></header><nav class="box-kinds"></nav>
         <div class="cal-list"></div><footer><button type="button" class="button primary" data-act="add">${tab === 'items' ? '记一样' : '加插件'}</button><span class="muted box-n"></span>${pager('main')}</footer>`;
     }
@@ -96,7 +96,6 @@
     try {
       if (b.dataset.pg) { pageNo[b.dataset.w] += +b.dataset.pg; return b.dataset.w === 'main' ? drawList() : drawText(); }
       if (act !== 'del') armed = false;
-      if (act === 'home') return window.MassGame.tools();
       if (act === 'tab') { if (tab === b.dataset.tab) return; tab = b.dataset.tab; at = ''; form = null; q = kind = ''; pageNo = { main: 0, text: 0 }; drawMain(); return drawSide(true); }
       if (act === 'kind') { kind = b.dataset.k; pageNo.main = 0; return drawMain(); }
       if (act === 'pick') { at = b.dataset.id; return go(null); }

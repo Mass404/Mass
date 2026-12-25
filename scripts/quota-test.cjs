@@ -66,21 +66,20 @@ const errOf = async fn => { try { await fn(); return ''; } catch (e) { return e.
     const round = async f => { reply = f; await c.refreshQuota(-1); return c.healthOf().quotaErrors.minimax; };
     ok('底层排查：查到额度时没问题', await round(net(200, mm())) === undefined && c.quotas.minimax.tiers.length === 2);
     ok('底层排查：断网报问题，留着上次的数', /断了/.test(await round(async () => { throw new Error('断了'); })) && c.quotas.minimax.tiers.length === 2);
-    ok('底层排查：不是套餐的 key 不报问题，机房仍写着原因，旧数不留', await round(net(200, { base_resp: { status_code: 0 } })) === undefined && /不是包月套餐/.test(c.quotas.minimax.error) && !c.quotas.minimax.tiers);
+    ok('底层排查：不是套餐的 key 不报问题，「AI」页仍写着原因，旧数不留', await round(net(200, { base_resp: { status_code: 0 } })) === undefined && /不是包月套餐/.test(c.quotas.minimax.error) && !c.quotas.minimax.tiers);
     ok('底层排查：之后 key 坏了照样报', /key 不对/.test(await round(net(200, { base_resp: { status_code: 1016 } }))));
   }
   const odd = (() => { try { Q.fromMiniMax({ base_resp: { status_code: 0 }, model_remains: [{ model_name: 'general', left_count: 777 }] }); } catch (e) { return e; } })();
   ok('MiniMax：看不懂的回话记下字段名，不记数', /left_count/.test(odd.shape) && !/777/.test(odd.shape), odd.shape);
   const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.html'), 'utf8'), js = fs.readFileSync(path.join(__dirname, '..', 'src', 'quotaui.js'), 'utf8');
-  ok('页面载入了额度，机房五家都有位置', html.includes('quotaui.js') && ['ocgo', 'cmdcode', 'codex', 'claude', 'minimax'].every(k => html.includes(`data-quota="${k}"`)) && !/style\s*=/.test(js));
+  ok('页面载入了额度，样式不写在行里', html.includes('quotaui.js') && html.includes('aiui.js') && !/style\s*=/.test(js));
   {   // 没查到的原因只写一遍（12-22 用户截图：重复了）
-    const el = { dataset: { quota: 'minimax' }, innerHTML: '', querySelectorAll: () => [] }, w = { mass: { quota: () => ({ minimax: { error: '没说额度' } }) } };
-    require('vm').runInNewContext(js, { window: w, document: { querySelector: () => null, querySelectorAll: () => [el] }, MutationObserver: class { observe() {} }, setInterval() {}, $: () => null, esc: s => s, call: x => x });
-    await w.MassQuota.engines();
-    ok('没查到的原因只写一遍', el.innerHTML.split('没说额度').length === 2, el.innerHTML);
+    const w = {}; require('vm').runInNewContext(js, { window: w, document: { querySelector: () => null, querySelectorAll: () => [] }, MutationObserver: class { observe() {} }, setInterval() {}, $: () => null, esc: s => s, call: x => x });
+    const said = w.MassQuota.full({ error: '没说额度', tiers: [] });
+    ok('没查到的原因只写一遍', said.split('没说额度').length === 2, said);
   }
   // 几时恢复：照所在地的钟点，不照电脑的时区
-  const page = off => { const w = { MassGame: { offset: () => off } }; require('vm').runInNewContext(js, { window: w, document: { querySelector: () => null, querySelectorAll: () => [] }, MutationObserver: class { observe() {} }, setInterval() {}, $: () => null, esc: s => s, call: null }); return w.MassQuota.full({ tiers: [{ key: 'week', label: '每周', left: 50, resetsAt: '2026-01-05T18:52:00Z' }] }); };
+  const page = off => { const w = { MassZone: () => off }; require('vm').runInNewContext(js, { window: w, document: { querySelector: () => null, querySelectorAll: () => [] }, MutationObserver: class { observe() {} }, setInterval() {}, $: () => null, esc: s => s, call: null }); return w.MassQuota.full({ tiers: [{ key: 'week', label: '每周', left: 50, resetsAt: '2026-01-05T18:52:00Z' }] }); };
   ok('恢复时间照所在地算', page(28800).includes('1/6 02:52恢复') && page(-28800).includes('1/5 10:52恢复'), page(28800));
 
   // 几份 Claude Code：用最新的；更新了就换；没下完、跑不起来的不用

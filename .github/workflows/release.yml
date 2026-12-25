@@ -1,0 +1,28 @@
+# 推了 v 开头的标签就打包、发布（标签由 scripts/ship.mjs 推）。公开仓库用 GitHub 的机器不花钱，自己的电脑不用打包、不用传 240 MB。
+name: 发版
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+concurrency:
+  group: release
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - run: npm ci
+      - run: node scripts/release.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

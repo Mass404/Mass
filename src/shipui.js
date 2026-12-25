@@ -1,7 +1,7 @@
 // 发行部的后三页：上传（Steam、itch.io）、反馈（玩家发来的）、翻译（游戏文字）。壳子在 releaseui.js，数据和规矩在 upload.js、feedback.js、translate.js。
 // 每页一个对象：name 页名，count 页签上的数，load 取数据，rows 左边的行，foot 左边底下，home 右边默认看什么，side 右边各样，act 点按钮，submit 交表单。
 window.MassShip = (() => {
-  const when = v => { const d = new Date(v); return Number.isNaN(+d) ? '' : `${d.getMonth() + 1}-${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  const when = v => { const d = placeTime(v); return d ? `${d.mo}-${d.da} ${d.hm}` : ''; };
   const row = (on, id, title, sub, right = '', s = '') => `<button type="button" class="cal-row rel-row${on ? ' on' : ''}${s === 'old' ? ' done' : ''}" data-act="ship-open" data-id="${esc(id)}"><span class="cal-dot"></span><span class="cal-t"><b>${esc(title)}</b><small>${esc(sub)}</small></span><span class="rel-n"${s && s !== 'old' ? ` data-u="${s}"` : ''}>${esc(right)}</span></button>`;
   const btn = (act, t, cls = 'button subtle', more = '') => `<button type="button" class="${cls}" data-act="${act}"${more}>${t}</button>`;
   const facts = list => `<div class="rel-facts">${list.filter(Boolean).map(([k, v, bad]) => `<p class="rel-way"${bad ? ' data-bad' : ''}><span>${k}</span><b title="${esc(v)}">${esc(v)}</b></p>`).join('')}</div>`;

@@ -55,7 +55,7 @@
       const mine = appState.devices.find(d => d.id === (b.device === '*' ? appState.device.id : b.device)), newest = appState.devices.map(d => d.claude || '').sort((x, y) => y.localeCompare(x, undefined, { numeric: true }))[0];
       const old = pop.engine === 'claude' && mine?.claude && mine.claude.localeCompare(newest, undefined, { numeric: true }) < 0;
       if (!can.some(m => engineId(m) === pop.engine)) pop.engine = can.length ? engineId(can[0]) : '';
-      html = `<div class="hr-pop-eng">${Object.keys(ENGINES).filter(e => can.some(m => engineId(m) === e)).map(e => `<button type="button" data-eng="${e}"${e === pop.engine ? ' class="on"' : ''}>${esc(ENGINES[e])}</button>`).join('')}</div><div class="hr-pop-mod">${can.filter(m => engineId(m) === pop.engine).map(m => opt(m, modelShort(m, b.device), m === cur)).join('')}${back && cur ? opt('', '不要候补', false) : ''}${can.length ? '' : `<span>没有能选的，去机房点亮${b.post?.id === 'editorial-writer' ? '别家的 Gemini' : '别家的模型'}</span>`}${old ? `<span class="hr-pop-old">${esc(mine.name)} 的 Claude Code 旧了<br>去那台的设置里点更新<br>才有新型号</span>` : ''}</div>`;
+      html = `<div class="hr-pop-eng">${Object.keys(ENGINES).filter(e => can.some(m => engineId(m) === e)).map(e => `<button type="button" data-eng="${e}"${e === pop.engine ? ' class="on"' : ''}>${esc(ENGINES[e])}</button>`).join('')}</div><div class="hr-pop-mod">${can.filter(m => engineId(m) === pop.engine).map(m => opt(m, modelShort(m, b.device), m === cur)).join('')}${back && cur ? opt('', '不要候补', false) : ''}${can.length ? '' : `<span>没有能选的，去「AI」页点亮${b.post?.id === 'editorial-writer' ? '别家的 Gemini' : '别家的模型'}</span>`}${old ? `<span class="hr-pop-old">${esc(mine.name)} 的 Claude Code 旧了<br>去那台的设置里点更新<br>才有新型号</span>` : ''}</div>`;
     }
     menu.className = `hr-pop k-${pop.kind === 'fallback' ? 'model' : pop.kind}`;
     if (menu.dataset.html !== html) { menu.dataset.html = html; menu.innerHTML = html; }
@@ -212,7 +212,7 @@
   $('#hr-link').addEventListener('click', async () => {
     current = null; renderProjects(); picked.clear(); mode = ''; pop = null;
     showView('hr'); renderBots();
-    try { appState = await call(window.mass.state()); await load(); window.mass.quota().catch(() => {}); } catch (error) { toast(error.message); }
+    try { await readState(); await load(); window.mass.quota().catch(() => {}); } catch (error) { toast(error.message); }
   });
   let timer = 0;
   window.mass.onEvent(e => {

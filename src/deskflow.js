@@ -466,6 +466,7 @@ const TEXT = {
 };
 
 const QUIET_MS = 20000;     // 停工作台那份以后，要连着这么久没有 core 冒出来才算停住（它的看门狗 15 秒一轮）
+const CALM_MS = 60000;      // 我们那份好好跑着、外面没有别的：这么久才再列一次进程。列一次要把整台的程序过一遍，每 5 秒一次一直占着处理器
 const SETTLE_MAX = 60000;   // 这么久还停不住就还原、报错
 
 /**
@@ -677,7 +678,8 @@ function make(deps) {
     if (adopted !== l) { l = adopted; save(l); }
     announce(l, fingerprint);
 
-    const s = await survey();
+    const calm = child && !l.held && Math.abs(now() - (child.calmAt ?? -Infinity)) < CALM_MS;
+    const s = calm ? { mine: [], others: [] } : await survey();
     if (closed) return;
     if (s) rememberWorkbench(s.others);
     if (!s) {
@@ -695,6 +697,7 @@ function make(deps) {
       return;
     }
     if (s.mine.length) await killOrphans(s.mine);
+    if (child && !calm) child.calmAt = now();
     if (l.held) {
       quietAt ||= now();
       if (now() - quietAt < QUIET_MS) { await stopChild(); why = 'held'; return; }

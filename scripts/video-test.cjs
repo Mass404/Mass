@@ -34,7 +34,7 @@ const fails = async (n, p, word) => { try { await p(); ok(n, false, '没报错')
   ok('装好能找到', !s.job.error && !s.job.busy && video.find(root, '') === path.join(root, video.VERSION, 'bin'), s.job.error);
   ok('没留下载的东西', fs.readdirSync(root).join() === video.VERSION && steps.includes('解压'), fs.readdirSync(root).join());
   srv.close();
-  await fails('没装时说去哪装', () => video.make({ bin: () => '' }).probe(zip), '工具房');
+  await fails('没装时说去哪装', () => video.make({ bin: () => '' }).probe(zip), '设置 → 剪视频');
 
   const bin = video.find(at('none'));
   if (!bin) { console.log('这台没有 ffmpeg，后面的跳过'); fs.rmSync(dir, { recursive: true, force: true }); process.exit(bad ? 1 : 0); }

@@ -2,6 +2,7 @@
 // 列表里没写的（看不看图、思考档位）用 pi 自带的模型资料补，补不上就当不支持，不给假选项。
 import fs from 'node:fs';
 import path from 'node:path';
+import ais from '../ais.js';
 
 const FREE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 const MAX_CONTEXT = 200000;   // 有的模型标 100 万：真塞满一次要花很多额度，到 20 万就收拢
@@ -138,6 +139,36 @@ export const PROVIDERS = {
   },
 };
 
+// 用户自己加的那几家（ais.js 的 x-…）。实时列表里的照 pi 的资料补全；pi 不认识的当最普通的聊天模型，不给假档位；列表要不到就用 pi 里它家的
+const NOT_CHAT = /embed|rerank|tts|whisper|speech|audio|asr|transcri|moderation|dall-?e|image|flux|stable-diffusion|video|sora|veo|kolors|wan-?\d|cosyvoice|ocr/i;
+function ownModels(def, raw, known) {
+  const mine = def.from ? known.filter(k => k.provider === def.from) : [], byId = new Map(mine.map(m => [m.id, m]));
+  return (raw.length ? raw.filter(m => m?.id && (byId.has(m.id) || !NOT_CHAT.test(m.id))) : mine).map(m => {
+    const k = byId.get(m.id);
+    if (k) return { id: k.id, api: k.api, baseUrl: k.baseUrl, ...base(k), input: k.input, reasoning: !!k.reasoning, ...(k.thinkingLevelMap ? { thinkingLevelMap: k.thinkingLevelMap } : {}), ...(k.compat ? { compat: k.compat } : {}) };
+    const same = known.filter(x => slug(x.id) === slug(m.id));
+    return {
+      id: m.id, api: def.api, baseUrl: def.base,
+      ...base({ name: m.name || m.display_name, contextWindow: m.context_length || m.context_window || m.max_model_len || same[0]?.contextWindow, maxTokens: same[0]?.maxTokens }),
+      input: same.length && same.every(x => (x.input || []).includes('image')) ? ['text', 'image'] : ['text'], reasoning: false,
+      compat: def.api === 'openai-completions' ? { supportsStore: false, supportsDeveloperRole: false, maxTokensField: 'max_tokens' } : {},
+    };
+  });
+}
+/** 换成这几家；返回去掉了哪些 */
+export function setOwn(defs) {
+  const gone = Object.keys(PROVIDERS).filter(p => PROVIDERS[p].own && !defs.some(d => d.id === p));
+  for (const p of Object.keys(PROVIDERS)) if (PROVIDERS[p].own) delete PROVIDERS[p];
+  for (const d of defs) PROVIDERS[d.id] = { name: d.name, own: d, list: ais.listUrl(d.api, d.base), ...(d.key ? { auth: key => ais.headers(d.api, key) } : {}), config: { baseUrl: d.base, api: d.api } };
+  return gone;
+}
+/** pi 认识的服务商：{ 编号: { base, api } }。一家有几种接口的取最通用的 */
+export function vendorsOf(known) {
+  const order = ['openai-completions', 'openai-responses', 'anthropic-messages', 'mistral-conversations'], out = {};
+  for (const api of order) for (const m of known) if (m.api === api && !out[m.provider] && /^https:\/\/[^{}]+$/.test(m.baseUrl)) out[m.provider] = { base: m.baseUrl, api };
+  return out;
+}
+
 const cacheFile = (dir, p) => path.join(dir, `models-${p}.json`);
 function readCache(dir, p) {
   try { const c = JSON.parse(fs.readFileSync(cacheFile(dir, p), 'utf8')); return Array.isArray(c.data) ? c : null; } catch { return null; }
@@ -148,6 +179,11 @@ export function catalog(dir, known) {
   const out = {};
   for (const [p, cfg] of Object.entries(PROVIDERS)) {
     const raw = readCache(dir, p)?.data || [];
+    if (cfg.own) {   // 二十个以内全列；上百个的先列 8 个，别的在名册里点亮
+      const models = [...new Map(ownModels(cfg.own, raw, known).map(m => [m.id, m])).values()];
+      out[p] = { models, first: new Set((models.length > 20 ? models.slice(0, 8) : models).map(m => m.id)), outside: new Set() };
+      continue;
+    }
     const models = [], first = new Set(cfg.fallback.map(m => m.id)), outside = new Set();
     for (const m of raw) {
       let x = null;
@@ -171,9 +207,9 @@ export async function refresh(dir, { fetch = globalThis.fetch, force = false, ke
     const old = readCache(dir, p);
     if (!force && old && Date.now() - old.at < DAY) return;
     try {
-      const r = await fetch(cfg.list, { headers: { 'User-Agent': 'Mass/0.1', ...cfg.auth?.(keys[p]) }, ...(cfg.auth ? { redirect: 'error' } : {}), signal: AbortSignal.timeout(30000) });
+      const r = await fetch(cfg.list, { headers: { 'User-Agent': 'Mass/0.1', ...cfg.auth?.(keys[p]) }, ...(cfg.auth || cfg.own ? { redirect: 'error' } : {}), signal: AbortSignal.timeout(30000) });
       if (!r.ok) throw new Error(cfg.auth && [400, 401, 403].includes(r.status) ? 'key 不对，或者这个地区用不了' : `回了 ${r.status}`);
-      const j = await r.json(), data = cfg.rows ? cfg.rows(j) : j?.data;
+      const j = await r.json(), data = cfg.rows ? cfg.rows(j) : Array.isArray(j) ? j : j?.data;
       if (!Array.isArray(data) || !data.some(m => m?.id)) throw new Error('列表是空的');
       const tmp = `${cacheFile(dir, p)}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify({ at: Date.now(), data }));

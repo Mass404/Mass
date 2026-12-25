@@ -8,7 +8,7 @@ const HOST = 'https://api.minimax.cn';
 // 错误码 → 用户看得懂、知道该干什么的话
 const WHY = {
   1002: 'MiniMax 限流了，过一分钟再试', 1039: 'MiniMax 限流了，过一分钟再试', 2056: 'MiniMax 套餐用量到上限了', 2062: 'MiniMax 套餐限流了，过一会再试',
-  1004: 'MiniMax 不认这个 key，去机房重新填', 2049: 'MiniMax 不认这个 key，去机房重新填',
+  1004: 'MiniMax 不认这个 key，去「AI」页重新填', 2049: 'MiniMax 不认这个 key，去「AI」页重新填',
   1008: 'MiniMax 余额不够了，要用户去充值', 2053: 'MiniMax 积分不够了，要用户去充值', 2067: 'MiniMax 套餐额度用完了', 2061: 'MiniMax 套餐不含这个模型', 2068: 'MiniMax 套餐不含这个模型',
   1026: '提示词没过 MiniMax 的内容审核，换个说法', 1027: '出来的结果没过 MiniMax 的内容审核，换个说法', 2054: '没有这个音色，先用 minimax_voices 查', 2064: 'MiniMax 那边太忙，过一会再试',
 };
@@ -18,7 +18,7 @@ const fail = (code, msg) => new Error(`${WHY[code] || 'MiniMax 没做成'}（${[
 function make({ key, fetch, host = HOST }) {
   async function post(url, body, ms) {
     const k = key();
-    if (!k) throw new Error('还没填 MiniMax 的 key。请用户在机房（设置 → 引擎）里填');
+    if (!k) throw new Error('还没填 MiniMax 的 key。请用户在「AI」页里填');
     let r;
     try { r = await fetch(host + url, { method: 'POST', headers: { Authorization: `Bearer ${k}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms) }); }
     catch (e) { throw new Error(e.name === 'TimeoutError' ? 'MiniMax 一直没回。它可能已经做完并计费了，别马上重试，先告诉用户' : `连不上 MiniMax：${e.message}`); }

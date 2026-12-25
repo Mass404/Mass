@@ -440,8 +440,12 @@ async function processTests() {
   const gui = { pid: 112, name: 'deskflow.exe', exe: 'C:\\Program Files\\Deskflow\\deskflow.exe' };
 
   let { a, b } = await paired();
+  await a.tick(); const looked = a.listCalls;
+  for (let i = 0; i < 11; i++) { a.clock += 5000; await a.tick(); }
+  ok('自己跑得好好的：一分钟里转多少轮都不再列进程', a.listCalls === looked && a.live().length === 1);
+  a.clock += 5000; await a.tick(); ok('满一分钟：再看一次', a.listCalls === looked + 1);
   a.table.push({ ...ext });
-  await a.tick();
+  a.clock += 60000; await a.tick();
   ok('开着期间外面冒出一份：停我们的，不碰它', !a.live().length && !a.killed.includes(111) && a.table.some(p => p.pid === 111));
   ok('让开了：显示别的在跑，记进本机设置', a.c.view().state === '别的 Deskflow 在跑' && a.c.view().held && a.settings.held === true);
   a.table = [];
@@ -846,6 +850,7 @@ async function takeoverPreflightTests() {
     const m = client ? b : a;
     const w = workbench(m);
     w.spawn();
+    m.clock += 60000;   // 自己跑得好好的时候一分钟才看一次外面
     await m.tick();
     m.killed.length = 0;
     const events = [];

@@ -125,6 +125,30 @@ ok('窗口有焦点不装', !shouldAutoInstall({ ...base0, focused: true }));
   for (let i = 0; i < 230; i++) appendLog(logFile, `第 ${i} 行`);
   const logLines = fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean);
   ok('日志只留最近 200 行', logLines.length === 200 && logLines[0].endsWith('第 30 行') && logLines[199].endsWith('第 229 行'));
+
+  // 下好一版以后又出了更新的：只装最新的，少关一次
+  const { lastLook, follow, landed } = require('../src/autoinstall'), T = 1e9;
+  ok('刚问过：装', lastLook({ askedAt: T - 60e3, checking: false, now: T }) === 'install');
+  ok('没问过、问过很久了：先问', lastLook({ checking: false, now: T }) === 'ask' && lastLook({ askedAt: T - 10 * 60e3, checking: false, now: T }) === 'ask');
+  ok('正在问：等；卡了五分钟就不等了', lastLook({ askedAt: T - 60e3, checking: true, now: T }) === 'wait' && lastLook({ askedAt: T - 301e3, checking: true, now: T }) === 'install');
+  const fake = Object.assign(new (require('events'))(), { asked: 0, got: [], checkForUpdates() { this.asked++; this.emit('checking-for-update'); return Promise.resolve(); }, downloadUpdate() { this.got.push(this.next); return Promise.resolve(); } });
+  const up = { ready: null, downloading: null, percent: 0, checking: false, latest: false, error: null }, look = follow(fake, up, () => {});
+  const find = v => { fake.next = v; fake.emit('update-available', { version: v }); };
+  look(true); find('0.2.9'); ok('有新版：去下，还没好', up.downloading === '0.2.9' && !up.ready && fake.got.join() === '0.2.9');
+  look(true); ok('在下的时候不再问', fake.asked === 1);
+  fake.emit('update-downloaded', { version: '0.2.9' }); ok('下好了', up.ready === '0.2.9' && !up.downloading);
+  look(); ok('下好以后点版本号：不问', fake.asked === 1);
+  look(true); find('0.2.9'); ok('定时再问，还是这版：不重下，照样能装', fake.asked === 2 && fake.got.length === 1 && up.ready === '0.2.9' && !up.checking);
+  look(true); find('0.3.0'); ok('又出了更新的：旧的不装了，下新的', up.ready === null && up.downloading === '0.3.0' && fake.got.join() === '0.2.9,0.3.0');
+  fake.emit('update-downloaded', { version: '0.3.0' }); ok('新的下好：装的是它', up.ready === '0.3.0');
+  const say = console.error; console.error = () => {}; look(true); fake.emit('error', new Error('没网')); console.error = say; ok('没网：下好的那版还在', up.ready === '0.3.0' && !up.checking && up.error === '没网');
+
+  // 装完重开说一声：同一版只说一次
+  const file = require('path').join(logDir, 'version.json'), log2 = require('path').join(logDir, 'b.log'), see = v => landed({ file, logFile: log2, version: v });
+  ok('头一次打开、看不出刚更新过：不说', see('0.3.0') === null); ok('再打开还是这版：不说', see('0.3.0') === null);
+  appendLog(log2, '0.3.0 开始装 0.3.1（空闲 613 秒）'); const got = see('0.3.1'); ok('自己装上新版：说是哪版、几点装的', got?.version === '0.3.1' && Date.now() - new Date(got.at) < 60e3, JSON.stringify(got));
+  ok('只说一次', see('0.3.1') === null); ok('点了更新装的：也说，几点看不出来', JSON.stringify(see('0.4.0')) === '{"version":"0.4.0","at":""}'); ok('退回旧版：不说', see('0.3.9') === null);
+  fs.rmSync(file); appendLog(log2, '0.3.0 开始装 0.4.1（空闲 700 秒）'); ok('这个功能头一次装上：日志里看得出来就说', see('0.4.1')?.version === '0.4.1');
   fs.rmSync(logDir, { recursive: true, force: true });
 }
 

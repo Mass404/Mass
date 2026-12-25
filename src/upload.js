@@ -115,7 +115,7 @@ function make({ dataDir, device, local, script, tool, notebook = () => '', chang
   const job = { busy: false, id: '', label: '', step: '', error: '', done: '' };
   let child = null, late = false;
   const ready = t => { if (!t.here) throw new Error('这台电脑上没有这个游戏的文件夹，点「改」选一下'); if (!t.version) throw new Error('游戏文件夹里读不到版本号（project.godot）'); };
-  const needTool = (name, plugin) => { const f = tool(name); if (!f) throw new Error(`先在工具房的插件里装「${plugin}」`); return f; };
+  const needTool = (name, plugin) => { const f = tool(name); if (!f) throw new Error(`先在「工具」页的插件里装「${plugin}」`); return f; };
 
   /** 开一个看得见的窗口：steamcmd 可能要用户输密码和令牌。借 Start-Process 开，直接起的窗口没有输入，一闪就没 */
   const show = open || ((ps1, cwd) => new Promise((resolve, reject) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', `Start-Process powershell.exe -WorkingDirectory ${q(cwd)} -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-NoExit','-File',${q(`"${ps1}"`)}`], { windowsHide: true, timeout: 30e3 }, e => (e ? reject(new Error('窗口没开起来')) : resolve()))));

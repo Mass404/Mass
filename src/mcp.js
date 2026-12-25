@@ -107,6 +107,7 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
   },
   SEND,
+  require('./ais').TOOL,
   ...RELEASE.map(t => ({ ...t, inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties, who: { type: 'string', description: '你是谁，比如 Claude Code' } } } })),
   { ...CAL, inputSchema: { ...CAL.inputSchema, properties: { ...CAL.inputSchema.properties, who: { type: 'string', description: '你是谁，比如 Claude Code' } } } },
   {
@@ -165,6 +166,7 @@ function start({ port, token, api, onError }) {
     contacts: a => api.contacts(a),
     release_advice: a => api.releaseAdvice(a),
     toolbox: a => api.toolbox(a),
+    ais: a => api.ais(a),
     send_file: a => api.sendFile(a),
     colab: a => api.colab(a),
     recall: a => api.recall(a),

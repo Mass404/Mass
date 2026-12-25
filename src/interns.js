@@ -6,6 +6,8 @@ const fs = require('./fsturn');
 const path = require('path');
 
 const FREE = { gemini: 'Gemini API' };
+/** 名册里自己加的、标了免费档的几家：{ 编号: 名字 } */
+function setOwn(own) { for (const k of Object.keys(FREE)) if (k !== 'gemini') delete FREE[k]; Object.assign(FREE, own); }
 const service = m => String(m || '').split('/')[0];
 const isFree = model => Object.hasOwn(FREE, service(model));
 const isIntern = bot => isFree(bot?.model);
@@ -57,7 +59,7 @@ function desk(file) {
     off(model, now = Date.now()) { const u = read()[service(model)]?.until || 0; return u > now ? u : 0; },
     hit(model, until, now = Date.now()) { const all = read(), s = service(model); all[s] = { ...all[s], until, hitAt: until ? now : 0 }; write(all); },
     began(model, now = Date.now()) { const all = read(), s = service(model), d = day(now); all[s] = { ...all[s], day: d, n: (all[s]?.day === d ? all[s].n || 0 : 0) + 1 }; write(all); },
-    /** 机房里看的：{ gemini: { n, hitAt, until } } */
+    /** 「AI」页看的：{ gemini: { n, hitAt, until } } */
     view(now = Date.now()) {
       const all = read();
       return Object.fromEntries(Object.keys(FREE).map(s => [s, { n: all[s]?.day === day(now) ? all[s].n || 0 : 0, hitAt: all[s]?.hitAt || 0, until: (all[s]?.until || 0) > now ? all[s].until : 0 }]));
@@ -108,4 +110,4 @@ function sweep(root, keepDays = 30, now = Date.now()) {
   }
 }
 
-module.exports = { FREE, isFree, isIntern, MARK, mark, fits, refuseTask, pacificMidnight, limitOf, desk, systemText, webBudget, EMPTY, NOTHING, AGAIN, sweep };
+module.exports = { FREE, setOwn, isFree, isIntern, MARK, mark, fits, refuseTask, pacificMidnight, limitOf, desk, systemText, webBudget, EMPTY, NOTHING, AGAIN, sweep };

@@ -194,12 +194,9 @@ dialog select { display: block; width: 100%; margin-top: 4px; padding: 8px 10px;
 .allow-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #f-allow-add { padding: 2px 0; }
 
-.device-more { margin: 2px 0 8px; font-size: 13px; }
-.device-more .muted { margin-bottom: 4px; }
 .note-add { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
 .note-add input { flex: 1; min-width: 0; padding: 6px 10px; font-size: 13px; margin: 0; }
 #s-sync-now { white-space: nowrap; }
-
 
 .brain-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 16px max(24px, calc((100% - 880px) / 2 + 4px)) 6px; }
 #brain-q { flex: 1 1 240px; max-width: 420px; padding: 8px 12px; border: 0; border-radius: 10px; background: var(--field); }
@@ -231,7 +228,7 @@ dialog select { display: block; width: 100%; margin-top: 4px; padding: 8px 10px;
 .brain-rel .muted { width: 3.5em; flex: none; }
 .brain-link { color: var(--accent); cursor: pointer; text-decoration: none; }
 .brain-link:hover { text-decoration: underline; }
-.feature-more { display: flex; flex-direction: column; gap: 4px; padding-left: 24px; }
+
 #f-hotkey { width: 9em; flex: none; cursor: pointer; }
 #f-dir { flex: 1; }
 
@@ -270,7 +267,7 @@ dialog select { display: block; width: 100%; margin-top: 4px; padding: 8px 10px;
 .settings .device { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; padding: 8px 0 2px; }
 .settings .device > span:first-child { white-space: nowrap; }
 .settings .device > .muted { font-size: 13px; line-height: 1.6; }
-.settings .device-more { margin: 2px 0 10px 122px; font-size: 13px; }
+
 .settings .note-add input { flex: 1; padding: 7px 11px; border: 0; border-radius: 8px; background: var(--field); font-size: 13px; color: var(--ink); outline: none; }
 #side footer { align-items: center; }
 .version { margin-left: auto; border: 0; background: none; padding: 4px 8px; border-radius: 6px; font-size: 12px; color: var(--muted); cursor: pointer; white-space: nowrap; }
@@ -422,18 +419,9 @@ dialog h2 { font-size: 16px; margin-bottom: 16px; }
 #settings-close { margin-right: -6px; }
 
 /* 收件箱卡片：一次一张 */
-.card-wrap { max-width: 720px; margin: 7vh auto 40px; }
-.card-nav { display: flex; align-items: center; gap: 4px; margin: 0 4px 10px; color: var(--muted); font-size: 13px; }
-.card-nav .icon[disabled] { opacity: .3; cursor: default; background: none; }
-.card-pos { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; }
-.card-all { margin-left: auto; }
+
 .run.card { background: var(--card); border-radius: 18px; padding: 22px 26px 20px; margin: 0; box-shadow: 0 1px 2px rgb(0 0 0 / .04); }
-.card-head { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
-.avatar.big-ish { width: 36px; height: 36px; border-radius: 11px; font-size: 15px; }
-.avatar.brain.big-ish svg { width: 18px; height: 18px; }
-.card-meta { flex: 1; min-width: 0; }
-.card-who { font-weight: 600; font-size: 15px; }
-.card-title { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
 .run.card .run-body { padding: 0; }
 .run.card .run-text { font-size: 15px; line-height: 1.75; max-height: 52vh; overflow: auto; }
 .run.card .run-body:has(.run-text.ask) { display: flex; flex-direction: column; }
@@ -441,7 +429,7 @@ dialog h2 { font-size: 16px; margin-bottom: 16px; }
 .run.card .run-body:has(.run-text.ask) .run-log { order: 9; }
 .run.card .options { margin-top: 14px; gap: 8px; }
 .run.card .chip-btn { padding: 7px 16px; font-size: 14px; }
-.card-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+
 .chip-btn.primary { background: var(--accent); color: var(--accent-ink); }
 .chip-btn.primary:hover { background: var(--accent); color: var(--accent-ink); filter: brightness(1.08); }
 .list-head { margin: 0 12px 6px; }
@@ -463,9 +451,7 @@ dialog h2 { font-size: 16px; margin-bottom: 16px; }
 .enter { animation: rise .18s var(--ease); }
 .msg.user.enter { animation: pop .16s var(--ease); transform-origin: right bottom; }
 /* 卡片翻页 */
-.card.enter-next { animation: from-right .2s var(--ease); }
-.card.enter-prev { animation: from-left .2s var(--ease); }
-.card.enter-fade { animation: rise .2s var(--ease); }
+
 /* 记忆 / 定时面板从右边滑出 */
 .memory:not([hidden]) { animation: slide-in .18s var(--ease); }
 /* 对话框 */
@@ -500,12 +486,10 @@ dialog[open]::backdrop { animation: fade .16s linear; }
 /* 谁交给谁：发起方 → bot */
 .avatar.sm { width: 22px; height: 22px; border-radius: 7px; font-size: 12px; }
 .avatar.sm svg { width: 14px; height: 14px; }
-.route { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; font-size: 15px; }
-.route-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
 .route-arrow { flex: none; display: inline-flex; color: var(--muted); }
 .route-arrow svg { width: 14px; height: 14px; stroke-width: 1.25; }
 .run-who .route-arrow { margin: 0 4px; vertical-align: -2px; }
-.card-meta .card-title { margin-top: 4px; }
 
 /* 过程时间线（收件箱卡片里，结果上面） */
 :is(#inbox-list, #project) .tl-box:empty { display: none; }
@@ -521,7 +505,6 @@ dialog[open]::backdrop { animation: fade .16s linear; }
 :is(#inbox-list, #project) .tl-sub[open] > summary .tl-line::after { transform: rotate(90deg); }
 :is(#inbox-list, #project) .tl-sub > summary:hover .tl-text { color: var(--ink); }
 :is(#inbox-list, #project) .tl-in { margin: 5px 0 0 8px; padding-left: 14px; display: flex; flex-direction: column; gap: 5px; }
-#inbox-list .route-plus { flex: none; color: var(--muted); font-weight: 400; }
 
 /* 项目：左栏、项目页、一件事的详情 */
 .side-group { display: flex; align-items: center; justify-content: space-between; margin: 0 8px; padding: 0 4px 0 10px; font-size: 12px; color: var(--muted); }
@@ -534,18 +517,16 @@ dialog[open]::backdrop { animation: fade .16s linear; }
 .proj-title { display: flex; align-items: baseline; gap: 10px; }
 .proj-title h1, .work-title { margin: 0; font-size: 22px; font-weight: 600; }
 .work-title { margin: 6px 0 8px; font-size: 20px; }
-.proj-act { opacity: 0; transition: opacity .12s; }
-.proj-title:hover .proj-act, .proj-act:focus-visible { opacity: 1; }
+
 .project h3 { margin: 26px 0 6px; font-size: 12px; font-weight: 400; color: var(--muted); }
-.project h3 .fold { padding: 0; font-size: 12px; }
+
 .project h3 .h3-add { margin-left: 8px; padding: 0 4px; font-size: 14px; opacity: 0; transition: opacity .12s; }
 .project h3:hover .h3-add, .project h3 .h3-add:focus-visible { opacity: 1; }
 .work-title[data-act] { cursor: text; }
 .work-title-input, .new-work { width: 100%; box-sizing: border-box; font: inherit; color: inherit; background: var(--hover); border: 0; border-radius: 8px; padding: 6px 8px; outline: none; }
 .work-title-input { margin: 6px 0 8px; font-size: 20px; font-weight: 600; }
 .new-work { margin: 2px 0 6px; font-size: 14px; }
-.project h3 .fold::after { content: '›'; display: inline-block; margin-left: 5px; transition: transform .15s; }
-.project h3 .fold.open::after { transform: rotate(90deg); }
+
 .pp-row, .pw-row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; }
 .pp-name { flex: none; }
 .pp-n { color: var(--muted); font-size: 12px; flex: 1; }
@@ -558,24 +539,22 @@ dialog[open]::backdrop { animation: fade .16s linear; }
 .proj-edit input, .proj-edit textarea, .proj-edit select { border: 0; border-radius: 8px; padding: 8px 10px; background: var(--field); outline: none; resize: vertical; }
 .proj-edit input { font-size: 20px; font-weight: 600; }
 .proj-edit textarea { font-size: 13px; }
-.proj-dir { display: flex; flex-direction: column; gap: 4px; }
-.proj-dir span { font-size: 12px; color: var(--muted); }
+
 #f-workdir:disabled { color: var(--muted); }
 .proj-acts { display: flex; gap: 10px; }
-.work-meta { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12.5px; }
+
 .piece { margin-top: 16px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel, transparent); display: flex; flex-direction: column; gap: 10px; }
 .pc-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .pc-stage { font-size: 12.5px; padding: 2px 8px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); }
 .pc-stage:is([data-stage="打回了"]) { background: var(--muted); }
-.pc-links { display: flex; gap: 8px; }
+
 .pc-link { font-size: 12.5px; color: var(--accent); }
-.pc-arc { margin-left: auto; }
+
 .pc-p { margin: 10px 4px 0; font-size: 14px; line-height: 1.75; white-space: pre-wrap; }
-.pc-p.pc-h { font-size: 17px; font-weight: 600; }
-.pc-p.pc-img { color: var(--muted); padding-left: 10px; border-left: 3px solid var(--line); }
+
 .pc-acts { display: flex; align-items: center; gap: 10px; }
 .pc-note { flex: 1; min-width: 0; }
-.ev-list { margin-top: 18px; display: flex; flex-direction: column; gap: 2px; }
+
 .ev-row { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 8px; font-size: 13.5px; min-width: 0; }
 .ev-row.has-run { cursor: pointer; }
 .ev-row.has-run:hover { background: var(--hover); }
@@ -597,7 +576,7 @@ dialog[open]::backdrop { animation: fade .16s linear; }
 dialog .lead-row { display: flex; align-items: center; justify-content: space-between; }
 #bot-form menu { position: sticky; bottom: -20px; margin: 8px 0 -20px; padding: 8px 0 20px; background: var(--bg); }
 .now-wrap { max-width: 720px; margin: 0 auto 40px; }
-.now-wrap.solo { margin-top: 5vh; }
+
 .now-wrap h3 { margin: 26px 0 6px; font-size: 12px; font-weight: 400; color: var(--muted); }
 .now-wrap h3:first-child { margin-top: 0; }
 .now-row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; cursor: pointer; font-size: 14px; }
@@ -614,17 +593,14 @@ dialog .lead-row { display: flex; align-items: center; justify-content: space-be
 .now-who { flex: none; display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12.5px; }
 .now-who.first { order: -1; flex: 0 0 5.5em; overflow: hidden; white-space: nowrap; }
 .now-wrap .avatar.xs { width: 16px; height: 16px; border-radius: 5px; font-size: 10px; }
-.now-wrap .fold { display: block; padding: 6px 8px; font-size: 12.5px; }
-.now-wrap .fold::after { content: '›'; display: inline-block; margin-left: 5px; transition: transform .15s; }
-.now-wrap .fold.open::after { transform: rotate(90deg); }
+
 .project h3.grp { margin: 14px 0 4px; }
 .now-foot { display: flex; align-items: center; gap: 10px; margin-top: 28px; padding: 0 8px; color: var(--muted); font-size: 12px; }
 .now-foot .link-quiet { font-size: 12px; padding: 0; }
 .bot-item .bot-name { gap: 6px; }
 .bot-nm { flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; }
 .bot-doing { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 12px; }
-.card-work { display: block; margin-top: 3px; padding: 0; border: 0; background: none; cursor: pointer; color: var(--muted); font-size: 12px; text-align: left; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.card-work:hover { color: var(--ink); }
+
 /* 右边的占位块没内容时不占地方：不然设置页旁边还空着半页（纸质、像素主题里看得出来） */
 #empty:empty { display: none; }
 
@@ -634,21 +610,14 @@ dialog .lead-row { display: flex; align-items: center; justify-content: space-be
 /* 「每台电脑」的 bot 在别台上说的话：上面一行小字标哪台 */
 .msg.remote .msg-from { font-size: 11px; opacity: .6; margin-bottom: 2px; }
 /* bot 设置：职业、装备、边界、说话（12-18） */
-.gear-pick { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 10px; }
-.gp-row { display: flex; gap: 10px; align-items: flex-start; }
-.gp-name { flex: none; width: 2.6em; padding-top: 4px; font-size: 13px; color: var(--muted); }
-.gp-chips { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
-.gp-none { font-size: 12.5px; color: var(--muted); padding-top: 4px; }
+
 .gp-chip { height: 26px; padding: 0 9px; font: inherit; font-size: 12.5px; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
 .gp-chip[aria-pressed="true"] { background: #4f9e5c; color: #fffaee; border-color: #2e2019; }
 /* 两栏：左边是哪台、目录、模型，右边是职业和背包；一屏放下不滚动 */
-#bot-dialog:has(.bot-cols) { width: min(1120px, 96vw); }
-.bot-cols { display: grid; grid-template-columns: minmax(260px, 1fr) auto; gap: 28px; align-items: start; }
+
 .bot-col { display: flex; flex-direction: column; min-width: 0; }
-/* 背包：身上 3×4 + 工具房每页 3×4，格子 64px，不滚动 */
-.bag { display: flex; gap: 18px; align-items: flex-start; }
-.bag-side { display: flex; flex-direction: column; gap: 6px; }
-.bag-cap { font-size: 13px; color: var(--muted); }
+/* 背包：身上 3×4 + 能装的每页 3×4，格子 64px，不滚动 */
+
 .bag-grid { display: grid; grid-template-columns: repeat(4, 64px); gap: 6px; }
 .bag-slot { width: 64px; height: 64px; padding: 4px; box-sizing: border-box; display: grid; place-items: center; border: 0; border-radius: 0; cursor: pointer;
   background: #f6ecd6; box-shadow: inset 0 0 0 2px #3b2a2a, inset 3px 3px 0 2px #e4d3b0; }
@@ -667,78 +636,76 @@ dialog .lead-row { display: flex; align-items: center; justify-content: space-be
 .bag-info b { font-weight: 600; }
 .bag-hint { color: var(--muted); font-size: 12px; margin-left: auto; }
 
-/* ================================================================ bot 装备背包（12-18，照定调图 A 浅木框）
-   零件都是 GPT 画的（assets/bag，scripts/bag-parts.py 切出来），按九宫格拉伸；字是程序叠的。
-   零件图按显示大小的 2 倍画，所以 border-image 的宽 = 切片 / 2。 */
+/* ---------------------------------------------------------------- bot 的装备和设置：没画图，颜色在 light.css */
 #bot-dialog.bag-dlg { width: min(1060px, 97vw); max-height: none; overflow: visible; padding: 0; border-radius: 0; background: none; outline: 0 !important; box-shadow: 8px 8px 0 0 rgb(0 0 0 / .35) !important; color: #3b2a2a; }
-#bot-dialog.bag-dlg #bot-form { padding: 16px 22px 14px; border: 12px solid transparent; border-image: url(../assets/bag/frame.png) 24 fill / 12px stretch; image-rendering: auto; }
+#bot-dialog.bag-dlg #bot-form { padding: 16px 22px 14px; border: 12px solid transparent; image-rendering: auto; }
 #bot-dialog.bag-dlg .bd-title { margin: 0 0 6px; color: #fff4dc; font-size: 17px; text-shadow: 2px 2px 0 #3b2a2a; }
 /* 装备 / 设置 两页 */
 .bd-tabs { position: absolute; top: 18px; right: 30px; display: flex; gap: 4px; }
-.bd-tab { height: 30px; min-width: 76px; padding: 4px 14px 0; font: inherit; font-size: 14px; color: #6b4a33; background: none; cursor: pointer; border: 7px solid transparent; border-image: url(../assets/bag/tab-off.png) 14 12 10 50 fill / 7px 6px 5px 25px stretch; }
-.bd-tab[aria-pressed="true"] { color: #3b2a2a; border-image-source: url(../assets/bag/tab.png); }
+.bd-tab { height: 30px; min-width: 76px; padding: 4px 14px 0; font: inherit; font-size: 14px; color: #6b4a33; background: none; cursor: pointer; border: 7px solid transparent; }
+.bd-tab[aria-pressed="true"] { color: #3b2a2a; }
 .bd-page[hidden] { display: none !important; }
 /* 职业徽章 */
 .bd-badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
-#bot-dialog .gp-chip.bd-badge, #bot-dialog .gp-chip.bd-pill { height: 32px; padding: 0 12px; min-width: 60px; font: inherit; font-size: 14px; color: #5c4334; background: none; border: 7px solid transparent; border-radius: 0; border-image: url(../assets/bag/badge.png) 14 fill / 7px stretch; cursor: pointer; line-height: 1; }
-#bot-dialog .gp-chip.bd-badge[aria-pressed="true"], #bot-dialog .gp-chip.bd-pill[aria-pressed="true"] { color: #fffaee; text-shadow: 1px 1px 0 #2e5a20; border-image-source: url(../assets/bag/badge-on.png); }
+#bot-dialog .gp-chip.bd-badge, #bot-dialog .gp-chip.bd-pill { height: 32px; padding: 0 12px; min-width: 60px; font: inherit; font-size: 14px; color: #5c4334; background: none; border: 7px solid transparent; border-radius: 0; cursor: pointer; line-height: 1; }
+#bot-dialog .gp-chip.bd-badge[aria-pressed="true"], #bot-dialog .gp-chip.bd-pill[aria-pressed="true"] { color: #fffaee; text-shadow: 1px 1px 0 #2e5a20; }
 #bot-dialog .gp-chip:hover { filter: brightness(1.06); }
-/* 三块：小人 | 身上 | 工具房 */
+/* 三块：头像 | 身上 | 能装的 */
 .bd-main { display: grid; grid-template-columns: 220px auto auto; gap: 14px; align-items: stretch; }
-.bd-hero { position: relative; display: flex; flex-direction: column; align-items: center; padding: 14px 10px 10px; border: 12px solid transparent; border-image: url(../assets/bag/panel-cream.png) 24 fill / 12px stretch; }
-.bd-ribbon { width: 196px; height: 47px; margin: -14px -12px 0; display: grid; place-items: center; background: url(../assets/bag/ribbon.png) center / 100% 100% no-repeat; }
+.bd-hero { position: relative; display: flex; flex-direction: column; align-items: center; padding: 14px 10px 10px; border: 12px solid transparent; }
+.bd-ribbon { width: 196px; height: 47px; margin: -14px -12px 0; display: grid; place-items: center; }
 #bot-dialog .bd-ribbon input { width: 128px; height: 28px; margin: -4px 0 0; padding: 0; text-align: center; font-family: var(--pix, inherit); font-size: 16px; color: #3b2a2a; background: none !important; border: 0 !important; box-shadow: none !important; outline: 0; }
 #bot-dialog .bd-ribbon input:focus { background: rgb(255 255 255 / .5) !important; }
 #bd-char { height: 150px; margin-top: auto; image-rendering: pixelated; position: relative; z-index: 1; margin-bottom: -28px; }
-.bd-floor { width: 170px; height: 66px; background: url(../assets/bag/floor.png) center bottom / contain no-repeat; }
-.bd-box { padding: 10px 12px 12px; border: 12px solid transparent; border-image: url(../assets/bag/panel-wood.png) 24 fill / 12px stretch; display: flex; flex-direction: column; gap: 8px; }
+.bd-floor { width: 170px; height: 66px; }
+.bd-box { padding: 10px 12px 12px; border: 12px solid transparent; display: flex; flex-direction: column; gap: 8px; }
 .bd-cap { height: 26px; line-height: 26px; color: #fff4dc; font-size: 14px; text-shadow: 1px 1px 0 #3b2a2a; }
 #bot-dialog .bag-tabs { width: auto; height: 26px; flex-wrap: nowrap; gap: 2px; align-items: flex-end; }
-#bot-dialog .bag-tab { height: 26px; padding: 3px 8px 0; font-size: 13px; color: #6b4a33; background: none; box-shadow: none; border: 5px solid transparent; border-image: url(../assets/bag/tab-off.png) 14 12 10 50 fill / 5px 5px 4px 18px stretch; white-space: nowrap; }
-#bot-dialog .bag-tab[aria-pressed="true"] { color: #3b2a2a; border-image-source: url(../assets/bag/tab.png); }
+#bot-dialog .bag-tab { height: 26px; padding: 3px 8px 0; font-size: 13px; color: #6b4a33; background: none; box-shadow: none; border: 5px solid transparent; white-space: nowrap; }
+#bot-dialog .bag-tab[aria-pressed="true"] { color: #3b2a2a; }
 /* 格子 */
 #bot-dialog .bag-grid { gap: 6px; }
-#bot-dialog .bag-slot { background: none !important; box-shadow: none !important; outline: 0; border: 9px solid transparent; border-image: url(../assets/bag/slot.png) 18 fill / 9px stretch; padding: 0; }
+#bot-dialog .bag-slot { background: none !important; box-shadow: none !important; outline: 0; border: 9px solid transparent; padding: 0; }
 #bot-dialog .bag-slot.empty { opacity: .55; }
-#bot-dialog #f-gear .bag-slot[data-id], #bot-dialog .bag-slot.worn { border-image-source: url(../assets/bag/slot-on.png); border-image-slice: 22 fill; border-width: 11px; }
+#bot-dialog #f-gear .bag-slot[data-id], #bot-dialog .bag-slot.worn { border-width: 11px; }
 #bot-dialog .bag-slot.worn .bag-img { opacity: .5; }
-#bot-dialog .bag-slot.sel { border-image-source: url(../assets/bag/slot-sel.png); border-image-slice: 26 fill; border-width: 12px; }
+#bot-dialog .bag-slot.sel { border-width: 12px; }
 #bot-dialog .bag-img { width: 46px; height: 46px; image-rendering: auto; margin: -9px; }
 #bot-dialog .bag-slot:is(.worn, .sel, [data-kind="gear"]) .bag-img { margin: -11px; }
 /* 说明条、开关 */
-.bd-strip { min-height: 26px; margin: 12px 0 8px; padding: 2px 10px; display: flex; gap: 10px; align-items: center; font-size: 14px; border: 10px solid transparent; border-image: url(../assets/bag/panel-cream.png) 24 fill / 10px stretch; }
+.bd-strip { min-height: 26px; margin: 12px 0 8px; padding: 2px 10px; display: flex; gap: 10px; align-items: center; font-size: 14px; border: 10px solid transparent; }
 .bd-strip .bag-hint { margin-left: auto; color: #8a7a68; font-size: 13px; }
 .bd-toggles { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
 .bd-tname { width: 2.6em; flex: none; color: #fff4dc; font-size: 14px; text-shadow: 1px 1px 0 #3b2a2a; }
 .bd-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 /* 设置页：两栏表单，放在奶白板上 */
-.bd-set { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; padding: 14px 18px 4px; min-height: 360px; border: 12px solid transparent; border-image: url(../assets/bag/panel-cream.png) 24 fill / 12px stretch; }
+.bd-set { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; padding: 14px 18px 4px; min-height: 360px; border: 12px solid transparent; }
 #bot-dialog.bag-dlg .bd-set label { color: #6b4a33; }
 #bot-dialog.bag-dlg .error { color: #ffd2c4; text-shadow: 1px 1px 0 #3b2a2a; margin: 8px 0 0; }
 #bot-dialog.bag-dlg menu { margin-top: 10px; }
 #bot-dialog.bag-dlg menu #bot-del { color: #ffd2c4; }
 #bot-dialog.bag-dlg menu .button.subtle { background: #fff4dc; }
-/* 工具房 6×2，页签两排 */
+/* 能装的 6×2 */
 #bot-dialog #bag-shelf { grid-template-columns: repeat(6, 64px); }
 #bot-dialog .bag-tabs { flex-wrap: wrap; height: auto; width: calc(6 * 64px + 5 * 6px); row-gap: 3px; }
 #bot-dialog.bag-dlg menu { background: none !important; box-shadow: none !important; border: 0 !important; padding: 0 !important; }
 .bd-main { grid-template-columns: 196px auto auto; gap: 12px; }
 .bd-ribbon { width: 184px; }
-#bot-dialog #f-gear .bag-slot.sel, #bot-dialog .bag-slot.worn.sel { border-image-source: url(../assets/bag/slot-sel.png); border-image-slice: 26 fill; border-width: 12px; }
+#bot-dialog #f-gear .bag-slot.sel, #bot-dialog .bag-slot.worn.sel { border-width: 12px; }
 .bd-set { min-height: 462px; box-sizing: border-box; }   /* 和装备页一样高，切页不跳 */
 /* 12-18 用户圈的两处：右上页签字被切；右下取消/保存出了框、还是网页按钮 */
 .bd-tabs { top: 14px; }
-.bd-tab { height: 38px; min-width: 84px; padding: 0 16px; display: inline-flex; align-items: center; justify-content: center; line-height: 1; border-width: 9px 7px 6px 25px; border-image-width: 9px 7px 6px 25px; padding-left: 4px; }
+.bd-tab { height: 38px; min-width: 84px; padding: 0 16px; display: inline-flex; align-items: center; justify-content: center; line-height: 1; border-width: 9px 7px 6px 25px; padding-left: 4px; }
 #bot-dialog.bag-dlg menu { align-items: center; margin-top: 12px; }
-#bot-dialog.bag-dlg menu :is(.button.subtle, .button.primary) { height: 38px; min-width: 88px; padding: 0 16px; font: inherit; font-size: 15px; border-radius: 0; box-shadow: none !important; background: none !important; border: 7px solid transparent; border-image: url(../assets/bag/badge.png) 14 fill / 7px stretch; color: #5c4334; line-height: 1; }
-#bot-dialog.bag-dlg menu .button.primary { border-image-source: url(../assets/bag/badge-on.png); color: #fffaee; text-shadow: 1px 1px 0 #2e5a20; }
+#bot-dialog.bag-dlg menu :is(.button.subtle, .button.primary) { height: 38px; min-width: 88px; padding: 0 16px; font: inherit; font-size: 15px; border-radius: 0; box-shadow: none !important; background: none !important; border: 7px solid transparent; color: #5c4334; line-height: 1; }
+#bot-dialog.bag-dlg menu .button.primary { color: #fffaee; text-shadow: 1px 1px 0 #2e5a20; }
 #bot-dialog.bag-dlg menu :is(.button.subtle, .button.primary):hover { filter: brightness(1.06); }
 #bot-dialog.bag-dlg menu #bot-del { margin-right: auto; color: #ffe2d6; text-shadow: 1px 1px 0 #3b2a2a; }
 #bot-dialog .bag-tabs { flex-wrap: nowrap; gap: 1px; }
-#bot-dialog .bag-tab { height: 28px; padding: 0 2px; font-size: 12.5px; display: inline-flex; align-items: center; justify-content: center; flex: 1 1 0; min-width: 0; border-width: 6px 4px 3px 10px; border-image-width: 6px 4px 3px 10px; }
-/* 翻页：身上的在「身上 N 件」后面，工具房的在页签下面右边 */
+#bot-dialog .bag-tab { height: 28px; padding: 0 2px; font-size: 12.5px; display: inline-flex; align-items: center; justify-content: center; flex: 1 1 0; min-width: 0; border-width: 6px 4px 3px 10px; }
+/* 翻页：身上的在「身上 N 件」后面，能装的在页签下面右边 */
 .bag-pager { display: inline-flex; align-items: center; gap: 4px; margin-left: 10px; font-size: 13px; }
-.bag-pg { width: 26px; height: 24px; padding: 0; font: inherit; font-size: 15px; line-height: 1; color: #5c4334; background: none; cursor: pointer; border: 5px solid transparent; border-image: url(../assets/bag/badge.png) 14 fill / 5px stretch; }
+.bag-pg { width: 26px; height: 24px; padding: 0; font: inherit; font-size: 15px; line-height: 1; color: #5c4334; background: none; cursor: pointer; border: 5px solid transparent; }
 .bag-pg:disabled { opacity: .4; cursor: default; }
 .bag-spg:empty { display: none; }
 .bag-spg { align-self: flex-end; color: #fff4dc; text-shadow: 1px 1px 0 #3b2a2a; margin: -4px 0 -4px; }

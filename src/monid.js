@@ -15,7 +15,7 @@ const MAX = 24000;   // 一次交给 bot 的字数
 function make({ key, fetch, host = HOST }) {
   async function call(method, url, body, ms) {
     const k = key();
-    if (!k) throw new Error('还没填 Monid 的 key。请用户在机房（设置 → 引擎）里填');
+    if (!k) throw new Error('还没填 Monid 的 key。请用户在「AI」页里填');
     let r;
     try { r = await fetch(host + url, { method, headers: { Authorization: `Bearer ${k}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), redirect: 'error', signal: AbortSignal.timeout(ms) }); }
     catch (e) { throw new Error(e.name === 'TimeoutError' ? 'Monid 一直没回，过一会再试' : `连不上 Monid：${e.message}`); }
@@ -23,7 +23,7 @@ function make({ key, fetch, host = HOST }) {
     try { j = JSON.parse(await r.text()); } catch { throw new Error(`Monid 回了看不懂的东西（HTTP ${r.status}）`); }
     const code = j.errorCode || '';
     if (code === 'MAX_COST_EXCEEDED' || (r.status === 402 && !j.runId)) throw new Error('这一项现在要收费了，没有调用，也没花钱。告诉用户');
-    if (code === 'UNAUTHENTICATED' || (r.status === 401 && !j.runId)) throw new Error('Monid 不认这个 key，去机房重新填');
+    if (code === 'UNAUTHENTICATED' || (r.status === 401 && !j.runId)) throw new Error('Monid 不认这个 key，去「AI」页重新填');
     if (code === 'INSUFFICIENT_SCOPE' || (r.status === 403 && !j.runId)) throw new Error('这个 Monid key 的权限不够，要能查接口、能运行');
     if (r.status === 429) throw new Error('Monid 的免费次数到上限了（每小时 50 次、每天 200 次，北京时间 8 点清零），晚点再查，别连着重试');
     if (j.status === 'BLOCKED') throw new Error(`Monid 没让调：${j.reason || '账号里设的上限'}`);

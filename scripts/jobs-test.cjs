@@ -1862,20 +1862,20 @@ async function askRestart() {
 }
 
 // ---------------------------------------------------------------- 等某台、看过程、心跳、没领的提醒
-/** 「现在」页下半：从 app.js 里截出真的渲染函数跑一遍 */
-function renderNow(info, lite = false) {
+/** 「现在」页的「在做的」和「等你的」：从 app.js 里截出真的渲染函数跑一遍。fold：点开了哪一摞 */
+function renderNow(info, fold = '') {
   const app = fs.readFileSync(path.join(SRC, 'app.js'), 'utf8');
   const cut = (from, to) => app.slice(app.indexOf(from), app.indexOf(to));
-  const src = [cut('const JOB_ACTS', '// 要你处理的排个先后'), cut('const yourWorks', 'function renderInbox'), 'const now = nowHtml(); return LITE ? { now, yours: yourRows } : now;'].join('\n');
-  return vm.compileFunction(src, ['nowInfo', 'esc', 'avatar', 'ago', 'usageText', 'inbox', 'needsMe', 'olderOpen', 'RECENT_MS', 'setInterval', 'window', 'LITE'])(
-    info, String, () => '', () => 'AGO', () => '', [], () => false, '', 3 * 86400000, () => {}, { MassSteps: { STATE: { doing: '在做', ask: '等回答', check: '待检查' }, time: () => '<i>平常多久</i>' } }, lite);
+  const src = [cut('const JOB_ACTS', '// 要你处理的排个先后'), cut('const yourWorks', 'function renderInbox'), 'const now = nowHtml(); return { now, yours: yourRows };'].join('\n');
+  return vm.compileFunction(src, ['nowInfo', 'esc', 'avatar', 'ago', 'usageText', 'inbox', 'needsMe', 'olderOpen', 'setInterval', 'window'])(
+    info, String, () => '', () => 'AGO', () => '', [], () => false, fold, () => {}, { MassSteps: { STATE: { doing: '在做', ask: '等回答', check: '待检查' }, time: () => '<i>平常多久</i>' } });
 }
 const rowsIn = html => html.split('<div class="now-row').slice(1);
 
 function nowRows() {
   const w = (id, extra = {}) => ({ id, projectId: 'p1', projectName: '游戏', title: `事-${id}`, waiting: '远程@Laptop', lastEventAt: new Date().toISOString(), s: { state: 'doing', text: '填表', who: '远程', key: 'j1', n: 1, of: 2 }, ...extra });
   const j = (id, work, extra = {}) => ({ id, who: '远程@Laptop', bot: '远程', device: 'Laptop', state: 'queued', since: Date.now() - 12 * 60000 - 5000, silentSince: 0, title: `单-${id}`, at: '2026-12-01T00:00:00.000Z', work: { project: 'p1', id: work }, action: 'withdraw', ...extra });
-  const render = (open, away) => rowsIn(renderNow({ open, away, done: [], loose: [], today: {} }));
+  const show = (open, away, fold) => { const v = renderNow({ open, away, done: [], loose: [], today: {} }, fold); return { ...v, all: rowsIn(v.yours + v.now) }; }, render = (open, away) => show(open, away).all;
 
   let rows = render([w('w1')], [j('j1', 'w1')]);
   ok('现在页：一件事一张单只出一行，事的标题在、单的标题不另起一行', rows.length === 1 && rows[0].includes('事-w1') && !rows[0].includes('单-j1'));
@@ -1894,19 +1894,20 @@ function nowRows() {
   ok('现在页：两张各有自己的按钮', rows[0].includes('data-job="j1" data-action="withdraw"') && !rows[0].includes('data-job="j2"') && rows[1].includes('data-job="j2" data-action="stop"') && !rows[1].includes('data-job="j1"'));
   rows = render([], [j('j1', 'gone')]);
   ok('现在页：事不在进行中的单自己占一行，操作照给', rows.length === 1 && rows[0].includes('单-j1') && rows[0].includes('等 Laptop') && rows[0].includes('data-action="withdraw"'));
-  rows = render([w('w1', { lastEventAt: '2026-01-01T00:00:00.000Z' }), w('w2', { lastEventAt: '2026-01-01T00:00:00.000Z', waiting: '', s: { state: 'check', text: '填表', who: '远程', key: 'j9', n: 1, of: 1 } })], [j('j1', 'w1')]);
-  ok('现在页：很久没动静但有单在等的事不折进「更早」，没单的照折', rows.length === 1 && rows[0].includes('事-w1') && rows[0].includes('更早的 1 件'));
-  rows = render([w('w1', { waiting: '某人', s: null })], []);
+  const old = [w('w1', { lastEventAt: '2026-01-01T00:00:00.000Z' }), w('w2', { lastEventAt: '2026-01-01T00:00:00.000Z', waiting: '', s: { state: 'check', text: '填表', who: '远程', key: 'j9', n: 1, of: 1 } })], shut = show(old, [j('j1', 'w1')]);
+  ok('现在页：很久没动静但有单在等的事照样列着，没单的收进「停着的」', shut.all.length === 1 && shut.all[0].includes('事-w1') && shut.now.includes('>停着的 1<'));
+  ok('现在页：点开「停着的」才列出来', show(old, [j('j1', 'w1')], 'older').all.some(r => r.includes('事-w2')));
+  rows = show([w('w1', { waiting: '某人', s: null })], [], 'older').all;
   ok('现在页：没有单的事行照旧显示 waiting', rows.length === 1 && rows[0].includes('某人') && rows[0].includes('AGO') && !rows[0].includes('job-act'));
 
-  // 轻界面：标着等你的单独挑出来，其余没在动的收成一行字
+  // 标着等你的单独挑出来，其余没在动的收成一行字
   const s = (state, extra = {}) => ({ state, text: '填表', who: '远程', key: 'j9', n: 1, of: 1, ...extra });
   const open = [w('动'), w('查', { waiting: '你', s: s('check') }), w('断', { waiting: '你', s: s('broke') }), w('别人', { waiting: 'Claude Code', s: s('check') }), w('没开始', { waiting: '你', idle: true, s: s('todo') }), w('问', { waiting: '你', s: s('ask', { key: 'j1' }) })];
-  const lite = renderNow({ open, away: [j('j1', '问', { state: 'ask', action: 'stop' })], done: [], loose: [], today: {} }, true), yours = rowsIn(lite.yours), now = rowsIn(lite.now);
-  ok('轻界面：等你的 = 待检查、断了、问着的，没开始的不算', yours.length === 3 && ['查', '断', '问'].every(t => lite.yours.includes(`事-${t}<`)), lite.yours);
-  ok('轻界面：等你的不在「在做的」里重复', now.length === 1 && now[0].includes('事-动') && !['查', '断', '问'].some(t => lite.now.includes(`事-${t}<`)), lite.now);
-  ok('轻界面：问着的在「等你的」里也有停', yours.find(r => r.includes('事-问')).includes('data-action="stop"'));
-  ok('轻界面：等别人的、没开始的收成一行', lite.now.includes('>停着的 1<') && lite.now.includes('>没开始的 1<'), lite.now);
+  const lite = renderNow({ open, away: [j('j1', '问', { state: 'ask', action: 'stop' })], done: [], loose: [], today: {} }), yours = rowsIn(lite.yours), now = rowsIn(lite.now);
+  ok('现在页：等你的 = 待检查、断了、问着的，没开始的不算', yours.length === 3 && ['查', '断', '问'].every(t => lite.yours.includes(`事-${t}<`)), lite.yours);
+  ok('现在页：等你的不在「在做的」里重复', now.length === 1 && now[0].includes('事-动') && !['查', '断', '问'].some(t => lite.now.includes(`事-${t}<`)), lite.now);
+  ok('现在页：问着的在「等你的」里也有停', yours.find(r => r.includes('事-问')).includes('data-action="stop"'));
+  ok('现在页：等别人的、没开始的收成一行', lite.now.includes('>停着的 1<') && lite.now.includes('>没开始的 1<'), lite.now);
 }
 
 async function waitRemind() {

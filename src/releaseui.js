@@ -46,7 +46,7 @@
     const box = page.querySelector('.cal-main'), typing = document.activeElement?.id === 'rel-q';
     if (box.dataset.tab !== tab) {
       box.dataset.tab = tab;
-      box.innerHTML = `<header class="cal-head rel-head"><button type="button" class="link-quiet" data-act="home">‹ 发行部</button><span class="rel-tabs"></span><span class="ship-head"></span>
+      box.innerHTML = `<header class="cal-head rel-head"><span class="rel-tabs"></span><span class="ship-head"></span>
         ${tab === 'contacts' ? `<select id="rel-s" aria-label="状态">${opt('', '全部状态', status)}${data.statuses.map(s => opt(s, s, status)).join('')}</select><input id="rel-q" type="search" placeholder="搜名字、地址" aria-label="搜联系人" autocomplete="off" value="${esc(q)}">` : ''}</header>
         <div class="cal-list"></div><footer>${tab === 'keys' ? '<button type="button" class="button primary" data-act="import">导入</button><button type="button" class="button subtle" data-act="give">导出</button>' : tab === 'advice' ? '' : S() ? '<span class="ship-foot"></span>' : '<button type="button" class="button primary" data-act="add-c">加一个</button>'}${pager('main')}</footer>`;
     }
@@ -178,7 +178,6 @@
     const act = b.dataset.act, id = b.dataset.id;
     try {
       if (b.dataset.pg) { pageNo[b.dataset.w] += +b.dataset.pg; return b.dataset.w === 'main' ? drawMain() : drawSide(true); }
-      if (act === 'home') { const p = projects.find(x => x.room === 'publishing'); return p && openProject(p.id); }
       if (act === 'tab') { tab = b.dataset.tab; pageNo = { main: 0, side: 0 }; side = home(); draw(); drawSide(true); if (S()) { const had = ship[tab]; await load(); if (!had) go(home()); } return; }
       if (S()) return await S().act(act, b, ctx());
       if (act === 'back') return go(side.id && side.kind !== 'contact' ? { kind: 'contact', id: side.id } : home());

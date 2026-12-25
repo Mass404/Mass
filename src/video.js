@@ -1,5 +1,5 @@
 // 剪视频的几样基本活（12-23 从工作台的剪辑工具搬来重写）：看信息、抽帧拼图、找镜头、去空段、按段剪、找鼓点、调响度。
-// 只靠一个 ffmpeg（工具房点「安装」下载官方版，几台电脑各装各的），不用 Python。不碰 electron，测试直接 require。
+// 只靠一个 ffmpeg（设置里点「安装」下载官方版，几台电脑各装各的），不用 Python。不碰 electron，测试直接 require。
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -152,7 +152,7 @@ function make({ bin, limit = 30 * 60e3 }) {
   const running = new Set();
   function exec(name, args, { cwd, raw = false, onData = null } = {}) {
     const dir = bin();
-    if (!dir) throw new Error('这台电脑没装 ffmpeg：请用户去 Mass 的「工具房 → 剪视频」点「安装」');
+    if (!dir) throw new Error('这台电脑没装 ffmpeg：请用户去 Mass 的「设置 → 剪视频」点「安装」');
     return new Promise((ok, no) => {
       const c = spawn(path.join(dir, `${name}.exe`), args, { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       const out = []; let err = '', late = false;

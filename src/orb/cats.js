@@ -9,7 +9,7 @@ window.OrbCats = ui => {
   const day = d => `${+d.slice(5, 7)}月${+d.slice(8)}日`, act = (t, fn, main) => ({ t, fn, main });
 
   // ---------------------------------------------------------------- 数据
-  const D = { now: { open: [], loose: [], stops: [], away: [], busy: {} }, inbox: [], cal: null, projects: [], team: { bots: [], quota: {} }, rel: null, box: null, repos: null };
+  const D = { now: { open: [], loose: [], stops: [], away: [], busy: {} }, inbox: [], cal: null, projects: [], team: { bots: [], quota: {} }, rel: null, box: null, repos: null, ais: null };
   const face = name => { const b = D.team.bots.find(x => x.name === name || x.id === name); return b ? b.look ?? 0 : null; };
   const needsMe = r => (r.status === 'ask' && !r.via) || (r.status !== 'running' && !r.seen);
   const asks = () => D.inbox.filter(r => r.type !== 'brain' && needsMe(r) && !['waiting', 'remote'].includes(r.status));
@@ -27,9 +27,9 @@ window.OrbCats = ui => {
   const details = new Map();
   const detail = w => { if (!details.has(w.id)) details.set(w.id, call(api.work(w.projectId, w.id))); return details.get(w.id); };
   // 工具、仓库点到才读。作废了先接着显示旧的，读到新的再换：装插件时一直在报进度，清空了列表就一闪一闪地没
-  const LAZY = { toolbox: ['box', () => api.toolbox('view', {})], repos: ['repos', () => api.repos('list', {})] }, old = new Set(Object.keys(LAZY));
+  const LAZY = { toolbox: ['box', () => api.toolbox('view', {})], repos: ['repos', () => api.repos('list', {})], ais: ['ais', () => api.ais('view')] }, old = new Set(Object.keys(LAZY));
   const fresh = async type => { if (!old.has(type)) return; old.delete(type); const [key, read] = LAZY[type]; try { D[key] = await call(read()); } catch (e) { old.add(type); throw e; } };
-  const stale = type => { details.clear(); if (LAZY[type]) old.add(type); };
+  const stale = type => { details.clear(); if (LAZY[type]) old.add(type); if (['features', 'synced', 'toolbox'].includes(type)) old.add('ais'); };
 
   // ---------------------------------------------------------------- 在做的：现在做到哪、多久了、插一句、停
   /** 正在跑的那一次：在这台的是运行，在另一台的是单子 */
@@ -113,8 +113,8 @@ window.OrbCats = ui => {
     return { id: `p:${p.id}`, tail: p.open || '', ...(p.open ? { big: { n: p.open, a: '件没做完', b: wn ? `${wn} 件等你` : '', call: true } } : { ico: 0xE73E }), top: [p.open ? '' : '都做完了'], state: wn ? `${wn} 件等你` : '', call: !!wn, text: p.name, more: last ? `${day(last.date)} 发了 ${last.platform || last.name}` : '', level: () => ({ name: p.name, none: '没有没做完的', source: () => D.now.open.filter(w => w.projectId === p.id).sort((a, b) => a.idle - b.idle).map(workItem) }) };
   };
   const repoItem = r => {
-    const n = r.error ? '读不出来' : [r.count && `${r.count} 个没提交`, r.behind && `${r.behind} 个没拉`, r.ahead && r.remote && `${r.ahead} 个没推`].filter(Boolean).join('，') || (r.remote ? '都同步了' : '只在这台电脑上'), run = (op, a) => async () => { const v = await call(api.repos(op, { path: r.path, ...a })); stale('repos'); if (v?.clash) throw new Error('两边都改了，去大窗口里选用哪边'); };
-    return { id: `g:${r.path}`, ico: 0xE943, top: [r.branch, r.auto && '自动提交'], state: n, text: r.name, more: r.error || r.blocked || r.fail || '', acts: r.error || r.blocked ? [] : [...(r.behind ? [act('拉', run('pull'), true)] : []), ...(!r.count && r.ahead && r.remote ? [act('推', run('push'), !r.behind)] : []), ...(r.count ? [act('去提交', () => { ui.big({ page: 'git' }); return 'stay'; })] : [])] };
+    const n = r.shipping?.on ? r.shipping.text : r.error ? '读不出来' : [r.count && `${r.count} 个没提交`, r.behind && `${r.behind} 个没拉`, r.ahead && r.remote && `${r.ahead} 个没推`].filter(Boolean).join('，') || (r.remote ? '都同步了' : '只在这台电脑上'), run = (op, a) => async () => { const v = await call(api.repos(op, { path: r.path, ...a })); stale('repos'); if (v?.clash) throw new Error('两边都改了，去大窗口里选用哪边'); };
+    return { id: `g:${r.path}`, ico: 0xE943, top: [r.branch, r.auto && '自动提交'], state: n, text: r.name, more: r.error || r.blocked || r.shipping?.fail || r.fail || '', acts: r.error || r.blocked || r.shipping?.on ? [] : [...(r.behind ? [act('拉', run('pull'), true)] : []), ...(!r.count && r.ahead && r.remote ? [act('推', run('push'), !r.behind)] : []), ...(r.count ? [act('去提交', () => { ui.big({ page: 'git' }); return 'stay'; })] : r.ship && !r.behind ? [act('去发版', () => { ui.big({ page: 'git' }); return 'stay'; })] : [])] };
   };
   const reposLevel = () => ({ name: '代码仓库', none: '还没有加代码仓库', source: () => [...(D.repos || []).map(repoItem), { id: 'g:+', top: [], ico: 0xE710, text: '加一个文件夹', acts: [act('选文件夹', async () => { const n = await call(api.repos('add', {})); stale('repos'); await ui.show(); if (n === 0) toast('那里没有新的仓库'); })] }], load: () => fresh('repos') });
 
@@ -127,6 +127,15 @@ window.OrbCats = ui => {
       acts: [...(!busy && !ok && o?.setup ? [act(o.state === '要升级' ? '升级' : '安装', op('install', { id: p.id }), true)] : []), ...(p.here ? [act('打开文件夹', () => call(api.toolbox('open', { plugin: p.id })))] : [])],
       go: async () => ({ title: p.name, sub: ok ? '这台电脑能用' : busy ? o.job.step : o?.state || '这台电脑没装', text: [p.what, p.how && `**怎么用** ${p.how}`, p.path && `**文件夹** ${p.path}`].filter(Boolean).join('\n\n'), big: { page: 'box', tab: 'plugins' } }) };
   };
+  // 手上的 AI：能干什么、还剩多少、谁在用；登录、填 key、加一家去大窗口
+  const BY = { codex: api.loginCodex, claude: api.loginClaude, agy: api.loginAgy };
+  const aiItem = e => {
+    const q = e.tone === 'ok' && e.quota?.tight, who = [...new Set([...e.bots, ...e.spare])].join('、'), big = { page: 'ai', id: e.id };
+    const acts = e.login?.active ? [act('打开登录页', () => call(api.loginOpen(e.id)), true)] : BY[e.id] && e.installed && !e.loggedIn && !e.busy ? [act('登录', () => call(BY[e.id]()), true)] : [];
+    return { id: `ai:${e.id}`, ...(q ? { ring: q.left < 15 ? 'low' : 'left', left: q.left, big: { n: q.left, a: '%', b: q.label } } : { ico: 0xE945 }), top: [e.can.join(' ')], state: e.tone === 'off' && e.elsewhere.length ? `${e.elsewhere[0]} 能用` : e.state, call: e.tone === 'bad', text: e.name, more: who || e.fact || e.note || '',
+      acts: [...acts, ...(e.url && e.way !== 'own' ? [act('打开网页', () => call(api.ais('open', { id: e.id })))] : [])], go: async () => ui.big(big) };
+  };
+  const aiLevel = () => ({ name: 'AI', load: () => fresh('ais'), source: () => [...(D.ais?.items || []).map(aiItem), { id: 'ai:+', top: [], ico: 0xE710, text: '加一家', go: async () => ui.big({ page: 'ai' }) }] });
   const brains = () => D.inbox.filter(r => r.type === 'brain');
   async function talk(b) {
     const read = async () => { const v = await call(api.open(b.id)); return v.messages.filter(m => ['user', 'assistant', 'remote'].includes(m.kind) && m.text).slice(-12).map(m => (m.kind === 'user' || m.role === 'user' ? { me: m.text } : { it: m.text })); };
@@ -145,7 +154,7 @@ window.OrbCats = ui => {
       return { id: `b:${b.id}`, face: b.look ?? 0, ...(doing ? { ring: 'work' } : q?.tight ? { ring: q.tight.left < 15 ? 'low' : 'left', left: q.tight.left } : {}), top: [b.model.split('/').pop(), left], text: b.name, more: doing ? `在做：${doing}` : b.here ? '空闲' : `在 ${b.device} 上`, go: () => talk(b) };
     }) },
     { key: 'say', ico: 0xE8BD, name: '说', n: () => '' },
-    { key: 'box', ico: 0xE90F, name: '工具', n: () => '', none: '工具箱是空的', load: () => fresh('toolbox'), items: () => [...(D.box?.plugins?.length ? [{ id: 'k:plugins', tail: D.box.plugins.length, big: { n: D.box.plugins.length, a: '个', b: '' }, top: [], text: '我们的插件', more: D.box.plugins.slice(0, 3).map(x => x.name).join('、'), level: () => ({ name: '插件', source: () => (D.box?.plugins || []).map(plugItem), load: () => fresh('toolbox') }) }] : []), ...(D.box?.kinds || []).map(k => ({ k, l: D.box.items.filter(x => x.kind === k) })).filter(x => x.l.length).map(({ k, l }) => ({ id: `k:${k}`, tail: l.length, big: { n: l.length, a: '样', b: '' }, top: [], text: k, more: l.slice(0, 3).map(x => x.name).join('、'), level: () => ({ name: k, items: l.map(toolItem) }) }))] },
+    { key: 'box', ico: 0xE90F, name: '工具', n: () => '', none: '工具箱是空的', load: () => Promise.all([fresh('toolbox'), fresh('ais').catch(() => {})]), items: () => [...(D.ais ? [(n => ({ id: 'k:ais', tail: n, big: { n, a: '家能用', b: '' }, top: [], text: 'AI', more: D.ais.items.filter(e => e.tone === 'ok').slice(0, 3).map(e => e.name).join('、'), level: aiLevel }))(D.ais.items.filter(e => e.tone === 'ok').length)] : []), ...(D.box?.plugins?.length ? [{ id: 'k:plugins', tail: D.box.plugins.length, big: { n: D.box.plugins.length, a: '个', b: '' }, top: [], text: '我们的插件', more: D.box.plugins.slice(0, 3).map(x => x.name).join('、'), level: () => ({ name: '插件', source: () => (D.box?.plugins || []).map(plugItem), load: () => fresh('toolbox') }) }] : []), ...(D.box?.kinds || []).map(k => ({ k, l: D.box.items.filter(x => x.kind === k) })).filter(x => x.l.length).map(({ k, l }) => ({ id: `k:${k}`, tail: l.length, big: { n: l.length, a: '样', b: '' }, top: [], text: k, more: l.slice(0, 3).map(x => x.name).join('、'), level: () => ({ name: k, items: l.map(toolItem) }) }))] },
     { key: 'rel', ico: 0xE789, name: '发行', n: () => (D.rel?.advice || []).filter(x => x.status === '等你定').length || '', call: true, items: relItems },
     { key: 'brain', ico: 0xE82D, name: '记忆', n: () => brains().length || '', none: '没有待验收的', items: () => brains().map(r => ({
       id: `m:${r.id}`, top: [r.title, ago(r.updatedAt)], text: r.question, more: first(String(r.text).split('\n\n')[1]), acts: [act('通过', () => call(api.brainAccept(r.id)), true), act('不要', () => call(api.brainReject(r.id)))], go: async () => ({ title: r.question, sub: r.title, text: String(r.text).split('\n\n').slice(1).join('\n\n') }) })) },

@@ -124,7 +124,6 @@ async function dataTests() {
   ok('职责、模型、在哪台', ke.duty === '老克的职责' && ke.model === 'ocgo/x' && ke.device === 'Mass-PC' && ke.here);
   ok('什么都没有：空闲、今天 0、没有最近', ke.state === 'idle' && ke.today.cost === 0 && ke.today.done === 0 && !ke.recent.length);
   ok('不给进度、本月这类没有数据源的字段', !('progress' in ke) && !('month' in ke));
-  ok('五张证的脸都不一样', new Set(v.bots.map(b => b.face)).size === 5);
   const { looksFor } = require('../src/teamdata'), ids = Array.from({ length: 13 }, (_, i) => ({ id: `mx${(i * 7919 + 101).toString(36)}` })), look = looksFor(ids), back = looksFor([...ids].reverse());
   ok('星球：十二个以内不重样，和名单先后无关，张张都有图', new Set(v.bots.map(b => b.look)).size === 5 && new Set(Object.values(looksFor(ids.slice(0, 12)))).size === 12 && ids.every(b => look[b.id] === back[b.id] && fs.existsSync(path.join(__dirname, `../assets/team/planet/${look[b.id]}.png`))));
 
@@ -175,23 +174,11 @@ async function dataTests() {
   setRuns('write', []);
 }
 
-async function faceTests() {
-  const faces = async () => Object.fromEntries((await get()).bots.map(b => [b.id, b.face]));
-  const f0 = await faces();
+async function lookTests() {
+  const looks = async () => Object.fromEntries((await get()).bots.map(b => [b.id, b.look])), a = await looks();
   A.store.update(data, 'ke', { name: '老克改名', duty: '', model: 'ocgo/x' });
-  ok('改名不换脸', (await faces()).ke === f0.ke);
+  ok('改名不换星球', (await looks()).ke === a.ke);
   A.store.update(data, 'ke', { name: '老克', duty: '老克的职责', model: 'ocgo/x' });
-  fs.renameSync(path.join(data, 'bots', 'lead'), path.join(root, 'lead-away'));
-  const f1 = await faces();
-  ok('少了一个 bot，别的不换脸', ['ke', 'write', 'nomodel', 'far'].every(id => f1[id] === f0[id]));
-  fs.renameSync(path.join(root, 'lead-away'), path.join(data, 'bots', 'lead'));
-  for (let i = 0; i < 2; i++) addBot(`extra${i}`, `多的${i}`);
-  const f2 = await faces();
-  ok('七个 bot：六张都用上再循环', new Set(Object.values(f2)).size === 6 && Object.values(f2).every(n => n >= 0 && n < 6));
-  ok('新来的不挤掉老的脸', Object.keys(f0).every(id => f2[id] === f0[id]));
-  for (let i = 0; i < 2; i++) fs.rmSync(path.join(data, 'bots', `extra${i}`), { recursive: true });
-  fs.writeFileSync(path.join(userData, 'team-faces.json'), 'null');
-  ok('记脸的文件坏了也照常', Object.keys(await faces()).length === 5);
 }
 
 async function todoTests() {
@@ -448,25 +435,10 @@ async function remoteTests() {
 
 function staticTests() {
   const pkg = read(path.join(SRC, '..', 'package.json')), files = pkg.build.files;
-  ok('打包带 assets/team 和署名', files.includes('assets/team/**/*') && files.includes('assets/CREDITS.md'));
+  ok('打包带星球头像和署名', files.includes('assets/team/planet/**/*') && files.includes('assets/CREDITS.md'));
   ok('开发用的原型删干净了', !fs.existsSync(path.join(SRC, 'dev')) && !files.some(f => f.includes('src/dev')));
-  // 办公室一屏放下：几种窗口、几种人数，都不超出；放大倍率按物理像素取整
-  const Seats = require(path.join(SRC, 'teamseats.js'));
-  const fits = [[760, 644, 1.5, 6], [1060, 864, 1.5, 6], [1400, 1000, 1, 3], [760, 644, 1.5, 8], [1200, 800, 2, 1], [1060, 864, 1, 16]].every(([w, h, dpr, n]) => {
-    const f = Seats.fit(w, h, dpr, n), rows = Math.ceil(n / f.cols);
-    return Number.isInteger(f.k) && f.s === f.k / dpr && f.cols * 52 * f.s <= w && Seats.tall(rows, f.s) <= h;
-  });
-  ok('办公室：常见窗口和人数下宽高都放得下', fits);
-  const one = Seats.fit(1600, 1000, 1, 1);
-  ok('办公室：只有一个人也不放得过大', one.s <= 8);
-  ok('办公室：小窗口人又多，宁可超出也不缩到字看不清', Seats.fit(700, 520, 1, 12).s >= 2.75);
   const html = fs.readFileSync(path.join(SRC, 'index.html'), 'utf8');
   ok('CSP 没放宽', html.includes(`content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:"`));
-  ok('团队入口在「现在」下面', /id="inbox-link"[^\n]*\n\s*<button id="team-link"/.test(html));
-  ok('页面是正式载入的', html.includes('<script src="team.js">') && html.includes('href="team.css"'));
-  const js = fs.readFileSync(path.join(SRC, 'team.js'), 'utf8');
-  ok('team.js 不写内联 style 属性', !/style\s*=|setAttribute\(\s*['"]style/.test(js));
-  for (let i = 1; i <= 6; i++) ok(`头像 ${i} 在`, fs.existsSync(path.join(SRC, '..', 'assets', 'team', 'a', `avatar-${i}.svg`)));
   const app = fs.readFileSync(path.join(SRC, 'app.js'), 'utf8');
   const runBody = app.slice(app.indexOf('function runBody(r)'), app.indexOf('// 派到别台的活能点的操作'));
   const body = new Function('traceCache', 'traceKey', 'traceHtml', 'esc', 'md', 'ico', `${runBody}\nreturn runBody;`)(new Map(), () => '', () => '', String, String, () => '');
@@ -478,7 +450,7 @@ function staticTests() {
   try {
     staticTests();
     await dataTests();
-    await faceTests();
+    await lookTests();
     await todoTests();
     await localTests();
     await twiceTests();

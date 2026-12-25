@@ -9,33 +9,11 @@ const path = require('path');
 const jobs = require('./jobs');
 const projects = require('./projects');
 
-const FACES = 6;
 const OFFLINE_MS = 30 * 60 * 1000;   // 开着的 Mass 每 10 分钟登记一次 lastSeen
 const RECENT = 4;
 
-/** 头像编号记在本机：改名、删别的 bot 都不换脸；新来的拿用得最少的那张 */
-function facesFor(file, bots) {
-  let saved = {};
-  try { saved = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { /* 还没有 */ }
-  const ok = n => Number.isInteger(n) && n >= 0 && n < FACES;
-  const used = Array(FACES).fill(0);
-  for (const b of bots) if (ok(saved[b.id])) used[saved[b.id]]++;
-  let dirty = false;
-  for (const b of bots) {
-    if (ok(saved[b.id])) continue;
-    const n = used.indexOf(Math.min(...used));
-    saved[b.id] = n;
-    used[n]++;
-    dirty = true;
-  }
-  if (dirty) {
-    try { fs.writeFileSync(file, JSON.stringify(saved, null, 2)); } catch (e) { console.error('记团队头像失败', e.message); }
-  }
-  return saved;
-}
-
 const LOOKS = 12;   // assets/team/planet/
-/** 轻界面和球里的样子：一个 bot 一颗星球。按编号算，不用记：两台电脑看到的一样，改名不换，坐满十二颗才重样 */
+/** 头像：一个 bot 一颗星球。按编号算，不用记：两台电脑看到的一样，改名不换，坐满十二颗才重样 */
 function looksFor(bots) {
   const out = {}, used = new Set();
   for (const id of bots.map(b => b.id).sort()) {
@@ -52,7 +30,7 @@ const costOf = u => (Number.isFinite(u?.cost) && u.cost > 0 ? u.cost : null);
 const RUN_KIND = { running: 'run', remote: 'run', ask: 'ask', waiting: 'wait', failed: 'bad', done: 'ok' };
 const JOB_KIND = { queued: 'wait', claimed: 'run', running: 'run', ask: 'ask', done: 'ok', failed: 'bad', lost: 'bad', stopped: 'bad', withdrawn: 'off', abandoned: 'off' };
 
-function make({ dataDir, store, place, canRun, active, chatting, jobQueue, syncOn, syncedAt, firstLineOf, facesFile, offDuty = () => '', now = () => Date.now() }) {
+function make({ dataDir, store, place, canRun, active, chatting, jobQueue, syncOn, syncedAt, firstLineOf, offDuty = () => '', now = () => Date.now() }) {
   const jobList = () => jobs.list(dataDir()).filter(j => !j.unknown);
   const open = j => !jobs.isFinal(dataDir(), j.id);
 
@@ -159,16 +137,16 @@ function make({ dataDir, store, place, canRun, active, chatting, jobQueue, syncO
     const d = dataDir(), start = new Date(now());
     start.setHours(0, 0, 0, 0);
     const isToday = iso => !!iso && new Date(iso) >= start;
-    const bots = store.list(d), faces = facesFor(facesFile(), bots), looks = looksFor(bots);
+    const bots = store.list(d), looks = looksFor(bots);
     const reg = place.registry(d), all = jobList();
     const busy = doing(), nameOf = new Map(openWorks.map(w => [w.id, w]));
     const cards = bots.map(b => ({
       id: b.id, name: b.name, duty: b.duty || '', model: b.model, lead: !!b.lead,
-      device: b.deviceName || '', here: b.here, face: faces[b.id], look: looks[b.id], post: b.post?.id || '',
+      device: b.deviceName || '', here: b.here, look: looks[b.id], post: b.post?.id || '',
       fallback: b.fallback || '', effort: b.effort || '', job: b.post?.job || b.post?.id?.split('-').pop() || (b.jobs || [])[0] || '',
       ...(b.here ? local(b, isToday) : remote(b, all, reg)),
       doing: busy.filter(x => x.bot === b.id).map(x => ({ state: x.state, at: x.at, work: x.work, project: x.project, title: nameOf.get(x.work)?.title || x.title, ...(nameOf.get(x.work)?.s?.who === b.name ? { step: nameOf.get(x.work).s.text } : {}), projectName: nameOf.get(x.work)?.projectName || '', ...(x.off ? { off: true } : {}) })),
-      ...(b.here && b.intern && offDuty(b) ? { state: 'offline', off: offDuty(b) } : {}),   // 免费额度用完：下班，趴在桌上睡
+      ...(b.here && b.intern && offDuty(b) ? { state: 'offline', off: offDuty(b) } : {}),   // 免费额度用完：下班
       ...(b.paused ? { state: 'paused', deny: `「${b.name}」停用了，在人事部复工了才接活` } : {}),
     }));
     cards.sort((a, b) => b.lead - a.lead);
@@ -200,4 +178,4 @@ function taskFor({ project, work }) {
   ].join('\n');
 }
 
-module.exports = { make, facesFor, looksFor, taskFor, OFFLINE_MS };
+module.exports = { make, looksFor, taskFor, OFFLINE_MS };

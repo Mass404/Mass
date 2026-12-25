@@ -1,17 +1,17 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:">
   <title>Mass</title>
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="team.css">
-  <script src="theme.js"></script>
+  <link rel="stylesheet" href="ai.css">
+  <link rel="stylesheet" href="pages.css">
+  <link rel="stylesheet" href="light.css">
 </head>
-<body>
+<body class="g-on g-room lite">
   <aside id="side">
     <button id="inbox-link" class="nav-item"><i class="ico" data-ico="now"></i><span class="nav-label">现在</span><span id="inbox-count" class="count" hidden></span></button>
-    <button id="team-link" class="nav-item"><i class="ico" data-ico="team"></i><span class="nav-label">团队</span></button>
     <button id="hr-link" class="nav-item"><i class="ico" data-ico="team"></i><span class="nav-label">人事部</span></button>
     <button id="cal-link" class="nav-item"><i class="ico" data-ico="clock"></i><span class="nav-label">日历</span></button>
     <button id="brain-link" class="nav-item"><i class="ico" data-ico="brain"></i><span class="nav-label">大脑</span></button>
@@ -45,12 +45,12 @@
       </header>
       <div id="brain-list" class="inbox-list"></div>
     </section>
-    <section id="team" hidden></section>
     <section id="hr" hidden></section>
     <section id="cal" hidden></section>
     <section id="rel" hidden></section>
     <section id="git" hidden></section>
     <section id="box" hidden></section>
+    <section id="ai" hidden></section>
     <section id="project" class="project" hidden></section>
     <section id="chat" hidden>
       <header class="chat-head">
@@ -91,21 +91,6 @@
       <div class="settings-body">
         <header class="settings-head"><h1>设置</h1><button type="button" id="settings-close" class="icon" title="关闭" aria-label="关闭"><i class="ico" data-ico="close"></i></button></header>
 
-        <h2>引擎</h2>
-        <div class="set-row"><span class="set-name">OpenCode Go</span><input id="s-key-ocgo" class="s-key" data-provider="ocgo" type="password" autocomplete="off" placeholder="key"></div><div id="q-ocgo" data-quota="ocgo"></div>
-        <div class="set-row"><span class="set-name">Command Code</span><input id="s-key-cmdcode" class="s-key" data-provider="cmdcode" type="password" autocomplete="off" placeholder="key"></div>
-        <div class="set-row"><span class="set-name">MiniMax</span><span id="s-minimax-use" class="set-value key-note">配音、出图</span><input id="s-key-minimax" class="s-key" data-provider="minimax" type="password" autocomplete="off" placeholder="key"></div>
-        <div class="set-row"><span class="set-name">Monid</span><span id="s-monid-use" class="set-value key-note">看外网，只用免费档</span><input id="s-key-monid" class="s-key" data-provider="monid" type="password" autocomplete="off" placeholder="key"></div>
-        <div class="set-row"><span class="set-name">Gemini API</span><span id="s-gemini-use" class="set-value key-note">只给实习生用</span><input id="s-key-gemini" class="s-key" data-provider="gemini" type="password" autocomplete="off" placeholder="key"></div>
-        <div id="q-minimax" data-quota="minimax"></div><div id="q-cmdcode" data-quota="cmdcode"></div><div id="q-codex" data-quota="codex"></div><div id="q-claude" data-quota="claude"></div>
-        <div class="set-row"><span class="set-name">Codex</span><span id="f-codex-state" class="set-value"></span><button type="button" id="f-codex-act" class="link-quiet"></button></div>
-        <div class="set-row sub" id="f-codex-code-row" hidden><span class="set-name">授权码</span><input id="f-codex-code" autocomplete="off" spellcheck="false"><button type="button" class="link-quiet" data-code="codex">提交</button></div>
-        <div class="set-row"><span class="set-name">Claude Code</span><span id="f-claude-state" class="set-value"></span><button type="button" id="f-claude-act" class="link-quiet"></button></div>
-        <div class="set-row sub" id="f-claude-code-row" hidden><span class="set-name">授权码</span><input id="f-claude-code" autocomplete="off" spellcheck="false"><button type="button" class="link-quiet" data-code="claude">提交</button></div>
-        <div class="set-row"><span class="set-name">Antigravity</span><span id="f-agy-state" class="set-value"></span><button type="button" id="f-agy-act" class="link-quiet"></button></div>
-        <div class="set-row sub" id="f-agy-code-row" hidden><span class="set-name">授权码</span><input id="f-agy-code" autocomplete="off" spellcheck="false"><button type="button" class="link-quiet" data-code="agy">提交</button></div>
-        <div class="set-row model-row"><span class="set-name">模型列表</span><div id="s-models" class="model-box"></div></div>
-
         <h2>数据</h2>
         <div class="set-row"><span class="set-name">数据目录</span><input id="s-data" readonly><button type="button" id="s-data-pick" class="link-quiet">换…</button></div>
         <div class="set-row acts"><span class="set-name">GitHub</span><span id="s-gh-state" class="set-value"></span><span class="set-acts"><button type="button" id="s-gh-act" class="link-quiet"></button><button type="button" id="s-gh-alt" class="link-quiet" hidden></button></span></div>
@@ -119,8 +104,7 @@
 
         <h2>功能</h2>
         <label class="set-row"><span class="set-name">桌面上的球</span><span class="set-value"></span><input type="checkbox" class="switch" id="f-orb"></label>
-        <label class="set-row"><span class="set-name">像素大楼</span><span class="set-value"></span><input type="checkbox" class="switch" id="f-skin"></label>
-        <label class="set-row" id="f-weather-row"><span class="set-name">真实天气</span><span class="set-value">大楼背景跟所在地的天气走</span><input type="checkbox" class="switch" id="f-weather"></label>
+        <label class="set-row"><span class="set-name">时间按所在地</span><span class="set-value" id="f-zone-name"></span><input type="checkbox" class="switch" id="f-zone"></label>
         <div class="set-row"><span class="set-name">剪视频</span><span id="f-video-state" class="set-value"></span><button type="button" id="f-video-act" class="link-quiet">安装</button></div>
         <label class="set-row"><span class="set-name">不息屏</span><span class="set-value"></span><input type="checkbox" class="switch" id="f-awake"></label>
         <label class="set-row"><span class="set-name">浏览器</span><span class="set-value"><select id="f-browser-site" title="要登录的网站"><option value="https://x.com/login">X</option><option value="https://creator.xiaohongshu.com/login">小红书</option><option value="https://mp.weixin.qq.com/">公众号</option><option value="https://www.xiaoheihe.cn/">小黑盒</option><option value="https://passport.bilibili.com/login">B站</option><option value="https://creator.douyin.com/">抖音</option><option value="https://studio.youtube.com/">YouTube</option><option value="https://www.reddit.com/login">Reddit</option><option value="https://partner.steamgames.com/">Steamworks</option><option value="">空白页（自己输网址）</option></select> <button type="button" id="f-browser-login" class="link-quiet">登录</button></span><input type="checkbox" class="switch" id="f-browser"></label>
@@ -152,7 +136,7 @@
     <form method="dialog" id="bot-form">
       <h2 id="bot-dialog-title" class="bd-title"></h2>
       <div class="bd-tabs" role="tablist"><button type="button" class="bd-tab" data-page="gear" aria-pressed="true">装备</button><button type="button" class="bd-tab" data-page="set" aria-pressed="false">设置</button></div>
-      <!-- 装备页（12-18 照定调图 A 浅木框）：职业徽章、小人和名字横幅、身上、工具房、说明条、边界和说话 -->
+      <!-- 装备页：职业、头像和名字、身上、能装的、说明条、边界和说话 -->
       <div class="bd-page" data-page="gear">
         <div id="f-post" class="bd-post" hidden></div>
         <div id="f-jobs" class="bd-badges"></div>
@@ -219,9 +203,6 @@
   <script src="textlinks.js"></script>
   <script src="app.js"></script>
   <script src="stepsui.js"></script>
-  <script src="teamseats.js"></script>
-  <script src="office.js"></script>
-  <script src="team.js"></script>
   <script src="quotaui.js"></script>
   <script src="postsui.js"></script>
   <script src="hr.js"></script>
@@ -230,8 +211,8 @@
   <script src="releaseui.js"></script>
   <script src="gitui.js"></script>
   <script src="boxui.js"></script>
+  <script src="aiui.js"></script>
   <script src="desk.js"></script>
   <script src="shell.js"></script>
-  <script src="game.js"></script>
 </body>
 </html>

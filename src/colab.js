@@ -258,7 +258,7 @@ function make({ dir, cli, xfer, config, notify = () => {}, now = () => Date.now(
     if (Object.keys(st.machines).length && now() - lastUse > 60e3) { await usage(); save(); }
     if (c.cap > 0 && spent() >= c.cap && Object.keys(st.machines).length) {
       for (const r of Object.values(running)) r.stop?.(`今天的点数到上限 ${c.cap} 了，停了`);
-      if (lost !== today()) { lost = today(); notify('cap', `Colab 今天花了 ${spent()} 点，到上限 ${c.cap} 了，机器都关了。要接着跑就去工具房改上限。`); }
+      if (lost !== today()) { lost = today(); notify('cap', `Colab 今天花了 ${spent()} 点，到上限 ${c.cap} 了，机器都关了。要接着跑就去设置里改上限。`); }
     }
     for (const q of queue()) {
       if (fs.existsSync(path.join(q.box, `${q.id}.cancel`))) { finish(q, 130, '取消了'); continue; }

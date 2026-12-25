@@ -163,7 +163,7 @@
       }
       if (act === 'work') {
         const p = findProject(b.dataset.p); if (!p) return toast('那个项目不在了');
-        window.MassGame?.go(p.room === 'dev' ? 'dev' : p.room, p.id); return openProject(p.id, b.dataset.w);
+        return openProject(p.id, b.dataset.w);
       }
       if (day && editing && !b) {   // 正在填：点哪天就是哪天
         page.querySelector('.cal-form [name=date]').value = day.dataset.d; picked = day.dataset.d; return draw();

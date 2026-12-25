@@ -26,7 +26,7 @@ const err = async f => { try { await f(); return ''; } catch (e) { return e.mess
   ok('bin 是指到本机文件夹的链接', fs.lstatSync(bin).isSymbolicLink() && fs.realpathSync(bin) === fs.realpathSync(path.join(home, 'python')));
   ok('不用装的不接 bin', !fs.existsSync(path.join(code, 'draw', 'bin')));
   const call = (id, ...a) => spawnSync('cmd.exe', ['/d', '/c', path.join(home, 'cmd', `${id}.cmd`), ...a], { encoding: 'utf8' });
-  ok('Python 没装就跑：说去哪装', call('draw', 'a').status === 1 && /工具房/.test(call('draw', 'a').stderr));
+  ok('Python 没装就跑：说去哪装', call('draw', 'a').status === 1 && /「工具」页/.test(call('draw', 'a').stderr));
   const r = await p.install('python');
   ok('装好：记下版本，靠它的也能用了', r.state === '好了' && !r.job.error && p.one('draw').state === '好了' && beats > 1, JSON.stringify(r));
   const o = call('draw', '一个 空格', '中文'); ok('命令：参数原样传进去，中文不乱', o.stdout.trim() === '一个 空格|中文' && o.status === 0, JSON.stringify([o.stdout, o.stderr]));
@@ -47,11 +47,11 @@ const err = async f => { try { await f(); return ''; } catch (e) { return e.mess
   execFileSync('git', ['init', '-q'], { cwd: data }); fs.writeFileSync(path.join(data, '.gitignore'), sync.IGNORE); execFileSync('git', ['add', '-A'], { cwd: data, stdio: 'ignore' });
   const files = execFileSync('git', ['ls-files'], { cwd: data, encoding: 'utf8' });
   ok('同步只带代码，不带环境和缓存', /plugins\/draw\/draw\.py/.test(files) && !/\/bin\/|\/bin$|huge|pycache/m.test(files), files);
-  // 工具房
+  // 「工具」页
   T.writePlugins ? T.writePlugins(data, [{ id: 'draw', name: '画图', group: '画面', what: '画', how: '{run} 后面跟参数', at: {} }]) : fs.writeFileSync(T.plugFile(data), JSON.stringify([{ id: 'draw', name: '画图', group: '画面', what: '画', how: '{run} 后面跟参数', at: {} }]));
   const said = await T.act(data, { action: 'get', id: 'draw' }, { who: 'x', device: 'pc1', own: p.one });
   ok('bot 看到的是这台能直接跑的命令', said.includes(path.join(home, 'cmd', 'draw.cmd') + ' 后面跟参数'), said);
-  ok('还没装好的，bot 知道要请用户点', (fs.rmSync(path.join(home, 'python', 'version.txt')), /请用户在工具房/.test(await T.act(data, { action: 'get', id: 'draw' }, { who: 'x', device: 'pc1', own: p.one }))), said);
+  ok('还没装好的，bot 知道要请用户点', (fs.rmSync(path.join(home, 'python', 'version.txt')), /请用户在「工具」页/.test(await T.act(data, { action: 'get', id: 'draw' }, { who: 'x', device: 'pc1', own: p.one }))), said);
   p.stop(); fs.rmSync(tmp, { recursive: true, force: true });
   console.log(fail ? `${fail} 条没过` : '全过'); process.exit(fail ? 1 : 0);
 })();

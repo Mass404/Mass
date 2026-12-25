@@ -1,6 +1,5 @@
-/* 轻界面：左边一列字，右边是页面。大楼的样式和图都不加载，布局沿用 rooms.css。
-   规矩：整个界面只有一种颜色会喊你，就是红（等你的、出错的）；其余全是墨色深浅。没有框、没有底图、没有投影。
-   像素只留在 bot 的脸上。 */
+/* 底色、字色、左栏和各页的样子。只有这一套界面（像素大楼 12-25 拆了）；g-on、g-room 是那时留下的类名，pages.css 还按它们认。
+   规矩：整个界面只有一种颜色会喊你，就是红（等你的、出错的）；其余全是墨色深浅。没有框、没有底图、没有投影。 */
 :root[data-theme="light"] {
   --bg: light-dark(#fcfdfd, #181d21); --side: light-dark(#eef1f3, #1f252a); --card: var(--bg); --field: light-dark(#eef1f3, #242b31);
   --hover: light-dark(#e2e7ea, #2a3238); --line: light-dark(#dfe5e8, #2c353b);
@@ -19,7 +18,7 @@ body.lite, body.lite :is(button, input, textarea, select), body.lite dialog :is(
 .lite #side { padding: 14px 10px 0; gap: 0; overflow: auto; scrollbar-width: none; }
 .lite .nav-item { flex: none; width: 100%; margin: 0; padding: 5px 10px; color: var(--ink); }
 .lite .nav-item .ico { display: none; }
-.lite :is(.nav-item, .bot-item).active, .lite[data-view="rel"] #rel-link, .lite[data-view="box"] #box-link { background: var(--hover); font-weight: 600; }
+.lite :is(.nav-item, .bot-item).active, .lite[data-view="rel"] #rel-link, .lite[data-view="box"] #box-link, .lite[data-view="ai"] #ai-link { background: var(--hover); font-weight: 600; }
 .lite #inbox-count { color: var(--call); font-size: 13px; }
 .lite .side-group { flex: none; display: flex; align-items: center; justify-content: space-between; height: 28px; margin: 14px 0 2px; padding: 0 4px 0 10px; font-size: 12px; color: var(--muted); }
 .lite .side-group .icon { width: 24px; height: 24px; opacity: 1; }
@@ -79,7 +78,7 @@ body.lite .button { border-radius: 6px; } body.lite .button:not(.primary) { back
 body.lite .chip-btn { border: 0; border-radius: 6px; background: var(--field); color: var(--ink); } body.lite .chip-btn.primary { background: var(--ink); color: var(--bg); }
 
 /* ---------------------------------------------------------------- 一页一页的小差别 */
-body.lite.g-room #main > :is(#cal, #rel, #git, #box):not([hidden]) { flex: 1; padding: 16px 28px 16px; }
+body.lite.g-room #main > :is(#cal, #rel, #git, #box, #ai):not([hidden]) { flex: 1; padding: 16px 28px 16px; }
 body.lite #main .cal-row { height: 56px; } body.lite .cal-dot { border-radius: 50%; background: var(--line); }
 body.lite .cal-d.today .cal-n b { border-radius: 4px; background: var(--ink); color: var(--bg); } body.lite .cal-d.on { background: var(--field); }
 body.lite #main .cal-e { border-radius: 4px; background: var(--hover); } body.lite #main .cal-e.late { background: none; color: var(--call); } body.lite #main :is(.cal-e.done, .cal-e.sent) { background: none; }
@@ -93,11 +92,11 @@ body.lite .hr-row { grid-template-columns: 18px 32px 4.6em minmax(5em, .8fr) min
 body.lite .hr-face { width: 32px; height: 32px; background: none; box-shadow: none; } body.lite .hr-check { width: 14px; height: 14px; border-radius: 4px; background: none; box-shadow: inset 0 0 0 1px var(--muted); } body.lite .hr-check[aria-pressed="true"] { background: var(--ink); }
 body.lite .hr-name { text-decoration: none; font-weight: 600; } body.lite :is(.hr-cell, .hr-effort-tag) { box-shadow: none !important; background: none; color: var(--ink); } body.lite .hr-cell:hover { background: var(--hover); border-radius: 4px; }
 body.lite .hr-pop { border-radius: 8px; background: var(--bg); box-shadow: 0 0 0 1px var(--line), 0 6px 20px rgb(0 0 0 / .12); }
-body.lite .settings-body { scrollbar-width: none; } body.lite :is(.mv-row, .mv-few) i { border-radius: 4px; background: var(--field); }
+body.lite .settings-body { scrollbar-width: none; }
 body.lite #brain-list { overflow: auto; scrollbar-width: none; } body.lite #main .brain-item .run-row { min-height: 36px; padding: 0; }
 body.lite :is(.log, .proj-body, .cal-list, .panel, .memory) { scrollbar-width: none; }
 body.lite dialog { border: 0; border-radius: 10px; background: var(--bg); color: var(--ink); box-shadow: 0 0 0 1px var(--line), 0 12px 40px rgb(0 0 0 / .2); } body.lite dialog::backdrop { background: rgb(10 16 20 / .35); }
-body.lite :is(#rel, #box, #git) .cal-head > [data-act="home"], body.lite #f-weather-row { display: none; }   /* 没有房间可回；天气是大楼背景用的 */
+
 /* 额度：细条，只有快用完的才红 */
 body.lite :is(.q-row, .q-lines) { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 16px; padding: 0; } body.lite :is(.q-cell, .q-line) { display: flex; flex: none; align-items: center; gap: 6px; min-height: 22px; white-space: nowrap; }
 body.lite .q-bar { display: inline-block; width: 44px; height: 4px; min-width: 0; padding: 0; border-radius: 2px; background: var(--line); box-shadow: none; overflow: hidden; } body.lite .q-bar u { display: block; height: 100%; background: var(--muted); } body.lite .q-bar.low u { background: var(--call); }

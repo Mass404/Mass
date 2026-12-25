@@ -25,7 +25,7 @@ async function uploads(tmp) {
   ok('没传完先不记', up.waiting() && !up.collect().length && !U.builds(data).length);
   put(path.join(local, run + '.done.json'), JSON.stringify({ build: '777', version: '1.5', commit: 'abc' })); up.collect(); up.collect();
   ok('传完自己记一条，只记一次，临时文件清掉', U.builds(data).length === 1 && U.targets(data, 'pc')[0].last.build === '777' && !up.waiting());
-  ok('没装 butler：说去哪装', /工具房/.test(await err(() => up.itch(itch, false))));
+  ok('没装 butler：说去哪装', /「工具」页/.test(await err(() => up.itch(itch, false))));
   // 真的跑一次 itch 那条路，butler 换成假的
   put(path.join(tmp, 'butler', 'itchpush.ps1'), '\uFEFFparam($Butler,$Game,$Target,$Channel,[switch]$Export,[switch]$Demo,[switch]$Login)\n[Console]::OutputEncoding=New-Object Text.UTF8Encoding($false)\nWrite-Host "推 $Target $Channel $Demo $Export"\nif($env:SHIP_BAD){Write-Host "没登录"; exit 3}\nWrite-Host "| windows-demo | #1 | √ #2596014 | 1.5 |"\n');
   const it = U.make({ dataDir: () => data, device: () => 'pc', local: () => local, tool: () => 'b.exe', script: (i, f) => path.join(tmp, i, f) });
