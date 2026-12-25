@@ -57,9 +57,21 @@ void main(){
   col+=((h1(vec3(gl_FragCoord.xy,1.))-.5)/255.)*max(body,min(1.,(1.-pass)*12.));
   gl_FragColor=vec4(max(col,0.)+sky*pass*cover,mix(1.-pass,1.,cover));
 }`;
-  // 把截到的一屏抄进来，鼠标那一小块用两边的画面抹平：不然鼠标靠近时会看到两个
-  const COPY = `precision highp float; uniform vec2 WH; uniform vec4 CUT; uniform sampler2D FROM;
-void main(){ vec2 c=gl_FragCoord.xy; if(c.x>CUT.x&&c.x<CUT.z&&c.y>CUT.y&&c.y<CUT.w) gl_FragColor=vec4(mix(texture2D(FROM,vec2(CUT.x,c.y)/WH).rgb,texture2D(FROM,vec2(CUT.z,c.y)/WH).rgb,(c.x-CUT.x)/(CUT.z-CUT.x)),1.); else gl_FragColor=vec4(texture2D(FROM,c/WH).rgb,1.); }`;
+  // 把截到的一屏抄进来，只是不要鼠标：它盖过的地方用它来之前的画面。后面的东西同时变了（在滚页面），旧画面对不上，才用四周的底色补上。
+  // 不能拿边上的颜色横着拉过去：压着字就是一道道黑线（用户 12-25：「鼠标移过去有黑线」）
+  const TRAIL = 18, COPY = `precision highp float; uniform vec2 WH, PATH[18]; uniform vec4 RECT; uniform float Q, HAVE; uniform sampler2D FROM, OLD;
+bool under(vec2 c){
+  for(int i=0;i<17;i++){ vec2 a=PATH[i],d=PATH[i+1]-a+1e-3,s=(c-vec2(20.,25.)*Q-a)/d,e=(c+13.*Q-a)/d,lo=min(s,e),hi=max(s,e); if(max(max(lo.x,lo.y),0.)<=min(min(hi.x,hi.y),1.)) return true; }
+  return false; }
+vec2 rim(float t){ float k=fract(t)*2.-1.; vec2 e=t<1.?vec2(k,-1.):t<2.?vec2(1.,k):t<3.?vec2(-k,1.):vec2(-1.,-k); return clamp((RECT.xy+RECT.zw)*.5+e*((RECT.zw-RECT.xy)*.5+2.),vec2(.5),WH-.5); }   // 盖过的那一片外面一圈
+void main(){
+  vec2 c=gl_FragCoord.xy; vec3 now=texture2D(FROM,c/WH).rgb; gl_FragColor=vec4(now,1.);
+  if(RECT.z<=RECT.x||c.x<RECT.x||c.x>RECT.z||c.y<RECT.y||c.y>RECT.w||!under(c)) return;
+  float gone=0.; vec3 fill=vec3(0.);
+  for(int n=0;n<4;n++){ float all=0.; vec3 sum=vec3(0.);   // 头一遍是平均，后面几遍往占多数的颜色靠：补上去的是底色，不掺字的黑
+    for(int i=0;i<40;i++){ vec2 q=rim(float(i)/10.); vec3 k=texture2D(FROM,q/WH).rgb,d=k-fill; float w=(n==0?1.:exp(-dot(d,d)*(n==1?6.:40.)))/(dot(q-c,q-c)+900.); sum+=k*w; all+=w; if(n==0) gone+=step(.08,distance(k,texture2D(OLD,q/WH).rgb)); }
+    if(HAVE>.5&&gone<3.){ gl_FragColor=vec4(texture2D(OLD,c/WH).rgb,1.); return; } fill=sum/max(all,1e-9); }
+  gl_FragColor=vec4(fill,1.); }`;
   // 球后面那一块缩成 24×24，拿来比变了没有
   const TINY = `precision highp float; uniform vec4 BOX; uniform sampler2D FROM;
 void main(){ vec3 s=vec3(0.); for(int y=0;y<4;y++) for(int x=0;x<4;x++) s+=texture2D(FROM,mix(BOX.xy,BOX.zw,(gl_FragCoord.xy-.5+(vec2(x,y)+.5)/4.)/24.)).rgb; gl_FragColor=vec4(s/16.,1.); }`;
@@ -72,7 +84,7 @@ void main(){ vec3 s=vec3(0.); for(int y=0;y<4;y++) for(int x=0;x<4;x++) s+=textu
     const open = spring(0, 92, 16), size = spring(1, 240, 20), lx = spring(0, 60, 9), ly = spring(0, 60, 9);
     const soft = { work: [0, 0], you: [0, 0], bx: [0, 0], by: [.46, .46], t: [.35, .35], see: [0, 0], reach: [FAR, FAR] }, marks = new Float32Array(8), want = new Float32Array(8);
     const disc = canvas.parentNode;
-    let gl = null, P = null, tex = null, got = null, small = null, was = null, spot = null, stirred = false, here = true, clock = 20, z = 1, riding = null, last = 0, timer = 0, frame = 0, off = { x: 0, y: 0 }, drawn = 0;
+    let gl = null, P = null, tex = null, got = null, small = null, was = null, stirred = false, here = true, clock = 20, z = 1, riding = null, last = 0, timer = 0, frame = 0, off = { x: 0, y: 0 }, drawn = 0;
     function start() {
       gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, powerPreference: 'low-power' }); disc.classList.toggle('flat', !gl); if (!gl) return;   // 没有显卡：给一块黑的圆，照样能用
       const add = (type, text) => { const s = gl.createShader(type); gl.shaderSource(s, text); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) console.error('黑洞没画成', gl.getShaderInfoLog(s)); return s; };
@@ -84,7 +96,7 @@ void main(){ vec3 s=vec3(0.); for(int y=0;y<4;y++) for(int x=0;x<4;x++) s+=textu
       gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
       const sheet = () => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v); return t; };
       const board = (t, w, h) => { gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); gl.bindFramebuffer(gl.FRAMEBUFFER, null); return f; };
-      tex = sheet(); got = { t: sheet(), w: 0, h: 0, f: null, board }; small = { t: sheet(), px: new Uint8Array(24 * 24 * 4) }; small.f = board(small.t, 24, 24); was = null; soft.see[0] = soft.see[1] = 0;
+      tex = sheet(); got = { t: sheet(), w: 0, h: 0, f: null, spare: { t: sheet(), f: null }, board }; small = { t: sheet(), px: new Uint8Array(24 * 24 * 4) }; small.f = board(small.t, 24, 24); was = null; soft.see[0] = soft.see[1] = 0;
       gl.bindTexture(gl.TEXTURE_2D, got.t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
     }
     canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); gl = null; }); canvas.addEventListener('webglcontextrestored', () => { start(); kick(); });
@@ -154,13 +166,17 @@ void main(){ vec3 s=vec3(0.); for(int y=0;y<4;y++) for(int x=0;x<4;x++) s+=textu
       },
       /** 亮的那一边朝哪：弧度，屏幕上的方向（往下是正） */
       beam(a, k = .46) { const x = set(soft.bx, Math.cos(a) * k), y = set(soft.by, -Math.sin(a) * k); if (x || y) kick(); },
-      /** 来了一帧桌面：抄进来（鼠标那块不抄），看看球后面变了没有 */
-      sky(pic, mouse) {
+      /** 来了一帧桌面：抄进来，看看球后面变了没有。trail 是鼠标刚才这一小会儿走过的地方，最后一个是现在：画面比鼠标慢一点，所以这一路都算 */
+      sky(pic, trail) {
         const w = pic.displayWidth, h = pic.displayHeight; if (!gl || !w) return false;
         gl.bindTexture(gl.TEXTURE_2D, tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, pic);
-        if (got.w !== w || got.h !== h) { if (got.f) gl.deleteFramebuffer(got.f); Object.assign(got, { w, h, f: got.board(got.t, w, h) }); }
-        const q = w / screen.width, box = mouse && [(mouse.x - home.x) * q, (mouse.y - home.y) * q], cut = box ? [Math.min(box[0], spot?.[0] ?? box[0]) - 13 * q, Math.min(box[1], spot?.[1] ?? box[1]) - 13 * q, Math.max(box[0], spot?.[0] ?? box[0]) + 20 * q, Math.max(box[1], spot?.[1] ?? box[1]) + 25 * q] : [0, 0, 0, 0]; spot = box;
-        gl.bindTexture(gl.TEXTURE_2D, tex); gl.useProgram(P.copy.p); gl.bindFramebuffer(gl.FRAMEBUFFER, got.f); gl.viewport(0, 0, w, h); gl.uniform2f(P.copy.u.WH, w, h); gl.uniform4f(P.copy.u.CUT, ...cut); gl.drawArrays(gl.TRIANGLES, 0, 3);
+        const have = got.w === w && got.h === h && !!was; if (got.w !== w || got.h !== h) { for (const b of [got, got.spare]) { if (b.f) gl.deleteFramebuffer(b.f); b.f = got.board(b.t, w, h); } got.w = w; got.h = h; }
+        const q = w / screen.width, way = (trail || []).slice(-TRAIL).map(p => [(p.x - home.x) * q, (p.y - home.y) * q]), xs = way.map(p => p[0]), ys = way.map(p => p[1]), u = P.copy.u;
+        const old = got.t, next = got.spare; got.spare = { t: old, f: got.f }; got.t = next.t; got.f = next.f;   // 两张换着用：抄这一张的时候要看上一张
+        gl.useProgram(P.copy.p); gl.uniform1i(u.FROM, 0); gl.uniform1i(u.OLD, 1); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, old); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.uniform2f(u.WH, w, h); gl.uniform1f(u.Q, q); gl.uniform1f(u.HAVE, have ? 1 : 0); gl.uniform4f(u.RECT, ...(way.length ? [Math.min(...xs) - 13 * q, Math.min(...ys) - 13 * q, Math.max(...xs) + 20 * q, Math.max(...ys) + 25 * q] : [0, 0, 0, 0]));
+        gl.uniform2fv(u.PATH, new Float32Array(Array.from({ length: TRAIL }, (_, i) => way[i] || way.at(-1) || [0, 0]).flat()));
+        gl.bindFramebuffer(gl.FRAMEBUFFER, got.f); gl.viewport(0, 0, w, h); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0);
         const s = onScreen(88); gl.bindTexture(gl.TEXTURE_2D, got.t); gl.useProgram(P.tiny.p); gl.bindFramebuffer(gl.FRAMEBUFFER, small.f); gl.viewport(0, 0, 24, 24); gl.uniform4f(P.tiny.u.BOX, s.x - s.rx, s.y - s.ry, s.x + s.rx, s.y + s.ry); gl.drawArrays(gl.TRIANGLES, 0, 3);
         gl.readPixels(0, 0, 24, 24, gl.RGBA, gl.UNSIGNED_BYTE, small.px); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         let d = 0; if (was) for (let i = 0; i < small.px.length; i++) d += Math.abs(small.px[i] - was[i]) > 3; const changed = !was || d > 0; was = small.px.slice();

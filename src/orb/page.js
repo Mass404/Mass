@@ -16,12 +16,12 @@
     if (e.zoom !== Z) { Z = e.zoom; document.documentElement.style.zoom = Z; } const p = { x: e.at.x / Z, y: e.at.y / Z }; Object.assign(at, p); body.style.setProperty('--bx', `${p.x - C}px`); body.style.setProperty('--by', `${p.y - C}px`); hole.at(p.x - C, p.y - C, e.home, Z);
   }
   // 它后面的桌面：小的时候一直看着，好把它折弯；开着的时候不看
-  let mouse = null, shown = null;
-  const sky = window.Behind({ ask: async () => { const r = await orb('look'); return r.ok ? r.value : null; }, seen: v => hole.sky(v, mouse), gone: () => hole.blind(), busy: on => { clearTimeout(calmer); if (on) hole.tight(true); else settleDown(); } });
+  let shown = null;
+  const sky = window.Behind({ ask: async () => { const r = await orb('look'); return r.ok ? r.value : null; }, seen: async v => { const r = await orb('trail'); return hole.sky(v, r.ok ? r.value : null); }, gone: () => hole.blind(), busy: on => { clearTimeout(calmer); if (on) hole.tight(true); else settleDown(); } });
   let calmer = 0; const settleDown = () => { clearTimeout(calmer); calmer = setTimeout(() => { if (!press.on) hole.tight(false); }, 160); };
   /** 手到哪了（屏幕上的位置）；离球远了是 null */
   function hand(p) {
-    mouse = p; if (press.on || isOpen) return; if (!p) return hole.lean(0, 0);
+    if (press.on || isOpen) return; if (!p) return hole.lean(0, 0);
     const x = (p.x - screenX) / Z - at.x, y = (p.y - screenY) / Z - at.y, d = Math.hypot(x, y) || 1, k = Math.min(1, d / 40) * Math.max(0, 1 - d / 240); hole.lean(x / d * k, y / d * k);
   }
   /** 黑洞跟着球一起大一点、小一点 */
@@ -36,7 +36,7 @@
   const glow = () => hole.state(working().length, count(), CATS.map(c => !!c.call && c.n() > 0));
   const press = { on: false, moved: false, x: 0, y: 0 };
   $('#ball').addEventListener('pointerdown', e => { if (e.button) return; Object.assign(press, { on: true, moved: false, x: e.screenX, y: e.screenY, px: e.screenX, py: e.screenY, t: performance.now(), wx: screenX, wy: screenY }); e.currentTarget.setPointerCapture(e.pointerId); });
-  $('#ball').addEventListener('pointermove', e => { if (!press.on) return; const x = e.screenX - press.x, y = e.screenY - press.y; if (!press.moved && Math.hypot(x, y) < 5) return; press.moved = true; mouse = { x: e.screenX, y: e.screenY }; orb('drag', { x, y }); hole.tight(true); hole.follow({ x: press.wx + x, y: press.wy + y }); const t = performance.now(), dt = Math.max(8, t - press.t); press.t = t; hole.lean((e.screenX - press.px) / dt * -.9, (e.screenY - press.py) / dt * -.9); press.px = e.screenX; press.py = e.screenY; clearTimeout(press.rest); press.rest = setTimeout(() => hole.lean(0, 0), 90); });
+  $('#ball').addEventListener('pointermove', e => { if (!press.on) return; const x = e.screenX - press.x, y = e.screenY - press.y; if (!press.moved && Math.hypot(x, y) < 5) return; press.moved = true; orb('drag', { x, y }); hole.tight(true); hole.follow({ x: press.wx + x, y: press.wy + y }); const t = performance.now(), dt = Math.max(8, t - press.t); press.t = t; hole.lean((e.screenX - press.px) / dt * -.9, (e.screenY - press.py) / dt * -.9); press.px = e.screenX; press.py = e.screenY; clearTimeout(press.rest); press.rest = setTimeout(() => hole.lean(0, 0), 90); });
   $('#ball').addEventListener('pointerup', () => { press.on = false; if (press.moved) { orb('drop'); sky.wake(); } });
   $('#ball').addEventListener('click', () => { if (!press.moved) said ? tap() : show(); press.moved = false; });
   for (const e of ['pointerenter', 'pointerleave', 'pointerdown', 'pointerup', 'pointercancel']) $('#ball').addEventListener(e, () => { if (e === 'pointercancel') press.on = false; fit(); });

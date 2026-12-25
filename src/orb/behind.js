@@ -18,7 +18,7 @@
         for (;;) {
           const { value: f, done } = await r.read(); if (done) break; if (me !== turn) { f.close(); return; }
           const t = performance.now(), gap = t < until ? 0 : using ? SOME.use : here ? SOME.still : SOME.away; wait = 1000;
-          try { if (!asleep && t >= blind && t - last >= gap - 20) { last = t; used++; size = [f.displayWidth, f.displayHeight]; if (seen(f)) until = t + HOLD; } } finally { f.close(); } settle(t);
+          try { if (!asleep && t >= blind && t - last >= gap - 20) { last = t; used++; size = [f.displayWidth, f.displayHeight]; if (await seen(f)) until = t + HOLD; } } finally { f.close(); } settle(t);
         }
       } catch { /* 下面一起收拾 */ }
       if (me === turn && on) fail();

@@ -48,6 +48,8 @@ async function windowSide() {
   ok('小的时候自己不进截屏', w.unseen === true); ok('手不在球上：整个窗口点得穿', w.through === true);
   E.hand = { x: mid.x + 10, y: mid.y }; await wait(200); ok('手到球上：接得住', w.through === false); ok('手在旁边：告诉页面在哪', told('hand').at(-1)?.at?.x === mid.x + 10);
   E.hand = { x: mid.x - 70, y: mid.y }; await wait(200); ok('手在折弯的那一圈上：点到的是后面的东西', w.through === true); E.hand = { x: 100, y: 100 }; await wait(200); ok('手走远了：也说一声', told('hand').at(-1)?.at === null);
+  E.hand = { x: 300, y: 300 }; o.act('trail'); E.hand = { x: 340, y: 300 }; const way = o.act('trail'); ok('鼠标走过的地方报得出来，最后一个是现在', way.at(-1).x === 340 && way.some(p => p.x === 300) && way.length <= 18, JSON.stringify(way));
+  await wait(620); ok('半秒以前的不再算', o.act('trail').every(p => p.x === 340)); E.hand = { x: 100, y: 100 };
   ok('只有一块屏：不用问系统（问一次要卡两三秒）', await o.act('look') === 'screen:0:0' && E.asked === 0);
   E.displays.push({ id: 9, bounds: { x: 1707, y: 0 }, size: { width: 1920, height: 1080 }, workArea: { x: 1707, y: 0, width: 1920, height: 1040 } }); ok('两块屏：看球在的那块，只问一次', await o.act('look') === 'screen:0:0' && await o.act('look') === 'screen:0:0' && E.asked === 1); E.displays.pop();
   E.power['lock-screen'](); E.power['unlock-screen'](); ok('锁屏就不看了，解锁再看', told('lock').map(x => x.on).join() === 'true,false');

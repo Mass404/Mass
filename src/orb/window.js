@@ -32,7 +32,7 @@ function make({ preload, file, onBig, onOpen = () => {}, menu, electron = requir
   const { BrowserWindow, screen, Menu, powerMonitor } = electron;
   let win = null, ball = null, at = { x: SIZE / 2, y: SIZE / 2 }, open = false, drag = null, hidden = false, stopped = false;
   let said = null, bubble = null, timer = 0;   // 球旁边冒的那一句；它占的方块
-  let eye = 0, through = null, near = false, here = true, using = false, ticks = 0, seen = '', screens = null;   // 看手在哪的钟；现在接不接鼠标
+  let eye = 0, through = null, near = false, here = true, using = false, ticks = 0, seen = '', screens = null, trail = [];   // 看手在哪的钟；现在接不接鼠标
   let z = 1, size = SIZE;   // 现在放大几倍、窗口多大
   const alive = () => !!win && !win.isDestroyed();
   const tell = body => { if (alive()) win.webContents.send('orb', body); };
@@ -40,17 +40,19 @@ function make({ preload, file, onBig, onOpen = () => {}, menu, electron = requir
   const area = p => screen.getDisplayNearestPoint({ x: Math.round(p.x), y: Math.round(p.y) }).workArea;
   const home = () => { const d = screen.getDisplayNearestPoint({ x: Math.round(ball.x), y: Math.round(ball.y) }); return { home: { x: d.bounds.x, y: d.bounds.y }, screen: d.id, zoom: z }; };
   const pass = on => { if (through === on || !alive()) return; through = on; win.setIgnoreMouseEvents(on); };
+  /** 鼠标刚才这一小会儿走过哪些地方：截来的画面里带着鼠标，还比真事慢 0.2 秒左右（12-25 量的），要照着这一路抹掉 */
+  function step() { const p = screen.getCursorScreenPoint(), t = Date.now(); trail = trail.filter((x, i) => t - x.t < 500 || i === trail.length - 1).slice(-17); trail.push({ x: p.x, y: p.y, t }); return p; }
   /** 手在哪：在球上、在那句话上才接鼠标；在附近就告诉页面，盘会歪过去一点。不用系统的鼠标钩子：主进程一忙，整台电脑的鼠标都会跟着卡 */
   function feel() {
     clearTimeout(eye); if (!alive() || hidden || stopped) return;
     if (++ticks % 4 === 0) { const u = powerMonitor.getSystemIdleTime() < 2 && !open; if (u !== using) { using = u; tell({ type: 'use', on: u }); } }
     if (ticks % 40 === 0) { const h = powerMonitor.getSystemIdleTime() < 90; if (h !== here) { here = h; tell({ type: 'here', on: h }); } }
-    let ms = 120;
+    let ms = drag ? 40 : 120; const p = step();
     if (open || drag) pass(false);
     else {
-      const p = screen.getCursorScreenPoint(), b = win.getBounds(), x = p.x - b.x, y = p.y - b.y, d = Math.hypot(x - at.x, y - at.y);
+      const b = win.getBounds(), x = p.x - b.x, y = p.y - b.y, d = Math.hypot(x - at.x, y - at.y);
       pass(!(d <= BALL * z + 2 || (bubble && x >= bubble.x && x < bubble.x + bubble.width && y >= bubble.y && y < bubble.y + bubble.height)));
-      const n = d < 240 * z, key = n ? `${p.x},${p.y}` : ''; if (key !== seen) { seen = key; if (n || near) tell({ type: 'hand', at: n ? p : null }); } near = n; if (n) ms = 40;
+      const n = d < 240 * z, key = n ? `${p.x},${p.y}` : ''; if (key !== seen) { seen = key; if (n || near) tell({ type: 'hand', at: n ? p : null }); } near = n; if (n) ms = 40; else if (d < 700 * z) ms = 60;
     }
     eye = setTimeout(feel, ms); eye.unref?.();
   }
@@ -113,7 +115,7 @@ function make({ preload, file, onBig, onOpen = () => {}, menu, electron = requir
 
   const ops = {
     ready: () => ({ at, ...home() }),
-    look,
+    look, trail: () => { step(); return trail; },
     // 拖：窗口跟着走，球在窗口里不动；松手再收回屏幕里
     drag: ({ x, y }) => { if (!drag) { hush(); const b = win.getBounds(); drag = { x: ball.x, y: ball.y, wx: b.x, wy: b.y }; } win.setBounds({ x: Math.round(drag.wx + x), y: Math.round(drag.wy + y), width: size, height: size }); ball = { x: drag.x + x, y: drag.y + y }; },
     drop: () => { drag = null; place(); try { fs.writeFileSync(file, JSON.stringify(ball)); } catch (e) { log(`球的位置没记下 ${e.message}`); } },
