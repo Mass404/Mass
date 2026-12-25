@@ -9,7 +9,7 @@ window.OrbCats = ui => {
   const day = d => `${+d.slice(5, 7)}月${+d.slice(8)}日`, act = (t, fn, main) => ({ t, fn, main });
 
   // ---------------------------------------------------------------- 数据
-  const D = { now: { open: [], loose: [], stops: [], away: [], busy: {} }, inbox: [], cal: null, projects: [], team: { bots: [], quota: {} }, rel: null, box: null, repos: null, ais: null };
+  const D = { now: { open: [], loose: [], stops: [], away: [], busy: {} }, inbox: [], cal: null, projects: [], team: { bots: [], quota: {} }, rel: null, box: null, repos: null, ais: null, plan: null };
   const face = name => { const b = D.team.bots.find(x => x.name === name || x.id === name); return b ? b.look ?? 0 : null; };
   const needsMe = r => (r.status === 'ask' && !r.via) || (r.status !== 'running' && !r.seen);
   const asks = () => D.inbox.filter(r => r.type !== 'brain' && needsMe(r) && !['waiting', 'remote'].includes(r.status));
@@ -27,9 +27,9 @@ window.OrbCats = ui => {
   const details = new Map();
   const detail = w => { if (!details.has(w.id)) details.set(w.id, call(api.work(w.projectId, w.id))); return details.get(w.id); };
   // 工具、仓库点到才读。作废了先接着显示旧的，读到新的再换：装插件时一直在报进度，清空了列表就一闪一闪地没
-  const LAZY = { toolbox: ['box', () => api.toolbox('view', {})], repos: ['repos', () => api.repos('list', {})], ais: ['ais', () => api.ais('view')] }, old = new Set(Object.keys(LAZY));
+  const LAZY = { toolbox: ['box', () => api.toolbox('view', {})], repos: ['repos', () => api.repos('list', {})], ais: ['ais', () => api.ais('view')], plan: ['plan', () => api.plan('view')] }, old = new Set(Object.keys(LAZY));
   const fresh = async type => { if (!old.has(type)) return; old.delete(type); const [key, read] = LAZY[type]; try { D[key] = await call(read()); } catch (e) { old.add(type); throw e; } };
-  const stale = type => { details.clear(); if (LAZY[type]) old.add(type); if (['features', 'synced', 'toolbox'].includes(type)) old.add('ais'); };
+  const stale = type => { details.clear(); if (LAZY[type]) old.add(type); if (['changed', 'synced'].includes(type)) old.add('plan'); if (['features', 'synced', 'toolbox'].includes(type)) old.add('ais'); };
 
   // ---------------------------------------------------------------- 在做的：现在做到哪、多久了、插一句、停
   /** 正在跑的那一次：在这台的是运行，在另一台的是单子 */
@@ -108,9 +108,17 @@ window.OrbCats = ui => {
 
   // ---------------------------------------------------------------- 项目、代码仓库
   const ROOMS = new Set(['code', 'art', 'plan', 'test', 'legacy', 'intern', 'publishing']);
+  // 还没派出去的待办：等你的在前，再按先后
+  const PRI = { P0: 0, P1: 1 }, todosOf = p => { const ids = D.plan?.projects.find(x => x.id === p.id)?.ids || []; return (D.plan?.rows || []).filter(r => ids.includes(r.project) && (r.state === '待办' || r.state === '进行中')).sort((a, b) => !!b.need - !!a.need || (PRI[a.priority] ?? 2) - (PRI[b.priority] ?? 2) || b.updatedAt.localeCompare(a.updatedAt)); };
+  const todoItem = r => ({
+    id: `td:${r.id}`, ico: 0xE73A, top: [r.group, r.state === '进行中' && '在做', ago(r.updatedAt)], state: r.need ? `等你${r.need}` : r.priority === 'P0' ? '先做' : '', call: !!r.need, text: r.title, more: '',
+    load: async it => { const x = await call(api.plan('item', { id: r.id })); it.more = first(x.log.at(-1)?.text || x.body); },
+    acts: [act('做完了', async () => { await call(api.plan('log', { id: r.id, status: '完成', text: '' })); stale('plan'); }, r.need === '验收')],
+    go: async () => { const x = await call(api.plan('item', { id: r.id })); return { title: r.title, sub: [r.projectName, r.group, r.type].filter(Boolean).join('，'), text: [x.body, ...x.log.slice(-5).reverse().map(e => `**${e.at.slice(5, 10)} ${e.who}** ${e.text}`)].filter(Boolean).join('\n\n') || '没写说明', big: { page: 'todo', id: r.id, project: '' }, ask: '记一句', send: async t => { await call(api.plan('log', { id: r.id, text: t })); toast('记下了'); stale('plan'); } }; },
+  });
   const projItem = p => {
     const last = (D.cal?.posts || []).filter(x => x.project === p.id).sort((a, b) => b.date.localeCompare(a.date))[0], wn = mine().filter(w => w.projectId === p.id).length;
-    return { id: `p:${p.id}`, tail: p.open || '', ...(p.open ? { big: { n: p.open, a: '件没做完', b: wn ? `${wn} 件等你` : '', call: true } } : { ico: 0xE73E }), top: [p.open ? '' : '都做完了'], state: wn ? `${wn} 件等你` : '', call: !!wn, text: p.name, more: last ? `${day(last.date)} 发了 ${last.platform || last.name}` : '', level: () => ({ name: p.name, none: '没有没做完的', source: () => D.now.open.filter(w => w.projectId === p.id).sort((a, b) => a.idle - b.idle).map(workItem) }) };
+    return { id: `p:${p.id}`, tail: p.open || '', ...(p.open ? { big: { n: p.open, a: '件没做完', b: wn ? `${wn} 件等你` : '', call: true } } : { ico: 0xE73E }), top: [p.open ? '' : '都做完了'], state: wn ? `${wn} 件等你` : '', call: !!wn, text: p.name, more: last ? `${day(last.date)} 发了 ${last.platform || last.name}` : '', level: () => ({ name: p.name, none: '没有没做完的', load: () => fresh('plan'), source: () => { const on = D.now.open.filter(w => w.projectId === p.id).sort((a, b) => a.idle - b.idle), ids = new Set(on.map(w => w.id)); return [...on.map(workItem), ...todosOf(p).filter(r => !ids.has(r.id)).map(todoItem)]; } }) };
   };
   const repoItem = r => {
     const n = r.shipping?.on ? r.shipping.text : r.error ? '读不出来' : [r.count && `${r.count} 个没提交`, r.behind && `${r.behind} 个没拉`, r.ahead && r.remote && `${r.ahead} 个没推`].filter(Boolean).join('，') || (r.remote ? '都同步了' : '只在这台电脑上'), run = (op, a) => async () => { const v = await call(api.repos(op, { path: r.path, ...a })); stale('repos'); if (v?.clash) throw new Error('两边都改了，去大窗口里选用哪边'); };

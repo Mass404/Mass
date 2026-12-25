@@ -372,7 +372,34 @@ async function main() {
   }
 }
 
-main().catch(e => { fail++; console.log('FAIL 测试自己出错', e.stack); }).finally(() => {
+// 页面和待办：两台各改各的都留；改到同一段，后改的留下、另一份另存
+async function pagesMain() {
+  if (!part(4)) return;
+  const pages = require('../src/pages.js'), todos = require('../src/todos.js'), r2 = path.join(root, 'pages'), remote = path.join(r2, 'r.git'), a = path.join(r2, 'a'), b = path.join(r2, 'b');
+  fs.mkdirSync(r2, { recursive: true });
+  const g = (cwd, ...args) => cp.execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  g(r2, 'init', '-q', '--bare', '-b', 'main', remote);
+  for (const d of [a, b]) { g(r2, 'clone', '-q', remote, d); g(d, 'config', 'user.name', 't'); g(d, 'config', 'user.email', 't@t'); g(d, 'config', 'core.autocrlf', 'false'); }
+  const look = () => require('../src/fsturn.js').clear(true), tick = () => new Promise(r => setTimeout(r, 15));
+  const p = pages.write(a, { title: '规则', body: '# 规则\n\n第一段\n\n中间\n\n第二段\n' }, 'pp'), w = todos.add(a, 'pp', { title: '活', body: '说明' }, '甲');
+  await syncUntilPushed(a, 'a'); await syncUntilPushed(b, 'b'); look();
+  t('页面: 传到另一台一个字不差', pages.find(b, p.id)?.body, p.body);
+  pages.write(a, { id: p.id, old: '第一段', new: '第一段 甲改' }); await tick(); pages.write(b, { id: p.id, old: '第二段', new: '第二段 乙改' }); pages.write(b, { id: p.id, title: '新名字' });
+  todos.log(a, w.id, { who: '甲', text: '甲记的' }); await tick(); todos.log(b, w.id, { who: '乙', text: '乙记的' });
+  await syncUntilPushed(a, 'a'); await syncUntilPushed(b, 'b'); await syncUntilPushed(a, 'a'); look();
+  t('页面: 改了不同的段，两边都在', [a, b].map(d => { const x = pages.find(d, p.id); return x.body.includes('第一段 甲改') && x.body.includes('第二段 乙改') && x.title; }), ['新名字', '新名字']);
+  t('页面: 没冲突就不另存', pages.other(b, pages.find(b, p.id)).length, 0);
+  t('待办: 两边记的都在', todos.find(a, w.id).item.events.map(e => e.text).sort(), ['甲记的', '乙记的', '活'].sort());
+  pages.write(a, { id: p.id, old: '中间', new: '中间 甲' }); todos.edit(a, w.id, { body: '说明 甲' }, '甲'); await tick(); await tick();
+  pages.write(b, { id: p.id, old: '中间', new: '中间 乙' }); todos.edit(b, w.id, { body: '说明 乙' }, '乙');
+  await syncUntilPushed(a, 'a'); await syncUntilPushed(b, 'b'); await syncUntilPushed(a, 'a'); look();
+  t('页面: 改到同一段，后改的留下', [a, b].map(d => pages.find(d, p.id).body.includes('中间 乙') && !pages.find(d, p.id).body.includes('<<<<')), [true, true]);
+  t('页面: 先改的那份另存在合的那台', pages.other(b, pages.find(b, p.id)).map(f => fs.readFileSync(f, 'utf8').includes('中间 甲')), [true]);
+  t('待办: 说明同时改，后改的留下，另一份另存', [todos.find(a, w.id).item.body, todos.find(b, w.id).item.body, fs.readdirSync(path.join(b, 'todo/pp')).filter(f => f.includes('.theirs-')).length], ['说明 乙', '说明 乙', 1]);
+  t('另存的那份不当成一页、一条', [pages.list(b, 'pp').length, todos.list(b, 'pp').length], [1, 1]);
+}
+
+main().then(pagesMain).catch(e => { fail++; console.log('FAIL 测试自己出错', e.stack); }).finally(() => {
   hook = null;
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
   console.log(fail ? fail + ' failed' : 'all passed');

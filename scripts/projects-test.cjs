@@ -195,34 +195,6 @@ ok('窗口有焦点不装', !shouldAutoInstall({ ...base0, focused: true }));
   fs.rmSync(sd, { recursive: true, force: true });
 }
 
-// 从工作台导入
-{
-  const wd = fs.mkdtempSync(path.join(os.tmpdir(), 'wbimp-'));
-  const tasks = [
-    { id: 'a1', title: '带记录的待办', body: '正文第一段\n\n## 执行记录\n- 11-20 15:50 巡检：查了一遍\n- 11-21 08:05 码农：改好了\n接在后面的一行\n- 11-22 09:00 没有署名的一行', status: '待办', group: '上线', order: 3, kind: '修复', createdAt: '2026-11-19T22:55:18+08:00', updatedAt: '2026-12-06T09:05:15-08:00', project: 'sol' },
-    { id: 'a2', title: '没记录', body: '只有正文', status: '进行中', createdAt: '2026-11-25T10:00:00+08:00', updatedAt: '2026-11-25T10:00:00+08:00', project: 'hvz' },
-    { id: 'a3', title: '新项目里的', body: '', createdAt: '2026-11-25T10:00:00+08:00', project: 'other' },
-  ];
-  const dry = projects.importWorkbench(wd, tasks, { dry: true });
-  ok('dry 不写', dry.created === 3 && !fs.existsSync(path.join(wd, 'works')));
-  const r = projects.importWorkbench(wd, tasks);
-  ok('建事数对', r.created === 3 && r.skipped === 0);
-  ok('项目自动建', r.projectsCreated === 2 && projects.projects(wd).some(x => x.name === 'SOL' && x.scope === 'sol') && projects.projects(wd).some(x => x.name === 'other'));
-  const sol = projects.projects(wd).find(x => x.name === 'SOL');
-  const w1 = projects.works(wd, sol.id)[0];
-  ok('事字段', w1.title === '带记录的待办' && w1.status === 'open' && w1.by === '你' && w1.source.workbench === 'a1' && w1.group === '上线' && w1.kind === '修复' && w1.createdAt === new Date('2026-11-19T22:55:18+08:00').toISOString());
-  ok('提出事件是正文', w1.events[0].kind === '提出' && w1.events[0].text === '正文第一段' && w1.events[0].who === '你');
-  const notes = w1.events.slice(1);
-  ok('执行记录成备注', notes.length === 3 && notes.every(e => e.kind === '备注') && notes[0].who === '巡检' && notes[0].text === '查了一遍' && notes[1].who === '码农');
-  ok('备注时间推出来', new Date(notes[0].at).getMonth() === 10 && new Date(notes[0].at).getDate() === 20 && new Date(notes[0].at).getFullYear() === 2026);
-  ok('不规范的行接上一条', notes[1].text === '改好了\n接在后面的一行' && notes[2].who === '工作台');
-  const hv = projects.works(wd, projects.projects(wd).find(x => x.name === '荒诞日常').id);
-  ok('没记录的只有提出', hv.length === 1 && hv[0].events.length === 1 && !('group' in hv[0]));
-  const again = projects.importWorkbench(wd, tasks);
-  ok('重复导入跳过', again.created === 0 && again.skipped === 3 && projects.works(wd, sol.id).length === 1);
-  fs.rmSync(wd, { recursive: true, force: true });
-}
-
 // ---- 稿件 / 互动放行
 {
   const workops = require('../src/workops.js');
@@ -339,12 +311,6 @@ ok('窗口有焦点不装', !shouldAutoInstall({ ...base0, focused: true }));
   ok('旧编号名下的事能改名、完成', file('paaaa')[0].title === '改过名' && file('paaaa')[0].status === 'done');
   safe(() => projects.reopen(d1, 'zzrandom', wb.id));
   ok('旧编号名下的事能重开', file('paaaa')[0].status === 'open');
-
-  const imp = projects.importWorkbench(d1, [{ id: 'wb1', title: '导入的', body: '', createdAt: '2026-11-25T10:00:00+08:00', project: 'crawler' }]);
-  ok('导入落在现用编号文件里，不把旧编号的事抄过来', imp.created === 1 && file('zzrandom').length === 3 && !file('zzrandom').some(x => x.id === wb.id));
-  const f2 = file('paaaa'); f2[0].source = { workbench: 'wb2' };
-  fs.writeFileSync(path.join(d1, 'works', 'paaaa.json'), JSON.stringify(f2));
-  ok('导入查重看得到旧编号名下的', projects.importWorkbench(d1, [{ id: 'wb2', title: 'x', body: '', project: 'crawler' }]).skipped === 1);
 
   read(d1, [A, B, O]);
   const saved = safe(() => projects.saveProject(d1, { id: 'zzrandom', name: '桌宠二', dirs: ['Z:\\c'], scope: 'crawler' }));

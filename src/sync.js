@@ -14,7 +14,7 @@ function git(dir, args, { allowFail = false, input, env, binary = false } = {}) 
   return new Promise((resolve, reject) => {
     const opts = { cwd: dir, windowsHide: true, timeout: 120000, maxBuffer: (binary ? 512 : 32) * 1024 * 1024, encoding: binary ? 'buffer' : 'utf8', env: env ? { ...process.env, ...env } : process.env };
     const child = execFile('git', ['-c', 'core.quotepath=false', ...args], opts, (error, stdout, stderr) => {
-      clear();   // git 改了数据目录里的文件
+      clear(true);   // git 改了数据目录里的文件
       // 超时被杀时 error.code 是 null，不能当成退出码 1（merge-tree 的 1 是「有冲突」）
       const r = { code: error ? (error.code ?? -1) : 0, out: binary ? stdout : String(stdout), err: String(stderr) };
       if (error && !allowFail) reject(new Error((r.err || (binary ? '' : r.out) || error.message).trim().split('\n').slice(-3).join(' ')));
@@ -153,6 +153,21 @@ function mergeLines(base, ours, theirs) {
 }
 
 /**
+ * 页面（pages/）两边都改了：开头几行逐项合，正文按段落三方合。两边动了同一段就合不了，返回 null。
+ * 不能用 mergeLines：它把每行当成一条，重复的行、行的顺序、空行都会乱。
+ */
+async function mergePage(dir, base, ours, theirs) {
+  const pages = require('./pages'), [b, o, t] = [base ?? ours, ours, theirs].map(x => pages.parse(x)), tmp = fs.mkdtempSync(path.join(dir, '.git', 'mass-page-'));
+  try {
+    const f = { o, b, t }; for (const k in f) fs.writeFileSync(path.join(tmp, k), k === 'b' && base == null ? '' : f[k].body);
+    const r = await git(dir, ['merge-file', '-p', '-q', ...['o', 'b', 't'].map(k => path.join(tmp, k))], { allowFail: true });
+    if (r.code !== 0) return null;
+    const newer = o.updatedAt >= t.updatedAt ? o : t, pick = k => (same(o[k], t[k]) || same(t[k], b[k]) ? o[k] : same(o[k], b[k]) ? t[k] : newer[k]);
+    return pages.format({ title: pick('title'), kind: pick('kind'), section: pick('section'), archived: pick('archived'), links: pick('links'), version: Math.max(o.version, t.version) + 1, updatedAt: newer.updatedAt, body: r.out });
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+
+/**
  * 一个冲突文件合成什么。stages：{ 1: 祖先, 2: 本机, 3: 远端 }，各是 { mode, oid } 或没有。
  * 返回 { mode, oid }，null = 两边都没有这个路径了。合不了时用本机的，对方的内容记进 saves 由调用方另存。
  */
@@ -164,11 +179,20 @@ async function resolve(dir, file, stages, saves) {
   const isFile = e => e.mode.startsWith('100');
   let text = null;
   if (isFile(ours) && isFile(theirs)) {
-    if (/\.json$/i.test(file)) {
+    if (/^pages\/[^/]+\/[^/]+\.md$/.test(file)) {   // 合不了：留后改的那份，另一份存在旁边
+      const [o, t] = [await str(ours), await str(theirs)];
+      try {
+        text = await mergePage(dir, await str(base), o, t);
+        if (text == null) { const at = x => require('./pages').parse(x).updatedAt, mine = at(o) >= at(t); saves.push({ file, data: mine ? t : o }); text = mine ? o : t; }
+      } catch { text = null; }
+    } else if (/\.json$/i.test(file)) {
       const [b, o, t] = [await str(base), await str(ours), await str(theirs)];
       try {
         const p = s => (s == null ? undefined : JSON.parse(s));
-        text = JSON.stringify(mergeJson(p(b), p(o), p(t)), null, 2);
+        const [jb, jo, jt] = [p(b), p(o), p(t)], all = mergeJson(jb, jo, jt);
+        // 待办的说明是一整段，两边都改了只能留一份：留后改的，另一份存在旁边
+        if (file.startsWith('todo/') && typeof all.body === 'string' && jo.body !== jt.body && jo.body !== jb?.body && jt.body !== jb?.body) { const mine = jo.updatedAt >= jt.updatedAt; all.body = (mine ? jo : jt).body; saves.push({ file, data: mine ? t : o }); }
+        text = JSON.stringify(all, null, file.startsWith('todo/') ? 1 : 2);
       } catch { text = null; }
     } else if (/\.(md|txt)$/i.test(file)) text = mergeLines(await str(base), await str(ours), await str(theirs));
   }
@@ -303,4 +327,4 @@ async function syncUntilPushed(dir, opts) {
   throw new Error(last ? `这次没合上，下一轮再来：${last}` : '别的设备一直在推，过会儿再试');
 }
 
-module.exports = { IGNORE, syncUntilPushed, mergeJson, mergeLines, gitVersion };
+module.exports = { IGNORE, syncUntilPushed, mergeJson, mergeLines, mergePage, gitVersion };

@@ -2,6 +2,7 @@
 // 数据目录/projects.json：[{ id, name, dirs, scope, createdAt }]，dirs 是 Mass-PC 上的目录；
 // 别的电脑上的目录在 数据目录/projects-at/<设备>.json：{ 项目编号: [目录] }（不放 projects.json：旧版保存项目时会抹掉新字段）。匹配只用本机的、且存在的；
 // 数据目录/works/<项目编号>.json：[{ id, title, status: open|done, createdAt, updatedAt, by, waiting, events }]。
+// 待办（todos.js）是还没派出去的事，存在 todo/ 下；派过的在这里和别的事一起列出来，找、记、改都走同一套。
 // 事件：{ id, at, who, kind, text, ref? }；交回事件另带 status 和 usage，运行记录只在本机，换电脑也要看得到。
 // 每条都有 id，同步时按 id 三方合并。
 const fs = require('./fsturn');
@@ -10,6 +11,7 @@ const crypto = require('crypto');
 const brain = require('./brain');
 const place = require('./place');
 const { redact } = require('./redact');
+const todos = require('./todos');
 
 const KINDS = ['提出', '要求', '步骤', '派活', '交回', '问', '答', '审查', '返工', '动手', '提交', '发版', '完成', '备注', '纠正'];
 
@@ -57,6 +59,7 @@ function rawProjects(dataDir) {
   if (!fs.existsSync(file)) {
     const now = new Date().toISOString();
     writeList(file, SEED.map(p => ({ id: seedId(p.name), ...p, createdAt: now })));
+    todos.start(dataDir);   // 全新的数据目录，待办一开始就在这里
   }
   return readList(file);
 }
@@ -78,7 +81,7 @@ function dedupe(list) {
     if (g.length === 1) return g[0];
     const all = [...g].sort(older), main = all[0];
     const aliases = [...new Set(all.map(p => p.id))].filter(id => id !== main.id);
-    return { ...main, dirs: [...new Set(all.flatMap(p => p.dirs || []))], scope: all.map(p => p.scope).find(Boolean) ?? null, ...(aliases.length ? { aliases } : {}) };
+    return { ...main, dirs: [...new Set(all.flatMap(p => p.dirs || []))], scope: all.map(p => p.scope).find(Boolean) ?? null, ...(all.some(p => p.codes) ? { codes: [...new Set(all.flatMap(p => p.codes || []))] } : {}), ...(aliases.length ? { aliases } : {}) };
   });
 }
 
@@ -94,7 +97,7 @@ function idsOf(dataDir, projectId) {
 
 function getProject(dataDir, idOrName) {
   const key = String(idOrName || '').trim();
-  const p = projects(dataDir).find(x => isProject(x, key) || x.name === key);
+  const all = projects(dataDir), p = all.find(x => isProject(x, key) || x.name === key) || all.find(x => x.codes?.includes(key)) || (key && all.find(x => x.scope === key));
   if (!p) throw new Error(`没有这个项目：${idOrName}`);
   return p;
 }
@@ -149,6 +152,7 @@ function saveProject(dataDir, input) {
   // 没选范围的项目，记忆按项目名归它；改名前已经有记忆的，把旧名字留作范围，不然全认不出来了
   if (old && !scope && name !== old.name && brain.list(dataDir).some(e => e.scope === old.name.slice(0, 20))) scope = old.name.slice(0, 20);
   const look = String(input.look ?? old?.look ?? '').replace(/[^a-z0-9]/g, ''), more = look ? { look } : {};   // 办公室背景，空着就按项目自动配
+  const codes = input.codes || old?.codes; if (codes?.length) more.codes = codes;   // 工作台里叫的代号（hvz、sol…），工具里写它也认得
   if (input.maint ?? old?.maint) more.maint = true;   // 不再开发新内容：交给老项目维护（12-21）
   let saved;
   if (!old) {
@@ -212,6 +216,7 @@ function works(dataDir, projectId) {
       // 一台标了完成、另一台随后推来带 waiting 的交回，合出来会两样都在：做完的事不等谁
       out.push(w.status === 'done' && w.waiting ? { ...w, waiting: '' } : w);
     }
+    for (const w of todos.list(dataDir, id)) if (todos.started(w) && !seen.has(w.id)) { seen.add(w.id); out.push({ ...w }); }
   }
   return out;
 }
@@ -222,6 +227,8 @@ function find(dataDir, workId) {
     const w = works(dataDir, p.id).find(x => x.id === workId);
     if (w) return { project: p, work: w };
   }
+  const t = todos.find(dataDir, workId), p = t && projects(dataDir).find(x => isProject(x, t.pid));
+  if (p) return { project: p, work: { ...t.item } };
   throw new Error(`没有这件事：${workId}`);
 }
 
@@ -236,6 +243,7 @@ function update(dataDir, projectId, workId, fn) {
     writeList(file, all);
     return all[i];
   }
+  if (todos.find(dataDir, workId)) return todos.update(dataDir, workId, w => { fn(w); if (w.status === 'done') w.doneAt ||= new Date().toISOString(); else { delete w.doneAt; if (w.stage !== '搁置' && todos.started(w)) w.stage = '进行中'; } });
   throw new Error(`没有这件事：${workId}`);
 }
 
@@ -407,96 +415,14 @@ function interventionStats(dataDir, since) {
   return { count, works: nWorks, perWork: nWorks ? count / nWorks : 0 };
 }
 
-// ---------------------------------------------------------------- 从工作台导入
-const WB_PROJECTS = { crawler: '桌宠', hvz: '荒诞日常', notebook: '工作台', sol: 'SOL' };
-const WB_SCOPES = { crawler: 'crawler', hvz: 'hvz', notebook: 'workbench', sol: 'sol' };
-
-const toIso = v => { const t = new Date(v); return v && !isNaN(t) ? t.toISOString() : null; };
-
-/** 「月-日 时:分」补上年份：取原待办创建时间的年份，早于创建时间一天以上就算下一年 */
-function recordTime(mo, d, h, mi, createdAt, fallback) {
-  const base = new Date(createdAt);
-  if (isNaN(base)) return fallback;
-  const t = new Date(base.getFullYear(), mo - 1, d, h, mi);
-  if (isNaN(t) || t.getMonth() !== mo - 1) return fallback;
-  if (t < base - 86400000) t.setFullYear(t.getFullYear() + 1);
-  return t.toISOString();
-}
-
-/** 把 body 拆成正文和执行记录；记录行「- 月-日 时:分 谁：内容」，不是这个格式的行接在上一条后面，没有上一条就单独成条 */
-function splitBody(body, createdAt, fallback) {
-  const parts = String(body || '').split(/^## 执行记录[ \t]*$/m);
-  const text = (parts[0] || '').trim();
-  const records = [];
-  let unparsed = 0;
-  for (const raw of (parts[1] || '').split('\n')) {
-    const line = raw.trim();
-    if (!line) continue;
-    const m = /^-\s*(\d{1,2})-(\d{1,2})\s+(\d{1,2}):(\d{2})\s+([^\s：:（(「]{1,8})[：:]\s*([\s\S]*)$/.exec(line);
-    if (m) { records.push({ at: recordTime(+m[1], +m[2], +m[3], +m[4], createdAt, fallback), who: m[5], text: m[6] }); continue; }
-    unparsed++;
-    const t = /^-\s*(\d{1,2})-(\d{1,2})\s+(\d{1,2}):(\d{2})\s+([\s\S]*)$/.exec(line);
-    if (t) { records.push({ at: recordTime(+t[1], +t[2], +t[3], +t[4], createdAt, fallback), who: '工作台', text: t[5] }); continue; }
-    if (records.length) records[records.length - 1].text += '\n' + line.replace(/^-\s*/, '');
-    else records.push({ at: fallback, who: '工作台', text: line.replace(/^-\s*/, '') });
-  }
-  return { text, records, unparsed };
-}
-
-/** 把工作台的待办导成「事」：一条提出 + 每行执行记录一条备注。同一个工作台编号只导一次。 */
-function importWorkbench(dataDir, tasks, { projectMap = {}, dry = false } = {}) {
-  const map = { ...WB_PROJECTS, ...projectMap };
-  const all = projects(dataDir);
-  const made = new Map();      // 项目名 → 项目；dry 时先不写
-  const result = { created: 0, skipped: 0, projectsCreated: 0, unparsed: 0, byProject: {} };
-  const batches = new Map();   // 项目名 → { project, list, seen }
-  const now = new Date().toISOString();
-  for (const t of tasks) {
-    const name = map[t.project] || t.project;
-    if (!name) continue;
-    let b = batches.get(name);
-    if (!b) {
-      let p = all.find(x => x.name === name) || made.get(name);
-      if (!p) {
-        const scope = WB_SCOPES[t.project] && WB_SCOPES[t.project] in brain.SCOPE_WORDS ? WB_SCOPES[t.project] : null;
-        p = dry ? { id: '(新)', name, dirs: [], scope } : saveProject(dataDir, { name, dirs: [], scope });
-        made.set(name, p);
-        result.projectsCreated++;
-      }
-      const isNew = p.id === '(新)';
-      // list 只是现用编号那个文件（要整个写回）；查重要连旧编号名下的一起看
-      b = { project: p, list: isNew ? [] : readList(worksFile(dataDir, p.id)), seen: new Set((isNew ? [] : works(dataDir, p.id)).map(w => w.source?.workbench).filter(Boolean)) };
-      batches.set(name, b);
-    }
-    if (b.seen.has(t.id)) { result.skipped++; continue; }
-    b.seen.add(t.id);
-    const created = toIso(t.createdAt) || now;
-    const fallback = toIso(t.updatedAt) || created;
-    const { text, records, unparsed } = splitBody(t.body, created, fallback);
-    result.unparsed += unparsed;
-    const events = [{ ...makeEvent('你', '提出', text || t.title, { at: created }), text: text || t.title }];
-    for (const r of records) events.push({ ...makeEvent(r.who, '备注', r.text, { at: r.at }), text: r.text });
-    const last = events.reduce((m, e) => (e.at > m ? e.at : m), fallback);
-    const work = { id: newId(), title: String(t.title || '').trim() || '（无标题）', status: 'open', createdAt: created, updatedAt: last, by: '你', waiting: '', source: { workbench: t.id }, events };
-    if (t.group) work.group = t.group;
-    if (t.kind) work.kind = t.kind;
-    if (t.order != null) work.order = t.order;
-    b.list.push(work);
-    result.created++;
-    result.byProject[name] = (result.byProject[name] || 0) + 1;
-  }
-  if (!dry) for (const b of batches.values()) writeList(worksFile(dataDir, b.project.id), b.list);
-  return result;
-}
-
 function summary(w) {
   const last = w.events[w.events.length - 1];
-  return { id: w.id, title: w.title, status: w.status, group: w.group || '', order: w.order ?? null, by: w.by, waiting: w.status === 'done' ? '' : w.waiting || '', createdAt: w.createdAt, updatedAt: w.updatedAt, lastEventAt: last?.at || w.updatedAt, events: w.events.length, interventions: interventions(w) };
+  return { id: w.id, title: w.title, status: w.status, ...(w.stage ? { stage: w.stage } : {}), group: w.group || '', order: w.order ?? null, by: w.by, waiting: w.status === 'done' ? '' : w.waiting || '', createdAt: w.createdAt, updatedAt: w.updatedAt, lastEventAt: last?.at || w.updatedAt, events: w.events.length, interventions: interventions(w) };
 }
 
 function projectList(dataDir) {
   const { roomOf } = require('./posts');
-  return projects(dataDir).map(p => ({ ...p, room: roomOf(p).room, roomTitle: roomOf(p).title, pro: !!roomOf(p).pro, places: placesOf(dataDir, p), open: works(dataDir, p.id).filter(w => w.status !== 'done').length }));
+  return projects(dataDir).map(p => ({ ...p, room: roomOf(p).room, roomTitle: roomOf(p).title, pro: !!roomOf(p).pro, places: placesOf(dataDir, p), open: works(dataDir, p.id).filter(w => w.status !== 'done').length + idsOf(dataDir, p.id).flatMap(id => todos.list(dataDir, id)).filter(w => w.status !== 'done' && w.stage !== '搁置' && !todos.started(w)).length }));
 }
 
 /** 给主管的提示尾巴：这个需求已经替它开成事了，别再 work_start（lead:ask 和 MCP task_send 共用） */
@@ -504,4 +430,4 @@ function leadOpenedNote(workId, projectName) {
   return `（这个需求已经开成事 ${workId}，项目「${projectName}」。直接用这件事，不要再 work_start；标题不合适就 work_rename。先用 work_brief 把用户的要求一条条记下；要几个人或分几步做的，用 work_plan 列好步骤再派，发帖、长文、发版、修问题、出图有现成流程。）`;
 }
 
-module.exports = { scopes, seedId, addSeed, localDirs, leadOpenedNote, workUsage, approvalRef, pieceStatus, doubts, readyOn, sentOn, pendingSubmitText, importWorkbench, KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, rename, autoTitle, interventions, interventionStats, summary, projectList };
+module.exports = { scopes, seedId, addSeed, localDirs, leadOpenedNote, workUsage, approvalRef, pieceStatus, doubts, readyOn, sentOn, pendingSubmitText, KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, rename, autoTitle, interventions, interventionStats, summary, projectList };

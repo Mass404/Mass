@@ -4,6 +4,7 @@ import steamkeys from '../steamkeys.js';
 import contacts from '../contacts.js';
 import advice from '../advice.js';
 import toolbox from '../toolbox.js';
+import planops from '../planops.js';
 import monid from '../monid.js';
 import video from '../video.js';
 import workops from '../workops.js';
@@ -101,6 +102,8 @@ export function workTools(w) {
 export const releaseTools = r => [...(r?.keys ? [{ def: steamkeys.TOOL, call: async a => json(await r.keys(a || {})) }] : []), ...(r?.contacts ? [{ def: contacts.TOOL, call: async a => json(await r.contacts(a || {})) }] : [])];
 /** 工具箱（hooks.toolbox）：插件、工具箱 */
 export const toolboxTools = run => (run ? [{ def: toolbox.TOOL, call: a => run(a || {}) }] : []);
+/** 待办和页面（hooks.plan） */
+export const planTools = p => (p ? [{ def: planops.TODO_TOOL, call: a => p.todo(a || {}) }, { def: planops.PAGE_TOOL, call: a => p.page(a || {}) }] : []);
 export const calendarTools = run => (run ? [{ def: calendar.TOOL, call: a => run(a || {}) }] : []);
 
 export function checkupTools(run, maint = {}) {
@@ -152,7 +155,7 @@ export function massTools(hooks, mode, onAsk) {
     { def: { name: 'schedule_remove', description: '删掉自己的一个定时任务。', inputSchema: obj({ id: str('定时编号') }, ['id']) },
       call: a => { hooks.scheduleRemove(a.id); return '已删'; } },
     { def: { name: 'recall', description: '在大脑（所有 bot 和 agent 共用的长期记忆：约定、规范、经验）里搜。动手做不熟的事之前先搜一下。上了岗的默认只搜自己办公室的和通用的。', inputSchema: obj({ query: str('关键词或一句话'), all: { type: 'boolean', description: '填 true 翻整个图书馆，包括别的项目的' } }, ['query']) },
-      call: a => hooks.recall(a.query, a.all === true) || '没搜到相关的' },
+      call: async a => await hooks.recall(a.query, a.all === true) || '没搜到相关的' },
     ...(hooks.note ? [] : [
     { def: { name: 'brain_propose', description: '把一条对谁都有用的经验交给大脑，用户验收后所有 bot 和 agent 都能用上。只交过几个月还成立的：用户的规则和偏好、定下的决定、踩过的坑、某件事的正确做法。',
       inputSchema: obj({ kind: str('约定（用户和 bot 怎么合作：偏好、红线、做事方式，做什么都要守）/ 规范（某个项目必须照做的标准和定下的决定）/ 经验（踩过的坑、实测的做法）'), title: str('一句话说清，单独读也能懂'), body: str('补充：为什么、怎么做、例子'), tags: { type: 'array', items: { type: 'string' } }, refs: { type: 'array', items: { type: 'string' }, description: '相关的已有大脑条目编号' } }, ['kind', 'title']) },
@@ -167,6 +170,7 @@ export function massTools(hooks, mode, onAsk) {
     ...workTools(hooks.work),
     ...calendarTools(hooks.calendar),
     ...toolboxTools(hooks.toolbox),
+    ...planTools(hooks.plan),
     ...releaseTools(hooks.release),
     ...checkupTools(hooks.checkup, hooks.maint),
     ...minimaxTools(hooks.minimax),

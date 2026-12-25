@@ -169,12 +169,12 @@ function make({ dataDir, store, place, canRun, active, chatting, jobQueue, syncO
 
 /** 拖给 bot 时发给它的话 */
 function taskFor({ project, work }) {
-  const said = String((work.events || []).find(e => e.kind === '提出')?.text || '').trim();
+  const said = String(work.body || (work.events || []).find(e => e.kind === '提出')?.text || '').trim().slice(0, 6000);
   return [
     `用户把这件事派给你：${work.title}`,
     ...(said && said !== work.title ? ['', said] : []),
     '',
-    `（这是项目「${project.name}」里的事 ${work.id}，前面做到哪了用 work 看。）`,
+    `（这是项目「${project.name}」里的事 ${work.id}，前面做到哪了用 ${work.stage ? 'todo 的 get' : 'work'} 看。）`,
   ].join('\n');
 }
 

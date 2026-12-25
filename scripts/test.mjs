@@ -15,7 +15,7 @@ const LIMIT = 30 * 60e3;
 // 大半时间花在起 git 进程上，杀毒软件每个都扫：4 个一起就到顶，再多反而互相拖（12-20 量过）
 const lanes = Number(process.env.MASS_TEST_LANES) || Math.max(1, Math.min(4, Math.floor(os.cpus().length / 3)));
 const logs = fs.mkdtempSync(path.join(os.tmpdir(), 'mass-tests-'));
-const PARTS = { 'sync-merge-test.cjs': 3, 'login-test.cjs': 2 };   // 最慢的（上千条 git）拆开同时跑，测试自己认 MASS_TEST_PART
+const PARTS = { 'sync-merge-test.cjs': 4, 'login-test.cjs': 2 };   // 最慢的（上千条 git）拆开同时跑，测试自己认 MASS_TEST_PART
 // 起一次 git 就要 0.2 秒（电脑忙的时候 0.7 秒），所以不让它每次提交、拉取后再起一个去整理仓库
 const QUIET_GIT = { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'maintenance.auto', GIT_CONFIG_VALUE_0: 'false', GIT_CONFIG_KEY_1: 'gc.auto', GIT_CONFIG_VALUE_1: '0' };
 const slow = f => ['login-test.cjs', 'sync-merge-test.cjs'].indexOf(f);

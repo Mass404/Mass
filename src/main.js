@@ -22,6 +22,9 @@ const upload = require('./upload');
 const feedback = require('./feedback');
 const translate = require('./translate');
 const toolbox = require('./toolbox');
+const todos = require('./todos');
+const planops = require('./planops');
+const pages = require('./pages');
 const ais = require('./ais');
 const repos = require('./repos');
 const shiprun = require('./shiprun');
@@ -56,6 +59,11 @@ const minimaxApi = minimax.make({ key: () => readKey('minimax'), fetch: (u, o) =
 const steps = require('./steps');
 const POST_OF = { writer: 'editorial-writer', editor: 'editorial-editor', dev: 'code-lead', art: 'art-artist' };
 const workOps = workops.make(() => dataDir(), { changed: (ref, at) => tellWorkers(ref, at), nameOf: key => { const id = posts.list(dataDir()).find(p => p.id === POST_OF[key])?.bot; return (id && store.list(dataDir()).find(b => b.id === id)?.name) || ''; } });
+// 待办和页面（src/planops.js）：窗口、bot、外面的 AI 都走这一份
+const plans = planops.make(() => dataDir(), {
+  changed: () => { send('', { type: 'plan' }); },
+  recall: (text, name) => { const d = dataDir(), scopes = roomMem.scopesIn(d, name); return brain.search(d, brain.withoutScopeWords(text), { n: 6, minHits: 2, maxDf: 0.12, where: e => e.kind !== '约定' && (scopes.includes(e.scope) || e.scope === '通用') }).filter(r => r.score >= 12).map(r => brain.line(r.e)).join('\n'); },
+});
 const workForBot = (name, onStart) => workops.forBot(workOps, name, onStart);
 const { blockReason, appendLog, lastLook, follow, landed } = require('./autoinstall');
 // 环境变量里的 key（测试用）读一次就从 process.env 删掉、不再放回，bot 的 shell 继承不到
@@ -732,7 +740,9 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
       if (room && found.length) note = `\n（只搜了「${room.name}」自己的和通用的；要翻整个图书馆，all 填 true）`;
       else if (room && !room.only) { found = brain.search(d, query, { n: 8 }); if (found.length) note = `\n（「${room.name}」没有相关的，这些是图书馆里别处的）`; }
       brain.logUse(d, device().id, bot().name, 'recall', found.map(r => r.e.id));
-      return found.length ? withLinks(found.map(r => r.e)) + note : '';
+      const said = found.length ? withLinks(found.map(r => r.e)) + note : '';
+      if (interns.isFree(bot().model)) return said;
+      return plans.near(query).then(ps => [said, ps.length && `相关的页面（全文用 page 读）：\n${ps.map(p => `- ${p.id.slice(0, 8)} ${p.title}（${p.scope}）`).join('\n')}`].filter(Boolean).join('\n\n'));
     },
     brainPropose: input => {
       if (!input.scope) input = { ...input, scope: roomMem.forPost(dataDir(), bot().post)?.scope };   // 没写范围就算自己办公室的
@@ -781,7 +791,7 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
     },
     seen: (input, text) => (input?.command ? browserSeen(String(input.command), text) : text),
     calendar: a => calAct(a, bot().name, true),
-    ...(interns.isFree(bot().model) ? {} : { toolbox: a => boxAct(a, bot().name) }),
+    ...(interns.isFree(bot().model) ? {} : { toolbox: a => boxAct(a, bot().name) }), ...(interns.isFree(bot().model) || !plans.on() ? {} : { plan: { todo: a => plans.todo(a, bot().name), page: a => plans.page(a, bot().name) } }),   // 待办和页面是没公开的东西，也不给免费档
     // 激活码、别人的联系方式不给免费档看：免费档的内容会被拿去改进产品
     ...(advises(has) && !interns.isFree(bot().model) ? { advice: a => relAct(advice, a, bot().name) } : {}),
     ...((has('send-keys') || has('outreach')) && !interns.isFree(bot().model) ? { release: { ...(has('send-keys') ? { keys: a => relAct(steamkeys, a, bot().name) } : {}), contacts: a => relAct(contacts, a, bot().name) } } : {}),
@@ -2165,9 +2175,7 @@ function runIndex() {
   return id => m.get(id);
 }
 handle('works:get', (projectId, workId) => {
-  const w = projects.works(dataDir(), projectId).find(x => x.id === workId);
-  if (!w) throw new Error('没有这件事');
-  return workDetail(w, runIndex());
+  return workDetail(projects.find(dataDir(), String(workId)).work, runIndex());
 });
 // 专业办公室：这间的人手上没做完的事，跨项目
 handle('works:room', room => {
@@ -2886,6 +2894,24 @@ handle('ais', async (op, a) => {
   return r;
 });
 
+// 「待办」「页面」两页
+const PLAN = {
+  on: () => plans.on(),
+  needs: () => todos.NEEDS.map(k => [k, plans.rows({ need: k }).length]).filter(x => x[1]),
+  view: () => ({ rows: plans.rows({ status: 'all' }), projects: projects.projects(dataDir()).map(p => ({ id: p.id, name: p.name, ids: plans.idsOf(p), milestones: plans.idsOf(p).flatMap(pid => todos.milestones(dataDir(), pid)).map(m => ({ id: m.id, title: m.title, status: m.status, due: m.due || '' })) })), types: todos.TYPES }),
+  item: a => {
+    const { pid, item: w } = todos.need(dataDir(), a.id), look = id => { const f = todos.find(dataDir(), id); return f && plans.row(f.pid, f.item); };
+    return { ...plans.row(pid, w), body: w.body || '', log: w.events.filter(e => e.kind !== '提出').slice(-200), total: w.events.length - 1, after: (w.after || []).map(look).filter(Boolean), pages: (w.pages || []).map(id => pages.find(dataDir(), id)).filter(Boolean).map(p => ({ id: p.id, title: p.title })), on: team.takers()(w), started: todos.started(w) };
+  },
+  search: async a => { const only = a.project && plans.idsOf(projects.getProject(dataDir(), a.project)); return todos.search(dataDir(), a.q, { only, limit: 60 }).map(h => plans.row(h.pid, h.item)); },
+  add: a => todos.add(dataDir(), projects.getProject(dataDir(), a.project).id, a, '你').id,
+  edit: a => { todos.edit(dataDir(), a.id, a, '你'); }, log: a => { todos.log(dataDir(), a.id, { text: a.text, status: a.status, who: '你' }); },
+  pages: () => plans.pageRows({ archived: true }).map(({ links, ...p }) => p),
+  page: a => { const p = pages.need(dataDir(), a.id); return { ...p, projectName: plans.nameOf(p.pid), other: pages.other(dataDir(), p) }; },
+  find: async a => (await pages.search(dataDir(), a.q, { only: a.project && plans.idsOf(projects.getProject(dataDir(), a.project)), limit: 60 })).map(h => ({ id: h.page.id, near: h.near })),
+  write: a => { const p = pages.write(dataDir(), a, a.project && projects.getProject(dataDir(), a.project).id); return { id: p.id, version: p.version }; },
+};
+handle('plan', async (op, a) => { const f = PLAN[op]; if (!f) throw new Error('没有这个操作'); const r = await f(a || {}); if (['add', 'edit', 'log', 'write'].includes(op)) send('', { type: 'plan' }); return r; });
 handle('toolbox', async (op, a) => {
   if (!Object.hasOwn(boxOps, op)) throw new Error('没有这个操作');
   const r = await boxOps[op](a || {});
@@ -3102,6 +3128,8 @@ function stepText(name, a = {}) {
   if (n === 'calendar') return a.action === 'add' ? `排进日历：${clip(a.title)}` : a.action === 'edit' ? '改了日历' : a.action === 'remove' ? '删了日历上一条' : '看了日历';
   if (n === 'steam_keys') return a.action === 'give' ? `取了激活码：给 ${clip(a.to)}` : a.action === 'mark' ? '记了激活码的情况' : a.action === 'back' ? '退回了激活码' : '看了激活码库存';
   if (n === 'toolbox') return a.action === 'add' ? `工具箱记了：${clip(a.name || a.url)}` : a.action === 'edit' ? '改了工具箱' : a.action === 'get' ? '看了工具箱里的一样东西' : `翻了工具箱：${clip(a.q)}`;
+  if (n === 'todo') return a.action === 'add' ? `记了待办：${clip(a.title)}` : a.action === 'log' ? `待办记了一笔：${clip(a.text)}` : a.action === 'edit' ? '改了一条待办' : a.action === 'get' ? '看了一条待办' : a.action === 'milestones' || a.action === 'milestone' ? '看了里程碑' : a.q ? `搜待办：${clip(a.q)}` : '看了待办';
+  if (n === 'page') return a.action === 'write' ? `写了页面${a.title ? `：${clip(a.title)}` : ''}` : a.action === 'read' ? `看了页面${a.title ? `：${clip(a.title)}` : ''}` : a.q ? `搜页面：${clip(a.q)}` : '看了页面目录';
   if (n === 'send_file') return `传文件到另一台：${clip(path.basename(String(a.file || '')))}`;
   if (n === 'release_advice') return a.action === 'add' ? `提了发行建议：${clip(a.title)}` : a.action === 'edit' ? '改了一条发行建议' : a.action === 'drop' ? '撤了一条发行建议' : '看了发行建议';
   if (n === 'contacts') return a.action === 'add' ? `加了联系人：${clip(a.name)}` : a.action === 'log' ? '记了一次联系' : a.action === 'edit' ? '改了联系人' : '看了联系人';
@@ -3323,10 +3351,10 @@ const mcpApi = {
   },
   stop: stopTask,
   projects: () => workOps.projects(),
-  recall: ({ query, scope }) => {
+  recall: async ({ query, scope }) => {
     const found = brain.recallList(dataDir(), String(query || ''), scope);
     brain.logUse(dataDir(), device().id, 'mcp', 'recall', found.map(x => x.id));
-    return found;
+    return [...found, ...await plans.near(query, scope)];
   },
   brainPropose: a => {
     const r = brain.proposeFrom(dataDir(), a, a.who);
@@ -3351,6 +3379,9 @@ const mcpApi = {
   releaseAdvice: ({ who, ...a }) => relAct(advice, a, String(who || '').trim().replace(/^你$/, '') || '外部 agent'),
   contacts: ({ who, ...a }) => relAct(contacts, a, String(who || '').trim().replace(/^你$/, '') || '外部 agent'),
   sendFile: a => { if (!path.isAbsolute(String(a.file || ''))) throw new Error('file 要写完整路径'); return sendFile(a, '外部 agent'); },
+  planOn: () => plans.on(),
+  todo: ({ who, ...a }) => plans.todo(a, outside(who)),
+  page: ({ who, ...a }) => plans.page(a, outside(who)),
   toolbox: ({ who, ...a }) => boxAct(a, String(who || '').trim().replace(/^你$/, '') || '外部 agent'),
   ais: async a => { await refreshQuota().catch(() => {}); return ais.brief(aiRoster(), a); },
   calendar: ({ who, ...a }) => calAct(a, String(who || '').trim().replace(/^你$/, '') || '外部 agent', false),
@@ -4056,6 +4087,7 @@ app.whenReady().then(async () => {
   startLink();
   const freshModels = () => engine.refreshModels({ fetch: (url, o) => require('electron').net.fetch(url, o) }).then(changed => { if (changed) { registerDevice(); updateFeatures(); tick(); } }).catch(e => console.error('换模型列表失败', e.message));
   freshModels();
+  const shelve = () => { try { todos.tidy(dataDir()); } catch (e) { console.error('待办没收成档', e.message); } }; setTimeout(shelve, 60e3); setInterval(shelve, 6 * 3600e3);   // 做完两周的待办收起来
   setInterval(freshModels, 3600e3);   // 里面自己看过没过一天
   recoverRuns();
   applyVideo();

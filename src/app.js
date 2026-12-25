@@ -305,6 +305,8 @@ function showView(v) {
   $('#cal').hidden = v !== 'cal';
   $('#rel').hidden = v !== 'rel';
   $('#git').hidden = v !== 'git';
+  $('#todo').hidden = v !== 'todo';
+  $('#pages').hidden = v !== 'pages';
   $('#box').hidden = v !== 'box';
   $('#ai').hidden = v !== 'ai';
   $('#cal-link').classList.toggle('active', v === 'cal');
@@ -1125,6 +1127,7 @@ function liveText(id) {
   return state;
 }
 
+let onPlan = 0;
 window.mass.onEvent(e => {
   if (e.type === 'chatReset') { if (e.botId === current && view === 'chat') selectBot(current); return; }
   if (e.type === 'update') { refreshVersion(); return; }
@@ -1155,6 +1158,7 @@ window.mass.onEvent(e => {
   }
   if (e.type === 'github') { refreshAccount(); return; }
   if (e.type === 'showInbox') { $('#inbox-link').click(); return; }
+  if (e.type === 'plan') { clearTimeout(onPlan); onPlan = setTimeout(() => { loadInbox(); loadProjects(); }, 300); return; }   // 待办改了：做完的事要从「现在」走，项目后面的数也跟着变
   if (e.type === 'changed') { loadInbox(); loadProjects(); if (e.botId === current && panel) loadPanel(); if (view === 'chat') loadDeeds(); return; }
   if (e.type === 'busy') { setBusy(e.botId, true); return; }
   if (e.type === 'idle') {

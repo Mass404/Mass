@@ -298,7 +298,7 @@
   const later = ms => { clearTimeout(soon); soon = setTimeout(async () => { try { await (isOpen ? again() : light()); dot(); if (isOpen) refresh(); } catch { /* 下次再读 */ } }, ms); };
   const TOOL = { bash: '跑命令', read: '看文件', edit: '改文件', write: '写文件', grep: '找东西', websearch: '搜网页', webfetch: '看网页', ask_bot: '找同事' };
   api.onEvent(async e => {
-    if (!e) return; if (['changed', 'synced', 'release', 'toolbox', 'repos', 'ais', 'features'].includes(e.type)) { stale(e.type); later(800); }
+    if (!e) return; if (['changed', 'synced', 'release', 'toolbox', 'repos', 'ais', 'features', 'plan'].includes(e.type)) { stale(e.type); later(800); }
     if (e.type === 'synced') team().then(dot).catch(() => {}); if (['busy', 'idle'].includes(e.type)) later(300);
     const L = stack.find(x => x.talk && x.bot === e.botId); if (!L) return;
     if (e.type === 'busy') Object.assign(L, { busy: true, live: '', tool: '', fail: '' });

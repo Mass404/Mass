@@ -11,7 +11,7 @@ import {
   getShellConfig,
 } from '@earendil-works/pi-coding-agent';
 import { execFile } from 'node:child_process';
-import { workTools, calendarTools, toolboxTools, releaseTools, checkupTools, minimaxTools, socialTools, videoTools, adviceTools, sendTools } from './tools.mjs';
+import { workTools, calendarTools, toolboxTools, planTools, releaseTools, checkupTools, minimaxTools, socialTools, videoTools, adviceTools, sendTools } from './tools.mjs';
 import secretenv from '../secretenv.js';
 import interns from '../interns.js';
 import * as providers from './providers.mjs';
@@ -210,7 +210,7 @@ function massTools(hooks, mode) {
     description: '在大脑（所有 bot 和 agent 共用的长期记忆：约定、规范、经验）里搜。动手做不熟的事之前先搜一下。上了岗的默认只搜自己办公室的和通用的。',
     parameters: Type.Object({ query: Type.String({ description: '关键词或一句话，中文英文都行' }), all: Type.Optional(Type.Boolean({ description: '填 true 翻整个图书馆，包括别的项目的' })) }),
     async execute(_id, params) {
-      return text(hooks.recall(params.query, params.all === true) || '没搜到相关的');
+      return text(await hooks.recall(params.query, params.all === true) || '没搜到相关的');
     },
   }));
   tools.push(defineTool({
@@ -251,7 +251,7 @@ function massTools(hooks, mode) {
     },
   }));
   // 管事的工具和 MCP 那边共用一份定义
-  for (const t of [...workTools(hooks.work), ...calendarTools(hooks.calendar), ...toolboxTools(hooks.toolbox), ...releaseTools(hooks.release), ...checkupTools(hooks.checkup, hooks.maint), ...minimaxTools(hooks.minimax), ...socialTools(hooks.social), ...videoTools(hooks.video), ...adviceTools(hooks.advice), ...sendTools(hooks.sendFile)]) tools.push(defineTool({
+  for (const t of [...workTools(hooks.work), ...calendarTools(hooks.calendar), ...toolboxTools(hooks.toolbox), ...planTools(hooks.plan), ...releaseTools(hooks.release), ...checkupTools(hooks.checkup, hooks.maint), ...minimaxTools(hooks.minimax), ...socialTools(hooks.social), ...videoTools(hooks.video), ...adviceTools(hooks.advice), ...sendTools(hooks.sendFile)]) tools.push(defineTool({
     name: t.def.name, label: t.def.name, description: t.def.description, parameters: Type.Unsafe(t.def.inputSchema),
     async execute(_id, params) { return text(await t.call(params)); },
   }));

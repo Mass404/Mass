@@ -71,5 +71,8 @@ turn.readdirSync = (p, o) => {
 turn.memo = (key, make) => once(`m|${key}`, make);
 /** 看一眼这个路径，没有就是 null */
 turn.peek = linkOf;
-turn.clear = clear;
+let outer = 0;
+/** git 动过数据目录：下面靠修改时间认变化的（folder.js）该再扫一遍了 */
+turn.outside = () => outer;
+turn.clear = touched => { if (touched) outer++; clear(); };
 module.exports = turn;

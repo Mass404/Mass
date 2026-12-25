@@ -4,14 +4,19 @@
 
   // ---------------------------------------------------------------- 左栏
   const link = (id, text) => { const b = document.createElement('button'); b.id = id; b.className = 'nav-item'; b.innerHTML = `<span class="nav-label">${text}</span>`; return b; };
-  const rel = link('rel-link', '发行'), box = link('box-link', '工具'), ai = link('ai-link', 'AI');
+  const todo = link('todo-link', '待办'), pgs = link('pages-link', '页面'), rel = link('rel-link', '发行'), box = link('box-link', '工具'), ai = link('ai-link', 'AI');
+  todo.addEventListener('click', () => { leave(); window.MassTodo.open(); });
+  pgs.addEventListener('click', () => { leave(); window.MassPages.open(); });
   rel.addEventListener('click', () => { leave(); window.MassRelease.open(); });
   box.addEventListener('click', () => { leave(); window.MassBox.open(); });
   ai.addEventListener('click', () => { leave(); window.MassAi.open(); });
   function leave() { current = null; proj.id = null; renderProjects(); renderBots(); }
   $('#hr-link .nav-label').textContent = '团队';
   $('#brain-link .nav-label').textContent = '记忆';
-  $('#cal-link').after($('#hr-link'), ai, rel, box);
+  todo.hidden = pgs.hidden = true;
+  const planOn = () => { if (todo.hidden) window.mass.plan('on').then(r => { todo.hidden = pgs.hidden = !(r.ok && r.value); }); };   // 数据搬进来才有这两页；另一台搬的，同步到就出来
+  planOn();
+  $('#cal-link').after(todo, pgs, $('#hr-link'), ai, rel, box);
   const team = document.createElement('div');
   team.className = 'side-group'; team.innerHTML = '<span>bot</span>';
   team.append($('#new-bot'));
@@ -30,16 +35,17 @@
   }
 
   // ---------------------------------------------------------------- 现在：等你的、接下来、在做的、项目
-  let cal = null, repos = null, calAt = 0;
+  let cal = null, repos = null, asked = null, calAt = 0;
   const iso = t => new Date(t).toISOString().slice(0, 10), md = d => `${+d.slice(5, 7)}月${+d.slice(8)}日`;
   const gap = d => { const n = Math.round((Date.parse(d) - Date.parse(cal.date)) / DAY); return n === 0 ? '今天' : n === 1 ? '明天' : `${n} 天后`; };
   async function readMore() {
     calAt = Date.now();
-    const [c, g] = await Promise.all([window.mass.calendar(iso(Date.now() - 45 * DAY), iso(Date.now() + 45 * DAY)), window.mass.repos('list', {})]);
-    if (c.ok) cal = c.value;
-    if (g.ok) repos = g.value;
-    if (view === 'inbox' && !listMode) home();
+    // 各查各的，谁先回来谁先画：仓库要一个个问 git，最慢
+    const one = (p, put) => p.then(r => { if (!r.ok) return; put(r.value); if (view === 'inbox' && !listMode) home(); });
+    await Promise.all([one(window.mass.plan('needs'), v => { asked = v; }), one(window.mass.calendar(iso(Date.now() - 45 * DAY), iso(Date.now() + 45 * DAY)), v => { cal = v; }), one(window.mass.repos('list', {}), v => { repos = v; })]);
   }
+  /** 待办里等你的：在这里只占一行，点了去待办页一条条看 */
+  const askedHtml = () => (asked?.length ? `<button type="button" class="hm-row" data-home="todo"><span class="hm-day">待办</span><span class="hm-t">${asked.map(([k, n]) => `${n} 条等你${k}`).join('，')}</span><span class="hm-n"></span></button>` : '');
   const sect = (name, html, extra = '') => (html ? `<section class="hm"><h2>${name}${extra}</h2>${html}</section>` : '');
   function soonHtml() {
     if (!cal) return '';
@@ -68,7 +74,7 @@
     const mine = cardQueue().filter(r => r.type !== 'brain');
     mine.push(...inbox.filter(r => expanded.has(r.id) && r.type !== 'brain' && !mine.includes(r)));   // 点开就算看过，正看着的别让它消失
     const now = nowHtml();   // 先排它，等你的那几件（yourRows）是它顺手挑出来的
-    const html = sect('等你的', mine.map(runRow).join('') + yourRows || '<p class="hm-none">没有要你处理的</p>')
+    const html = sect('等你的', askedHtml() + mine.map(runRow).join('') + yourRows || '<p class="hm-none">没有要你处理的</p>')
       + sect('接下来', soonHtml())
       + sect('在做的', now || '<p class="hm-none">没有在做的</p>')
       + sect('项目', projHtml(), repos ? `<button type="button" class="link-quiet" data-home="git">${repos.length ? '代码仓库' : '加仓库，看哪些没同步'}</button>` : '');
@@ -81,20 +87,21 @@
   $('#inbox-list').addEventListener('click', e => {
     const b = e.target.closest('[data-home]'); if (!b) return;
     const to = b.dataset.home;
-    if (to === 'cal') $('#cal-link').click(); else if (to === 'git') { leave(); window.MassGit.open(); } else openProject(b.dataset.id);
+    if (to === 'cal') $('#cal-link').click(); else if (to === 'todo') { leave(); window.MassTodo.open({ project: '' }); } else if (to === 'git') { leave(); window.MassGit.open(); } else openProject(b.dataset.id);
   });
   window.MassLite = { home, faceOf: name => faces.get(name) ?? null };
 
   // ---------------------------------------------------------------- 开张
   let timer = 0;
   window.mass.onEvent(e => {
-    if (!['changed', 'synced'].includes(e?.type)) return;
+    if (!['changed', 'synced', 'plan'].includes(e?.type)) return;
+    if (e.type !== 'changed') planOn();
     clearTimeout(timer); timer = setTimeout(() => { calAt = 0; readFaces().catch(() => {}); if (view === 'inbox') renderInbox(); }, 1500);
   });
   readFaces().catch(() => {});
   if (view === 'inbox') renderInbox();
   // 从桌面上的球点过来的：直接去那一页
-  const go = to => { if (to?.project) openProject(to.project, to.work); else if (to?.page === 'settings') openSettings(); else if (to?.page === 'git') { leave(); window.MassGit.open(); } else if (to?.page === 'ai') { leave(); window.MassAi.open(to.id); } else if (to?.page === 'box') { leave(); window.MassBox.open(to.tab); } else if (to?.page) $(`#${to.page}-link`)?.click(); };
+  const go = to => { if (to?.project) openProject(to.project, to.work); else if (to?.page === 'settings') openSettings(); else if (to?.page === 'git') { leave(); window.MassGit.open(); } else if (to?.page === 'ai') { leave(); window.MassAi.open(to.id); } else if (to?.page === 'todo') { leave(); window.MassTodo.open(to); } else if (to?.page === 'pages') { leave(); window.MassPages.open(to.id, to.project); } else if (to?.page === 'box') { leave(); window.MassBox.open(to.tab); } else if (to?.page) $(`#${to.page}-link`)?.click(); };
   window.mass.onEvent(e => { if (e?.type === 'big') { go(e.to); window.mass.orb('to'); } });
   window.mass.orb('to').then(async r => { if (!r.ok || !r.value) return; for (let i = 0; i < 50 && !projects.length; i++) await new Promise(f => setTimeout(f, 100)); go(r.value); });   // 项目读出来了才认得去哪
 })();
