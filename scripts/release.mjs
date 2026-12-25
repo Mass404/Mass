@@ -14,7 +14,7 @@ const { owner, repo } = pkg.build.publish[0];
 const version = pkg.version, tag = `v${version}`, onGitHub = !!process.env.GITHUB_ACTIONS;
 // 在 GitHub 上没成：把原因写成标注。日志要登录才看得到，标注谁都能读，scripts/ship.mjs 靠它说出为什么
 const why = t => { if (onGitHub) console.log(`::error title=没发成::${String(t).replace(/\x1b\[[\d;]*m/g, '').trim().slice(-1500).replace(/%/g, '%25').replace(/\r/g, '').replace(/\n/g, '%0A')}`); };
-process.on('uncaughtException', e => { console.error(e); why(e.stack || e); process.exit(1); });
+process.on('uncaughtException', e => { console.error(e); why(`${e.stack || e}${e.cause ? `\n${e.cause.code || ''} ${e.cause.message || e.cause}` : ''}`); process.exit(1); });
 if (onGitHub && process.env.GITHUB_REF_NAME !== tag) { console.error(`标签是 ${process.env.GITHUB_REF_NAME}，package.json 里是 ${version}`); process.exit(1); }
 // 远端地址里写了用户名（https://Mass404@github.com/...）就按它取：凭据管理器里有几个 GitHub 账号时，不带用户名会弹窗选账号、卡在那里
 const user = (() => {
@@ -25,11 +25,12 @@ const token = process.argv.includes('--pack-only') ? '不用' : process.env.GITH
 if (!token) { console.error('这台电脑上 git 没有 GitHub 登录'); process.exit(1); }
 
 const exeName = `MassSetup-${version}.exe`, NAMES = [exeName, `${exeName}.blockmap`, 'latest.yml'];
-const api = async (method, url, body, type = 'application/json') => {
-  const r = await fetch(url.startsWith('http') ? url : `https://api.github.com/repos/${owner}/${repo}${url}`, {
-    method, headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', ...(body ? { 'Content-Type': type } : {}) },
-    body: body && type === 'application/json' ? JSON.stringify(body) : body,
-  });
+const API = process.env.MASS_GH_API || 'https://api.github.com', UPLOAD = process.env.MASS_GH_UPLOAD || 'https://uploads.github.com', REST = Number(process.env.MASS_GH_REST) || 5000;   // 测试里换成假的
+const rest = n => new Promise(r => setTimeout(r, REST * n));
+const api = async (method, url, body) => {
+  let r; for (let n = 1; ; n++) try {
+    r = await fetch(`${API}/repos/${owner}/${repo}${url}`, { method, headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(60000) }); break;
+  } catch (e) { if (n > 3 || method === 'POST') throw e; await rest(n); }   // 断网再试；建 Release 那次不重发，免得建出两个
   if (!r.ok && r.status !== 404) throw new Error(`${method} ${url} → ${r.status} ${await r.text()}`);
   return r.status === 404 ? null : r.status === 204 ? {} : r.json();
 };
@@ -77,12 +78,19 @@ let rel = all.find(r => r.assets.some(a => a.name === exeName)) || all[0];
 for (const r of all) if (r !== rel) { await api('DELETE', `/releases/${r.id}`); console.log('删掉重复的 Release', r.id); }
 if (!rel) rel = await api('POST', '/releases', { tag_name: tag, name: version, target_commitish: 'main', draft: true, prerelease: false });
 
+// 用系统自带的 curl 从文件直接传：0.3.1 在 GitHub 的机器上用 fetch 传 220 MB，半路断了。token 从标准输入给它，不出现在命令行里
+const send = name => spawnSync('curl', ['-sS', '--fail-with-body', '--speed-limit', '1000', '--speed-time', '60', '-X', 'POST', '-T', path.join(dist, name), '--config', '-', `${UPLOAD}/repos/${owner}/${repo}/releases/${rel.id}/assets?name=${encodeURIComponent(name)}`],
+  { input: `header = "Authorization: Bearer ${token}"\nheader = "Content-Type: application/octet-stream"\n`, encoding: 'utf8', windowsHide: true });
 for (const name of NAMES) {
-  const old = rel.assets?.find(a => a.name === name);
-  if (old) await api('DELETE', `/releases/assets/${old.id}`);
-  const data = fs.readFileSync(path.join(dist, name));
-  await api('POST', `https://uploads.github.com/repos/${owner}/${repo}/releases/${rel.id}/assets?name=${encodeURIComponent(name)}`, data, 'application/octet-stream');
-  console.log('传好了', name, data.length);
+  for (let n = 1; ; n++) {
+    const old = (await api('GET', `/releases/${rel.id}/assets?per_page=100`)).find(a => a.name === name);   // 旧的、上次传到一半的，先拿掉
+    if (old) await api('DELETE', `/releases/assets/${old.id}`);
+    const r = send(name); if (r.status === 0) break;
+    const said = `${name} 没传上去：${(r.stderr || r.stdout || r.error?.message || '').trim().slice(0, 300)}`; console.error(said);
+    if (n > 3) { why(said); process.exit(1); }
+    await rest(n);
+  }
+  console.log('传好了', name, fs.statSync(path.join(dist, name)).size);
 }
 await api('PATCH', `/releases/${rel.id}`, { draft: false, make_latest: 'true' });
 console.log(`发布了 ${tag}`);

@@ -56,6 +56,7 @@ const ALL = 'assets-test.cjs';   // 它把 src 下的文件全读一遍，不算
 const touched = f => {
   if (onlyChanged && f === ALL) return changed.some(c => /^(src|assets)\/|^package\.json$/.test(c));
   if (!onlyChanged || changed.includes(`scripts/${f}`) || changed.includes('package.json') && !changed.some(c => c.startsWith('src/'))) return true;
+  const own = fs.readFileSync(path.join(here, f), 'utf8'); if (changed.some(c => /^scripts\/(?!.*-test\.cjs$)/.test(c) && own.includes(path.posix.basename(c)))) return true;   // 测的是 scripts 里的脚本（ship.mjs、release.mjs）
   const r = reach(f);
   return changed.some(c => c.startsWith('src/') && r.has(c.slice(4)));
 };
