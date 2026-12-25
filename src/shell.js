@@ -36,7 +36,7 @@
     const r = await window.mass.team(), was = faces.size;
     if (!r.ok) return;
     faces.clear();
-    for (const b of r.value.bots) { faces.set(b.name, b.face ?? 0); faces.set(b.id, b.face ?? 0); }
+    for (const b of r.value.bots) { faces.set(b.name, b.look ?? 0); faces.set(b.id, b.look ?? 0); }
     if (faces.size !== was) { renderBots(); if (view === 'inbox') renderInbox(); }
   }
 

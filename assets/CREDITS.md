@@ -115,3 +115,7 @@ lobby.png、archive.png、shop.png、server.png、vault.png、roof.png、meet.pn
 - 大楼背景的天气来自 Open-Meteo（https://open-meteo.com），数据许可 CC BY 4.0；所在地按公网 IP 由 ipwho.is 估算。设置 → 功能 → 真实天气 可以关掉，关掉后不联网。
 - building/hd/pillar*.png、ledge.png：外墙砖柱和楼板檐，scripts/shellart.py 从原稿直接缩小。许可证 GPL-3.0。
 - icon/mass_icon.png（应用图标「楼顶招牌」）、build/icon.*：Mass 原创，出图模型按 Mass 美术标准画，scripts/icon.py 导出各尺寸。许可证 GPL-3.0。
+
+## team/planet/0.png … 11.png
+
+- 自己做的，不是第三方素材：`scripts/planets.py` 用程序算出来的地形、云带和光照，重跑一遍就是这十二张。

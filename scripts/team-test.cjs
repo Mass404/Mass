@@ -125,6 +125,8 @@ async function dataTests() {
   ok('什么都没有：空闲、今天 0、没有最近', ke.state === 'idle' && ke.today.cost === 0 && ke.today.done === 0 && !ke.recent.length);
   ok('不给进度、本月这类没有数据源的字段', !('progress' in ke) && !('month' in ke));
   ok('五张证的脸都不一样', new Set(v.bots.map(b => b.face)).size === 5);
+  const { looksFor } = require('../src/teamdata'), ids = Array.from({ length: 13 }, (_, i) => ({ id: `mx${(i * 7919 + 101).toString(36)}` })), look = looksFor(ids), back = looksFor([...ids].reverse());
+  ok('星球：十二个以内不重样，和名单先后无关，张张都有图', new Set(v.bots.map(b => b.look)).size === 5 && new Set(Object.values(looksFor(ids.slice(0, 12)))).size === 12 && ids.every(b => look[b.id] === back[b.id] && fs.existsSync(path.join(__dirname, `../assets/team/planet/${look[b.id]}.png`))));
 
   const now = new Date(), y = new Date(now);
   y.setHours(0, 0, 0, 0);

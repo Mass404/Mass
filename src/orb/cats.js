@@ -10,7 +10,7 @@ window.OrbCats = ui => {
 
   // ---------------------------------------------------------------- 数据
   const D = { now: { open: [], loose: [], stops: [], away: [], busy: {} }, inbox: [], cal: null, projects: [], team: { bots: [], quota: {} }, rel: null, box: null, repos: null };
-  const face = name => { const b = D.team.bots.find(x => x.name === name || x.id === name); return b ? b.face ?? 0 : null; };
+  const face = name => { const b = D.team.bots.find(x => x.name === name || x.id === name); return b ? b.look ?? 0 : null; };
   const needsMe = r => (r.status === 'ask' && !r.via) || (r.status !== 'running' && !r.seen);
   const asks = () => D.inbox.filter(r => r.type !== 'brain' && needsMe(r) && !['waiting', 'remote'].includes(r.status));
   const mine = () => { const a = asks(); return D.now.open.filter(w => w.waiting === '你' && !w.idle && w.s?.state !== 'doing' && !a.some(r => r.work?.id === w.id)); };
@@ -142,7 +142,7 @@ window.OrbCats = ui => {
     { key: 'proj', ico: 0xE8B7, name: '项目', n: () => '', items: () => [...D.projects.filter(p => !ROOMS.has(p.room)).map(projItem), { id: 'repos', top: [], ico: 0xE943, text: '代码仓库', more: '', level: reposLevel }] },
     { key: 'team', ico: 0xE716, badge: () => working().length, name: '团队', n: () => { const k = working().length; return k ? `${k} 个在做` : ''; }, none: '还没有 bot', items: () => D.team.bots.map(b => {
       const q = D.team.quota[b.id], left = q?.tight ? `${q.tight.label.replace('每', '')}还剩 ${q.tight.left}%` : '', doing = D.now.busy[b.id];
-      return { id: `b:${b.id}`, face: b.face ?? 0, ...(doing ? { ring: 'work' } : q?.tight ? { ring: q.tight.left < 15 ? 'low' : 'left', left: q.tight.left } : {}), top: [b.model.split('/').pop(), left], text: b.name, more: doing ? `在做：${doing}` : b.here ? '空闲' : `在 ${b.device} 上`, go: () => talk(b) };
+      return { id: `b:${b.id}`, face: b.look ?? 0, ...(doing ? { ring: 'work' } : q?.tight ? { ring: q.tight.left < 15 ? 'low' : 'left', left: q.tight.left } : {}), top: [b.model.split('/').pop(), left], text: b.name, more: doing ? `在做：${doing}` : b.here ? '空闲' : `在 ${b.device} 上`, go: () => talk(b) };
     }) },
     { key: 'say', ico: 0xE8BD, name: '说', n: () => '' },
     { key: 'box', ico: 0xE90F, name: '工具', n: () => '', none: '工具箱是空的', load: () => fresh('toolbox'), items: () => [...(D.box?.plugins?.length ? [{ id: 'k:plugins', tail: D.box.plugins.length, big: { n: D.box.plugins.length, a: '个', b: '' }, top: [], text: '我们的插件', more: D.box.plugins.slice(0, 3).map(x => x.name).join('、'), level: () => ({ name: '插件', source: () => (D.box?.plugins || []).map(plugItem), load: () => fresh('toolbox') }) }] : []), ...(D.box?.kinds || []).map(k => ({ k, l: D.box.items.filter(x => x.kind === k) })).filter(x => x.l.length).map(({ k, l }) => ({ id: `k:${k}`, tail: l.length, big: { n: l.length, a: '样', b: '' }, top: [], text: k, more: l.slice(0, 3).map(x => x.name).join('、'), level: () => ({ name: k, items: l.map(toolItem) }) }))] },

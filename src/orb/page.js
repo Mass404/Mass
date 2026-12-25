@@ -2,7 +2,7 @@
 // 边上八个方向各一类，手过去才出字；中间一次只说一件事，滚轮往下翻，上下各露一行。
 (() => {
   const $ = s => document.querySelector(s), api = window.mass, body = document.body;
-  const STEP = 187, C = 310, W = 620, FACE = '../../assets/team/c/face_';
+  const STEP = 187, C = 310, W = 620, FACE = '../../assets/team/planet/';
   const make = (tag, cls = '', text = '') => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== '') e.textContent = text; return e; };
   const orb = (op, a) => api.orb(op, a);
   const img = f => { const i = make('img'); i.alt = ''; i.src = `${FACE}${f}.png`; return i; }, ico = g => make('i', 'ico', String.fromCharCode(g));
@@ -30,7 +30,7 @@
     const n = count(); $('#count').textContent = n || '';
     $('#ball').setAttribute('aria-label', n ? `打开 Mass，${n} 件等你` : '打开 Mass');
     const names = working().slice(0, 8), key = names.join();
-    if ($('#crew').dataset.key !== key) { $('#crew').dataset.key = key; $('#crew').replaceChildren(...names.map((f, k) => { const s = make('span', 'run'), a = (k * 44 - 180) * Math.PI / 180; s.append(img(f)); s.style.translate = `${(Math.cos(a) * 47).toFixed(1)}px ${(Math.sin(a) * 47).toFixed(1)}px`; return s; })); }
+    if ($('#crew').dataset.key !== key) { $('#crew').dataset.key = key; $('#crew').replaceChildren(...names.map((f, k) => { const s = make('span'), a = (k * 44 - 180) * Math.PI / 180; s.append(img(f)); s.style.translate = `${(Math.cos(a) * 47).toFixed(1)}px ${(Math.sin(a) * 47).toFixed(1)}px`; return s; })); }
     body.classList.toggle('calm', !n); glow(); fit();
   }
   const glow = () => hole.state(working().length, count(), CATS.map(c => !!c.call && c.n() > 0));
@@ -256,8 +256,8 @@
   function sayNode(L) {
     const n = make('div', 'say'), t = make('textarea'), who = make('div', 'who'), big = make('div', 'hero lead'), bots = D.team.bots, lead = bots.find(b => b.lead); whom ||= lead?.id || '';
     t.value = L.text || ''; t.addEventListener('input', () => { L.text = t.value; });
-    const name = () => { const b = bots.find(x => x.id === whom); t.placeholder = b ? `要${b.name}做什么` : '要做什么'; big.replaceChildren(...(b ? [img(b.face ?? 0)] : [])); [...who.children].forEach((x, i) => x.classList.toggle('on', bots[i].id === whom)); };
-    for (const b of bots) { const x = make('button'); x.type = 'button'; x.title = b.name; x.setAttribute('aria-label', b.name); x.append(img(b.face ?? 0)); x.addEventListener('click', () => { whom = b.id; name(); t.focus(); }); who.append(x); }
+    const name = () => { const b = bots.find(x => x.id === whom); t.placeholder = b ? `要${b.name}做什么` : '要做什么'; big.replaceChildren(...(b ? [img(b.look ?? 0)] : [])); [...who.children].forEach((x, i) => x.classList.toggle('on', bots[i].id === whom)); };
+    for (const b of bots) { const x = make('button'); x.type = 'button'; x.title = b.name; x.setAttribute('aria-label', b.name); x.append(img(b.look ?? 0)); x.addEventListener('click', () => { whom = b.id; name(); t.focus(); }); who.append(x); }
     t.addEventListener('keydown', async e => { if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return; e.preventDefault(); const v = t.value.trim(); if (!v) return; t.disabled = true; try { await call(whom === lead?.id ? api.askLead(v) : api.send(whom, v, [], [])); t.value = L.text = ''; toast('交出去了'); later(300); } catch (err) { toast(err.message); } t.disabled = false; t.focus(); });
     n.append(big, t, who); name(); return n;
   }

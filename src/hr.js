@@ -84,7 +84,7 @@
     all.setAttribute('aria-pressed', String(!!bots.length && picked.size === bots.length));
     const html = rows().map(b => `<div class="hr-row${picked.has(b.id) ? ' on' : ''}${b.paused ? ' paused' : ''}" data-id="${esc(b.id)}">
       <button type="button" class="hr-check" aria-pressed="${picked.has(b.id)}" aria-label="选 ${esc(b.name)}"></button>
-      <img class="hr-face" src="../assets/team/c/face_${seats.get(b.id)?.face ?? 0}.png" alt="" draggable="false">
+      <img class="hr-face" src="${facePic(seats.get(b.id))}" alt="" draggable="false">
       <span><button type="button" class="hr-name" title="打开员工卡片">${esc(b.name)}</button></span>
       ${b.lead || b.paused ? `<span>${jobsOf(b)}</span>` : cell('post', jobsOf(b), '换岗位')}<span class="hr-mod">${cell('model', esc(modelLabel(b.model, b.device)), `换模型（${esc(b.model)}）`)}${effortCell(b)}${fallbackCell(b)}</span>${b.intern ? '<span class="q-none" title="免费档没有查剩余的接口，用完了会显示「下班了」">免费，查不到剩多少</span>' : MassQuota.row(quota[b.id])}${cell('device', esc(b.deviceName || ''), '换电脑')}${stateOf(b)}</div>`).join('');
     if (list.dataset.html !== html) { list.dataset.html = html; list.innerHTML = html; MassQuota.paint(list); }

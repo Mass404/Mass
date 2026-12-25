@@ -82,9 +82,10 @@ function hue(name) { let h = 0; for (const c of String(name)) h = (h * 31 + c.co
 // 大楼（游戏外壳）开着时，认识的 bot 用像素头像（assets/team/b/face_N.png），和楼里的小人是同一个人
 const LITE = document.documentElement.dataset.theme === 'light';   // 轻界面（shell.js），不是像素大楼
 const pixFace = name => (document.body.classList.contains('g-on') ? window.MassGame?.faceOf?.(name) ?? null : null);
+const picOf = n => (LITE ? `../assets/team/planet/${n ?? 0}.png` : `../assets/team/c/face_${n ?? 0}.png`), facePic = b => picOf(LITE ? b?.look : b?.face);   // 轻界面里一人一颗星球
 const avatar = (name, cls = '') => {
   const f = pixFace(name);
-  if (f !== null) return `<span class="avatar pix ${cls}"><img src="../assets/team/c/face_${f}.png" alt="" draggable="false"></span>`;
+  if (f !== null) return `<span class="avatar pix ${cls}"><img src="${picOf(f)}" alt="" draggable="false"></span>`;
   return `<span class="avatar ${cls}" data-h="${hue(name)}">${esc([...String(name || '?')][0] || '?')}</span>`;
 };
 // 页面不许内联 style（CSP），颜色用脚本设：新出现的头像都补上
@@ -1505,7 +1506,7 @@ function renderGearPick() {
   $('#f-gear').innerHTML = Array.from({ length: cap }, (_, i) => slot(mine[wornPage * PAGE + i], 'gear')).join('');
   $('#bag-n').innerHTML = `${mine.length} 件${pager('worn', wornPage, wPages)}`;
   const face = window.MassGame?.faceOf?.(editing?.name || '') ?? (editing ? 0 : bots.length % 6);
-  $('#bd-char').src = `../assets/team/c/char_${face}.png`;
+  $('#bd-char').src = LITE ? picOf(face) : `../assets/team/c/char_${face}.png`; $('#bd-char').hidden = LITE && !editing;   // 新来的还没编号，定不了是哪颗
   // 工具房：按组分页
   const groups = [...new Set([...cat.jobs.map(j => j.name), ...cat.items.map(g => g.group)])].filter(gr => cat.items.some(g => g.group === gr));   // 按职业的顺序
   if (!groups.includes(bagTab)) bagTab = groups[0] || '';

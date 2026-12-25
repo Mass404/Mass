@@ -37,7 +37,7 @@ body.lite, body.lite :is(button, input, textarea, select), body.lite dialog :is(
 .lite #side footer { position: sticky; bottom: 0; background: var(--side); flex: none; justify-content: space-between; align-items: center; padding: 8px 0 10px; }
 .lite #side footer #open-settings { width: auto; padding: 0 10px; font-size: 14px; color: var(--ink); }
 .lite .version { color: var(--muted); font-size: 12px; }
-.lite .avatar.pix { background: none; border-radius: 0; box-shadow: none; } .lite .avatar.pix img { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+.lite .avatar.pix { background: none; border-radius: 0; box-shadow: none; } .lite .avatar.pix img { width: 100%; height: 100%; object-fit: contain; }
 
 /* ---------------------------------------------------------------- 现在 */
 body.lite.g-room #inbox { padding: 0; }
@@ -68,7 +68,7 @@ body.lite #main h3 { font-size: 14px; font-weight: 600; color: var(--ink); }
 body.lite #main .link-quiet:hover { color: var(--ink) !important; }
 body.lite #main .link-quiet.danger { color: var(--call) !important; }
 body.lite :is(input:not([type="checkbox"]), select, textarea):not(.composer *, .reply *, .search *) { border: 0 !important; border-radius: 6px; background: var(--field) !important; box-shadow: none !important; }
-body.lite :is(input, select, textarea):focus-visible { box-shadow: inset 0 0 0 1px var(--ink) !important; }
+body.lite :is(input, select, textarea):focus-visible { box-shadow: inset 0 0 0 1px var(--ink) !important; } body.lite .composer-box textarea:focus-visible { box-shadow: none !important; }
 /* 一排里选一个：字，选中的加粗加一道线 */
 body.lite #main :is(.tab, .rel-tabs button, .box-kinds button, .box-sts button, .dk-tabs button) { padding: 4px 0 5px; border: 0 !important; border-radius: 0; background: none !important; box-shadow: none !important; color: var(--muted); cursor: pointer; }
 body.lite #main :is(.tab, .rel-tabs button, .box-kinds button, .box-sts button, .dk-tabs button):hover { color: var(--ink); }
@@ -115,7 +115,7 @@ body.lite #bot-dialog .bd-tabs { top: 18px; right: 24px; gap: 20px; }
 body.lite #bot-dialog :is(.bd-tab, .bag-tab) { width: auto; min-width: 0; height: auto; padding: 4px 0 5px; background: none; color: var(--muted); font-size: 14px; box-shadow: none; }
 body.lite #bot-dialog :is(.bd-tab, .bag-tab)[aria-pressed="true"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
 body.lite #bot-dialog .bd-main { grid-template-columns: 96px minmax(0, 1fr); gap: 16px 24px; } body.lite #bot-dialog .bd-shelf { grid-column: 1 / -1; }
-body.lite #bot-dialog .bd-hero { padding: 0; background: none; } body.lite #bot-dialog .bd-hero #bd-char { width: 72px; height: auto; } body.lite #bot-dialog .bd-floor { display: none; }
+body.lite #bot-dialog .bd-hero { padding: 0; background: none; } body.lite #bot-dialog .bd-hero #bd-char { width: 72px; height: auto; margin: 0; image-rendering: auto; } body.lite #bot-dialog .bd-floor { display: none; }
 body.lite #bot-dialog .bd-ribbon { order: 2; width: 100%; height: auto; margin: 8px 0 0; background: none; } body.lite #bot-dialog .bd-ribbon input { width: 100%; padding: 5px 8px; color: var(--ink); text-align: center; text-shadow: none; }
 body.lite #bot-dialog .bd-box { gap: 6px; padding: 0; background: none; } body.lite #bot-dialog .bag-tabs { display: flex; flex-wrap: wrap; gap: 2px 18px; width: auto; }
 body.lite #bot-dialog .bag-grid { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 6px; }

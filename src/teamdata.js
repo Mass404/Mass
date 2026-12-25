@@ -34,6 +34,19 @@ function facesFor(file, bots) {
   return saved;
 }
 
+const LOOKS = 12;   // assets/team/planet/
+/** 轻界面和球里的样子：一个 bot 一颗星球。按编号算，不用记：两台电脑看到的一样，改名不换，坐满十二颗才重样 */
+function looksFor(bots) {
+  const out = {}, used = new Set();
+  for (const id of bots.map(b => b.id).sort()) {
+    let n = 0; for (const c of id) n = (n * 31 + c.codePointAt(0)) % 9973;
+    n %= LOOKS; if (used.size === LOOKS) used.clear();
+    while (used.has(n)) n = (n + 1) % LOOKS;
+    used.add(n); out[id] = n;
+  }
+  return out;
+}
+
 const taskTitle = t => String(t || '').replace(/^来自[^：:\n]{1,40}[：:]\s*/, '').split('\n').map(s => s.trim()).find(Boolean) || '';
 const costOf = u => (Number.isFinite(u?.cost) && u.cost > 0 ? u.cost : null);
 const RUN_KIND = { running: 'run', remote: 'run', ask: 'ask', waiting: 'wait', failed: 'bad', done: 'ok' };
@@ -146,12 +159,12 @@ function make({ dataDir, store, place, canRun, active, chatting, jobQueue, syncO
     const d = dataDir(), start = new Date(now());
     start.setHours(0, 0, 0, 0);
     const isToday = iso => !!iso && new Date(iso) >= start;
-    const bots = store.list(d), faces = facesFor(facesFile(), bots);
+    const bots = store.list(d), faces = facesFor(facesFile(), bots), looks = looksFor(bots);
     const reg = place.registry(d), all = jobList();
     const busy = doing(), nameOf = new Map(openWorks.map(w => [w.id, w]));
     const cards = bots.map(b => ({
       id: b.id, name: b.name, duty: b.duty || '', model: b.model, lead: !!b.lead,
-      device: b.deviceName || '', here: b.here, face: faces[b.id], post: b.post?.id || '',
+      device: b.deviceName || '', here: b.here, face: faces[b.id], look: looks[b.id], post: b.post?.id || '',
       fallback: b.fallback || '', effort: b.effort || '', job: b.post?.job || b.post?.id?.split('-').pop() || (b.jobs || [])[0] || '',
       ...(b.here ? local(b, isToday) : remote(b, all, reg)),
       doing: busy.filter(x => x.bot === b.id).map(x => ({ state: x.state, at: x.at, work: x.work, project: x.project, title: nameOf.get(x.work)?.title || x.title, ...(nameOf.get(x.work)?.s?.who === b.name ? { step: nameOf.get(x.work).s.text } : {}), projectName: nameOf.get(x.work)?.projectName || '', ...(x.off ? { off: true } : {}) })),
@@ -187,4 +200,4 @@ function taskFor({ project, work }) {
   ].join('\n');
 }
 
-module.exports = { make, facesFor, taskFor, OFFLINE_MS };
+module.exports = { make, facesFor, looksFor, taskFor, OFFLINE_MS };
