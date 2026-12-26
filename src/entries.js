@@ -112,7 +112,7 @@ function search(book, q, { cat, limit = 40, archived = false } = {}) {
 }
 
 // ---------------------------------------------------------------- 改
-const defsOn = (book, cat, e) => { const seen = new Set(), out = []; for (const p of [...partsOf(book, e, `${cat}/${e.key}`), ...(book.cats.get(cat)?.defaults || []).map(t => ({ id: t, type: t, fresh: true }))]) { if (seen.has(p.id)) continue; seen.add(p.id); const t = book.types.get(p.type); if (t) for (const d of t.fields) out.push({ part: p.id, type: t, d }); } return out; };
+const defsOn = (book, cat, e) => { const seen = new Set(), out = []; const own = partsOf(book, e, `${cat}/${e.key}`); for (const p of [...own, ...(book.cats.get(cat)?.defaults || []).filter(t => !own.some(p => p.type === t)).map(t => ({ id: t, type: t, fresh: true }))]) { if (seen.has(p.id)) continue; seen.add(p.id); const t = book.types.get(p.type); if (t) for (const d of t.fields) out.push({ part: p.id, type: t, d }); } return out; };
 /** 字段名、字段键、「组件.字段」都认 */
 function fieldOf(book, cat, e, name) {
   const all = defsOn(book, cat, e), n = String(name), dot = n.indexOf('.');
@@ -121,6 +121,37 @@ function fieldOf(book, cat, e, name) {
   if (hit.length === 1) return hit[0];
   if (hit.length) throw new Error(`「${n}」在几个组件里都有：写成 ${hit.map(x => `${x.part}.${x.d.key}`).join(' 或 ')}`);
   throw new Error(`「${e.name}」没有字段「${n}」。有：${all.map(x => (x.d.name === x.d.key ? x.d.key : `${x.d.name}(${x.d.key})`)).join('、') || '一个都没有'}`);
+}
+// 一格里好几十行的（游戏参数、界面文字、音量、池子）：id 是认行的那一列，main 是只写一个值时写进的那一列，cols 是新加一行时每列先写什么
+const ROWS = {
+  params: { id: 'key', main: 'value', also: 'name', cols: { key: '', name: '', value: 0, unit: '', note: '' } }, texts: { id: 'key', main: 'text', cols: { key: '', text: '' } },
+  sounds: { id: 'key', main: 'db', also: 'name', cols: { key: '', name: '', where: '', db: 0 }, num: ['db'] }, pool: { id: 'target', main: 'weight', cols: { target: '', weight: 1 }, more: ['count', 'note'], num: ['weight', 'count'] },
+};
+/** 「字段[行].列」拆开；不是这种写法是 null。行的代号里可以有方括号 */
+const spot = name => { const m = /^([^[]*)\[(.+)\](?:\.([^\]]+))?$/s.exec(String(name)); return m && { field: m[1].trim(), row: m[2].trim(), col: m[3]?.trim() || '' }; };
+function rowAt(d, list, row, look) {
+  const how = ROWS[d.type], at = f => { const l = list.flatMap((r, i) => (f(r) ? [i] : [])); if (l.length > 1) throw new Error(`「${d.name}」里有 ${l.length} 行「${row}」，整格一起写`); return l[0] ?? -1; };
+  let i = at(r => r[how.id] === row); if (i < 0 && how.also) i = at(r => r[how.also] === row);
+  if (i < 0 && d.type === 'pool' && look) { let id = ''; try { ({ id } = look(row, d.refCategory)); } catch { /* 新的一行，下面再说 */ } if (id) i = at(r => r.target === id); }
+  return i;
+}
+/** 只改一行：整格的新值。值写 null 是删掉这一行，写一个值是改 main 那一列，写对象是改那几列；没有这一行就加上 */
+function setRow(d, list, s, v, look) {
+  const how = ROWS[d.type]; if (!how) throw new Error(`「${d.name}」不是一行一行的，不能写 [ ]`);
+  const i = rowAt(d, list, s.row, look), cols = [...Object.keys(how.cols), ...(how.more || [])];
+  if (v === null && !s.col) { if (i < 0) throw new Error(`「${d.name}」里没有这一行：${s.row}`); return list.toSpliced(i, 1); }
+  const patch = s.col ? { [s.col]: v } : v && typeof v === 'object' && !JSON.isRawJSON(v) ? v : { [how.main]: v };
+  if (s.col && i < 0) throw new Error(`「${d.name}」里没有这一行：${s.row}`);
+  const row = { ...(i < 0 ? { ...how.cols, [how.id]: d.type === 'pool' ? look(s.row, d.refCategory).id : s.row } : list[i]) };
+  for (const [k, x] of Object.entries(patch)) {
+    if (!cols.includes(k)) throw new Error(`「${d.name}」的一行里没有「${k}」。有：${cols.join('、')}`);
+    if (x === null && (how.more || []).includes(k)) { delete row[k]; continue; }
+    const isNum = how.num?.includes(k) || k === 'value' && typeof num(row[k]) === 'number', n = typeof x === 'string' && x.trim() ? Number(x) : x;
+    if (isNum && (typeof num(n) !== 'number' || !Number.isFinite(num(n)))) throw new Error(`「${row[how.also] || s.row}」的${{ value: '值', db: '音量', weight: '权重', count: '数量' }[k]}要数字：${x}`);
+    if (k === how.id && !String(x || '').trim()) throw new Error('这一行要有代号');
+    row[k] = isNum ? n : k === 'target' ? look(x, d.refCategory).id : k === 'value' ? x : String(x ?? '');
+  }
+  return i < 0 ? [...list, row] : list.with(i, row);
 }
 const garbled = s => /\uFFFD|\?{4,}/.test(s);
 /** 给的值 → 存的值。引用可以写代号或名字；undefined = 清掉 */
@@ -139,6 +170,12 @@ function valueOf(book, d, v, look) {
     case 'color': if (!/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(v)) no('要写成 #RRGGBB'); return v;
     case 'size': if (typeof v !== 'object' || !(num(v.w) > 0) || !(num(v.h) > 0)) no('要写成 { w, h }'); return v;
     case 'text': case 'longtext': case 'asset': return typeof v === 'object' && !JSON.isRawJSON(v) ? no('要文字') : typeof v === 'string' ? v : String(num(v));
+    case 'params': case 'texts': case 'sounds': {
+      if (!Array.isArray(v) || v.some(r => !r || typeof r !== 'object' || !String(r.key || '').trim())) no('要写成一行一个 { key, … }');
+      const seen = new Set(); for (const r of v) { if (seen.has(r.key)) no(`里有两行「${r.key}」`); seen.add(r.key); if (Object.values(r).some(x => typeof x === 'string' && garbled(x))) no(`的「${r.key}」有乱码，没存`); }
+      return v.length ? v : undefined;
+    }
+    case 'grid': if (!Array.isArray(v?.cells) || !Array.isArray(v.slots || [])) no('要写成 { cells: [[x, y]], slots: [{ x, y, kind, group }] }'); return v.cells.length || v.slots?.length ? { ...v, slots: v.slots || [] } : undefined;
     default: return v;
   }
 }
@@ -188,7 +225,8 @@ function change(repo, items, { create = false } = {}) {
       if (x.art !== undefined) e.art = (x.art || []).map(a => { if (!a?.slot || !a.file) throw new Error('art 要写成 [{ slot, file }]，file 是仓库里的路径'); if (!/^[a-z]+:/.test(a.file) && !fs.existsSync(path.join(repo, a.file))) throw new Error(`没有这个文件：${a.file}`); return { slot: a.slot, file: a.file }; });
       if ([e.name, e.notes || ''].some(garbled)) throw new Error('名字或备注里有乱码，没存');
       for (const [k, v] of Object.entries(x.values || {})) {
-        const f = fieldOf(book, cat, e, k), val = valueOf(book, f.d, v, look);
+        const s = spot(k), f = s && !s.field ? (l => (l.length === 1 ? l[0] : no1(e, l)))(defsOn(book, cat, e).filter(x => ROWS[x.d.type])) : fieldOf(book, cat, e, s ? s.field : k);
+        const val = valueOf(book, f.d, s ? setRow(f.d, partsOf(book, e, hit.id).find(p => p.id === f.part)?.values?.[f.d.key] || [], s, v, look) : v, look);
         if (Array.isArray(e.parts)) { let p = e.parts.find(p => p.id === f.part); if (!p) e.parts.push(p = { id: f.part, type: f.type.id, values: {} }); if (val === undefined) delete p.values[f.d.key]; else p.values[f.d.key] = val; }
         else if (f.part !== f.type.id) { e.parts = [...listOf(e), { id: f.part, type: f.type.id, values: val === undefined ? {} : { [f.d.key]: val } }]; }
         else { const p = (e.parts ||= {})[f.part] ||= {}; if (val === undefined) delete p[f.d.key]; else p[f.d.key] = val; }
@@ -205,6 +243,7 @@ function change(repo, items, { create = false } = {}) {
   }
   return { ids: [...new Set(done)], wrote: [...dirty] };
 }
+const no1 = (e, l) => { throw new Error(l.length ? `「${e.name}」有几格都是一行一行的，前面写上是哪一格：${l.map(x => `${x.d.key}[…]`).join('、')}` : `「${e.name}」没有一行一行的格子`); };
 const structuredClone1 = e => read(JSON.stringify(e));   // structuredClone 不认 rawJSON
 
 /** 改代号：别处引用它的一起改 */
@@ -240,16 +279,17 @@ function check(book) {
       const t = book.types.get(p.type); if (ids.has(p.id)) say(id, `组件编号重复：${p.id}`); ids.add(p.id);
       if (!t) { say(id, `不认得的组件：${p.type}`); continue; }
       for (const [k, v] of Object.entries(p.values || {})) {
-        const d = t.fields.find(f => f.key === k); if (!d) { say(id, `「${t.name}」没有字段 ${k}`); continue; }
+        const d = t.fields.find(f => f.key === k); if (!d) { say(id, `「${t.name}」没有字段 ${k}`, !!e.archived); continue; }
         if (empty(v)) continue;
         if (d.type === 'number' && typeof num(v) !== 'number') say(id, `「${d.name}」要数字：${JSON.stringify(v)}`);
         if (d.type === 'bool' && typeof v !== 'boolean') say(id, `「${d.name}」要 true 或 false`);
         if (d.type === 'choice' && d.options?.length && !d.options.includes(v)) say(id, `「${d.name}」的选项里没有：${v}`, true);
         if (typeof v === 'string' && garbled(v)) say(id, `「${d.name}」里有乱码`);
+        if (['params', 'texts', 'sounds'].includes(d.type) && Array.isArray(v)) { const seen = new Set(); for (const r of v) { if (!r?.key) say(id, `「${d.name}」有一行没写 key`); else if (seen.has(r.key)) say(id, `「${d.name}」有两行 ${r.key}`); seen.add(r?.key); } }
       }
     }
   }
   return out;
 }
 
-module.exports = { DIR, SETUP, TYPES, FIELD_TYPES, has, home, open, each, find, search, partsOf, listOf, refs, usersOf, defsOn, change, rename, remove, check, cut, empty, num, read, write, put, putCat, tidy, clone: structuredClone1 };
+module.exports = { DIR, SETUP, TYPES, FIELD_TYPES, has, home, open, each, find, search, partsOf, listOf, refs, usersOf, defsOn, ROWS, spot, rowAt, change, rename, remove, check, cut, empty, num, read, write, put, putCat, tidy, clone: structuredClone1 };

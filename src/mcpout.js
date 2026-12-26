@@ -1,6 +1,6 @@
 // 外面的 MCP 服务：Mass 自己去连，工具从 Mass 一处发给 bot 和别的 AI（12-26 用户：把 Cloudflare 的 MCP 接进来）。
 // 地址和 key 存成一条（main.js 的 saveKey，编号 m-…：系统加密，跟着口令同步）。
-// 哪些工具让用只记在这台（userData/outside.json），不进同步的数据目录：bot 写得到数据目录，不能让它给自己开权限。
+// 哪些工具让用只记在这台（userData/outside.json），开关那一格用系统加密：有的 bot 写得到这个文件夹，不能让它给自己开权限。
 // 默认只开服务自己说「只读」的，别的要用户在「AI」页点亮。
 const fs = require('fs');
 const path = require('path');
@@ -132,8 +132,8 @@ const TOOL = {
   }, required: ['action'] },
 };
 
-/** file()：这台记权限的文件；conns()：接着的 [{ id, name, url, key }]；changed()：界面该重画了 */
-function make({ file, conns, fetch, changed = () => {}, now = () => new Date().toISOString() }) {
+/** seal / unseal：给开关上锁的（主程序用系统加密）。file()：这台记权限的文件；conns()：接着的 [{ id, name, url, key }]；changed()：界面该重画了 */
+function make({ file, conns, fetch, seal, unseal, changed = () => {}, now = () => new Date().toISOString() }) {
   const live = new Map(), full = new Map(), err = new Map();
   const read = () => { try { const v = JSON.parse(fs.readFileSync(file(), 'utf8')); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; } };
   function put(id, patch) {
@@ -142,7 +142,14 @@ function make({ file, conns, fetch, changed = () => {}, now = () => new Date().t
     fs.writeFileSync(`${file()}.tmp`, JSON.stringify(all, null, 2)); fs.renameSync(`${file()}.tmp`, file());
   }
   const link = c => { const sig = `${c.url}\n${c.key}`; let l = live.get(c.id); if (l?.sig !== sig) { l = { sig, to: connect({ url: c.url, key: c.key, fetch }) }; live.set(c.id, l); full.delete(c.id); } return l.to; };
-  const isOn = (rec, t) => rec?.on?.[t.name] ?? t.read;
+  /** 用户点过的开关。锁打不开、不是这一家的就当没点过，只剩只读的 */
+  let last = {};   // 工具多的一家要问几千遍，锁只开一次
+  const picked = (id, rec) => {
+    if (typeof rec?.on !== 'string') return {};
+    if (last.id !== id || last.text !== rec.on) { let on = {}; try { const v = JSON.parse(unseal(rec.on)); if (v.id === id) on = v.on || {}; } catch { /* 不是我锁的 */ } last = { id, text: rec.on, on }; }
+    return last.on;
+  };
+  const isOn = (id, rec, t) => { const on = picked(id, rec); return Object.hasOwn(on, t.name) ? on[t.name] === true : t.read; };
   /** 重新要一遍工具单 */
   async function look(c) {
     try {
@@ -165,19 +172,19 @@ function make({ file, conns, fetch, changed = () => {}, now = () => new Date().t
       const out = [];
       for (const c of conns()) {
         const tools = await toolsOf(c).catch(e => e.message), rec = read()[c.id];
-        out.push(typeof tools === 'string' ? { server: c.name, error: tools } : { server: c.name, tools: Object.fromEntries(tools.filter(t => isOn(rec, t)).map(t => [t.name, clip(t.what, 160)])), off: tools.filter(t => !isOn(rec, t)).map(t => t.name) });
+        out.push(typeof tools === 'string' ? { server: c.name, error: tools } : { server: c.name, tools: Object.fromEntries(tools.filter(t => isOn(c.id, rec, t)).map(t => [t.name, clip(t.what, 160)])), off: tools.filter(t => !isOn(c.id, rec, t)).map(t => t.name) });
       }
       return out.length ? JSON.stringify(out, null, 2) : '还没接外面的服务';
     }
-    const c = need(a.server), tools = await look(c), rec = read()[c.id], on = tools.filter(t => isOn(rec, t) && (!a.tool || t.name === a.tool));
-    return JSON.stringify({ server: c.name, tools: on.map(t => ({ name: t.name, readOnly: t.read, description: t.what, args: t.schema })), off: tools.filter(t => !isOn(rec, t)).map(t => t.name) }, null, 2);
+    const c = need(a.server), tools = await look(c), rec = read()[c.id], on = tools.filter(t => isOn(c.id, rec, t) && (!a.tool || t.name === a.tool));
+    return JSON.stringify({ server: c.name, tools: on.map(t => ({ name: t.name, readOnly: t.read, description: t.what, args: t.schema })), off: tools.filter(t => !isOn(c.id, rec, t)).map(t => t.name) }, null, 2);
   }
   async function run(a = {}, who = '') {
     if (a.action === 'list') return list(a);
     if (a.action !== 'call') throw new Error('action 写 list 或 call');
     const c = need(a.server), tools = await toolsOf(c), t = tools.find(x => x.name === a.tool);
     if (!t) throw new Error(`${c.name} 没有「${a.tool || ''}」这个工具：${tools.slice(0, 40).map(x => x.name).join('、')}`);
-    if (!isOn(read()[c.id], t)) throw new Error(`「${t.name}」用户没开。要用就请用户在 Mass 的「AI」页选 ${c.name}，把它点亮`);
+    if (!isOn(c.id, read()[c.id], t)) throw new Error(`「${t.name}」用户没开。要用就请用户在 Mass 的「AI」页选 ${c.name}，把它点亮`);
     let args = a.args ?? {};
     if (typeof args === 'string') try { args = JSON.parse(args); } catch { throw new Error('args 要是一个对象'); }
     if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('args 要是一个对象');
@@ -194,12 +201,12 @@ function make({ file, conns, fetch, changed = () => {}, now = () => new Date().t
     /** 名册里的样子 */
     items: () => {
       const all = read();
-      return conns().map(c => { const rec = all[c.id] || {}, tools = rec.tools || []; return { id: c.id, name: c.name, url: new URL(c.url).origin, error: err.get(c.id) || '', tools: tools.map(t => ({ ...t, on: isOn(rec, t) })), last: rec.last || null }; });
+      return conns().map(c => { const rec = all[c.id] || {}, tools = rec.tools || []; return { id: c.id, name: c.name, url: new URL(c.url).origin, error: err.get(c.id) || '', tools: tools.map(t => ({ ...t, on: isOn(c.id, rec, t) })), last: rec.last || null }; });
     },
     set(id, name, on) {
       const rec = read()[id], t = rec?.tools?.find(x => x.name === name);
       if (!t) throw new Error('没有这个工具');
-      put(id, { on: { ...rec.on, [name]: on === true } }); changed();
+      put(id, { on: seal(JSON.stringify({ id, on: { ...picked(id, rec), [name]: on === true } })) }); changed();
     },
     drop(id) { live.delete(id); full.delete(id); err.delete(id); const all = read(); delete all[id]; fs.writeFileSync(file(), JSON.stringify(all, null, 2)); },
   };

@@ -1,6 +1,7 @@
 // 条目 → 游戏读的 JSON。_setup.json 的 export.files 写哪几类进哪个文件；组件里标了 game 的字段才出去，a.b 写成嵌套。
 // 一个文件是一个数组，一条一个 { id: 代号, name, … }，按 id 排。引用写对方的代号。必填没填的不出去，列出来。
 // 有自己导出程序的游戏（HVZ）写 export.command，这里只管叫它跑。
+const { execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const entries = require('./entries');
@@ -70,4 +71,20 @@ function run(repo, { dry = false } = {}) {
   }
   return r;
 }
-module.exports = { build, run };
+// ---- 游戏自己的导出程序：在仓库里跑，只看加 --dry；往外说一个 JSON：{ files: [{ path, added, changed, gone }], blockers, missing: [{ id, name, lack }], notes, off, wrote } 或 { error }
+const command = repo => { const c = entries.open(repo).setup.export?.command; return Array.isArray(c) && c.length && c.every(x => typeof x === 'string' && x) ? c : null; };
+const busy = new Map();   // 同一个仓库一次只跑一个：两个一起编译会互相锁住
+function own(repo, { dry = false } = {}) {
+  const c = command(repo), hard = entries.check(entries.open(repo)).filter(x => !x.soft).map(x => `${x.id}：${x.what}`), list = v => (Array.isArray(v) ? v : []);
+  if (hard.length && !dry) return Promise.resolve({ files: [], blockers: hard, missing: [], notes: [], off: [], wrote: [] });
+  const go = () => new Promise((done, fail) => {
+    execFile(c[0], [...c.slice(1), ...(dry ? ['--dry'] : [])], { cwd: repo, windowsHide: true, timeout: 300000, maxBuffer: 1 << 28, encoding: 'utf8' }, (err, stdout, stderr) => {
+      let t = null; try { t = JSON.parse(stdout.slice(Math.max(0, stdout.indexOf('{')))); } catch { /* 没跑到说话那一步 */ }
+      if (t?.error) return fail(new Error(t.error));
+      if (!t || !Array.isArray(t.files)) return fail(new Error(err?.code === 'ENOENT' ? `这台电脑上没有 ${c[0]}，导出不了` : err?.killed ? '导出程序跑了 5 分钟还没完，停掉了' : `导出程序没跑起来：${`${stdout}\n${stderr}`.trim().slice(-600) || err?.message || '什么都没说'}`));
+      done({ files: t.files.map(f => ({ path: f.path, added: list(f.added), changed: list(f.changed), gone: list(f.gone) })), blockers: [...hard, ...list(t.blockers)], missing: list(t.missing).map(m => ({ ...m, lack: list(m.lack) })), notes: list(t.notes), off: list(t.off), wrote: list(t.wrote) });
+    });
+  });
+  const p = (busy.get(repo) || Promise.resolve()).catch(() => {}).then(go); busy.set(repo, p); return p;
+}
+module.exports = { build, run, command, own };

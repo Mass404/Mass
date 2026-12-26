@@ -35,6 +35,8 @@ const server = http.createServer((req, res) => {
   });
 });
 
+const LOCK = { seal: s => `锁${Buffer.from(s).toString('base64')}`, unseal: s => { if (s[0] !== '锁') throw new Error('打不开'); return Buffer.from(s.slice(1), 'base64').toString(); } };
+
 (async () => {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const URL0 = `http://127.0.0.1:${server.address().port}/mcp?team=1`;
@@ -59,7 +61,7 @@ const server = http.createServer((req, res) => {
 
   // ---- 权限和调用
   let conns = [{ id: 'm-a', name: '甲', url: URL0, key: KEY }], marks = 0;
-  const file = path.join(root, 'outside.json'), book = M.make({ file: () => file, conns: () => conns, fetch, changed: () => { marks++; } });
+  const file = path.join(root, 'outside.json'), book = M.make({ file: () => file, conns: () => conns, fetch, changed: () => { marks++; }, ...LOCK });
   const all = JSON.parse(await book.run({ action: 'list' }));
   ok('列：默认只开只读的，没开的也说有', Object.keys(all[0].tools).join() === 'look' && all[0].off.join() === 'execute', all);
   ok('列一家：给参数说明', JSON.parse(await book.run({ action: 'list', server: '甲' })).tools[0].args.properties.q.type === 'string');
@@ -70,6 +72,10 @@ const server = http.createServer((req, res) => {
   ok('没点亮的调不动，也没发出去', /没开/.test(await why(() => book.run({ action: 'call', tool: 'execute', args: { code: 'x' } }))) && S.done.length === n);
   book.set('m-a', 'execute', true); ok('点亮了就能调', /"code":"x"/.test(await book.run({ action: 'call', tool: 'execute', args: { code: 'x' } }, '小桔')));
   book.set('m-a', 'look', false); ok('只读的也能关', /没开/.test(await why(() => book.run({ action: 'call', tool: 'look', args: {} })))); book.set('m-a', 'look', true);
+  const kept = fs.readFileSync(file, 'utf8'), forge = f => { const v = JSON.parse(kept); f(v); fs.writeFileSync(file, JSON.stringify(v)); };
+  forge(v => { v['m-a'].on = { execute: true }; }); ok('别的程序往文件里写开关：不认', /没开/.test(await why(() => book.run({ action: 'call', tool: 'execute', args: {} }))));
+  forge(v => { v['m-a'].on = LOCK.seal(JSON.stringify({ id: 'm-b', on: { execute: true } })); }); ok('把别家的开关抄过来：不认', /没开/.test(await why(() => book.run({ action: 'call', tool: 'execute', args: {} }))));
+  forge(v => { v['m-a'].tools[1].read = true; delete v['m-a'].on; }); ok('改文件里的「只读」标记：不认，看服务自己说的', /没开/.test(await why(() => book.run({ action: 'call', tool: 'execute', args: {} })))); fs.writeFileSync(file, kept);
   ok('它说出错就是出错', /查不到/.test(await why(() => book.run({ action: 'call', tool: 'look', args: { q: 'boom' } }))) && /参数不对/.test(await why(() => book.run({ action: 'call', tool: 'look', args: { q: 'err' } }))));
   ok('记着上次谁用的、成没成', book.items()[0].last.tool === 'look' && book.items()[0].last.ok === false);
   ok('太长的截断；它把 key 说出来也遮掉', /后面省了/.test(await book.run({ action: 'call', tool: 'look', args: { q: 'long' } })) && /钥匙是 \*\*\*/.test(await book.run({ action: 'call', tool: 'look', args: { q: 'leak' } })));

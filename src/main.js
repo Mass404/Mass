@@ -68,8 +68,10 @@ const plans = planops.make(() => dataDir(), {
 // 游戏条目（src/entryops.js）：存在各游戏仓库里，这里只管读写和导出
 const mcpOut = require('./mcpout');
 /** 外面的 MCP：哪些工具让用只记在这台 */
-const outsideBook = mcpOut.make({ file: () => path.join(app.getPath('userData'), 'outside.json'), conns: () => ownMcps(), fetch: (u, o) => netFetch(u, o), changed: () => aisChanged() });
-const entryBook = entryops.make(() => dataDir(), { changed: () => { send('', { type: 'entry' }); } });
+const outsideBook = mcpOut.make({ file: () => path.join(app.getPath('userData'), 'outside.json'), conns: () => ownMcps(), fetch: (u, o) => netFetch(u, o), changed: () => aisChanged(),
+  seal: s => safeStorage.encryptString(s).toString('base64'), unseal: s => safeStorage.decryptString(Buffer.from(s, 'base64')) });
+const entryBook = entryops.make(() => dataDir(), { changed: () => { send('', { type: 'entry' }); }, okFile: () => path.join(app.getPath('userData'), 'entry-run.json'),
+  seal: s => safeStorage.encryptString(s).toString('base64'), unseal: s => safeStorage.decryptString(Buffer.from(s, 'base64')) });
 const workForBot = (name, onStart) => workops.forBot(workOps, name, onStart);
 const { blockReason, appendLog, lastLook, follow, landed } = require('./autoinstall');
 // 环境变量里的 key（测试用）读一次就从 process.env 删掉、不再放回，bot 的 shell 继承不到
@@ -2942,8 +2944,7 @@ handle('plan', async (op, a) => { const f = PLAN[op]; if (!f) throw new Error('�
 // 「条目」页
 handle('entry', async (op, a) => {
   if (op === 'art') {   // 仓库里的图，缩小了给窗口
-    const root = path.resolve(entryBook.repoOf(a.project)), file = path.resolve(root, String(a.file || ''));
-    if (!file.startsWith(root + path.sep) || !fs.existsSync(file)) return '';
+    const file = entryBook.view.file(a); if (!file) return '';
     const img = nativeImage.createFromPath(file); return img.isEmpty() ? '' : thumbOf(img);
   }
   if (!Object.hasOwn(entryBook.view, op)) throw new Error('没有这个操作');
