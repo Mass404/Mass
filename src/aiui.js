@@ -41,9 +41,9 @@
     if (e.busy) return '';
     if (BY[e.id]) return !e.installed ? btn('install', '安装', 'button primary') : !e.loggedIn ? btn('login', '登录', 'button primary') : e.old ? btn('install', '更新', 'button primary') : '';
     if (e.id === 'colab') return btn('colab', '去设置');
-    return e.way === 'key' && e.tone === 'off' ? btn('key', '填 key', 'button primary') : e.way === 'key' || e.way === 'own' ? btn('key', '换 key') : '';
+    return e.way === 'key' && e.tone === 'off' ? btn('key', '填 key', 'button primary') : ['key', 'own', 'mcp'].includes(e.way) ? btn('key', '换 key') : '';
   }
-  const canTry = e => ['ok', 'bad', 'out'].includes(e.tone) && (e.models.length || ['minimax', 'monid'].includes(e.id));
+  const canTry = e => e.way === 'mcp' || (['ok', 'bad', 'out'].includes(e.tone) && (e.models.length || ['minimax', 'monid'].includes(e.id)));
   function sideHtml(e) {
     const words = e.login?.active ? (e.login.needCode ? '粘贴授权码' : '等浏览器授权') : e.login?.error || stateOf(e) || (e.tone === 'ok' ? '能用' : ''), say = said[e.id];
     return `<h3>${esc(e.name)}</h3><div class="ai-facts">
@@ -54,28 +54,34 @@
       ${line('还剩', e.quota ? Q.full(e.quota) : esc(e.fact || ''))}
       ${line('谁在用', esc(who(e)))}
       ${line('说明', esc(e.note || ''))}
+      ${e.last ? line('上次', `${esc(e.last.who || '')} ${esc(e.last.tool)}<small>${esc(backAt(e.last.at))}${e.last.ok ? '' : '，没成'}</small>`) : ''}
       ${say ? line('试了', `<span class="${say.bad ? 'bad' : ''}">${esc(say.text)}</span>${say.ms ? `<small>${say.model ? `${esc(modelShort(say.model))} · ` : ''}${(say.ms / 1000).toFixed(1)} 秒</small>` : ''}`) : ''}</div>
-      ${e.models.length ? `<div class="ai-models"><header><span>模型</span><b>${e.lit.length}</b> / ${e.models.length}${e.models.length > 12 ? `<input id="ai-q" type="search" placeholder="搜模型" aria-label="搜模型" autocomplete="off" spellcheck="false" value="${esc(q)}">` : ''}</header><div class="ai-chips"></div></div>` : '<div class="ai-models"></div>'}
-      <footer>${canTry(e) ? btn('try', '试一句') : ''}${e.url && e.way !== 'own' ? btn('open', '打开网页') : ''}${e.plugin ? btn('plugin', '去插件') : ''}${e.way === 'note' ? btn('edit', '改') : ''}${['own', 'note'].includes(e.way) ? btn('drop', armed ? '再点一次移出' : '移出', 'link-quiet danger') : ''}${pager('chips')}</footer>`;
+      ${e.way === 'mcp' && e.tools.length ? `<div class="ai-models"><header><span>让用的工具</span><b>${e.tools.filter(t => t.on).length}</b> / ${e.tools.length}${e.tools.length > 12 ? `<input id="ai-q" type="search" placeholder="搜工具" aria-label="搜工具" autocomplete="off" spellcheck="false" value="${esc(q)}">` : ''}</header><div class="ai-chips"></div></div>` : e.models.length ? `<div class="ai-models"><header><span>模型</span><b>${e.lit.length}</b> / ${e.models.length}${e.models.length > 12 ? `<input id="ai-q" type="search" placeholder="搜模型" aria-label="搜模型" autocomplete="off" spellcheck="false" value="${esc(q)}">` : ''}</header><div class="ai-chips"></div></div>` : '<div class="ai-models"></div>'}
+      <footer>${canTry(e) ? btn('try', e.way === 'mcp' ? '试连' : '试一句') : ''}${e.url && !['own', 'mcp'].includes(e.way) ? btn('open', '打开网页') : ''}${e.plugin ? btn('plugin', '去插件') : ''}${e.way === 'note' ? btn('edit', '改') : ''}${['own', 'note', 'mcp'].includes(e.way) ? btn('drop', armed ? '再点一次移出' : '移出', 'link-quiet danger') : ''}${pager('chips')}</footer>`;
   }
   function drawChips() {
     const el = page.querySelector('.ai-chips'), e = data && cur(); if (!el || !e) return;
+    const page1 = (el, n) => { const per = Math.max(2, Math.floor((el.clientHeight + 6) / 40) * 2), i = turn('chips', Math.max(1, Math.ceil(n / per))); return [i * per, i * per + per]; };
+    if (e.way === 'mcp') {
+      const list = e.tools.filter(t => `${t.name} ${t.what}`.toLowerCase().includes(q.trim().toLowerCase()));
+      el.innerHTML = list.slice(...page1(el, list.length)).map(t => `<button type="button" class="model-chip" data-act="tool" data-name="${esc(t.name)}" aria-pressed="${t.on}" title="${esc(t.what)}">${esc(t.name)}${t.read ? '<small>只读</small>' : ''}</button>`).join('') || '<span class="muted">没有这个工具</span>';
+      return;
+    }
     // 亮着的排前面，套餐外的排最后；点亮、翻页时不重排，免得点一下就跑了
     const key = `${e.id} ${e.models.length}`, lit = new Set(e.lit), out = new Set(appState?.outside || []);
     if (order.id !== key) order = { id: key, list: [...e.models].sort((a, b) => lit.has(b) - lit.has(a) || out.has(a) - out.has(b)) };
     const list = order.list.filter(m => m.toLowerCase().includes(q.trim().toLowerCase()));
-    const per = Math.max(2, Math.floor((el.clientHeight + 6) / 40) * 2), i = turn('chips', Math.max(1, Math.ceil(list.length / per)));
-    el.innerHTML = list.slice(i * per, i * per + per).map(m => `<button type="button" class="model-chip${out.has(m) ? ' outside' : ''}" data-act="model" data-model="${esc(m)}" aria-pressed="${lit.has(m)}" title="${esc(m.split('/').slice(1).join('/'))}${out.has(m) ? '，不在套餐里' : ''}">${esc(modelShort(m))}</button>`).join('') || '<span class="muted">没有这个模型</span>';
+    el.innerHTML = list.slice(...page1(el, list.length)).map(m => `<button type="button" class="model-chip${out.has(m) ? ' outside' : ''}" data-act="model" data-model="${esc(m)}" aria-pressed="${lit.has(m)}" title="${esc(m.split('/').slice(1).join('/'))}${out.has(m) ? '，不在套餐里' : ''}">${esc(modelShort(m))}</button>`).join('') || '<span class="muted">没有这个模型</span>';
   }
 
   // 加一家：选了认识的只要 key；「别的」多填网址；「没有接口」只记一笔
   function formHtml(f) {
-    const v = data.vendors.find(x => x.id === f.from), note = f.from === '-note', other = f.from === '-url';
+    const v = data.vendors.find(x => x.id === f.from), note = f.from === '-note', mcp = data.mcps.find(x => `-mcp:${x.id}` === f.from), other = ['-url', '-mcp'].includes(f.from);
     return `<form class="cal-form ai-form" data-form="add"><h3>${f.id ? '改' : '加一家'}</h3>
-      ${f.id ? '' : `<label>哪家<select name="from"><option value="">选一家</option><optgroup label="填 key 就能用">${data.vendors.filter(x => !x.local).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}<option value="-url">别的，填网址</option></optgroup><optgroup label="这台电脑上跑的">${data.vendors.filter(x => x.local).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</optgroup><optgroup label="没有接口"><option value="-note">只记一笔，自己打开用</option></optgroup></select></label>`}
+      ${f.id ? '' : `<label>哪家<select name="from"><option value="">选一家</option><optgroup label="填 key 就能用">${data.vendors.filter(x => !x.local).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}<option value="-url">别的，填网址</option></optgroup><optgroup label="这台电脑上跑的">${data.vendors.filter(x => x.local).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</optgroup><optgroup label="MCP 服务">${data.mcps.map(x => `<option value="-mcp:${x.id}">${esc(x.name)}</option>`).join('')}<option value="-mcp">别的，填网址</option></optgroup><optgroup label="没有接口"><option value="-note">只记一笔，自己打开用</option></optgroup></select></label>`}
       ${other || note ? `<label>${note ? '网址' : '接口地址'}<input name="url" autocomplete="off" spellcheck="false" placeholder="https://…" value="${esc(f.url || '')}"></label>` : ''}
-      ${other || note || v ? `<label>名字<input name="name" autocomplete="off" maxlength="30" placeholder="${esc(v?.name || '')}" value="${esc(f.name || '')}"></label>` : ''}
-      ${(v && !v.local) || other ? '<label>key<input name="key" type="password" autocomplete="off"></label><label class="rel-check"><input type="checkbox" name="free">免费档，只给实习生用</label>' : ''}
+      ${other || note || v || mcp ? `<label>名字<input name="name" autocomplete="off" maxlength="30" placeholder="${esc((v || mcp)?.name || '')}" value="${esc(f.name || '')}"></label>` : ''}
+      ${(v && !v.local) || other || mcp ? `<label>key<input name="key" type="password" autocomplete="off"></label>${/^-mcp/.test(f.from) ? '' : '<label class="rel-check"><input type="checkbox" name="free">免费档，只给实习生用</label>'}` : ''}
       ${note ? `<fieldset class="ai-pick">${data.can.map(c => `<label><input type="checkbox" name="can" value="${c}"${(f.can || []).includes(c) ? ' checked' : ''}>${c}</label>`).join('')}</fieldset><label class="cal-note">备注<textarea name="note" spellcheck="false">${esc(f.note || '')}</textarea></label>` : ''}
       <p class="error"></p><menu><i class="hr-gap"></i>${btn('back', '取消', 'button subtle')}<button class="button primary"${f.from ? '' : ' disabled'}>${note ? '记下' : '试连并加上'}</button></menu></form>`;
   }
@@ -107,8 +113,8 @@
       if (kind === 'code') { if (!v.code.trim()) return f.elements.code.focus(); await call(window.mass.loginCode(id, v.code.trim())); }
       else if (kind === 'key') { if (!v.key.trim()) return f.elements.key.focus(); await run('key', { id, key: v.key }); form = null; delete said[id]; toast('key 存好了'); }
       else {
-        const r = form.from === '-note' ? await run('note', { id: form.id, name: v.name, url: v.url, note: v.note, can: new FormData(f).getAll('can') }) : await run('add', { from: form.from === '-url' ? '' : form.from, url: v.url, name: v.name, key: v.key, free: v.free === 'on' });
-        toast(r.n ? `加上了，${r.n} 个模型` : '记下了'); form = null; at = r.id; can = ''; pg = { list: 0, chips: 0 };
+        const r = /^-mcp/.test(form.from) ? await run('link', { from: form.from.slice(5), url: v.url, name: v.name, key: v.key }) : form.from === '-note' ? await run('note', { id: form.id, name: v.name, url: v.url, note: v.note, can: new FormData(f).getAll('can') }) : await run('add', { from: form.from === '-url' ? '' : form.from, url: v.url, name: v.name, key: v.key, free: v.free === 'on' });
+        toast(r.tools !== undefined ? `接上了，${r.tools} 个工具` : r.n ? `加上了，${r.n} 个模型` : '记下了'); form = null; at = r.id; can = ''; pg = { list: 0, chips: 0 };
       }
       await readState(); await load(); drawSide(true);
     } catch (e) { if (f.isConnected) f.querySelector('.error').textContent = e.message; else toast(e.message); }
@@ -132,6 +138,12 @@
       const on = b.getAttribute('aria-pressed') === 'true';
       b.setAttribute('aria-pressed', String(!on));
       try { appState.hiddenModels = await call(window.mass.setModelHidden(b.dataset.model, on)); } catch (err) { toast(err.message); }
+      return load();
+    }
+    if (act === 'tool') {
+      const on = b.getAttribute('aria-pressed') !== 'true';
+      b.setAttribute('aria-pressed', String(on));
+      await run('tool', { id: e.id, name: b.dataset.name, on }).catch(err => toast(err.message));
       return load();
     }
     if (busy) return;

@@ -33,3 +33,4 @@ body.g-on #main .ai-chips .model-chip[aria-pressed="true"] { background: var(--p
 body.g-on #main .ai-form select { width: 100%; height: 36px; }
 body.g-on #main .ai-form .cal-note { flex: 0 1 150px; }
 body.g-on #main .ai-chips .model-chip { text-decoration: none; }
+.ai-chips .model-chip small { margin-left: 8px; font-size: 12px; opacity: .6; }

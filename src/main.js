@@ -66,6 +66,9 @@ const plans = planops.make(() => dataDir(), {
   recall: (text, name) => { const d = dataDir(), scopes = roomMem.scopesIn(d, name); return brain.search(d, brain.withoutScopeWords(text), { n: 6, minHits: 2, maxDf: 0.12, where: e => e.kind !== '约定' && (scopes.includes(e.scope) || e.scope === '通用') }).filter(r => r.score >= 12).map(r => brain.line(r.e)).join('\n'); },
 });
 // 游戏条目（src/entryops.js）：存在各游戏仓库里，这里只管读写和导出
+const mcpOut = require('./mcpout');
+/** 外面的 MCP：哪些工具让用只记在这台 */
+const outsideBook = mcpOut.make({ file: () => path.join(app.getPath('userData'), 'outside.json'), conns: () => ownMcps(), fetch: (u, o) => netFetch(u, o), changed: () => aisChanged() });
 const entryBook = entryops.make(() => dataDir(), { changed: () => { send('', { type: 'entry' }); } });
 const workForBot = (name, onStart) => workops.forBot(workOps, name, onStart);
 const { blockReason, appendLog, lastLook, follow, landed } = require('./autoinstall');
@@ -143,10 +146,11 @@ redactMod.setSource(() => {
 const MODEL_KEYS = ['ocgo', 'cmdcode', 'gemini'];   // 和 engine/providers.mjs 里的对得上
 const PROVIDERS = [...MODEL_KEYS, 'minimax', 'monid'];   // 要存 key 的；后两个不是 bot 的模型，是工具：配音出图、看外网
 // 名册里用户自己加的（ais.js 的 x-…）：这台存着的，加上别台同步来、还没解出来的
-const ownIds = () => [...new Set([...Object.keys(readJson(keysPath(), {})), ...vault.providers(dataDir())])].filter(p => ais.OWN.test(p));
+const ownIds = () => [...new Set([...Object.keys(readJson(keysPath(), {})), ...vault.providers(dataDir())])].filter(p => ais.OWN.test(p) || mcpOut.OWN.test(p));   // m-… 是外面的 MCP
 const keyIds = () => [...PROVIDERS, ...ownIds()];
 /** 这台能用的那几家：带 key，只在主进程和引擎的内存里 */
 const ownAis = () => ownIds().map(id => ais.unpack(id, savedKey(id))).filter(d => d && (!d.device || d.device === device().id));
+const ownMcps = () => ownIds().map(id => mcpOut.unpack(id, savedKey(id))).filter(d => d && (!d.device || d.device === device().id));
 
 function savedKey(provider) {   // 只看本机存的，不看环境变量（开发时的环境变量 key 不往仓库写）
   const saved = readJson(keysPath(), {})[provider];
@@ -204,7 +208,7 @@ function openVault(pass) {
 function importKeys(keys) {
   let n = 0;
   let own = false;
-  for (const p of keyIds()) if (keys[p] && keys[p] !== savedKey(p)) { saveKey(p, keys[p]); n++; own = own || ais.OWN.test(p); }
+  for (const p of keyIds()) if (keys[p] && keys[p] !== savedKey(p)) { saveKey(p, keys[p]); n++; own = own || ais.OWN.test(p) || mcpOut.OWN.test(p); }
   if (n) { for (const p of MODEL_KEYS) engine?.setKey(p, readKey(p)); registerDevice(); }
   if (own) applyOwn(true).catch(e => console.error('名册没换上', e.message));
   return n;
@@ -796,6 +800,7 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
     calendar: a => calAct(a, bot().name, true),
     ...(interns.isFree(bot().model) ? {} : { toolbox: a => boxAct(a, bot().name) }), ...(interns.isFree(bot().model) || !plans.on() ? {} : { plan: { todo: a => plans.todo(a, bot().name), page: a => plans.page(a, bot().name) } }),   // 待办和页面是没公开的东西，也不给免费档
     ...(interns.isFree(bot().model) || !entryBook.on() ? {} : { entry: a => entryBook.entry(a, bot().name) }),
+    ...(interns.isFree(bot().model) || !outsideBook.on() ? {} : { outside: a => outsideBook.run(a, bot().name) }),
     // 激活码、别人的联系方式不给免费档看：免费档的内容会被拿去改进产品
     ...(advises(has) && !interns.isFree(bot().model) ? { advice: a => relAct(advice, a, bot().name) } : {}),
     ...((has('send-keys') || has('outreach')) && !interns.isFree(bot().model) ? { release: { ...(has('send-keys') ? { keys: a => relAct(steamkeys, a, bot().name) } : {}), contacts: a => relAct(contacts, a, bot().name) } } : {}),
@@ -2820,22 +2825,36 @@ async function applyOwn(list) {
 function aiRoster() {
   const f = { codex: codexFeature(), claude: claudeFeature(), agy: agyFeature() }, c = colabView(), all = allModels(), use = duty.view(), here = store.list(dataDir());
   return ais.roster({
-    own: ownAis(), notes: ais.notes(dataDir()), plugins: plug.list().filter(p => p.ai.length).map(p => ({ id: p.id, name: p.name, what: p.what, ai: p.ai, ready: p.state === '好了' })),
+    own: ownAis(), mcps: outsideBook.items(), notes: ais.notes(dataDir()), plugins: plug.list().filter(p => p.ai.length).map(p => ({ id: p.id, name: p.name, what: p.what, ai: p.ai, ready: p.state === '好了' })),
     login: f, colab: { on: settings().colab === true, ready: !!colabCli() }, has: id => !!readKey(id), models: all, hidden: hiddenModels(all), sees: m => engine.canSee(m),
     quota: id => { const q = quotas[id], v = quotaView.view(q); return q ? { ...(v || { tiers: [] }), tight: quotaView.tightest(v), error: q.error || '' } : null; },
     off: id => duty.off(`${id}/`), bots: here.map(b => ({ name: b.name, model: b.model, fallback: readJson(path.join(b.dir, 'bot.json'), {}).fallback || '' })), devices: devices(), me: device().id,
   }).map(e => ({ ...e, fact: e.id === 'colab' && c.on ? [`今天花了 ${c.spent} 点`, c.balance === null ? '' : `余额 ${c.balance}`].filter(Boolean).join('，') : e.free && e.way !== 'note' && use[e.id] ? `今天 ${use[e.id].n || 0} 件` : '', login: f[e.id]?.login || null, busy: !!f[e.id]?.busy, installed: f[e.id]?.installed, loggedIn: f[e.id]?.loggedIn, old: !!f[e.id]?.old }));
 }
 const aiOf = id => { const e = aiRoster().find(x => x.id === id); if (!e) throw new Error('名册里没有这一家了'); return e; };
+const mcpOf = id => { const d = ownMcps().find(x => x.id === id); if (!d) throw new Error('名册里没有这一家了'); return d; };
+const cleanKey = k => { const key = String(k || '').trim(); if (/[^\x21-\x7e]/.test(key)) throw new Error('key 里有空格或中文，重新贴一次'); return key; };
 const aiOps = {
-  view: () => ({ items: aiRoster(), can: ais.CAN, vendors: ais.vendors(engine.vendors?.() || {}) }),
+  view: () => ({ items: aiRoster(), can: ais.CAN, vendors: ais.vendors(engine.vendors?.() || {}), mcps: mcpOut.KNOWN }),
+  /** 接一家外面的 MCP：连上了才存 */
+  link: async a => {
+    const k = mcpOut.KNOWN.find(x => x.id === a.from), url = mcpOut.address(k ? k.url : a.url), key = cleanKey(a.key);
+    if (!safeStorage.isEncryptionAvailable()) throw new Error('这台电脑上系统加密用不了');
+    if (ownMcps().some(d => d.url === url)) throw new Error('已经接过这一家了');
+    const n = (await mcpOut.probe({ url, key, fetch: netFetch })).length, id = mcpOut.newId(url, ownIds().filter(x => savedKey(x) !== ais.GONE));
+    const name = String(a.name || '').trim() || k?.name || new URL(url).host, here = /^http:/.test(url);
+    setOwnKey(id, mcpOut.pack({ name: ownMcps().some(d => d.name === name) ? `${name} ${id.split('-').pop()}` : name, url, key, device: here ? device().id : '' }));
+    await outsideBook.look(mcpOf(id));
+    return { id, tools: n };
+  },
+  /** 让不让用这个工具 */
+  tool: a => { mcpOf(a.id); outsideBook.set(a.id, String(a.name || ''), a.on === true); },
   /** 加一家：先试连，通了才存 */
   add: async a => {
-    const v = ais.vendors(engine.vendors?.() || {}).find(x => x.id === a.from), key = String(a.key || '').trim();
+    const v = ais.vendors(engine.vendors?.() || {}).find(x => x.id === a.from), key = cleanKey(a.key);
     if (a.from && !v) throw new Error('没有这家');
     const at = v ? { base: v.base, here: v.local } : ais.cleanUrl(a.url);
     if (!key && !at.here) throw new Error('填 key');
-    if (/[^\x21-\x7e]/.test(key)) throw new Error('key 里有空格或中文，重新贴一次');
     if (!safeStorage.isEncryptionAvailable()) throw new Error('这台电脑上系统加密用不了');
     const got = await ais.probe({ base: at.base, key, api: v?.api, fetch: netFetch });
     const used = ownIds().filter(id => savedKey(id) !== ais.GONE), id = ais.newId(a.from, got.base, used);
@@ -2847,7 +2866,8 @@ const aiOps = {
     return { id, n };
   },
   key: async a => {
-    const id = String(a.id || ''), key = String(a.key || '').trim();
+    const id = String(a.id || ''), key = cleanKey(a.key);
+    if (mcpOut.OWN.test(id)) { const d = mcpOf(id); await mcpOut.probe({ url: d.url, key, fetch: netFetch }); setOwnKey(id, mcpOut.pack({ ...d, key })); await outsideBook.look(mcpOf(id)); return; }
     if (!ais.OWN.test(id)) return void await setAiKey(id, key);
     const d = ownAis().find(x => x.id === id);
     if (!d) throw new Error('名册里没有这一家了');
@@ -2858,6 +2878,7 @@ const aiOps = {
   drop: async a => {
     const e = aiOf(String(a.id || ''));
     if (e.way === 'note') return void ais.dropNote(dataDir(), e.id);
+    if (e.way === 'mcp') { await dropOwn(e.id); return void outsideBook.drop(e.id); }
     if (e.way !== 'own') throw new Error('这家移不掉');
     const using = [...new Set([...e.bots, ...e.spare])];
     if (using.length) throw new Error(`${using.join('、')} 还在用，先换掉`);
@@ -2868,6 +2889,7 @@ const aiOps = {
   /** 重新看一遍：登录的重新认，key 的重拉列表和额度 */
   refresh: async a => {
     const id = String(a.id || '');
+    if (mcpOut.OWN.test(id)) return void await outsideBook.look(mcpOf(id));
     if (id === 'codex') registerDevice(); else if (id === 'claude') await engine.refreshClaude(); else if (id === 'agy') await engine.refreshAgy();
     else if (MODEL_KEYS.includes(id) || ais.OWN.test(id)) await engine.refreshModels({ fetch: netFetch, force: true, only: id });
     await refreshQuota(5e3); registerDevice();
@@ -2875,6 +2897,7 @@ const aiOps = {
   /** 真问一句，看它回不回：最多等一分半 */
   try: async a => {
     const e = aiOf(String(a.id || '')), t = Date.now(), done = text => ({ text: String(text).trim().slice(0, 200), ms: Date.now() - t });
+    if (e.way === 'mcp') return done(`连得上，${(await outsideBook.look(mcpOf(e.id))).length} 个工具`);
     if (e.id === 'minimax') return done(`${(await minimaxApi.voices()).length} 个音色能用`);
     if (e.id === 'monid') { await monidApi.whoami(); return done('认得这个 key'); }
     const model = e.models.includes(a.model) ? a.model : e.lit[0] || e.models[0];
@@ -2894,7 +2917,7 @@ async function dropOwn(id) {
 handle('ais', async (op, a) => {
   if (!Object.hasOwn(aiOps, op)) throw new Error('没有这个操作');
   const r = await aiOps[op](a || {});
-  if (['key', 'drop', 'note', 'refresh'].includes(op)) { aisChanged(); runSync().catch(() => {}); }
+  if (['key', 'drop', 'note', 'refresh', 'link'].includes(op)) { aisChanged(); runSync().catch(() => {}); }
   return r;
 });
 
@@ -3396,6 +3419,8 @@ const mcpApi = {
   planOn: () => plans.on(),
   entryOn: () => entryBook.on(),
   entry: ({ who, ...a }) => entryBook.entry(a, outside(who)),
+  outsideOn: () => outsideBook.on(),
+  outside: ({ who, ...a }) => outsideBook.run(a, outside(who)),
   todo: ({ who, ...a }) => plans.todo(a, outside(who)),
   page: ({ who, ...a }) => plans.page(a, outside(who)),
   toolbox: ({ who, ...a }) => boxAct(a, String(who || '').trim().replace(/^你$/, '') || '外部 agent'),

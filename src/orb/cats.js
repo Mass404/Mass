@@ -141,7 +141,7 @@ window.OrbCats = ui => {
     const q = e.tone === 'ok' && e.quota?.tight, who = [...new Set([...e.bots, ...e.spare])].join('、'), big = { page: 'ai', id: e.id };
     const acts = e.login?.active ? [act('打开登录页', () => call(api.loginOpen(e.id)), true)] : BY[e.id] && e.installed && !e.loggedIn && !e.busy ? [act('登录', () => call(BY[e.id]()), true)] : [];
     return { id: `ai:${e.id}`, ...(q ? { ring: q.left < 15 ? 'low' : 'left', left: q.left, big: { n: q.left, a: '%', b: q.label } } : { ico: 0xE945 }), top: [e.can.join(' ')], state: e.tone === 'off' && e.elsewhere.length ? `${e.elsewhere[0]} 能用` : e.state, call: e.tone === 'bad', text: e.name, more: who || e.fact || e.note || '',
-      acts: [...acts, ...(e.url && e.way !== 'own' ? [act('打开网页', () => call(api.ais('open', { id: e.id })))] : [])], go: async () => ui.big(big) };
+      acts: [...acts, ...(e.url && !['own', 'mcp'].includes(e.way) ? [act('打开网页', () => call(api.ais('open', { id: e.id })))] : [])], go: async () => ui.big(big) };
   };
   const aiLevel = () => ({ name: 'AI', load: () => fresh('ais'), source: () => [...(D.ais?.items || []).map(aiItem), { id: 'ai:+', top: [], ico: 0xE710, text: '加一家', go: async () => ui.big({ page: 'ai' }) }] });
   const brains = () => D.inbox.filter(r => r.type === 'brain');
