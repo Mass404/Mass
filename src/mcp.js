@@ -2,7 +2,7 @@
 // Claude Code 之类的 agent 用它给 bot 派活、看进度、回 bot 的问题、停下。活就是收件箱里的一次运行，用户在 Mass 里也看得到。
 const http = require('http');
 const CAL = require('./calendar').TOOL;
-const RELEASE = [require('./steamkeys').TOOL, require('./contacts').TOOL, require('./advice').TOOL, require('./toolbox').TOOL, require('./planops').TODO_TOOL, require('./planops').PAGE_TOOL];
+const RELEASE = [require('./steamkeys').TOOL, require('./contacts').TOOL, require('./advice').TOOL, require('./toolbox').TOOL, require('./planops').TODO_TOOL, require('./planops').PAGE_TOOL, require('./entryops').TOOL];
 
 const { BRIEF_TOOL, PLAN_TOOL, START_MORE } = require('./workops'), ROOM_TOOL = require('./room').TOOL;
 const withWho = t => ({ ...t, inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties, who: { type: 'string', description: '你是谁，比如 Claude Code' } } } });
@@ -167,6 +167,7 @@ function start({ port, token, api, onError }) {
     release_advice: a => api.releaseAdvice(a),
     toolbox: a => api.toolbox(a),
     todo: a => api.todo(a),
+    entry: a => api.entry(a),
     page: a => api.page(a),
     ais: a => api.ais(a),
     send_file: a => api.sendFile(a),
@@ -186,7 +187,7 @@ function start({ port, token, api, onError }) {
         instructions: 'Mass 的 bot 能替你做事（上网、下载、写东西）。先用 bots 看有谁；work_start 开事时把用户的要求（brief）和步骤（steps 或 flow）写上，用户靠它看做到哪；用 task_send 派活，要求变了用 work_brief 改，要商量用 room；再用 task_status 等结果。动手前先用 recall 找大脑里的经验；做完把学到的、页面和代码里看不出来的经验用 brain_propose 交上来（待用户验收）。' });
     }
     if (method === 'ping') return ok({});
-    if (method === 'tools/list') return ok({ tools: api.planOn && !api.planOn() ? TOOLS.filter(t => !['todo', 'page'].includes(t.name)) : TOOLS });
+    if (method === 'tools/list') { const off = [...(api.planOn && !api.planOn() ? ['todo', 'page'] : []), ...(api.entryOn?.() ? [] : ['entry'])]; return ok({ tools: TOOLS.filter(t => !off.includes(t.name)) }); }
     if (method === 'tools/call') {
       const fn = calls[params?.name];
       if (!fn) return fail(-32602, `没有这个工具：${params?.name}`);

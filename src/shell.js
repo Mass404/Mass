@@ -4,19 +4,22 @@
 
   // ---------------------------------------------------------------- 左栏
   const link = (id, text) => { const b = document.createElement('button'); b.id = id; b.className = 'nav-item'; b.innerHTML = `<span class="nav-label">${text}</span>`; return b; };
-  const todo = link('todo-link', '待办'), pgs = link('pages-link', '页面'), rel = link('rel-link', '发行'), box = link('box-link', '工具'), ai = link('ai-link', 'AI');
+  const todo = link('todo-link', '待办'), pgs = link('pages-link', '页面'), ent = link('entry-link', '条目'), rel = link('rel-link', '发行'), box = link('box-link', '工具'), ai = link('ai-link', 'AI');
   todo.addEventListener('click', () => { leave(); window.MassTodo.open(); });
   pgs.addEventListener('click', () => { leave(); window.MassPages.open(); });
+  ent.addEventListener('click', () => { leave(); window.MassEntry.open(); });
   rel.addEventListener('click', () => { leave(); window.MassRelease.open(); });
   box.addEventListener('click', () => { leave(); window.MassBox.open(); });
   ai.addEventListener('click', () => { leave(); window.MassAi.open(); });
   function leave() { current = null; proj.id = null; renderProjects(); renderBots(); }
   $('#hr-link .nav-label').textContent = '团队';
   $('#brain-link .nav-label').textContent = '记忆';
-  todo.hidden = pgs.hidden = true;
+  todo.hidden = pgs.hidden = ent.hidden = true;
+  const entryOn = () => { window.mass.entry('on').then(r => { ent.hidden = !(r.ok && r.value); }); };   // 这台电脑上有搬过来的游戏才有
+  entryOn();
   const planOn = () => { if (todo.hidden) window.mass.plan('on').then(r => { todo.hidden = pgs.hidden = !(r.ok && r.value); }); };   // 数据搬进来才有这两页；另一台搬的，同步到就出来
   planOn();
-  $('#cal-link').after(todo, pgs, $('#hr-link'), ai, rel, box);
+  $('#cal-link').after(todo, pgs, ent, $('#hr-link'), ai, rel, box);
   const team = document.createElement('div');
   team.className = 'side-group'; team.innerHTML = '<span>bot</span>';
   team.append($('#new-bot'));
@@ -95,7 +98,7 @@
   let timer = 0;
   window.mass.onEvent(e => {
     if (!['changed', 'synced', 'plan'].includes(e?.type)) return;
-    if (e.type !== 'changed') planOn();
+    if (e.type !== 'changed') { planOn(); entryOn(); }
     clearTimeout(timer); timer = setTimeout(() => { calAt = 0; readFaces().catch(() => {}); if (view === 'inbox') renderInbox(); }, 1500);
   });
   readFaces().catch(() => {});

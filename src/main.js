@@ -24,6 +24,7 @@ const translate = require('./translate');
 const toolbox = require('./toolbox');
 const todos = require('./todos');
 const planops = require('./planops');
+const entryops = require('./entryops');
 const pages = require('./pages');
 const ais = require('./ais');
 const repos = require('./repos');
@@ -64,6 +65,8 @@ const plans = planops.make(() => dataDir(), {
   changed: () => { send('', { type: 'plan' }); },
   recall: (text, name) => { const d = dataDir(), scopes = roomMem.scopesIn(d, name); return brain.search(d, brain.withoutScopeWords(text), { n: 6, minHits: 2, maxDf: 0.12, where: e => e.kind !== '约定' && (scopes.includes(e.scope) || e.scope === '通用') }).filter(r => r.score >= 12).map(r => brain.line(r.e)).join('\n'); },
 });
+// 游戏条目（src/entryops.js）：存在各游戏仓库里，这里只管读写和导出
+const entryBook = entryops.make(() => dataDir(), { changed: () => { send('', { type: 'entry' }); } });
 const workForBot = (name, onStart) => workops.forBot(workOps, name, onStart);
 const { blockReason, appendLog, lastLook, follow, landed } = require('./autoinstall');
 // 环境变量里的 key（测试用）读一次就从 process.env 删掉、不再放回，bot 的 shell 继承不到
@@ -792,6 +795,7 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
     seen: (input, text) => (input?.command ? browserSeen(String(input.command), text) : text),
     calendar: a => calAct(a, bot().name, true),
     ...(interns.isFree(bot().model) ? {} : { toolbox: a => boxAct(a, bot().name) }), ...(interns.isFree(bot().model) || !plans.on() ? {} : { plan: { todo: a => plans.todo(a, bot().name), page: a => plans.page(a, bot().name) } }),   // 待办和页面是没公开的东西，也不给免费档
+    ...(interns.isFree(bot().model) || !entryBook.on() ? {} : { entry: a => entryBook.entry(a, bot().name) }),
     // 激活码、别人的联系方式不给免费档看：免费档的内容会被拿去改进产品
     ...(advises(has) && !interns.isFree(bot().model) ? { advice: a => relAct(advice, a, bot().name) } : {}),
     ...((has('send-keys') || has('outreach')) && !interns.isFree(bot().model) ? { release: { ...(has('send-keys') ? { keys: a => relAct(steamkeys, a, bot().name) } : {}), contacts: a => relAct(contacts, a, bot().name) } } : {}),
@@ -2912,6 +2916,16 @@ const PLAN = {
   write: a => { const p = pages.write(dataDir(), a, a.project && projects.getProject(dataDir(), a.project).id); return { id: p.id, version: p.version }; },
 };
 handle('plan', async (op, a) => { const f = PLAN[op]; if (!f) throw new Error('没有这个操作'); const r = await f(a || {}); if (['add', 'edit', 'log', 'write'].includes(op)) send('', { type: 'plan' }); return r; });
+// 「条目」页
+handle('entry', async (op, a) => {
+  if (op === 'art') {   // 仓库里的图，缩小了给窗口
+    const root = path.resolve(entryBook.repoOf(a.project)), file = path.resolve(root, String(a.file || ''));
+    if (!file.startsWith(root + path.sep) || !fs.existsSync(file)) return '';
+    const img = nativeImage.createFromPath(file); return img.isEmpty() ? '' : thumbOf(img);
+  }
+  if (!Object.hasOwn(entryBook.view, op)) throw new Error('没有这个操作');
+  return entryBook.view[op](a || {});
+});
 handle('toolbox', async (op, a) => {
   if (!Object.hasOwn(boxOps, op)) throw new Error('没有这个操作');
   const r = await boxOps[op](a || {});
@@ -3380,6 +3394,8 @@ const mcpApi = {
   contacts: ({ who, ...a }) => relAct(contacts, a, String(who || '').trim().replace(/^你$/, '') || '外部 agent'),
   sendFile: a => { if (!path.isAbsolute(String(a.file || ''))) throw new Error('file 要写完整路径'); return sendFile(a, '外部 agent'); },
   planOn: () => plans.on(),
+  entryOn: () => entryBook.on(),
+  entry: ({ who, ...a }) => entryBook.entry(a, outside(who)),
   todo: ({ who, ...a }) => plans.todo(a, outside(who)),
   page: ({ who, ...a }) => plans.page(a, outside(who)),
   toolbox: ({ who, ...a }) => boxAct(a, String(who || '').trim().replace(/^你$/, '') || '外部 agent'),

@@ -101,6 +101,7 @@ contextBridge.exposeInMainWorld('mass', {
   release: (op, a) => ipcRenderer.invoke('release', op, a),
   toolbox: (op, a) => ipcRenderer.invoke('toolbox', op, a),
   plan: (op, a) => ipcRenderer.invoke('plan', op, a),
+  entry: (op, a) => ipcRenderer.invoke('entry', op, a),
   ais: (op, a) => ipcRenderer.invoke('ais', op, a),
   projects: () => ipcRenderer.invoke('projects:list'),
   saveProject: project => ipcRenderer.invoke('projects:save', project),

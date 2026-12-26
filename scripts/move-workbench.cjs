@@ -1,6 +1,7 @@
 // 把工作台的待办、里程碑、页面搬进 Mass 的数据目录（12-25）。只读工作台，不改它。
 //   node scripts/move-workbench.cjs <工作台目录> <数据目录>           搬，搬完自己核对一遍
 //   node scripts/move-workbench.cjs <工作台目录> <数据目录> --check   只核对
+//   node scripts/move-workbench.cjs <工作台目录> <数据目录> --late=<时间>  搬完以后，还有谁往工作台的旧数据里写过（只列出来）
 // 目标里已经有 todo/ 或 pages/ 就停下：不会盖掉搬过去以后又改过的东西。
 const fs = require('fs');
 const path = require('path');
@@ -67,6 +68,11 @@ function place(p) {
   return projects.saveProject(to, { ...(had || {}), name, scope: had ? had.scope : projects.scopes(to).includes(p.code) ? p.code : null, codes: [...new Set([...(had?.codes || []), p.code])] });
 }
 
+const late = /--late=(\S+)/.exec(process.argv.join(' '))?.[1];
+if (late) {
+  const since = Date.parse(late), all = src.flatMap(p => ['tasks', 'pages', 'milestones'].flatMap(k => p[k].filter(x => Date.parse(x.updatedAt) > since).map(x => `${p.code} ${k} ${x.id} ${iso(x.updatedAt)} ${x.title}`)));
+  console.log(all.length ? all.join('\n') : '搬完以后没人再写过'); process.exit(all.length ? 4 : 0);
+}
 if (!onlyCheck) {
   for (const d of ['todo', 'pages']) if (fs.existsSync(path.join(to, d)) && fs.readdirSync(path.join(to, d)).length) { console.error(`${path.join(to, d)} 里已经有东西了，没搬`); process.exit(2); }
   const ids = new Set(src.flatMap(p => p.tasks.map(t => t.id))), old = new Map();

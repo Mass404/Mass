@@ -53,8 +53,8 @@ const GEAR = [
   { id: 'model-into-game', name: '模型放进游戏', group: '3D', in: '模型 + 游戏', out: '工作台条目 + 导出', done: '游戏里能看到、比例对', tools: ['工作台'],
     steps: ['美术资源存在工作台条目上（游戏图槽）再导出，不直接放进游戏仓库。'] },
   // 美术
-  { id: 'draw-image', name: '画一张图（经 Codex）', group: '美术', in: '美术待办', out: '一张图给用户看', done: '一轮只改一处，用户说行', tools: ['Codex', '工作台 art_run'],
-    steps: ['从工作台美术待办出发，经 art_run 让 Codex 出图。', '一轮只改用户点名的那一处，不叠加别的改动。', '返工是同一条待办的下一轮，不新建待办。'] },
+  { id: 'draw-image', name: '画一张图（经 Codex）', group: '美术', in: '美术待办', out: '一张图给用户看', done: '一轮只改一处，用户说行', tools: ['Codex'],
+    steps: ['从美术待办出发，让 Codex 出图。', '一轮只改用户点名的那一处，不叠加别的改动。', '返工是同一条待办的下一轮，不新建待办。'] },
   { id: 'edit-image', name: '改一张图的一处', group: '美术', in: '现有图 + 要改哪', out: '新一版', done: '别的地方不变', steps: [] },
   { id: 'make-icon', name: '做一张图标', group: '美术', in: '用途 + 尺寸', out: '各尺寸图标', done: '小尺寸也认得出', steps: [] },
   { id: 'minimax-image', name: '用 MiniMax 出图', group: '美术', in: '画面描述，可带参考图', out: '一张图', done: '自己打开看过，和要求对得上', tools: ['minimax_image'],

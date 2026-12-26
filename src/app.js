@@ -30,6 +30,7 @@ function toast(text) {
   const t = document.createElement('div');
   t.className = 'toast';
   t.textContent = text;
+  for (const x of document.querySelectorAll('.toast')) x.remove();   // 都在同一个位置，叠着就看不清了
   document.body.append(t);
   setTimeout(() => { t.classList.add('leave'); setTimeout(() => t.remove(), 200); }, 3800);
 }
@@ -307,6 +308,7 @@ function showView(v) {
   $('#git').hidden = v !== 'git';
   $('#todo').hidden = v !== 'todo';
   $('#pages').hidden = v !== 'pages';
+  $('#entry').hidden = v !== 'entry';
   $('#box').hidden = v !== 'box';
   $('#ai').hidden = v !== 'ai';
   $('#cal-link').classList.toggle('active', v === 'cal');
