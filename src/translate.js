@@ -71,6 +71,7 @@ function book(g, home) {
 /** 文字类型：名字要短，介绍照句子翻，界面文字要放得进按钮 */
 function kindOf(key) {
   const b = key.split('@')[0], pad = key.includes('@pad') ? '（手柄版，{icon:…} 是手柄按键图标）' : '', name = b.endsWith('.name');
+  if (b.startsWith('log.')) return '更新日志的一行（贴在 Steam 公告里，说清楚改了什么；不用写成界面文字那么短）';
   if (b.startsWith('ui.tip.')) return '商店里的小提示' + pad;
   if (b.startsWith('ui.achievement.')) return (name ? '成就名' : '成就说明') + pad;
   if (/^ui\.(keyword|itemtag|ruleterm)\./.test(b)) return (name ? '关键词名' : '关键词说明') + pad;
@@ -124,6 +125,9 @@ async function batch({ locale, rules, items, zh, target, kind }, ask) {
   return out;
 }
 
+/** 通用的规矩，加上这个游戏自己的 */
+const rulesOf = (shared, home) => [shared(), (() => { try { return '## 这个游戏自己的规则\n' + fs.readFileSync(path.join(home, 'rules.md'), 'utf8'); } catch { return ''; } })()].map(s => s.trim()).filter(Boolean).join('\n\n');
+
 /** home(游戏)：数据目录/translate/<游戏>；game(编号)：{ id, name, dir, keys }；ask(system, user)：问模型；shared()：通用规则 */
 function make({ home, game, ask, shared = () => '', changed = () => {} }) {
   const job = { busy: false, app: '', total: 0, done: 0, bad: 0, text: '' }; let halt = false;
@@ -143,7 +147,7 @@ function make({ home, game, ask, shared = () => '', changed = () => {} }) {
     if (job.busy) throw new Error('已经在翻了');
     const b = open(id), g = game(id), list = todo(b, review(id)).slice(0, most || undefined);
     if (!list.length) throw new Error('没有要翻的');
-    const rules = [shared(), (() => { try { return '## 这个游戏自己的规则\n' + fs.readFileSync(path.join(home(id), 'rules.md'), 'utf8'); } catch { return ''; } })()].map(s => s.trim()).filter(Boolean).join('\n\n');
+    const rules = rulesOf(shared, home(id));
     halt = false; Object.assign(job, { busy: true, app: id, total: list.reduce((n, p) => n + p.locales.length, 0), done: 0, bad: 0, text: '' }); changed();
     const packs = b.locales.flatMap(l => { const its = list.filter(p => p.locales.includes(l)); return Array.from({ length: Math.ceil(its.length / BATCH) }, (_, i) => ({ l, its: its.slice(i * BATCH, i * BATCH + BATCH) })); });
     let next = 0, why = '';
@@ -189,4 +193,4 @@ function make({ home, game, ask, shared = () => '', changed = () => {} }) {
   return { job, view, run, edit, approve, discard, count: id => review(id).length, stop: () => { halt = true; } };
 }
 
-module.exports = { make, book, check, batch, kindOf, glossary, cnName };
+module.exports = { make, book, check, batch, kindOf, glossary, cnName, rulesOf };

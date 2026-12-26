@@ -21,6 +21,8 @@ const plugins = require('./plugins');
 const upload = require('./upload');
 const feedback = require('./feedback');
 const translate = require('./translate');
+const changelog = require('./changelog');
+const steamstats = require('./steamstats');
 const toolbox = require('./toolbox');
 const todos = require('./todos');
 const planops = require('./planops');
@@ -800,7 +802,7 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
     },
     seen: (input, text) => (input?.command ? browserSeen(String(input.command), text) : text),
     calendar: a => calAct(a, bot().name, true),
-    ...(interns.isFree(bot().model) ? {} : { toolbox: a => boxAct(a, bot().name) }), ...(interns.isFree(bot().model) || !plans.on() ? {} : { plan: { todo: a => plans.todo(a, bot().name), page: a => plans.page(a, bot().name) } }),   // 待办和页面是没公开的东西，也不给免费档
+    ...(interns.isFree(bot().model) ? {} : { toolbox: a => boxAct(a, bot().name) }), ...(interns.isFree(bot().model) || !plans.on() ? {} : { plan: { todo: a => plans.todo(a, bot().name), page: a => plans.page(a, bot().name), ...(logs.on() ? { changelog: a => logs.act(a, bot().name) } : {}), ...(steamNums.on() ? { steam: a => steamNums.act(a) } : {}) } }),   // 待办和页面是没公开的东西，也不给免费档
     ...(interns.isFree(bot().model) || !entryBook.on() ? {} : { entry: a => entryBook.entry(a, bot().name) }),
     ...(interns.isFree(bot().model) || !outsideBook.on() ? {} : { outside: a => outsideBook.run(a, bot().name) }),
     // 激活码、别人的联系方式不给免费档看：免费档的内容会被拿去改进产品
@@ -2701,14 +2703,17 @@ const relAct = (m, a, who) => { const r = m.act(dataDir(), a || {}, { who, side:
 const uploads = upload.make({
   dataDir: () => dataDir(), device: () => device().id, local: () => path.join(app.getPath('userData'), 'uploads'), tool: n => plug.tool(n),
   script: (id, f) => path.join(dataDir(), 'plugins', id, f), changed: () => relChanged(),
-  notebook: () => { const n = plug.notebook(), f = n && path.join(n, '工作台命令.cmd'); return f && fs.existsSync(f) ? f : ''; },
 });
 const steamWeb = upload.steam({ key: () => { try { return fs.readFileSync(path.join(app.getPath('userData'), 'plugins', 'steam', 'publisher_key.txt'), 'utf8').trim(); } catch { return ''; } }, fetch: (u, o) => require('electron').net.fetch(u, o) });
+const steamNums = steamstats.make({ dataDir: () => dataDir(), device: () => device().id, offset: () => placeOffset(), key: () => { try { return fs.readFileSync(path.join(app.getPath('userData'), 'plugins', 'steam', 'financial_key.txt'), 'utf8').trim(); } catch { return ''; } }, fetch: (u, o) => require('electron').net.fetch(u, o), changed: () => relChanged() });
 const feedbacks = feedback.make({ root: () => path.join(app.getPath('userData'), 'feedback'), fetch: (u, o) => require('electron').net.fetch(u, o), changed: () => relChanged() });
+const textHome = id => { if (!/^[\w-]{1,40}$/.test(id)) throw new Error('没有这个游戏'); return path.join(dataDir(), 'translate', id); };
+const textRules = () => { try { return fs.readFileSync(path.join(dataDir(), 'plugins', 'translate', 'rules.md'), 'utf8'); } catch { return ''; } };
+const logs = changelog.make({ dataDir: () => dataDir(), device: () => device().id, ask: askText, home: textHome, rules: id => translate.rulesOf(textRules, textHome(id)), changed: () => { relChanged(); send('', { type: 'plan' }); } });
 const translator = translate.make({
-  home: id => { if (!/^[\w-]{1,40}$/.test(id)) throw new Error('没有这个游戏'); return path.join(dataDir(), 'translate', id); },
+  home: textHome,
   game: id => { const g = upload.config(dataDir()).apps.find(x => x.id === id); if (!g) throw new Error('没有这个游戏'); return { id, name: g.name, dir: g.dirs?.[device().id] || '', keys: g.textKeys || '' }; },
-  shared: () => { try { return fs.readFileSync(path.join(dataDir(), 'plugins', 'translate', 'rules.md'), 'utf8'); } catch { return ''; } },
+  shared: textRules,
   ask: askText, changed: () => relChanged(),
 });
 /** 翻译问的模型：OpenCode Go 的 DeepSeek，用设置里那把 key；忙的时候等一下再试两次 */
@@ -2752,12 +2757,16 @@ function shipOps() {
       return { room: room.name };
     },
     texts: a => { const games = app2().filter(x => x.dirs?.[device().id] && translate.book({ dir: x.dirs[device().id], keys: '' }, path.join(dataDir(), 'translate', x.id))).map(x => [x.id, x.name]), id = games.some(g => g[0] === a.app) ? a.app : (translator.job.busy && translator.job.app) || games[0]?.[0]; return { games, job: translator.job, ...(id ? translator.view(id) : { app: '', found: false, items: [], locales: [], keys: 0, texts: 0 }) }; },
+    steam: () => steamNums.view(), 'steam-run': () => { steamNums.run().catch(() => {}); },
+    changelog: a => logs.view(a), 'log-post': a => logs.post(a.app, a.version, a.locale),
+    'log-label': a => logs.label(a.ids, a, '你'), 'log-release': a => logs.release(a.app, a.version, '你').id, 'log-undo': a => logs.undo(a.app, a.version), 'log-set': a => { logs.set(a.app, a.version, a); },
+    'log-run': a => { const p = logs.run(a.app, a.version); p.catch(() => {}); return Promise.race([p, new Promise(d => setTimeout(d, 300))]).then(() => {}); }, 'log-stop': () => logs.stop(),
     'texts-run': a => { const p = translator.run(a.app); p.catch(() => {}); return Promise.race([p, new Promise(d => setTimeout(d, 300))]).then(() => {}); },
     'texts-stop': () => translator.stop(), 'texts-edit': a => translator.edit(a.app, a.key, a.locale, a.text), 'texts-ok': a => translator.approve(a.app, a.keys), 'texts-drop': a => translator.discard(a.app, a.keys),
   };
 }
 const relOps = {
-  view: () => ({ ...steamkeys.view(dataDir()), editions: steamkeys.EDITIONS, colors: steamkeys.COLORS, sources: steamkeys.SOURCES, contacts: contacts.read(dataDir()).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))), contactKinds: contacts.KINDS, statuses: contacts.STATUSES, advice: advice.sorted(advice.read(dataDir())), ship: { feedback: feedbacks.all().filter(x => x.status === feedback.NEW).length, texts: upload.config(dataDir()).apps.reduce((n, x) => n + translator.count(x.id), 0) }, today: calendar.local(Date.now(), placeOffset()).date }),
+  view: () => ({ ...steamkeys.view(dataDir()), editions: steamkeys.EDITIONS, colors: steamkeys.COLORS, sources: steamkeys.SOURCES, contacts: contacts.read(dataDir()).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))), contactKinds: contacts.KINDS, statuses: contacts.STATUSES, advice: advice.sorted(advice.read(dataDir())), ship: { feedback: feedbacks.all().filter(x => x.status === feedback.NEW).length, texts: upload.config(dataDir()).apps.reduce((n, x) => n + translator.count(x.id), 0), log: logs.count() }, today: calendar.local(Date.now(), placeOffset()).date }),
   advice: () => advice.sorted(advice.read(dataDir())),
   decide: a => {   // 点「做」就在发行部开一件事，派给谁由用户在那件事里点；改主意再点「做」不重复开
     const x = advice.read(dataDir()).find(y => y.id === a.id), room = projects.projects(dataDir()).find(p => posts.roomOf(p).room === 'publishing');
@@ -2780,7 +2789,7 @@ const relOps = {
 handle('release', async (op, a) => {
   if (!Object.hasOwn(relOps, op)) throw new Error('没有这个操作');
   const r = await relOps[op](a || {});
-  if (!['view', 'advice', 'codes', 'save', 'upload', 'builds', 'folder', 'feedback', 'feedback-file', 'texts'].includes(op)) relChanged();
+  if (!['view', 'advice', 'codes', 'save', 'upload', 'builds', 'folder', 'feedback', 'feedback-file', 'texts', 'steam', 'steam-run', 'changelog', 'log-post'].includes(op)) relChanged();
   return r;
 });
 
@@ -2789,10 +2798,7 @@ const boxFetch = (u, o) => require('electron').net.fetch(u, o), boxChanged = () 
 // 我们自己的插件（plugins.js）：代码在数据目录/plugins，环境装在这台的 userData/plugins
 const plug = plugins.make({
   code: () => path.join(dataDir(), 'plugins'), home: () => path.join(app.getPath('userData'), 'plugins'), changed: () => boxChanged(),
-  extra: () => {   // ffmpeg 用设置里「剪视频」装的那份；动作库还在工作台，告诉脚本工作台在哪
-    const ff = video.find(videoRoot()), at = toolbox.plugins(dataDir()).map(p => p.at?.[device().id] || '').find(p => /[\\/]plugins[\\/][^\\/]+$/.test(p) && fs.existsSync(path.join(p, '..', '..', 'app', 'Notebook.dll')));
-    return { tools: ff ? { ffmpeg: path.join(ff, 'ffmpeg.exe'), ffprobe: path.join(ff, 'ffprobe.exe') } : {}, notebook: at ? path.resolve(at, '..', '..') : '' };
-  },
+  extra: () => { const ff = video.find(videoRoot()); return { tools: ff ? { ffmpeg: path.join(ff, 'ffmpeg.exe'), ffprobe: path.join(ff, 'ffprobe.exe') } : {} }; },   // ffmpeg 用设置里「剪视频」装的那份
 });
 const plugReady = () => { try { plug.prepare(); } catch (e) { console.error('插件没准备好', e.message); } };
 const boxAct = async (a, who) => { const r = await toolbox.act(dataDir(), a || {}, { who, device: device().id, fetch: boxFetch, own: plug.one }); if (['add', 'edit'].includes(a?.action)) boxChanged(); return r; };
@@ -3169,6 +3175,8 @@ function stepText(name, a = {}) {
   if (n === 'todo') return a.action === 'add' ? `记了待办：${clip(a.title)}` : a.action === 'log' ? `待办记了一笔：${clip(a.text)}` : a.action === 'edit' ? '改了一条待办' : a.action === 'get' ? '看了一条待办' : a.action === 'milestones' || a.action === 'milestone' ? '看了里程碑' : a.q ? `搜待办：${clip(a.q)}` : '看了待办';
   if (n === 'page') return a.action === 'write' ? `写了页面${a.title ? `：${clip(a.title)}` : ''}` : a.action === 'read' ? `看了页面${a.title ? `：${clip(a.title)}` : ''}` : a.q ? `搜页面：${clip(a.q)}` : '看了页面目录';
   if (n === 'send_file') return `传文件到另一台：${clip(path.basename(String(a.file || '')))}`;
+  if (n === 'changelog') return a.action === 'release' ? `发版${a.version ? ` ${a.version}` : ''}` : a.action === 'set' ? '改了更新日志' : a.action === 'texts' || a.action === 'translate' ? '补更新日志的译文' : '看了更新日志';
+  if (n === 'steam_stats') return '看了 Steam 上的数';
   if (n === 'release_advice') return a.action === 'add' ? `提了发行建议：${clip(a.title)}` : a.action === 'edit' ? '改了一条发行建议' : a.action === 'drop' ? '撤了一条发行建议' : '看了发行建议';
   if (n === 'contacts') return a.action === 'add' ? `加了联系人：${clip(a.name)}` : a.action === 'log' ? '记了一次联系' : a.action === 'edit' ? '改了联系人' : '看了联系人';
   if (n === 'work_start') return `开了事：${clip(a.title)}`;
@@ -3424,6 +3432,10 @@ const mcpApi = {
   outside: ({ who, ...a }) => outsideBook.run(a, outside(who)),
   todo: ({ who, ...a }) => plans.todo(a, outside(who)),
   page: ({ who, ...a }) => plans.page(a, outside(who)),
+  changelogOn: () => logs.on(),
+  steamOn: () => steamNums.on(),
+  steamStats: a => steamNums.act(a),
+  changelog: ({ who, ...a }) => logs.act(a, outside(who)),
   toolbox: ({ who, ...a }) => boxAct(a, String(who || '').trim().replace(/^你$/, '') || '外部 agent'),
   ais: async a => { await refreshQuota().catch(() => {}); return ais.brief(aiRoster(), a); },
   calendar: ({ who, ...a }) => calAct(a, String(who || '').trim().replace(/^你$/, '') || '外部 agent', false),
@@ -4157,6 +4169,7 @@ app.whenReady().then(async () => {
   setTimeout(sweepSoon, 90e3); setInterval(sweepSoon, 5 * 60e3);
   setInterval(() => { try { ringCalendar(); } catch (e) { console.error('日历提醒出错', e.message); } }, 30000);
   setTimeout(() => feedbacks.tick(), 30e3); setInterval(() => feedbacks.tick(), 10 * 60e3);   // 玩家反馈：填了中转地址的才拉
+  const nums = () => { try { steamNums.tick()?.catch(() => {}); } catch (e) { console.error('Steam 的数没取', e.message); } }; setTimeout(nums, 45e3); setInterval(nums, 10 * 60e3);   // 到点才真去取
   setInterval(() => repoAuto.tick().catch(e => console.error('自动提交出错', e.message)), 2 * 60e3);
   setInterval(() => { if (jobQueue.hasOpen()) pollJobs(); }, 15000);   // 有没结束的跨设备的单才勤看
 });

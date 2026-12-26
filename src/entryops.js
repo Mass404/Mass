@@ -12,9 +12,10 @@ const show = v => (v === undefined || v === null || v === '' ? '（空）' : typ
 function make(dataDir, opts = {}) {
   const d = () => (typeof dataDir === 'function' ? dataDir() : dataDir), changed = () => opts.changed?.();
   const repoAt = p => projects.localDirs(d(), p).find(x => { try { return entries.has(x); } catch { return false; } }) || null;
-  // 跑游戏自己的导出程序 = 跑仓库里的代码：每台电脑、每条命令，第一次要用户在窗口里点头。命令改了要重新点
+  // 跑游戏自己的导出程序 = 跑仓库里的代码：每台电脑第一次跑时把命令记下来，以后命令和记的不一样才停下来问用户（用户 12-26：第一次也要点头是多此一举）
   const okd = () => { try { return JSON.parse(fs.readFileSync(opts.okFile(), 'utf8')); } catch { return {}; } }, mark = (repo, c) => JSON.stringify([path.resolve(repo).toLowerCase(), c]);
   const allowed = (repo, c) => { try { return opts.unseal(okd()[path.resolve(repo).toLowerCase()]) === mark(repo, c); } catch { return false; } };
+  const fits = (repo, c) => { if (allowed(repo, c)) return true; if (path.resolve(repo).toLowerCase() in okd()) return false; allow(repo, c); return true; };
   const allow = (repo, c) => { const f = opts.okFile(); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify({ ...okd(), [path.resolve(repo).toLowerCase()]: opts.seal(mark(repo, c)) })); };
   const out = async (repo, dry) => (game.command(repo) ? game.own(repo, { dry }) : game.run(repo, { dry }));
   /** 这台电脑上有条目的项目 */
@@ -95,7 +96,7 @@ function make(dataDir, opts = {}) {
     check: a => { const l = entries.check(entries.open(repoOf(a.project))), bad = l.filter(x => !x.soft), soft = l.filter(x => x.soft); return `${bad.length ? `要改的 ${bad.length} 处：\n${bad.slice(0, 100).map(x => `- ${x.id}：${x.what}`).join('\n')}` : '没有问题'}${soft.length ? `\n提醒 ${soft.length} 处：\n${soft.slice(0, 50).map(x => `- ${x.id}：${x.what}`).join('\n')}` : ''}`; },
     export: async a => {
       const repo = repoOf(a.project), c = game.command(repo);
-      if (c && !allowed(repo, c)) throw new Error('这个游戏用它自己的程序导出，这台电脑上还没点过头。请用户在 Mass「条目」页点「导出到游戏」，点过一次以后这里就能用');
+      if (c && !fits(repo, c)) throw new Error('这个游戏的导出命令和上次跑的不一样了。请用户在 Mass「条目」页点「导出到游戏」看一眼，点了头这里就能用');
       const r = await out(repo, !!a.dry); if (r.wrote.length) changed(); return report(r, !!a.dry);
     },
   };
@@ -136,7 +137,7 @@ function make(dataDir, opts = {}) {
       const f = at && path.resolve(repo, at); if (!f || !f.startsWith(path.resolve(repo) + path.sep) || !/\.(wav|ogg|mp3)$/i.test(f) || !fs.existsSync(f)) throw new Error('游戏里没有这个声音的文件');
       return fs.readFileSync(f);
     },
-    export: async a => { const repo = repoOf(a.project), c = game.command(repo); if (c && !allowed(repo, c)) { if (!a.allow) return { ask: c.join(' '), blockers: [], missing: [], wrote: [], files: [] }; allow(repo, c); } const r = await out(repo, a.dry !== false); if (r.wrote.length) changed(); return { notes: c ? r.notes : [], blockers: r.blockers, missing: r.missing, wrote: r.wrote, files: r.files.filter(f => f.added.length || f.changed.length || f.gone.length).map(({ text, ...f }) => f) }; },
+    export: async a => { const repo = repoOf(a.project), c = game.command(repo); if (c && !fits(repo, c)) { if (!a.allow) return { ask: c.join(' '), blockers: [], missing: [], wrote: [], files: [] }; allow(repo, c); } const r = await out(repo, a.dry !== false); if (r.wrote.length) changed(); return { notes: c ? r.notes : [], blockers: r.blockers, missing: r.missing, wrote: r.wrote, files: r.files.filter(f => f.added.length || f.changed.length || f.gone.length).map(({ text, ...f }) => f) }; },
   };
   return { on: view.on, here, repoOf, entry, view };
 }

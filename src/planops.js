@@ -93,7 +93,7 @@ function make(dataDir, opts = {}) {
     const p = scope && all().find(x => x.scope === scope || idsOf(x).includes(scope) || x.codes?.includes(scope)); if (scope && !p) return [];
     return (await pages.search(d(), q, { only: p && idsOf(p), limit: 6 })).filter(h => !h.page.archived).slice(0, 3).map(h => ({ id: h.page.id, title: h.page.title, body: h.near, kind: '页面', scope: nameOf(h.page.pid), status: h.page.kind }));
   };
-  const moved = fn => async (...a) => { if (!todos.on(d())) throw new Error('待办和页面还没搬进 Mass，现在还在工作台'); return fn(...a); };
+  const moved = fn => async (...a) => { if (!todos.on(d())) throw new Error('待办和页面还没搬过来：数据目录里没有 todo 文件夹'); return fn(...a); };
   return { on: () => todos.on(d()), near, todo: moved(act(calls, 'list')), page: moved(act(pageCalls, 'list')), rows, row, pageRows, nameOf, idsOf };
 }
 

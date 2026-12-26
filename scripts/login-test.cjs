@@ -43,7 +43,7 @@ process.env.GIT_CONFIG_NOSYSTEM = '1';
 process.env.GIT_TERMINAL_PROMPT = '0';
 delete process.env.GIT_ASKPASS;
 delete process.env.SSH_ASKPASS;
-// 两半互不相干：MASS_TEST_PART=1/2 只跑那一半（scripts/test.mjs 同时跑），不设就全跑
+// 四份互不相干：MASS_TEST_PART=1/2/3/4 只跑那一份（scripts/test.mjs 同时跑），不设就全跑
 const PART = Number(process.env.MASS_TEST_PART) || 0, part = i => !PART || PART === i;
 for (const k of Object.keys(process.env)) if (/^(MASS_|(HTTPS?|ALL)_PROXY$)/i.test(k)) delete process.env[k];
 
@@ -418,12 +418,14 @@ function seedRemote() {
   put(dir, 'note.md', 'from A\n'); put(dir, 'b.md', 'from B\n'); git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'A 改动'); git(dir, 'push', '-q', remote, 'main');
 }
 
-async function mainWiring(apiBase, gitBase, evilBase) {
-  seedRemote();
-  const env = { MASS_DEV_SYNC: '1', MASS_GITHUB_CLIENT_ID: 'cid', MASS_GITHUB_LOGIN_BASE: apiBase, MASS_GITHUB_API_BASE: apiBase, MASS_GITHUB_GIT_BASE: gitBase };
-  const scene = (answers, repo) => Object.assign(fake, { answers, device: {}, polls: 0, codes: 0, repo, posts: [], paths: [] });
-  const mine = { name: 'MassData', private: true, owner: { login: 'octo' } };
+const scene = (answers, repo) => Object.assign(fake, { answers, device: {}, polls: 0, codes: 0, repo, posts: [], paths: [] });
+const mine = { name: 'MassData', private: true, owner: { login: 'octo' } };
+const mainEnv = (apiBase, gitBase) => ({ MASS_DEV_SYNC: '1', MASS_GITHUB_CLIENT_ID: 'cid', MASS_GITHUB_LOGIN_BASE: apiBase, MASS_GITHUB_API_BASE: apiBase, MASS_GITHUB_GIT_BASE: gitBase });
 
+// 登录、失效、退出、续期
+async function mainWiring(apiBase, gitBase) {
+  seedRemote();
+  const env = mainEnv(apiBase, gitBase);
   let M = boot();
   let st = await M.state();
   ok('main：client_id 空 → configured: false', st.github.configured === false);
@@ -509,8 +511,15 @@ async function mainWiring(apiBase, gitBase, evilBase) {
   await M.ipc('github:logout');
   fake.token = gitToken = TOKEN;
 
+}
+
+// 仓库的几种情况：没有、公开、取消、重登
+async function mainRepos(apiBase, gitBase, evilBase) {
+  seedRemote();
+  const env = mainEnv(apiBase, gitBase);
+
   // 没有仓库：不点确认不建
-  M = boot({ env });
+  let M = boot({ env });
   scene(['token'], null);
   await M.ipc('github:login');
   await until(async () => { const s = await M.state(); return s.github.loggedIn && !s.github.busy && !s.github.working; }, 'main 登录完没有仓库');
@@ -575,8 +584,15 @@ async function mainWiring(apiBase, gitBase, evilBase) {
   await relogin('main 换账号重登', { user: 'other', repoFail: 502 });
   ok('main：换了账号 + findRepo 出错 → 选择清掉', !M.settings().syncGitHub);
 
+}
+
+// 手填过地址的
+async function mainManual(apiBase, gitBase, evilBase) {
+  seedRemote();
+  const env = mainEnv(apiBase, gitBase);
+
   // 手填的地址：走原来的路，拿不到 token，哪怕登录过
-  M = boot({ env });
+  let M = boot({ env });
   scene(['token'], mine);
   await M.ipc('github:login');
   await until(async () => (await M.state()).github.repo && M.syncState.at, 'main 手填前先登录');
@@ -704,8 +720,10 @@ function ui() {
       await askpassServer();
       await gitSync(gitBase, evilBase);
     }
-    if (part(2)) {
-      await mainWiring(apiBase, gitBase, evilBase);
+    if (part(2)) await mainWiring(apiBase, gitBase);
+    if (part(3)) await mainRepos(apiBase, gitBase, evilBase);
+    if (part(4)) {
+      await mainManual(apiBase, gitBase, evilBase);
       await passphrase();
       ui();
     }

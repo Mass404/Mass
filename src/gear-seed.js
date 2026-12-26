@@ -1,4 +1,4 @@
-// 职业、装备、边界、说话的起始内容（设计见工作台页「Mass bot 能力包与标签（草案）」，12-18 用户定）。
+// 职业、装备、边界、说话的起始内容（设计见页面「Mass bot 能力包与标签（草案）」，12-18 用户定）。
 // 装备第一次用时写进数据目录 gear/<id>/GEAR.md，之后以那份文件为准（bot 和用户会改它），这里不再覆盖。
 // 一件装备 = 一件闭环的活：拿到什么 → 交出什么 → 怎么算做完；tools 是它要用的工具，步骤空着的等第一次真做完再补。
 
@@ -25,8 +25,8 @@ const GEAR = [
   // 12-18 用户：装备按平台分（Steam 和 itch、小黑盒和小红书差得多），不按项目分——各项目提 git 发版只差在项目自己的做法，那些写进项目的规范
   { id: 'release', name: '发一个版本', group: '程序', in: '所在项目里已提交的改动', out: '发布出去的新版本', done: '照项目的发版规范核对过', tools: ['git'],
     steps: ['只在用户说发版时做。', '先要有测试室这一版的「上线前检查」结果：还没有就先让测试去做；测试室没人时自己照那份清单过一遍，并写明是自查。有不过或没测的，列给用户定。', '先查所在项目的发版规范（recall 搜「项目名 发版」）：版本号在哪改、用什么命令打包上传、发完怎么核对，全照它做。', '这个项目还没有发版规范：先问用户怎么发，照做；做完用 brain_propose 交一条规范（范围写这个项目），下次就照它。', '改版本号，提交，推送；按规范打包上传（几分钟的放后台）。', '照规范核对，交回版本号、发布页链接和核对结果。'] },
-  { id: 'set-value-export', name: '改一个数值并导出', group: '程序', in: '条目 + 新值', out: '工作台改动 + 导出', done: '游戏里读到新值', tools: ['工作台'],
-    steps: ['用工作台 object_get 看现值，object_set 改，export_game 导出。', '不要直接改游戏仓库里导出来的配置。'] },
+  { id: 'set-value-export', name: '改一个数值并导出', group: '程序', in: '条目 + 新值', out: '条目改动 + 导出', done: '游戏里读到新值', tools: ['条目'],
+    steps: ['用 entry 的 get 看现值，set 改，export 导出。', '不要直接改游戏仓库里导出来的配置。'] },
   // 测试
   { id: 'find-bugs', name: '找 bug', group: '测试', in: '一个项目 + 要测的范围（一个版本、一处改动、一段流程）', out: '一张问题清单，每条都能照着复现', done: '说好的范围都走过，没走到的写明', tools: ['截图', '项目自己的测试'],
     steps: ['先看项目卡：代码在哪、怎么跑、怎么测。没写就先弄清，写进交回。', '跑项目自己的测试，再照真人的用法走一遍说好的范围；数据用开发版或副本，不碰用户正在用的。', '每个问题写五样：怎么复现（一步一步）、应该怎样、实际怎样、证据（截图、报错原文）、多严重（崩溃丢数据 / 用不了 / 难看别扭）。', '复现不了的单独列「见过一次」，不混进来。', '先查这个项目的待办里有没有同一条，有就补证据，不重复记。', '只找不修；程序修完交回后，照原来的步骤再走一遍，过了才算好。'] },
@@ -46,12 +46,12 @@ const GEAR = [
   // 3D
   { id: 'make-model', name: '照片 / 文字出一个模型', group: '3D', in: '图或一句描述', out: '一个带贴图的模型文件', done: '尺寸摆正、落地、能在 Blender 打开', tools: ['Rodin', 'Blender'], steps: [] },
   { id: 'rig-model', name: '给模型绑骨', group: '3D', in: '模型', out: '带骨骼的模型', done: '跑一个测试动作不穿模', tools: ['Rodin', 'Blender'], steps: [] },
-  { id: 'apply-motion', name: '给角色套一个动作', group: '3D', in: '带骨模型 + 动作名', out: '一段动作', done: '动作库里找、首尾帧对得上', tools: ['工作台 motion 插件', 'Blender'], steps: [] },
+  { id: 'apply-motion', name: '给角色套一个动作', group: '3D', in: '带骨模型 + 动作名', out: '一段动作', done: '动作库里找、首尾帧对得上', tools: ['motion 插件', 'Blender'], steps: [] },
   { id: 'render-shot', name: '渲染一个镜头', group: '3D', in: '.blend + 帧范围', out: '一串帧 / 一段视频', done: '提交到渲染农场，两台分着跑，帧数齐', tools: ['Blender 4.5', 'Flamenco'],
     steps: ['.blend 和贴图放进共享目录 D:/FlamencoShared（两台同一路径）。', '经 Flamenco 管理端（http://192.168.1.17:8080）提交任务；两台 worker 都 awake 才分得开。', 'Blender 在两台都是 D:/Blender/4.5/blender.exe。', '跑完数一遍输出帧数，缺帧就重提那几帧。'] },
-  { id: 'model-to-sprites', name: '模型转像素序列帧', group: '3D', in: '模型 + 方向数', out: '一张像素序列图', done: '照 sprite3d 配方，网格对齐、不糊', tools: ['工作台 sprite3d 插件', 'Blender'], steps: [] },
-  { id: 'model-into-game', name: '模型放进游戏', group: '3D', in: '模型 + 游戏', out: '工作台条目 + 导出', done: '游戏里能看到、比例对', tools: ['工作台'],
-    steps: ['美术资源存在工作台条目上（游戏图槽）再导出，不直接放进游戏仓库。'] },
+  { id: 'model-to-sprites', name: '模型转像素序列帧', group: '3D', in: '模型 + 方向数', out: '一张像素序列图', done: '照 sprite3d 配方，网格对齐、不糊', tools: ['sprite3d 插件', 'Blender'], steps: [] },
+  { id: 'model-into-game', name: '模型放进游戏', group: '3D', in: '模型 + 游戏', out: '模型文件 + 条目', done: '游戏里能看到、比例对', tools: ['条目'],
+    steps: ['模型和图放进游戏仓库里这一类素材的文件夹，照已有的起名。', '用 entry 把路径写到对应的条目上，再导出。', '在游戏里看一眼比例和朝向。'] },
   // 美术
   { id: 'draw-image', name: '画一张图（经 Codex）', group: '美术', in: '美术待办', out: '一张图给用户看', done: '一轮只改一处，用户说行', tools: ['Codex'],
     steps: ['从美术待办出发，让 Codex 出图。', '一轮只改用户点名的那一处，不叠加别的改动。', '返工是同一条待办的下一轮，不新建待办。'] },
@@ -59,7 +59,7 @@ const GEAR = [
   { id: 'make-icon', name: '做一张图标', group: '美术', in: '用途 + 尺寸', out: '各尺寸图标', done: '小尺寸也认得出', steps: [] },
   { id: 'minimax-image', name: '用 MiniMax 出图', group: '美术', in: '画面描述，可带参考图', out: '一张图', done: '自己打开看过，和要求对得上', tools: ['minimax_image'],
     steps: ['按张花钱：描述写全再出，一次一张，看过再决定要不要下一张。', '改图就把原图放进 refs，写清只改哪一处、别的不变。', '没回来或超时不要重试，先告诉用户。', '不能当文章配图：文章里只用真图。', '人物、名画开口这类对外发的，要注明 AI 生成。'] },
-  { id: 'line-color', name: '线稿上色', group: '美术', in: '线稿', out: '骨色层 + 换色效果', done: '照 linefill 流程，换色不糊边', tools: ['工作台 linefill 插件'], steps: [] },
+  { id: 'line-color', name: '线稿上色', group: '美术', in: '线稿', out: '骨色层 + 换色效果', done: '照 linefill 流程，换色不糊边', tools: ['linefill 插件'], steps: [] },
   { id: 'store-shot', name: '截一张商店 / 活动图', group: '美术', in: '游戏 + 场景', out: '一张干净截图', done: '不叠字', steps: ['Steam 活动封面、形象图都是干净截图，不叠任何字。'] },
   // 写稿
   { id: 'column-article', name: '写一篇文章', group: '写稿', in: '题目 + 要求', out: '整篇文稿（Markdown）', done: '用户审过', steps: ['先调 brand 读 writing（写法、各栏目的格式）和 writing-examples（用户改稿的前后对照：嫌弃什么、留下什么）。', '你是用户的代笔，以用户本人的名义写：独立开发者，一个人做游戏，不写「我们」。', '只写文稿。要图的地方写一行「[配图：想要什么画面]」；配图、链接、平台组件、发布都交给编辑。', '用户改过、打回的地方，想清楚为什么，用 brain_propose 交一条经验。'] },
@@ -89,7 +89,7 @@ const GEAR = [
   // 编辑部（12-20 用户定）：主笔只写文稿，编辑加工、填发布页、跟数据，发布按钮由用户亲手点
   { id: 'dress-article', name: '加工一篇文章', group: '宣发', in: '用户审过的文稿', out: '各平台版本：图、链接、平台组件', done: '文字没动，图和组件齐', tools: ['用户的 Chrome'],
     steps: ['先调 brand 看 rules（各平台规格）和 writing 里各栏目的规矩。', '照文稿里的「[配图：…]」配图：讲别的游戏就用那个游戏的实机图、商店截图；自己的游戏图只放在介绍自己游戏的地方。', '按平台加组件：小黑盒用自带的游戏卡片，不放 Steam 链接；X 可以放链接；小红书不放外链，写「Steam 搜游戏名」。', '个人号长文结尾放作者卡片原图（数据目录 brand/assets），不裁不改。', '文字一个字都不改；觉得要改，写给主笔。'] },
-  // 发帖：12-18 用户定每个平台单独一件（小黑盒和小红书做法差得多）。规矩取自工作台厂牌指南，那边改了这里跟着改
+  // 发帖：12-18 用户定每个平台单独一件（小黑盒和小红书做法差得多）。规矩也在知识页「平台」里，改了两边都改
   { id: 'publish-xiaoheihe', name: '填小黑盒', group: '宣发', in: '个人号的长文', out: '小黑盒上的帖子链接', done: '填好停在发布前，用户发完记下链接和数据', tools: ['用户的 Chrome'],
     steps: ['先看小黑盒后台的已发布列表和这件事的记录：这篇已经发了，就不要再填第二份，直接做最后的「标已发布」。', '个人号（开发者本人讲自己做游戏），长文。', '玩家社区：讲清楚这件事、说清为什么。', '不能放 Steam 链接：用小黑盒自带的游戏卡片插入游戏。', '在 用户的 Chrome（agent-browser）里打开发布页，把审过的内容原样填进去，选好标签、社区、话题和封面，停在发布按钮前，告诉用户去点。发布按钮只由用户点。填好、核对过就用 work_log 记 kind=动手，text 写「小黑盒 填好了」，ref 写 {"platform":"小黑盒","ready":true}，用户的列表里才会写「等你点发布」。', '标已发布由你自己做，不用等用户吩咐：打开正式页，核对标题、正文、图和稿子一致，再用 work_log 记 kind=动手，text 写「小黑盒 已发布」，ref 写 {"platform":"小黑盒","url":"正式页链接"}。草稿、审核中、打不开的不算发了，不标；内容有对不上的照样标，并把哪里不对告诉用户。', '发布 24 小时后把看得到的数据（浏览、互动、评论、粉丝变化）也记进去，看不到写「无数据」。', '发到一半断了、页面卡住，看不出到底发出去没有：去已发布列表和正式页找，找到就标已发布；找不到又不敢肯定没发，就用 work_log 记 kind=动手，text 写「小黑盒 没法确认」，ref 写 {"platform":"小黑盒","unsure":true}，停下告诉用户，不要再填第二份。用户说了没发才能重填。'] },
   { id: 'publish-xiaohongshu', name: '备小红书材料', group: '宣发', in: '个人号长文里的一个点', out: '一个可以直接传到手机的材料文件夹', done: '材料齐、检查过，交给用户自己发', tools: ['只用本机文件'],
@@ -106,7 +106,7 @@ const GEAR = [
     steps: ['先看YouTube后台的已发布列表和这件事的记录：这篇已经发了，就不要再填第二份，直接做最后的「标已发布」。', '推荐号：推荐独立游戏，推自己的要明说「这是我们做的」。', '第一句就是钩子，画面用实机。', '在 用户的 Chrome（agent-browser）里打开发布页，把审过的内容原样填进去，选好标签、社区、话题和封面，停在发布按钮前，告诉用户去点。发布按钮只由用户点。填好、核对过就用 work_log 记 kind=动手，text 写「YouTube 填好了」，ref 写 {"platform":"YouTube","ready":true}，用户的列表里才会写「等你点发布」。', '标已发布由你自己做，不用等用户吩咐：打开正式页，核对标题、正文、图和稿子一致，再用 work_log 记 kind=动手，text 写「YouTube 已发布」，ref 写 {"platform":"YouTube","url":"正式页链接"}。草稿、审核中、打不开的不算发了，不标；内容有对不上的照样标，并把哪里不对告诉用户。', '发布 24 小时后把看得到的数据（浏览、互动、评论、粉丝变化）也记进去，看不到写「无数据」。', '发到一半断了、页面卡住，看不出到底发出去没有：去已发布列表和正式页找，找到就标已发布；找不到又不敢肯定没发，就用 work_log 记 kind=动手，text 写「YouTube 没法确认」，ref 写 {"platform":"YouTube","unsure":true}，停下告诉用户，不要再填第二份。用户说了没发才能重填。'] },
   { id: 'publish-tiktok', name: '填TikTok', group: '宣发', in: '一条游戏推荐视频', out: 'TikTok 上的视频链接', done: '填好停在发布前，用户发完记下链接和数据', tools: ['用户的 Chrome'],
     steps: ['先看TikTok后台的已发布列表和这件事的记录：这篇已经发了，就不要再填第二份，直接做最后的「标已发布」。', '推荐号：推荐独立游戏，推自己的要明说「这是我们做的」。', '第一句就是钩子，画面用实机。', '在 用户的 Chrome（agent-browser）里打开发布页，把审过的内容原样填进去，选好标签、社区、话题和封面，停在发布按钮前，告诉用户去点。发布按钮只由用户点。填好、核对过就用 work_log 记 kind=动手，text 写「TikTok 填好了」，ref 写 {"platform":"TikTok","ready":true}，用户的列表里才会写「等你点发布」。', '标已发布由你自己做，不用等用户吩咐：打开正式页，核对标题、正文、图和稿子一致，再用 work_log 记 kind=动手，text 写「TikTok 已发布」，ref 写 {"platform":"TikTok","url":"正式页链接"}。草稿、审核中、打不开的不算发了，不标；内容有对不上的照样标，并把哪里不对告诉用户。', '发布 24 小时后把看得到的数据（浏览、互动、评论、粉丝变化）也记进去，看不到写「无数据」。', '发到一半断了、页面卡住，看不出到底发出去没有：去已发布列表和正式页找，找到就标已发布；找不到又不敢肯定没发，就用 work_log 记 kind=动手，text 写「TikTok 没法确认」，ref 写 {"platform":"TikTok","unsure":true}，停下告诉用户，不要再填第二份。用户说了没发才能重填。'] },
-  { id: 'reddit-comment', name: '在Reddit评论', group: '宣发', in: '一个帖子', out: '一条评论', done: '用户点过头，互动记了一行', tools: ['用户的 Chrome', '工作台'],
+  { id: 'reddit-comment', name: '在Reddit评论', group: '宣发', in: '一个帖子', out: '一条评论', done: '用户点过头，互动记了一行', tools: ['用户的 Chrome'],
     steps: ['还在养号：只评论、提反馈，不发帖；什么时候开始发帖由用户定。', '只说对这个帖子具体的感受或问题；不带链接，不推自己的游戏，被问到才说自己是开发者。', '发前给用户看，点头再发；发完记一行：帖子、说了什么。'] },
   // 发行
   { id: 'edit-store-page', name: '改一次Steam商店页', group: '发行', in: '要改的字段', out: 'Steamworks 上的新内容', done: '用户 Chrome 里改，保存前预览', tools: ['用户的 Chrome'],
@@ -122,9 +122,9 @@ const GEAR = [
   { id: 'research', name: '查一个问题', group: '资料员', in: '问题', out: '答案 + 出处', done: '查不到就按规则估，标「推测」',
     steps: ['先搜真实数据，给出处。', '查不到就按写明的规则估一个，标「推测」，不写「不知道」。'] },
   { id: 'compare-options', name: '比较几个方案', group: '资料员', in: '几个选项', out: '对比表 + 建议', done: '每条有出处', steps: [] },
-  { id: 'find-library', name: '找一个开源库 / 素材', group: '资料员', in: '需求', out: '候选 + 许可证', done: '记进工作台工具箱', tools: ['工作台'], steps: [] },
-  { id: 'take-task', name: '接一条待办', group: '主管', in: '待办编号', out: '做完 + 记录', done: '先读 context_pack，做完 task_log', tools: ['工作台'],
-    steps: ['先 recall 搜经验，再读这条待办的 context_pack。', '过程用 task_log 追加，做完 task_log status=完成。'] },
+  { id: 'find-library', name: '找一个开源库 / 素材', group: '资料员', in: '需求', out: '候选 + 许可证', done: '记进工具箱', tools: ['工具箱'], steps: [] },
+  { id: 'take-task', name: '接一条待办', group: '主管', in: '待办编号', out: '做完 + 记录', done: '记录写清楚做了什么、还差什么', tools: ['待办'],
+    steps: ['先 recall 搜经验，再用 todo 的 get 读这条待办。', '过程用 todo 的 log 追加，做完 log 带 status=完成。要用户定、动手、验收的写 need。'] },
 ];
 
 // 职业 → 默认装备。没用过的职业先空着，等真做过几次再从实际做法里长出来
@@ -174,4 +174,5 @@ module.exports.RETITLED = { 'edit-store-page': ['改一次商店页', '改一次
 // 装备步骤整篇换过的：数据目录里的文件还带着这句旧话（没被人改过）就照种子重写一次
 module.exports.REWRITTEN = Object.fromEntries(['publish-xiaoheihe', 'publish-xiaohongshu', 'publish-x', 'publish-wechat', 'publish-douyin', 'publish-bilibili', 'publish-youtube', 'publish-tiktok'].map(id => [id, '只在用户的 Chrome 里发'])
   .concat([['send-keys', '工作台 keys 里标了去向'], ['outreach', '按收件地址查台账去重']])
-  .concat([['week-stats', 'tools: 工作台, 用户的 Chrome']]));
+  .concat([['week-stats', 'tools: 工作台, 用户的 Chrome']])
+  .concat([['apply-motion', 'tools: 工作台 motion 插件'], ['model-to-sprites', 'tools: 工作台 sprite3d 插件'], ['line-color', 'tools: 工作台 linefill 插件'], ['model-into-game', 'out: 工作台条目 + 导出'], ['reddit-comment', 'tools: 用户的 Chrome, 工作台'], ['find-library', 'done: 记进工作台工具箱'], ['take-task', 'done: 先读 context_pack']]));   // 12-26 工作台停用

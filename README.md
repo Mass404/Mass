@@ -46,8 +46,6 @@ Mass 工作站的程序。现在能建 bot、和 bot 对话；bot 能给自己�
 - 打安装包：`npm run dist`，输出 `dist/MassSetup-<版本>.exe`（安装时可以选目录，装在用户自己名下，不要管理员权限）
 - `scripts/smoke.mjs`：命令行里跑一轮 bot；`scripts/drive.mjs`：带 `--remote-debugging-port` 启动后操作窗口
 
-设计见工作台文档 `projects/notebook/工作台设计.md` 10.19。
-
 ## 不息屏 / 截图
 
 设置里两个开关（托盘菜单里也有），只管这台电脑，默认开，改了马上生效。

@@ -1,5 +1,5 @@
 // 「工具」页的两个架子。
-// 工具箱：外面找到的开源库、工具、素材、数据集。数据目录/toolbox/<编号>.json，一样一个文件；工作台读写的是同一个文件夹，字段和规矩别单方面改。
+// 工具箱：外面找到的开源库、工具、素材、数据集。数据目录/toolbox/<编号>.json，一样一个文件。
 // 插件：我们自己的成套工具。代码在 数据目录/plugins/<编号>/ 的由 plugins.js 管（own），别的只记文件夹。名单 数据目录/plugins.json：[{ id, name, group, what, how, at: { 电脑编号: 文件夹 }, createdAt, updatedAt }]，文件夹各台电脑不一样，按电脑记。
 const fs = require('./fsturn');
 const path = require('path');

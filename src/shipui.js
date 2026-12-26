@@ -1,4 +1,4 @@
-// 发行部的后三页：上传（Steam、itch.io）、反馈（玩家发来的）、翻译（游戏文字）。壳子在 releaseui.js，数据和规矩在 upload.js、feedback.js、translate.js。
+// 发行部的后五页：上传（Steam、itch.io）、反馈（玩家发来的）、翻译（游戏文字）、更新日志、Steam 上的数。壳子在 releaseui.js，数据和规矩在 upload.js、feedback.js、translate.js、changelog.js、steamstats.js。
 // 每页一个对象：name 页名，count 页签上的数，load 取数据，rows 左边的行，foot 左边底下，home 右边默认看什么，side 右边各样，act 点按钮，submit 交表单。
 window.MassShip = (() => {
   const when = v => { const d = placeTime(v); return d ? `${d.mo}-${d.da} ${d.hm}` : ''; };
@@ -133,5 +133,109 @@ window.MassShip = (() => {
     async submit(op, v, f, { d, side, go, run, load }) { const no = await run('texts-edit', { app: d.app, key: side.id, locale: side.locale, text: v.text }); await load(); go({ kind: 'one', id: side.id }); toast(no ? `存了，但是${no}` : '存好了'); },
     pick(v) { game = v; },
   };
-  return { upload, feedback, texts };
+
+  // ---- 更新日志：左边是还没发的和发过的每一版，右边是这一版的每一行
+  let logGame = '', logOpen = '';
+  const lang = (d, l) => (l === 'zh-CN' ? '中文' : d.locales.find(x => x[0] === l)?.[1] || l), langs = d => [['zh-CN', '中文'], ...d.locales];
+  const lineRow = (act, n, l, right = '', bad = false) => `<button type="button" class="cal-row rel-row" data-act="${act}" data-n="${n}"><span class="cal-dot"></span><span class="cal-t log-t"><b title="${esc(l.texts['zh-CN'])}">${esc(l.texts['zh-CN'])}</b></span><span class="rel-n">${right ? `<em${bad ? ' class="bad"' : ''}>${esc(right)}</em>　` : ''}${esc(l.kind)}</span></button>`;
+  const log = {
+    name: '更新日志', load: run => run('changelog', { app: logGame, version: logOpen }).then(d => { logGame = d.app; return d; }), count: d => d.games.reduce((n, g) => n + g[2], 0), empty: '还没有游戏，先在「上传」里加上',
+    rows: (d, side) => (!d.app ? [] : [
+      row(!side.id, 'draft', '还没发的', [`${d.draft.lines.length} 行`, d.draft.internal && `${d.draft.internal} 条内部`].filter(Boolean).join(' · '), d.draft.missing.length ? `${d.draft.missing.length} 条没写好` : d.next ? `下一版 ${d.next}` : '', d.draft.missing.length ? 'bad' : ''),
+      ...d.releases.map((r, i) => row(side.id === r.id, `v:${r.id}`, r.id, `${r.date} · ${r.lines} 行`, d.job.busy && d.job.version === r.id ? `翻了 ${d.job.done} / ${d.job.total}` : r.lack ? `缺 ${r.lack} 条译文` : r.sent ? '传过了' : '还没传', d.job.busy && d.job.version === r.id ? 'ok' : r.lack && !i ? 'bad' : ''))]),   // 旧版本缺译文不标红：早就发出去了
+    foot: d => (d.games.length > 1 ? `<select id="ship-game" aria-label="游戏">${opts(d.games.map(([id, n, k]) => [id, k ? `${n}　${k}` : n]), d.app)}</select>` : ''),
+    home: d => (d.app ? { kind: 'draft' } : { kind: 'none' }),
+    side: {
+      none: () => ({ html: '<p class="muted rel-pick">在「上传」里加上游戏，做完的待办就会进这里</p>' }),
+      draft(d, side, api) {
+        const { lines, missing, internal } = d.draft, can = !missing.length && (lines.length || internal || (d.version && d.version === d.next));
+        const rows = [...missing.map((m, i) => `<button type="button" class="cal-row rel-row" data-act="log-miss" data-n="${i}"><span class="cal-dot"></span><span class="cal-t"><b title="${esc(m.title)}">${esc(m.title)}</b><small>${esc([m.group, m.doneAt && `${when(m.doneAt)} 做完`].filter(Boolean).join(' · '))}</small></span><span class="rel-n" data-u="bad">${m.kind ? '没写玩家说明' : '没分类型'}</span></button>`), ...lines.map((l, i) => lineRow('log-note', i, l, l.tasks.length > 1 ? `${l.tasks.length} 条合并` : ''))];
+        return { html: `<h3>还没发的</h3>${d.version ? facts([['现在', d.version]]) : ''}<div class="cal-list"></div><footer>${btn('log-pub', `发版${d.next ? ` ${d.next}` : ''}`, 'button primary', can ? '' : ' disabled')}${api.pager('side')}</footer>`, rows, empty: internal ? `只有 ${internal} 条内部的，不进日志` : '没有做完还没发的' };
+      },
+      label(d, side) {   // 一条待办，或者说明一样的几条：分类型、写玩家说明
+        const x = side.item;
+        return { html: form('log-label', x.title, `<label>类型<select name="kind">${opts([...(x.kind ? [] : [['', '选一个']]), ...d.kinds, ['内部', '内部（不进日志）']], x.kind)}</select></label><label class="cal-note">给玩家看的一句话<textarea name="note" maxlength="500">${esc(x.note || '')}</textarea></label>`, '存') };
+      },
+      pub: d => ({ html: form('log-pub', '发版', `${input('version', '版本号', d.next)}${facts([['写进日志', `${d.draft.lines.length} 行`], d.draft.internal && ['内部的', `${d.draft.internal} 条，不进日志`]])}`, '发版') }),
+      one(d, side, api) {
+        const r = d.open; if (!r || r.id !== side.id) return { html: '' };
+        const lack = l => d.locales.filter(([k]) => !l.texts[k]).length, all = r.lines.reduce((n, l) => n + lack(l), 0), mine = d.job.busy && d.job.version === r.id;
+        const rows = d.kinds.flatMap(k => r.lines.map((l, i) => [l, i]).filter(([l]) => l.kind === k)).map(([l, i]) => lineRow('log-line', i, l, lack(l) ? `缺 ${lack(l)} 种` : '', r.last));
+        const sent = r.builds.map(b => `${b.store} ${b.edition} ${b.build}`).join('，');
+        return { html: `<h3>${esc(r.id)}</h3>${facts([['发版', r.date], ['传过', sent || '还没传'], !d.job.busy && d.job.version === r.id && d.job.text && ['翻译', d.job.text, /没成/.test(d.job.text)]])}<div class="cal-list"></div><footer>${mine ? `${btn('log-stop', '停下')}<span class="muted">翻了 ${d.job.done} / ${d.job.total}</span>` : all ? btn('log-run', `翻译 ${all} 条`, `button ${r.last ? 'primary' : 'subtle'}`, d.job.busy ? ' disabled' : '') : ''}${r.lines.length ? btn('log-post', '公告', `button ${(all && r.last) || mine ? 'subtle' : 'primary'}`) : ''}${btn('log-add', '加一行', 'link-quiet')}${r.last && !r.builds.length && !mine ? btn('log-undo', '撤回', 'link-quiet') : ''}${api.pager('side')}</footer>`, rows, empty: '这一版没有写给玩家的' };
+      },
+      line(d, side) {
+        const l = side.n < 0 ? { kind: '修复', texts: {} } : d.open?.lines[side.n]; if (!l) return { html: '' };
+        const loc = side.locale || 'zh-CN', zh = loc === 'zh-CN';
+        return { html: form('log-line', side.n < 0 ? '加一行' : `改 ${side.id} 的一行`, `<div class="cal-two"><label>类型<select name="kind">${opts(d.kinds, side.kindNow || l.kind)}</select></label>${side.n < 0 ? '' : `<label>语言<select name="locale">${opts(langs(d).map(([k, n]) => [k, l.texts[k] ? n : `${n}（缺）`]), loc)}</select></label>`}</div>${zh ? '' : `<p class="tx-zh">${esc(l.texts['zh-CN'])}</p>`}<label class="cal-note">${zh ? '给玩家看的一句话' : '译文'}<textarea name="text" maxlength="500">${esc(l.texts[loc] || '')}</textarea></label>${side.n < 0 ? '' : `<p>${btn('log-drop', '删掉这一行', 'link-quiet')}</p>`}`, '存') };
+      },
+      post(d, side, api) {
+        const p = side.post; if (!p) return { html: '' };
+        return { html: `<label class="log-lang">语言<select name="locale">${opts(langs(d), side.locale)}</select></label><h3 class="tx-zh">${esc(p.title)}</h3><div class="rel-long"><p>${esc(p.body)}</p></div>${p.missing ? `<p class="bad">缺 ${p.missing} 行译文，先用别的语言顶着</p>` : ''}<footer>${btn('log-copy', '复制正文', 'button primary')}${btn('log-title', '复制标题')}${btn('ship-back', '返回', 'link-quiet')}${api.pager('side')}</footer>`, long: true };
+      },
+    },
+    async act(act, b, { d, side, go, run, load }) {
+      const id = side.id, open = async v => { logOpen = v; await load(); go({ kind: 'one', id: v }); }, post = async locale => go({ kind: 'post', id, locale, post: await run('log-post', { app: d.app, version: id, locale }) });
+      if (act === 'ship-open') return b.dataset.id === 'draft' ? go({ kind: 'draft' }) : open(b.dataset.id.slice(2));
+      if (act === 'ship-back') return go(id ? { kind: 'one', id } : { kind: 'draft' });
+      if (act === 'log-miss') { const m = d.draft.missing[+b.dataset.n]; return go({ kind: 'label', item: { ids: [m.id], title: m.title, kind: m.kind } }); }
+      if (act === 'log-note') { const l = d.draft.lines[+b.dataset.n]; return go({ kind: 'label', item: { ids: l.tasks, title: l.tasks.length > 1 ? `${l.tasks.length} 条合并的一行` : '改这一行', kind: l.kind, note: l.texts['zh-CN'] } }); }
+      if (act === 'log-pub') return go({ kind: 'pub' });
+      if (act === 'log-line') return go({ kind: 'line', id, n: +b.dataset.n });
+      if (act === 'log-add') return go({ kind: 'line', id, n: -1 });
+      if (act === 'log-post') return post('zh-CN');
+      if (act === 'log-copy' || act === 'log-title') { await navigator.clipboard.writeText(act === 'log-copy' ? side.post.body : side.post.title); return toast('复制了'); }
+      if (act === 'log-stop') return run('log-stop', {});
+      if (act === 'log-run') { b.disabled = true; await run('log-run', { app: d.app, version: id }); return load(); }
+      if (act === 'log-drop') { if (!twice(b, '再点一次删掉')) return; await run('log-set', { app: d.app, version: id, n: side.n, drop: true, from: d.open.lines[side.n].texts['zh-CN'] }); await load(); return go({ kind: 'one', id }); }
+      if (act === 'log-undo') { if (!twice(b, '再点一次撤回')) return; await run('log-undo', { app: d.app, version: id }); logOpen = ''; await load(); toast(`${id} 撤回了`); return go({ kind: 'draft' }); }
+    },
+    async submit(op, v, f, { d, side, go, run, load }) {
+      if (op === 'log-label') { if (!v.kind) throw new Error('选一个类型'); if (v.kind !== '内部' && !v.note.trim()) throw new Error('给玩家写一句话'); await run('log-label', { ids: side.item.ids, kind: v.kind, note: v.note }); await load(); return go({ kind: 'draft' }); }
+      if (op === 'log-pub') { const id = await run('log-release', { app: d.app, version: v.version }); logOpen = id; await load(); toast(`${id} 发好了`); return go({ kind: 'one', id }); }
+      const loc = v.locale || 'zh-CN';
+      await run('log-set', { app: d.app, version: side.id, n: side.n, kind: v.kind, text: v.text, locale: loc, ...(side.n < 0 ? {} : { from: d.open.lines[side.n].texts['zh-CN'] }) });
+      await load(); go({ kind: 'one', id: side.id }); toast('存好了');
+    },
+    async change(e, { d, side, go, run }) {
+      if (e.target.name !== 'locale') return;
+      if (side.kind === 'line') { const f = e.target.form; if (f.text.value !== f.text.defaultValue) { e.target.value = side.locale || 'zh-CN'; return toast('这一种改过了，先存再换'); } return go({ ...side, locale: e.target.value, kindNow: f.kind.value }); }
+      const locale = e.target.value; try { go({ ...side, locale, post: await run('log-post', { app: d.app, version: side.id, locale }) }); } catch (x) { toast(x.message); }
+    },
+    pick(v) { logGame = v; logOpen = ''; },
+  };
+  // ---- Steam 上的数：左边一个 App 一行，右边一天一行
+  const usd = n => `${n < 0 ? '-' : ''}$${Math.abs(Math.round(n)).toLocaleString('en-US')}`, some = (v, f = x => x) => (v === null ? '' : f(v));
+  const cells = (l, cls) => `<div class="${cls}">${l.map(x => `<span>${esc(String(x))}</span>`).join('')}</div>`;
+  const steamNums = {
+    name: 'Steam', load: run => run('steam', {}), count: () => null, empty: '还没有上了 Steam 的游戏，先在「上传」里加上',
+    rows: (d, side) => d.apps.map(a => row(side.id === a.id, a.id, `${a.game} ${a.edition}`, a.days.length ? [a.recent.units && `30 天卖出 ${a.recent.units} 份`, a.recent.adds && `愿望单 +${a.recent.adds}`].filter(Boolean).join(' · ') : '还没有数', a.now ? `在线 ${a.now.n}` : '')),
+    foot: d => (d.here ? `${btn('st-run', d.busy ? '在取…' : '现在取', 'button subtle', d.busy ? ' disabled' : '')}${d.failed.length ? `<span class="bad fb-last" title="${esc(d.failed.join('\n'))}">${esc(d.failed[0])}</span>` : d.at.players ? `<span class="muted fb-last">${when(d.at.players)} 取的</span>` : ''}` : ''),
+    home: d => (d.apps[0] ? { kind: 'one', id: d.apps[0].id } : { kind: 'none' }),
+    side: {
+      none: () => ({ html: '' }),
+      one(d, side, api) {
+        const a = d.apps.find(x => x.id === side.id); if (!a) return steamNums.side.none();
+        const list = l => l.map(([n, v]) => `${n} ${v}`).join('、');
+        return { html: `<h3>${esc(`${a.game} ${a.edition}`)}</h3>${facts([a.sold.units && ['一共', `卖出 ${a.sold.units} 份，净收入 ${usd(a.sold.net)}，退款 ${a.sold.returns} 份`], a.reviews && ['评测', `${a.reviews.total} 条，好评 ${Math.round(a.reviews.up / a.reviews.total * 100)}%`], a.from.sold.length && ['卖到', list(a.from.sold)], a.from.wish.length && ['愿望单', list(a.from.wish)], !d.key && ['销量', '另一台电脑取的']])}
+          ${a.days.length ? cells(['日期', '在线', '卖出', '净收入', '愿望单', '新评测'], 'st-r st-h') : ''}<div class="cal-list"></div><footer>${a.bad.length ? btn('st-bad', `差评 ${a.bad.length}`) : ''}${api.pager('side')}</footer>`, empty: '还没有数',
+          rows: a.days.map(x => cells([x.day.slice(5), some(x.peak), some(x.units), some(x.net, usd), some(x.adds, n => `+${n}`), x.reviews ? `${x.reviews}（好评 ${x.up}）` : ''], 'cal-row st-r')) };
+      },
+      bad(d, side, api) {
+        const a = d.apps.find(x => x.id === side.id); if (!a) return steamNums.side.none();
+        return { html: `<h3>差评</h3><div class="cal-list"></div><footer>${btn('ship-back', '‹ 返回', 'link-quiet')}${api.pager('side')}</footer>`, empty: '没有差评', rows: a.bad.map(b => row(false, `bad:${b.id}`, b.text || '没写字', [when(b.at), `玩了 ${Math.round(b.minutes / 6) / 10} 小时`].join(' · '))) };
+      },
+      said(d, side, api) {
+        const b = d.apps.find(x => x.id === side.id)?.bad.find(x => x.id === side.bad); if (!b) return steamNums.side.none();
+        return { html: `${facts([['哪天', when(b.at)], ['玩了', `${Math.round(b.minutes / 6) / 10} 小时`]])}<div class="rel-long"><p>${esc(b.text)}</p></div><footer>${btn('st-bad', '‹ 返回', 'link-quiet')}<a href="${esc(b.url)}">在 Steam 上看</a>${api.pager('side')}</footer>`, long: true };
+      },
+    },
+    async act(act, b, { side, go, run, load }) {
+      if (act === 'ship-open') { const id = b.dataset.id; return id.startsWith('bad:') ? go({ kind: 'said', id: side.id, bad: id.slice(4) }) : go({ kind: 'one', id }); }
+      if (act === 'ship-back') return go({ kind: 'one', id: side.id });
+      if (act === 'st-bad') return go({ kind: 'bad', id: side.id });
+      if (act === 'st-run') { b.disabled = true; await run('steam-run', {}); return load(); }
+    },
+  };
+  return { upload, feedback, texts, log, steam: steamNums };
 })();

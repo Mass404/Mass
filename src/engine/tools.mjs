@@ -6,6 +6,8 @@ import advice from '../advice.js';
 import toolbox from '../toolbox.js';
 import planops from '../planops.js';
 import entryops from '../entryops.js';
+import changelog from '../changelog.js';
+import steamstats from '../steamstats.js';
 import mcpout from '../mcpout.js';
 import monid from '../monid.js';
 import video from '../video.js';
@@ -105,7 +107,7 @@ export const releaseTools = r => [...(r?.keys ? [{ def: steamkeys.TOOL, call: as
 /** 工具箱（hooks.toolbox）：插件、工具箱 */
 export const toolboxTools = run => (run ? [{ def: toolbox.TOOL, call: a => run(a || {}) }] : []);
 /** 待办和页面（hooks.plan） */
-export const planTools = p => (p ? [{ def: planops.TODO_TOOL, call: a => p.todo(a || {}) }, { def: planops.PAGE_TOOL, call: a => p.page(a || {}) }] : []);
+export const planTools = p => (p ? [{ def: planops.TODO_TOOL, call: a => p.todo(a || {}) }, { def: planops.PAGE_TOOL, call: a => p.page(a || {}) }, ...(p.changelog ? [{ def: changelog.TOOL, call: a => p.changelog(a || {}) }] : []), ...(p.steam ? [{ def: steamstats.TOOL, call: a => p.steam(a || {}) }] : [])] : []);
 /** 游戏条目（hooks.entry）：这台电脑上有搬过来的游戏才有 */
 export const entryTools = run => (run ? [{ def: entryops.TOOL, call: a => run(a || {}) }] : []);
 /** 外面的 MCP（hooks.outside）：用户接了才有 */

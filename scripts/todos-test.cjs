@@ -18,7 +18,7 @@ const d = fs.mkdtempSync(path.join(os.tmpdir(), 'mass-todo-'));
   // ---- 没搬进来之前不开
   { const e = fs.mkdtempSync(path.join(os.tmpdir(), 'mass-todo-')); fs.writeFileSync(path.join(e, 'projects.json'), JSON.stringify([{ id: 'p1', name: '老的', dirs: [], scope: null }]));
     const p2 = planops.make(e, {}); projects.projects(e);
-    ok('老数据目录：没搬之前两个工具都不收，也不自己建文件夹', p2.on() === false && await failsA(() => p2.todo({ action: 'add', project: '老的', title: 'x' }), /还在工作台/) && await failsA(() => p2.page({ action: 'list' }), /还在工作台/) && !fs.existsSync(path.join(e, 'todo')));
+    ok('老数据目录：没搬之前两个工具都不收，也不自己建文件夹', p2.on() === false && await failsA(() => p2.todo({ action: 'add', project: '老的', title: 'x' }), /还没搬过来/) && await failsA(() => p2.page({ action: 'list' }), /还没搬过来/) && !fs.existsSync(path.join(e, 'todo')));
     const ask = async on => { const srv = require('../src/mcp').start({ port: 0, token: 't', api: { planOn: () => on } }); await new Promise(r => (srv.listening ? r() : srv.once('listening', r))); const r = await (await fetch(`http://127.0.0.1:${srv.address().port}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer t' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) })).json(); srv.closeAllConnections?.(); srv.close(); return r.result.tools.filter(t => ['todo', 'page'].includes(t.name)).length; };
     ok('外面的 AI：没搬之前看不到，搬了才有', await ask(false) === 0 && await ask(true) === 2);
     fs.rmSync(e, { recursive: true, force: true }); }

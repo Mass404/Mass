@@ -71,7 +71,7 @@ body.lite :is(input, select, textarea):focus-visible { box-shadow: inset 0 0 0 1
 /* 一排里选一个：字，选中的加粗加一道线 */
 body.lite #main :is(.tab, .rel-tabs button, .box-kinds button, .box-sts button, .dk-tabs button) { padding: 4px 0 5px; border: 0 !important; border-radius: 0; background: none !important; box-shadow: none !important; color: var(--muted); cursor: pointer; }
 body.lite #main :is(.tab, .rel-tabs button, .box-kinds button, .box-sts button, .dk-tabs button):hover { color: var(--ink); }
-body.lite #main :is(.tab.on, .rel-tabs button.on, .box-kinds button.on, .box-sts button.on, .dk-tabs button.on, [aria-pressed="true"]:is(.rel-tabs *, .box-kinds *, .box-sts *)) { color: var(--ink) !important; font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink) !important; }
+body.lite #main :is(.tab.on, .rel-tabs button.on, .box-kinds button.on, .box-sts button.on, .dk-tabs button.on, [aria-pressed="true"]:is(.rel-tabs *, .box-kinds *, .box-sts *)) { color: var(--ink) !important; font-weight: 600; background: linear-gradient(var(--ink), var(--ink)) 0 100% / 100% 2px no-repeat !important; }
 body.lite #main .rel-tabs { gap: 20px; } body.lite #main .box-kinds { gap: 2px 14px; } .lite .box-n { font-weight: 400; }
 body.lite #main :is(.box-kinds button b, .box-kinds button span) { margin-left: 5px; font-weight: 400; color: var(--muted); }
 body.lite .button { border-radius: 6px; } body.lite .button:not(.primary) { background: var(--field); color: var(--ink); box-shadow: none; } body.lite .button.primary { background: var(--ink); color: var(--bg); } body.lite .button:hover { opacity: .85; }

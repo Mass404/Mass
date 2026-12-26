@@ -17,7 +17,7 @@ const put = (f, s) => { if (text(f) === s.trim() && fs.existsSync(f)) return; fs
 
 /**
  * code()：代码的总文件夹；home()：这台装环境的总文件夹；changed()：状态变了叫一声
- * extra()：别处装好、插件也要用的工具和文件夹 { tools: { ffmpeg: 路径 }, notebook: 工作台文件夹 }
+ * extra()：别处装好、插件也要用的工具 { tools: { ffmpeg: 路径 } }
  */
 function make({ code, home, changed = () => {}, extra = () => ({}), limit = 60 * 60e3 }) {
   const jobs = new Map();
@@ -105,7 +105,7 @@ function make({ code, home, changed = () => {}, extra = () => ({}), limit = 60 *
   }
   const stop = id => { for (const [k, j] of jobs) if (j.busy && (!id || k === id)) { j.stopped = true; kill(j); } };
 
-  return { notebook: () => extra().notebook || '', list, one, tool, prepare, install, stop, roots: () => [code(), home()].filter(d => fs.existsSync(d)) };
+  return { list, one, tool, prepare, install, stop, roots: () => [code(), home()].filter(d => fs.existsSync(d)) };
 }
 
 module.exports = { make };

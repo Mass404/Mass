@@ -11,7 +11,7 @@ const err = async f => { try { await f(); return ''; } catch (e) { return e.mess
   const man = (id, m) => put(path.join(code, id, 'plugin.json'), '\uFEFF' + JSON.stringify(m));
   const py = execFileSync('python', ['-c', 'import sys;print(sys.executable)'], { encoding: 'utf8' }).trim();
   let beats = 0;
-  const p = P.make({ code: () => code, home: () => home, changed: () => beats++, extra: () => ({ tools: { ffmpeg: py }, notebook: '' }) });
+  const p = P.make({ code: () => code, home: () => home, changed: () => beats++, extra: () => ({ tools: { ffmpeg: py } }) });
   p.prepare(); ok('一个插件都没有：什么都不建', !fs.existsSync(home));
   // 假的公共 Python：安装脚本放一个能转给真 Python 的 python.cmd
   man('python', { name: 'Python 环境', toolVersion: 'v1', tools: { python: 'bin/py/python.cmd' } });

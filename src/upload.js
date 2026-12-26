@@ -109,9 +109,9 @@ function steam({ key, fetch, limit = 60e3 }) {
 const q = s => `'${String(s).replace(/'/g, "''")}'`;
 /**
  * dataDir()、device()；local()：这台放临时文件的文件夹；script(插件, 文件)、tool(名字)：plugins.js 给的
- * notebook()：工作台命令，有就把 BuildID 也记进它的更新日志；changed()：状态变了叫一声；open：测试时换掉开窗口的
+ * changed()：状态变了叫一声；open：测试时换掉开窗口的
  */
-function make({ dataDir, device, local, script, tool, notebook = () => '', changed = () => {}, open = null, limit = 60 * 60e3 }) {
+function make({ dataDir, device, local, script, tool, changed = () => {}, open = null, limit = 60 * 60e3 }) {
   const job = { busy: false, id: '', label: '', step: '', error: '', done: '' };
   let child = null, late = false;
   const ready = t => { if (!t.here) throw new Error('这台电脑上没有这个游戏的文件夹，点「改」选一下'); if (!t.version) throw new Error('游戏文件夹里读不到版本号（project.godot）'); };
@@ -126,7 +126,7 @@ function make({ dataDir, device, local, script, tool, notebook = () => '', chang
     if (!login) ready(t);
     const cmd = needTool('steamcmd', 'Steam 上传'), run = newId(), folder = local(), args = { SteamCmd: cmd, Account: c.account };
     fs.mkdirSync(folder, { recursive: true });
-    if (!login) Object.assign(args, { Game: t.dir, AppId: t.appId, DepotId: t.depotId, Content: t.content, Exe: t.exe, Record: path.join(folder, `${run}.done.json`), ...(t.exportScript ? { ExportScript: t.exportScript } : {}), ...(notebook() ? { Notebook: notebook() } : {}) });
+    if (!login) Object.assign(args, { Game: t.dir, AppId: t.appId, DepotId: t.depotId, Content: t.content, Exe: t.exe, Record: path.join(folder, `${run}.done.json`), ...(t.exportScript ? { ExportScript: t.exportScript } : {}) });
     const line = `& ${q(script('steam', 'steampipe.ps1'))} ${Object.entries(args).map(([k, v]) => `-${k} ${q(v)}`).join(' ')}${login ? ' -Login' : `${t.exportScript ? ' -Export' : ''}${t.edition === 'demo' ? ' -Demo' : ''}`}`;
     const ps1 = path.join(folder, `${run}.ps1`), title = login ? 'Steam 登录' : `上传《${t.name}》${t.editionName} ${t.version}`;
     if (!login) writeJson(path.join(folder, `${run}.todo.json`), { app: t.app, edition: t.edition, store: 'Steam', at: Date.now() });
