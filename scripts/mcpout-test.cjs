@@ -85,6 +85,11 @@ const LOCK = { seal: s => `锁${Buffer.from(s).toString('base64')}`, unseal: s =
   ok('记权限的文件里没有 key 和地址', !/key|127\.0\.0\.1/i.test(fs.readFileSync(file, 'utf8')) && marks > 0, fs.readFileSync(file, 'utf8').slice(0, 200));
   conns = []; ok('一家都没接：不出现', !book.on() && /还没接/.test(await why(() => book.run({ action: 'call', tool: 'look' }))));
 
+  ok('认识的那几家：编号、地址不重，地址原样能存，都有组', new Set(M.KNOWN.map(k => k.id)).size === M.KNOWN.length && new Set(M.KNOWN.map(k => k.url)).size === M.KNOWN.length && M.KNOWN.every(k => M.address(k.url) === k.url && k.of && k.name), M.KNOWN.filter(k => M.address(k.url) !== k.url));
+
+  { const many = [1, 2, 3, 4].map(n => ({ id: `m-n${n}`, name: `第${n}家`, url: n === 4 ? 'http://127.0.0.1:9/mcp' : `${URL0}&n=${n}`, key: KEY })), mb = M.make({ file: () => path.join(root, 'many.json'), conns: () => many, fetch, ...LOCK }), t = await mb.run({ action: 'list' }), l = JSON.parse(t.split('\n')[0]);
+    ok('接得多：只给工具名，没开的给个数，连不上的不耽误别家', l.length === 4 && l[0].tools === 'look' && l[0].off === 1 && !/看一眼/.test(t) && /连不上/.test(l[3].error) && /看一眼/.test(await mb.run({ action: 'list', server: '第1家' })), t); }
+
   // ---- Buffer 只许存草稿
   const post = { name: 'create_post', read: false, schema: { properties: { channelId: {}, mode: {}, dueAt: {}, saveToDraft: {} } } }, B = 'https://mcp.buffer.com/mcp', give = (a, t = post, u = B) => M.draftOnly(u, t, a);
   ok('Buffer：没写也存成草稿', JSON.stringify(give({ channelId: '1' })) === '{"channelId":"1","saveToDraft":true}');

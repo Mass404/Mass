@@ -192,6 +192,12 @@ async function browser(link) {
   ok('网页登录的不能塞 key；同一家不接两次', /网页登录/.test(await why(() => run('key', { id: l.id, key: 'abc' }))) && /接过/.test(await why(() => run('link', { url }))));
   // GitHub：用 Mass 登着的那个
   const gh = 'gho-fake-token'; fs.mkdirSync(path.dirname(X.githubPath()), { recursive: true }); fs.writeFileSync(X.githubPath(), JSON.stringify({ login: 'someone', token: b64(b64(gh)) })); S.live.set(gh, 'repo');
+  // 不登录也应门、但登录了才有额度的（Exa、Pika）：选它就带去登录
+  { S.on = false; act = 'yes'; M.KNOWN.push({ id: 'tt', of: '试', name: '丙', url: `${ORIGIN}/mcp?open=1`, login: true }, { id: 'tu', of: '试', name: '丁', url: `${ORIGIN}/mcp?open=2` });
+    const was = opened.length, t = await run('link', { from: 'tt' }), up = await until(async () => (await at(t.id)).loggedIn);
+    ok('不登录也应门的：点了名要登录的，直接去登录', t.waiting === true && opened.length === was + 1 && up, t);
+    const v = await run('link', { from: 'tu' }); ok('不登录也应门的：没点名的，直接接上，不开网页', v.tools === 1 && opened.length === was + 1 && !(await at(v.id)).web, v);
+    await run('drop', { id: t.id }); await run('drop', { id: v.id }); M.KNOWN.splice(-2); S.on = true; }
   n = opened.length; const regs = S.regs, g = await run('link', { from: 'github' }); i = await at(g.id);
   ok('GitHub：Mass 登着就直接接上，不开网页也不登记', g.tools === 1 && opened.length === n && S.regs === regs && i.github && i.tone === 'ok', i);
   ok('GitHub：凭证只带去它自己的地址，点名要看 Actions', far.length && far.every(x => x.h.Authorization === `Bearer ${gh}` && /actions/.test(x.h['X-MCP-Toolsets'])) && S.hits.filter(x => x.pass === gh).length === far.length && !/gho-/.test(X.savedKey(g.id)));

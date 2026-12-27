@@ -2972,7 +2972,7 @@ const aiOps = {
     if (!safeStorage.isEncryptionAvailable()) throw new Error('这台电脑上系统加密用不了');
     if (ownMcps().some(d => d.url === url)) throw new Error('已经接过这一家了');
     // 能网页登录的都网页登录（12-27 用户）；没有网页登录的那几家才要 key
-    const login = !key && (mcpOut.isGitHub(url) || await mcpLogin(url));
+    const login = !key && (mcpOut.isGitHub(url) || k?.login || await mcpLogin(url));
     if (login === null) return { needKey: true };
     const n = login ? 0 : (await mcpOut.probe({ url, key, fetch: netFetch })).length, id = mcpOut.newId(url, ownIds().filter(x => savedKey(x) !== ais.GONE));
     const name = String(a.name || '').trim() || k?.name || new URL(url).host, here = /^http:/.test(url);

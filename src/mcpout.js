@@ -10,14 +10,41 @@ const { cleanUrl } = require('./ais');
 const { challenge } = require('./mcpauth');
 
 const OWN = /^m-[a-z0-9-]{1,40}$/;
+// of：「加一家」里排在哪一组；login：不登录也应门、登录了才有额度的，直接带去登录（12-27 用户：能登录的都可以登录）
 // scopes：登录时顺手要的只读权限（网站、部署、域名），要更多它会说；headers：GitHub 默认不给看 Actions，点名要
 const KNOWN = [
-  { id: 'cloudflare', name: 'Cloudflare', url: 'https://mcp.cloudflare.com/mcp', scopes: ['page.read', 'workers-scripts.read', 'zone.read', 'dns.read'] },
-  { id: 'github', name: 'GitHub', url: 'https://api.githubcopilot.com/mcp/', headers: { 'X-MCP-Toolsets': 'context,repos,issues,pull_requests,users,actions' } },
-  { id: 'buffer', name: 'Buffer', url: 'https://mcp.buffer.com/mcp' },
-  { id: 'tally', name: 'Tally', url: 'https://api.tally.so/mcp' },
-  { id: 'meshy', name: 'Meshy', url: 'https://mcp.meshy.ai/mcp' },
-  { id: 'krea', name: 'Krea', url: 'https://api.krea.ai/mcp' },
+  { id: 'cloudflare', of: '网站和代码', name: 'Cloudflare', url: 'https://mcp.cloudflare.com/mcp', scopes: ['page.read', 'workers-scripts.read', 'zone.read', 'dns.read'] },
+  { id: 'github', of: '网站和代码', name: 'GitHub', url: 'https://api.githubcopilot.com/mcp/', headers: { 'X-MCP-Toolsets': 'context,repos,issues,pull_requests,users,actions' } },
+  { id: 'gitlab', of: '网站和代码', name: 'GitLab', url: 'https://gitlab.com/api/v4/mcp' },
+  { id: 'sentry', of: '网站和代码', name: 'Sentry', url: 'https://mcp.sentry.dev/mcp' },
+  { id: 'posthog', of: '网站和代码', name: 'PostHog', url: 'https://mcp.posthog.com/mcp' },
+  { id: 'context7', of: '网站和代码', name: 'Context7', url: 'https://mcp.context7.com/mcp', login: true },
+  { id: 'exa', of: '网站和代码', name: 'Exa', url: 'https://mcp.exa.ai/mcp', login: true },
+  { id: 'tavily', of: '网站和代码', name: 'Tavily', url: 'https://mcp.tavily.com/mcp' },
+  { id: 'huggingface', of: '网站和代码', name: 'Hugging Face', url: 'https://huggingface.co/mcp' },
+  { id: 'neon', of: '数据库和部署', name: 'Neon', url: 'https://mcp.neon.tech/mcp' },
+  { id: 'supabase', of: '数据库和部署', name: 'Supabase', url: 'https://mcp.supabase.com/mcp' },
+  { id: 'upstash', of: '数据库和部署', name: 'Upstash', url: 'https://mcp.upstash.com/mcp' },
+  { id: 'vercel', of: '数据库和部署', name: 'Vercel', url: 'https://mcp.vercel.com/' },
+  { id: 'netlify', of: '数据库和部署', name: 'Netlify', url: 'https://mcp.netlify.com/mcp' },
+  { id: 'steammaho', of: '游戏和宣发', name: 'SteamMaho', url: 'https://mcp.steammaho.com/mcp' },
+  { id: 'steamcozy', of: '游戏和宣发', name: 'SteamCozy', url: 'https://steamcozy.com/api/mcp' },
+  { id: 'gaugedb', of: '游戏和宣发', name: 'GaugeDB', url: 'https://gaugedb.com/integrations/public-games/mcp' },
+  { id: 'buffer', of: '游戏和宣发', name: 'Buffer', url: 'https://mcp.buffer.com/mcp' },
+  { id: 'tally', of: '游戏和宣发', name: 'Tally', url: 'https://api.tally.so/mcp' },
+  { id: 'mailerlite', of: '游戏和宣发', name: 'MailerLite', url: 'https://mcp.mailerlite.com/mcp' },
+  { id: 'crowdin', of: '游戏和宣发', name: 'Crowdin', url: 'https://mcp.crowdin.com/mcp' },
+  { id: 'qqdocs', of: '游戏和宣发', name: '腾讯文档', url: 'https://docs.qq.com/openapi/mcp' },
+  { id: 'clatterkit', of: '素材', name: 'Clatterkit', url: 'https://clatterkit.com/mcp/all-access', login: true },
+  { id: 'sfxmint', of: '素材', name: 'SFXMint', url: 'https://sfxmint.com/mcp/oauth', login: true },
+  { id: 'makegame', of: '素材', name: 'MakeGame', url: 'https://makegame.ai/v1/mcp' },
+  { id: 'krea', of: '素材', name: 'Krea', url: 'https://api.krea.ai/mcp' },
+  { id: 'meshy', of: '素材', name: 'Meshy', url: 'https://mcp.meshy.ai/mcp' },
+  { id: 'retrodiffusion', of: '素材', name: 'Retro Diffusion', url: 'https://mcp.retrodiffusion.ai/mcp' },
+  { id: 'kling', of: '素材', name: '可灵', url: 'https://klingai.com/mcp' },
+  { id: 'runway', of: '素材', name: 'Runway', url: 'https://mcp.runwayml.com/mcp' },
+  { id: 'pika', of: '素材', name: 'Pika', url: 'https://mcp.pika.art/mcp', login: true },
+  { id: 'heygen', of: '素材', name: 'HeyGen', url: 'https://mcp.heygen.com/mcp/v1/' },
 ];
 /** Buffer 只许存草稿，发由用户自己在 Buffer 里点（12-27 用户）。它没说草稿和「现在就发」一起填听谁的，所以带了发布方式的不送出去 */
 const DRAFT = 'Mass 里的 Buffer 只存草稿，由用户自己去发。不要填 mode、dueAt';
@@ -223,12 +250,15 @@ function make({ file, conns, fetch, seal, unseal, auth, away = () => null, chang
   const toolsOf = async c => (!via(c) && (link(c), full.get(c.id))) || look(c);   // 别台的每次都问：开关可能刚改过
   async function list(a) {
     if (!a.server) {
-      const out = [];
-      for (const c of conns()) {
-        const tools = await toolsOf(c).catch(e => e.message), rec = read()[c.id];
-        out.push(typeof tools === 'string' ? { server: c.name, error: tools } : { server: c.name, tools: Object.fromEntries(tools.filter(t => isOn(c.id, rec, t)).map(t => [t.name, clip(t.what, 160)])), off: tools.filter(t => !isOn(c.id, rec, t)).map(t => t.name) });
-      }
-      return out.length ? JSON.stringify(out, null, 2) : '还没接外面的服务';
+      const all = conns(), brief = all.length > 3;   // 接得多了只给工具名：说明全倒出来几万字，要哪家再带 server 问
+      const got = await Promise.all(all.map(c => toolsOf(c).catch(e => e.message)));
+      const out = all.map((c, i) => {
+        const tools = got[i], rec = read()[c.id];
+        if (typeof tools === 'string') return { server: c.name, error: tools };
+        const on = tools.filter(t => isOn(c.id, rec, t)), off = tools.filter(t => !isOn(c.id, rec, t)).map(t => t.name);
+        return brief ? { server: c.name, tools: on.map(t => t.name).join(' '), ...(off.length ? { off: off.length } : {}) } : { server: c.name, tools: Object.fromEntries(on.map(t => [t.name, clip(t.what, 160)])), off };
+      });
+      return out.length ? `${JSON.stringify(out, null, brief ? 0 : 2)}${brief ? '\n（off 是没开的有几个；带 server 再问，给说明和参数）' : ''}` : '还没接外面的服务';
     }
     const c = need(a.server), tools = await look(c), rec = read()[c.id], on = tools.filter(t => isOn(c.id, rec, t) && (!a.tool || t.name === a.tool));
     return JSON.stringify({ server: c.name, ...(isBuffer(c.url) ? { note: DRAFT } : {}), tools: on.map(t => ({ name: t.name, readOnly: t.read, description: t.what, args: t.schema })), off: tools.filter(t => !isOn(c.id, rec, t)).map(t => t.name) }, null, 2);
