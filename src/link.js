@@ -7,9 +7,10 @@
 const http = require('http');
 const os = require('os');
 const crypto = require('crypto');
+const { MAX, TOO_BIG, read } = require('./body.js');
 
 const PORT = 24810;
-const MAX_BODY = 256 * 1024, MAX_REPLY = 8 * 1048576;
+const MAX_EVENT = 256 * 1024, MAX_REPLY = 8 * 1048576;   // 敲门的一条都很小；请那头代查可能带着文件，按 body.MAX
 
 const privateV4 = a => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.)/.test(String(a || '').replace(/^::ffff:/, ''));
 
@@ -39,11 +40,10 @@ function serve({ key, onEvent, onAsk, onFile, port = PORT, host = '0.0.0.0' }) {
     const k = key();
     if (!k || !same(req.headers.authorization || '', `Bearer ${k}`)) return done(401, { error: 'unauthorized' });
     if (file) return onFile(req, res);
-    let size = 0; const chunks = [];
-    req.on('data', c => { size += c.length; if (size > MAX_BODY) { req.destroy(); return; } chunks.push(c); });
-    req.on('end', () => {
+    read(req, ask ? MAX : MAX_EVENT).then(raw => {
+      if (raw === null) return ask ? done(200, { error: TOO_BIG }) : done(413, { error: 'too big' });
       let body;
-      try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return done(400, { error: 'bad json' }); }
+      try { body = JSON.parse(raw); } catch { return done(400, { error: 'bad json' }); }
       if (ask) return void Promise.resolve().then(() => onAsk(body)).then(value => done(200, { value }), e => done(200, { error: String(e?.message || e) }));
       try { onEvent(body, req.socket.remoteAddress); done(204); } catch (e) { done(500, { error: String(e.message || e) }); }
     });

@@ -1,6 +1,7 @@
 // 本机派活接口：一个 MCP 服务（Streamable HTTP，直接回 JSON），只听 127.0.0.1，要带口令。
 // Claude Code 之类的 agent 用它给 bot 派活、看进度、回 bot 的问题、停下。活就是收件箱里的一次运行，用户在 Mass 里也看得到。
 const http = require('http');
+const body = require('./body.js');
 const CAL = require('./calendar').TOOL;
 const RELEASE = [require('./steamkeys').TOOL, require('./contacts').TOOL, require('./advice').TOOL, require('./toolbox').TOOL, require('./planops').TODO_TOOL, require('./planops').PAGE_TOOL, require('./changelog').TOOL, require('./steamstats').TOOL, require('./entryops').TOOL, require('./mcpout').TOOL];
 
@@ -211,10 +212,8 @@ function start({ port, token, api, onError }) {
     if ((req.headers.authorization || '') !== `Bearer ${token}`) return reply(401, { error: 'unauthorized' });
     if (req.url.split('?')[0] !== '/mcp') return reply(404, { error: 'not found' });
     if (req.method !== 'POST') return reply(405, null, { Allow: 'POST' });
-    let raw = '';
-    req.setEncoding('utf8');
-    req.on('data', c => { raw += c; if (raw.length > 1e6) req.destroy(); });
-    req.on('end', async () => {
+    body.read(req).then(async raw => {
+      if (raw === null) return reply(413, { jsonrpc: '2.0', id: null, error: { code: -32600, message: body.TOO_BIG } });
       let msg;
       try { msg = JSON.parse(raw); } catch { return reply(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } }); }
       const batch = Array.isArray(msg);
