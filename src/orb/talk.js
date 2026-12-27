@@ -7,7 +7,7 @@ window.OrbTalk = ({ api, call, D, first, live }) => {
 
   // ---------------------------------------------------------------- 三种状态：等你、有新结果、在干活
   const hand = id => /^do-/.test(id || '');   // 助理派到后台的活，都算在和助理的对话里
-  const runsOf = b => D.inbox.filter(r => r.type !== 'brain' && [r.botId, r.forBot].some(id => id && (id === b.id || (b.lead && hand(id)))));
+  const runsOf = b => D.inbox.filter(r => [r.botId, r.forBot].some(id => id && (id === b.id || (b.lead && hand(id)))));
   const DOING = ['running', 'waiting', 'remote'], doing = r => DOING.includes(r.status);
   function stateOf(b) {
     const l = runsOf(b), ask = l.find(r => r.status === 'ask' && !r.via); if (ask) return { k: 'ask', text: first(ask.question) };

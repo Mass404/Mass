@@ -826,7 +826,7 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
       notifyChanged(botId);
       if (e.duplicate) return `大脑里已经有这条了（${e.status}）：${e.title}`;
       const near = brain.similar(dataDir(), e, { n: 2, min: 0.25 });
-      return `交上去了，等用户验收：${e.title}` + (near.length ? `\n大脑里已有相近的（用户验收时可以选取代它）：\n${near.map(r => brain.line(r.e)).join('\n')}` : '');
+      return `交上去了，审过就能搜到：${e.title}` + (near.length ? `\n大脑里已有相近的：\n${near.map(r => brain.line(r.e)).join('\n')}` : '');
     },
     brainFor: (() => {
       const shown = new Set();   // 这一段对话里带过的不再带
@@ -1672,6 +1672,7 @@ function tick() {
   if (Date.now() - lastSync > 60 * 1000) runSync().then(() => { rooms.pump(); return pollJobs(); }, () => {});   // 刚拉下来的可能就有派给这台的
   pollJobs();   // 一张单都没有时什么也不做
   pumpResume(); pumpLine(); pumpBack();
+  tidyNew(+now).catch(e => console.error('整理新记忆失败', e.message));
   for (const bot of store.list(dataDir())) {
     if (bot.paused || active.has(bot.id)) continue;
     const mode = place.scheduleMode(dataDir(), bot.id, !!syncTarget());
@@ -1693,12 +1694,7 @@ function tick() {
 }
 
 function inboxItems() {
-  const items = brain.pending(dataDir()).map(e => ({
-    id: e.id, type: 'brain', botId: '', botName: '大脑', title: e.kind, status: 'brain', updatedAt: e.createdAt, seen: false,
-    question: e.title,
-    similar: brain.similar(dataDir(), e, { n: 2, min: 0.25 }).map(r => ({ id: r.e.id, title: r.e.title, body: r.e.body })),
-    text: [`**${e.title}**`, e.body, [e.scope, ...(e.tags || [])].filter(Boolean).join(' · ') + (e.source ? ` · ${e.source}` : '')].filter(Boolean).join('\n\n'),
-  }));
+  const items = [];
   // 挂在事上的运行带上项目名和事的标题（同一项目的事只读一次）
   const byId = new Map(projects.projects(dataDir()).flatMap(p => [p.id, ...(p.aliases || [])].map(id => [id, p])));   // 旧编号也认，点过去用现用编号
   const titles = new Map();
@@ -1814,14 +1810,33 @@ async function runCheckup(bot, { scope } = {}) {
   checking = true;
   try {
     const r = await checkup.run(dataDir(), askWith(bot), { bot: bot.name, scope: String(scope || '').trim() });
-    return `看了 ${r.checked} 条，新出 ${r.added} 张卡片${r.kinds.length ? `（${r.kinds.map(([k, n]) => `${k} ${n}`).join('、')}）` : ''}，一共 ${r.waiting} 张等用户定。`
+    return `看了 ${r.checked} 条：合并 ${r.merged}、精简 ${r.rewritten}、废弃 ${r.retired}、新交的通过 ${r.promoted}；${r.askUser ? `${r.askUser} 件牵涉约定，等用户定。` : '没有要用户定的。'}`
       + (r.undrafted ? `\n${r.undrafted} 张的新写法没写成，用户点开时可以再写。` : '') + (r.failed.length ? `\n有 ${r.failed.length} 批没看成：\n${r.failed.join('\n')}` : '');
   } finally { checking = false; }
 }
 handle('cards:list', () => checkup.open(dataDir()));
 handle('cards:decide', (id, how, keep) => { const r = checkup.decide(dataDir(), id, how, keep); updateTray(); return r; });
+const tidyBot = () => store.list(dataDir()).find(b => b.here && !b.paused && canRun(b) && b.profile.skills.some(g => g.id === 'weekly-checkup'));
+let tidyLook = Date.now();   // 刚开机先不动，十分钟后再看
+/** 新交的记忆每天自动审一遍：重复的合、啰嗦的精简、没用的废，没毛病的直接能搜到。两台只有一台做 */
+async function tidyNew(now) {
+  if (checking || now - tidyLook < 10 * 60e3) return;
+  tidyLook = now;
+  const dir = dataDir(), bot = tidyBot(), me = device().id;
+  if (!bot || !checkup.tidyDue(dir, now)) return;
+  checking = true;
+  try {
+    checkup.tidySave(dir, { claim: { device: me, at: new Date(now).toISOString() } });
+    if (syncTarget()) { try { await runSync(); } catch { /* 断网：本机自己做 */ } }
+    if (checkup.tidyState(dir).claim?.device !== me) return;   // 另一台先抢到
+    const r = await checkup.run(dir, askWith(bot), { bot: bot.name, fresh: true });
+    if (!r.failed.length) checkup.tidySave(dir, { done: new Date().toISOString() });   // 有没看成的批：三小时后再来
+    console.log('整理新记忆', r.checked, '通过', r.promoted, '合并', r.merged, '精简', r.rewritten, '废弃', r.retired, '问用户', r.askUser, '没看成', r.failed.length);
+    for (const id of r.passed.slice(0, 60)) autoLink(id);
+  } finally { checking = false; }
+}
 handle('cards:draft', async id => {
-  const bot = store.list(dataDir()).find(b => b.here && !b.paused && canRun(b) && b.profile.skills.some(g => g.id === 'weekly-checkup'));
+  const bot = tidyBot();
   if (!bot) throw new Error('这台电脑上没有能整理记忆的 bot');
   await checkup.draft(dataDir(), askWith(bot), id);
   return true;
@@ -4001,7 +4016,6 @@ function trayImage(filled) {
 function pendingCount() {
   let n = 0;
   for (const bot of store.list(dataDir())) n += store.runs(bot).filter(r => !r.via && (r.status === 'ask' || (r.status !== 'running' && !r.seen))).length;
-  n += brain.pending(dataDir()).length;
   n += jobQueue.questions().filter(q => !q.job.via || q.access).length;
   n += jobQueue.userResults().filter(r => !r.seen).length;
   return n;

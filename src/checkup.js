@@ -26,7 +26,7 @@ const FIND = `你是资料库管理员，在体检一个团队的长期记忆（
 - 废弃：不该留着。
 - 合并：几条说同一件事；into 写留下的那条编号（最清楚、最全的那条）。
 - 改写：值得留着但要重写，只写一条。
-- 核实：说不准对不对。不会去动它；只有「约定」会拿去问用户，所以别的少用。冲突的两条不可能都对：看得出哪条对就建议废弃、ids 只写错的那条；看不出就写核实、ids 写两条。
+- 核实：说不准对不对。不会去动它；只有「约定」会拿去问用户，所以别的少用。「约定」是用户定的规矩：意思一样、一条包含另一条的，是「重复」，建议合并，不要写成冲突；真的一条说要、一条说不要才算冲突。冲突的两条不可能都对：看得出哪条对就建议废弃、ids 只写错的那条；看不出就写核实、ids 写两条。
 
 宁缺毋滥：没问题的、只是措辞可以更好一点的、拿不准的都不要列。每批最多 12 个，挑最要紧的。
 标着「待验收」的是新写的，没列出问题就当它通过、转成现行。
@@ -58,8 +58,8 @@ function save(dataDir, list) {
 
 const activeMap = dataDir => new Map(brain.list(dataDir).filter(e => e.status === '现行' || e.status === '待验收').map(e => [e.id, e]));
 
-/** 要问用户的：牵涉「约定」，又要废弃它、拿不准它、或和它冲突。别的体检自己处理 */
-const asksUser = c => c.entries.some(e => e.kind === '约定') && (c.action === '废弃' || c.action === '核实' || c.kind === '冲突');
+/** 要问用户的：要废弃他定的「约定」，或者别的说法和它真冲突。重复的合并、拿不准的不动，都不问 */
+const asksUser = c => c.entries.some(e => e.kind === '约定') && c.action !== '合并' && (c.action === '废弃' || c.kind === '冲突');
 
 /** 等你定的：涉及的条目都还是现行的才算，别处已经处理掉的不再来烦你 */
 function open(dataDir) {
@@ -70,8 +70,7 @@ function open(dataDir) {
 
 function parse(text) {
   const m = String(text || '').match(/\{[\s\S]*\}/);
-  if (!m) throw new Error('模型回的不是 JSON');
-  return JSON.parse(m[0]);
+  try { return JSON.parse(m[0]); } catch { throw Object.assign(new Error('模型回的不是 JSON'), { shape: true }); }
 }
 
 /** 模型列的一条 → 卡片；编号对不上、建议不成立的就地改正或丢掉 */
@@ -132,25 +131,55 @@ async function pool(items, fn) {
 
 /** 试两次，都不行返回 { error } */
 async function twice(fn) {
-  let error;
-  for (let i = 0; i < 2; i++) { try { return { value: await fn() }; } catch (e) { error = e.message || String(e); } }
-  return { error };
+  let error, shape;
+  for (let i = 0; i < 2; i++) { try { return { value: await fn() }; } catch (e) { error = e.message || String(e); shape = !!e.shape; } }
+  return { error, shape };
 }
 
-/** 体检一遍。ask(system, prompt) → 模型回的文字。返回 { checked, added, waiting, failed[], drafts } */
-async function run(dataDir, ask, { bot = '', scope = '' } = {}) {
+/** 新交的，加上同一范围里意思相近的现行的（好看出重复和矛盾） */
+function newAndNear(dataDir) {
+  const out = new Map();
+  for (const e of brain.pending(dataDir)) {
+    out.set(e.id, e);
+    for (const s of brain.similar(dataDir, e, { n: 3, min: 0.2 })) if (s.e.scope === e.scope) out.set(s.e.id, s.e);
+  }
+  return [...out.values()];
+}
+
+// 新交的每天自动审一遍，不用用户一条条点（12-27 用户：「记忆老是要我检查」）。两台电脑只有一台做：
+// brain-tidy.json 的 claim 是谁在做，done 是上次做完的时间；抢单时先推上去的赢（sync.js mergeJson）。
+const tidyFile = dataDir => path.join(dataDir, 'brain-tidy.json');
+function tidyState(dataDir) { try { return JSON.parse(fs.readFileSync(tidyFile(dataDir), 'utf8')); } catch { return {}; } }
+function tidySave(dataDir, x) { fs.writeFileSync(tidyFile(dataDir), JSON.stringify({ ...tidyState(dataDir), ...x }, null, 2)); }
+/** 该审了没有：有新交的，今天（按 UTC，两台时区不一样）没做完过，也没有谁在 3 小时内动过手 */
+function tidyDue(dataDir, now = Date.now()) {
+  const { claim, done } = tidyState(dataDir);
+  if (done && done.slice(0, 10) === new Date(now).toISOString().slice(0, 10)) return false;
+  if (claim && now - Date.parse(claim.at) < 3 * 3600e3) return false;
+  return brain.pending(dataDir).length > 0;
+}
+
+/** 体检一遍。fresh：只看新交的。ask(system, prompt) → 模型回的文字。返回 { checked, added, waiting, failed[], drafts } */
+async function run(dataDir, ask, { bot = '', scope = '', fresh: onlyNew = false } = {}) {
   const live = activeMap(dataDir);
-  const entries = [...live.values()].filter(e => !scope || e.scope === scope);
+  const entries = onlyNew ? newAndNear(dataDir) : [...live.values()].filter(e => !scope || e.scope === scope);
   if (!entries.length) throw new Error(scope ? `没有范围是「${scope}」的现行记忆` : '资料库还是空的');
   const jobs = batches(dataDir, entries);
   const today = new Date().toLocaleDateString('sv');
-  const answers = await pool(jobs, b => twice(async () => {
+  const look = b => twice(async () => {
     const j = parse(await ask(FIND, `范围「${b.scope}」，这一批 ${b.list.length} 条。今天是 ${today}。\n\n${wrap(b.list.map(e => show(e, 600)).join('\n\n'))}`));
-    if (!Array.isArray(j.items)) throw new Error('模型回的没有 items');
+    if (!Array.isArray(j.items)) throw Object.assign(new Error('模型回的没有 items'), { shape: true });
     return j.items;
-  }));
-  const failed = answers.flatMap((a, i) => (a.error ? [`${jobs[i].scope}（${jobs[i].list.length} 条）：${a.error}`] : []));
-  if (failed.length === jobs.length) throw new Error(`一批都没看成：${failed[0]}`);
+  });
+  /** 回的格式不对：多半是一批太多，拆成两半再试 */
+  const lookAll = async b => {
+    const a = await look(b), half = Math.ceil(b.list.length / 2);
+    if (!a.shape || b.list.length < 6) return [{ ...a, scope: b.scope, list: b.list }];
+    return [...await lookAll({ ...b, list: b.list.slice(0, half) }), ...await lookAll({ ...b, list: b.list.slice(half) })];
+  };
+  const answers = (await pool(jobs, lookAll)).flat();
+  const failed = answers.flatMap(a => (a.error ? [`${a.scope}（${a.list.length} 条）：${a.error}`] : []));
+  if (failed.length === answers.length) throw new Error(`一批都没看成：${failed[0]}`);
 
   const now = new Date().toISOString(), fresh = [];
   const before = cards(dataDir), nowLive = activeMap(dataDir);
@@ -178,10 +207,10 @@ async function run(dataDir, ask, { bot = '', scope = '' } = {}) {
   }
   // 体检看过、没挑出毛病（也不在等用户的卡片里）的待验收转现行
   const flagged = new Set(open(dataDir).flatMap(c => c.ids));
-  const seen = new Set(jobs.filter((_, i) => !answers[i].error).flatMap(b => b.list.map(e => e.id)));
-  let promoted = 0;
-  for (const e of brain.list(dataDir)) if (e.status === '待验收' && seen.has(e.id) && !flagged.has(e.id)) { brain.setStatus(dataDir, e.id, '现行', '体检通过'); promoted++; }
-  return { checked: entries.length, merged: done.合并, rewritten: done.改写, retired: done.废弃, skipped: done.没动, promoted, askUser: open(dataDir).length, failed, undrafted: drafts.filter(d => d.error).length, errors, kinds: KINDS.map(k => [k, fresh.filter(c => c.kind === k).length]).filter(([, n]) => n) };
+  const seen = new Set(answers.filter(a => !a.error).flatMap(a => a.list.map(e => e.id)));
+  const passed = brain.list(dataDir).filter(e => e.status === '待验收' && seen.has(e.id) && !flagged.has(e.id)).map(e => e.id);
+  for (const id of passed) brain.setStatus(dataDir, id, '现行', '体检通过');
+  return { checked: entries.length, merged: done.合并, rewritten: done.改写, retired: done.废弃, skipped: done.没动, promoted: passed.length, passed, askUser: open(dataDir).length, failed, undrafted: drafts.filter(d => d.error).length, errors, kinds: KINDS.map(k => [k, fresh.filter(c => c.kind === k).length]).filter(([, n]) => n) };
 }
 
 const needsDraft = c => (c.action === '合并' || c.action === '改写') && !c.title;
@@ -231,4 +260,4 @@ function decide(dataDir, id, how, keepId = '') {
   return result;
 }
 
-module.exports = { run, open, cards, draft, decide, batches, needsDraft, asksUser };
+module.exports = { run, tidyDue, tidyState, tidySave, open, cards, draft, decide, batches, needsDraft, asksUser };

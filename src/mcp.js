@@ -124,12 +124,12 @@ const TOOLS = [
   },
   {
     name: 'recall',
-    description: '搜 Mass 的大脑（所有 bot 和 agent 共用的长期记忆：约定、规范、经验，只有用户验收过的「现行」才搜得到）。动手做不熟的事之前先搜一下。返回 [{ id, title, body, kind, scope, status }]，kind 是「页面」的只给了一小段，用 page 读全文。',
+    description: '搜 Mass 的大脑（所有 bot 和 agent 共用的长期记忆：约定、规范、经验，审过的「现行」才搜得到）。动手做不熟的事之前先搜一下。返回 [{ id, title, body, kind, scope, status }]，kind 是「页面」的只给了一小段，用 page 读全文。',
     inputSchema: { type: 'object', properties: { query: { type: 'string', description: '关键词或一句话' }, scope: { type: 'string', description: '只看某个范围（项目 scope，如 hvz / crawler / workbench / mass），不填就全搜' } }, required: ['query'] },
   },
   {
     name: 'brain_propose',
-    description: '把一条经验交给大脑，状态是「待验收」，用户在 Mass 大脑页验收后才生效。只记页面和代码里看不出来的经验（用户的规则和偏好、定下的决定、踩过的坑、某件事的正确做法），过几个月还成立的；一条一个事实。不要记做到哪了、还差什么。返回 id。',
+    description: '把一条经验交给大脑，Mass 每天自动审一遍，过了就能搜到，不用用户点。只记页面和代码里看不出来的经验（用户的规则和偏好、定下的决定、踩过的坑、某件事的正确做法），过几个月还成立的；一条一个事实。不要记做到哪了、还差什么。返回 id。',
     inputSchema: { type: 'object', properties: {
       title: { type: 'string', description: '一句话标题（把结论写进标题）' },
       text: { type: 'string', description: '正文：情况、做法、为什么' },
@@ -187,7 +187,7 @@ function start({ port, token, api, onError }) {
     const fail = (code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
     if (method === 'initialize') {
       return ok({ protocolVersion: PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: 'mass', version: '1' },
-        instructions: 'Mass 的 bot 能替你做事（上网、下载、写东西）。先用 bots 看有谁；work_start 开事时把用户的要求（brief）和步骤（steps 或 flow）写上，用户靠它看做到哪；用 task_send 派活，要求变了用 work_brief 改，要商量用 room；再用 task_status 等结果。动手前先用 recall 找大脑里的经验；做完把学到的、页面和代码里看不出来的经验用 brain_propose 交上来（待用户验收）。' });
+        instructions: 'Mass 的 bot 能替你做事（上网、下载、写东西）。先用 bots 看有谁；work_start 开事时把用户的要求（brief）和步骤（steps 或 flow）写上，用户靠它看做到哪；用 task_send 派活，要求变了用 work_brief 改，要商量用 room；再用 task_status 等结果。动手前先用 recall 找大脑里的经验；做完把学到的、页面和代码里看不出来的经验用 brain_propose 交上来（Mass 自己审）。' });
     }
     if (method === 'ping') return ok({});
     if (method === 'tools/list') { const off = [...(api.planOn && !api.planOn() ? ['todo', 'page'] : []), ...(api.entryOn?.() ? [] : ['entry']), ...(api.outsideOn?.() ? [] : ['outside']), ...(api.changelogOn?.() ? [] : ['changelog']), ...(api.steamOn?.() ? [] : ['steam_stats'])]; return ok({ tools: TOOLS.filter(t => !off.includes(t.name)) }); }

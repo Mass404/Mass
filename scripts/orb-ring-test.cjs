@@ -4,14 +4,14 @@ if (process.type === 'renderer') {   // 给页面的假数据
   const { contextBridge, ipcRenderer } = require('electron'), iso = m => new Date(Date.now() - m * 6e4).toISOString();
   const w = (id, title, who) => ({ projectId: 'p1', projectName: 'Mass', id, title, waiting: '你', lastEventAt: iso(5), idle: false, s: { state: 'check', who, n: 1, of: 1 } });
   const V = {
-    now: { open: [w('w1', '把聊天页的字号改大一点，再把间距放开', '小桔'), w('w2', '另一件等你看的事', '主管')], busy: {}, loose: [], stops: [], away: [] }, inbox: [], bots: [], tasks: [], repos: [], projects: [{ id: 'p1', name: 'Mass', open: 22 }, { id: 'p2', name: '荒诞日常', open: 3 }],
+    now: { open: [w('w1', '把聊天页的字号改大一点，再把间距放开', '小桔'), w('w2', '另一件等你看的事', '主管')], busy: {}, loose: [], stops: [], away: [] }, inbox: [], cards: [], bots: [], tasks: [], repos: [], projects: [{ id: 'p1', name: 'Mass', open: 22 }, { id: 'p2', name: '荒诞日常', open: 3 }],
     calendar: { date: '2026-12-25', posts: [], items: [{ id: 'c1', date: '2026-12-29', title: '一件写得很长很长的事：提交报名', note: '只能你自己提交，截止日前两天要把材料补齐，清单在页面里，一样一样对着准备', state: 'open' }, { id: 'c2', date: '2027-01-11', title: '另一件事：报名截止', note: '要填三样东西', state: 'open' }] },
     team: { bots: [{ id: 'b1', name: '小桔', model: 'ocgo/x', look: 2, here: true }, { id: 'b2', name: '主管', model: 'ocgo/x', look: 3, here: true, lead: true }], quota: {} },
     release: { left: 5, due: [], kinds: [], contacts: [], advice: [{ id: 'a1', title: '把试玩版放进二月的试玩节', status: '等你定', game: '荒诞日常', cost: '不花钱', by: '发行专员', why: '报名免费，只要一个能玩的试玩版', how: '填表' }] },
     toolbox: { kinds: ['声音'], items: [{ id: 'i1', name: '音效库', kind: '声音', summary: '一批能商用的音效' }], plugins: [] },
   };
   const mass = { onOrb: f => ipcRenderer.on('orb', (_e, b) => f(b)), onEvent: () => {}, orb: async op => ({ ok: true, value: op === 'ready' ? { at: { x: 387.5, y: 387.5 }, home: { x: 0, y: 0 }, screen: 1, zoom: 1.25 } : op === 'trail' ? [] : null }) };
-  for (const k of ['now', 'inbox', 'bots', 'tasks', 'state', 'calendar', 'projects', 'team', 'release', 'toolbox', 'repos', 'open', 'work', 'works', 'runTrace', 'seen', 'saveCalendar']) mass[k] = async () => ({ ok: true, value: V[k] ?? {} });
+  for (const k of ['now', 'inbox', 'cards', 'bots', 'tasks', 'state', 'calendar', 'projects', 'team', 'release', 'toolbox', 'repos', 'open', 'work', 'works', 'runTrace', 'seen', 'saveCalendar']) mass[k] = async () => ({ ok: true, value: V[k] ?? {} });
   contextBridge.exposeInMainWorld('mass', mass);
 } else if (!process.versions.electron) {
   const { spawnSync } = require('child_process'), fs = require('fs'), os = require('os'), path = require('path'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orb-ring-')), env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;

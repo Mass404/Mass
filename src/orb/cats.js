@@ -9,12 +9,12 @@ window.OrbCats = ui => {
   const day = d => `${+d.slice(5, 7)}月${+d.slice(8)}日`, act = (t, fn, main) => ({ t, fn, main });
 
   // ---------------------------------------------------------------- 数据
-  const D = { now: { open: [], loose: [], stops: [], away: [], busy: {} }, inbox: [], cal: null, projects: [], team: { bots: [], quota: {} }, rel: null, box: null, repos: null, ais: null, plan: null };
+  const D = { now: { open: [], loose: [], stops: [], away: [], busy: {} }, inbox: [], cal: null, projects: [], team: { bots: [], quota: {} }, rel: null, box: null, repos: null, ais: null, plan: null, brain: null, cards: [] };
   // 脸：bot 是一颗星球（数字），分工是一个图标（i 加编号）
   const lookOf = b => (b.hand ? `i${b.ico}` : b.look ?? 0), isHand = id => /^do-/.test(id || '');
   const face = name => { const b = D.team.bots.find(x => x.name === name || x.id === name); return b ? lookOf(b) : null; };
   const needsMe = r => (r.status === 'ask' && !r.via) || (r.status !== 'running' && !r.seen);
-  const asks = () => D.inbox.filter(r => r.type !== 'brain' && needsMe(r) && !['waiting', 'remote'].includes(r.status));
+  const asks = () => D.inbox.filter(r => needsMe(r) && !['waiting', 'remote'].includes(r.status));
   const mine = () => { const a = asks(); return D.now.open.filter(w => w.waiting === '你' && !w.idle && w.s?.state !== 'doing' && !a.some(r => r.work?.id === w.id)); };
   const count = () => asks().length + mine().length;
   const working = () => [...new Set([...Object.keys(D.now.busy), ...D.now.away.filter(j => j.state === 'running').map(j => j.bot)].map(face))].filter(f => f !== null);
@@ -25,16 +25,16 @@ window.OrbCats = ui => {
   async function light() { const [now, inbox] = await Promise.all([call(api.now()), call(api.inbox())]); Object.assign(D, { now, inbox }); }
   async function full() {
     const iso = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
-    const [, cal, projects, team, rel] = await Promise.all([light(), call(api.calendar(iso(-1), iso(75))), call(api.projects()), call(api.team()), call(api.release('view', {}))]);
-    Object.assign(D, { cal, projects, team, rel });
+    const [, cal, projects, team, rel, cards] = await Promise.all([light(), call(api.calendar(iso(-1), iso(75))), call(api.projects()), call(api.team()), call(api.release('view', {})), call(api.cards()).catch(() => [])]);
+    Object.assign(D, { cal, projects, team, rel, cards });
   }
   const team = async () => { D.team = await call(api.team()); };
   const details = new Map();
   const detail = w => { if (!details.has(w.id)) details.set(w.id, call(api.work(w.projectId, w.id))); return details.get(w.id); };
   // 工具、仓库点到才读。作废了先接着显示旧的，读到新的再换：装插件时一直在报进度，清空了列表就一闪一闪地没
-  const LAZY = { toolbox: ['box', () => api.toolbox('view', {})], repos: ['repos', () => api.repos('list', {})], ais: ['ais', () => api.ais('view')], plan: ['plan', () => api.plan('view')] }, old = new Set(Object.keys(LAZY));
+  const LAZY = { toolbox: ['box', () => api.toolbox('view', {})], repos: ['repos', () => api.repos('list', {})], ais: ['ais', () => api.ais('view')], plan: ['plan', () => api.plan('view')], brain: ['brain', () => api.brainBrowse({ status: '现行' })] }, old = new Set(Object.keys(LAZY));
   const fresh = async type => { if (!old.has(type)) return; old.delete(type); const [key, read] = LAZY[type]; try { D[key] = await call(read()); } catch (e) { old.add(type); throw e; } };
-  const stale = type => { details.clear(); if (LAZY[type]) old.add(type); if (['changed', 'synced'].includes(type)) old.add('plan'); if (['features', 'synced', 'toolbox'].includes(type)) old.add('ais'); };
+  const stale = type => { details.clear(); if (LAZY[type]) old.add(type); if (['changed', 'synced'].includes(type)) { old.add('plan'); old.add('brain'); } if (['features', 'synced', 'toolbox'].includes(type)) old.add('ais'); };
 
   // ---------------------------------------------------------------- 在做的：现在做到哪、多久了、插一句、停
   /** 正在跑的那一次：在这台的是运行，在另一台的是单子 */
@@ -51,6 +51,7 @@ window.OrbCats = ui => {
 
   // ---------------------------------------------------------------- 一件事
   const STATE = { check: '待检查', broke: '断了', ask: '问你', you: '轮到你', redo: '要重做', doing: '在做', todo: '没开始' };
+  const shut = (w, main) => act('收掉', async () => { await call(api.doneWork(w.projectId, w.id, { who: '你' })); toast('收掉了'); }, main);   // 不做了、不用管了
   function workItem(w) {
     const s = w.s, state = s?.state, step = fn => async () => { const v = (await detail(w)).v; details.delete(w.id); return fn(v.now); };
     const run = state === 'doing' && s.key ? runOf(s.key) : null, base = { id: `w:${w.id}`, face: face(s?.who), text: w.title, call: w.waiting === '你', ring: state === 'doing' ? 'work' : '' }, big = { project: w.projectId, work: w.id };
@@ -62,7 +63,7 @@ window.OrbCats = ui => {
     return {
       ...base, top: [s?.who || w.projectName, s?.who && w.projectName, w.lastEventAt && ago(w.lastEventAt)], state: STATE[state] || (over && w.waiting === '你' ? '都做完了' : ''),
       load: async it => { it.more = first((await detail(w)).v.now?.out); },
-      acts: w.waiting !== '你' ? [] : state === 'check' ? [act('没问题', step(x => call(api.stepPlan(w.id, { op: 'ok', ids: [x.id] }))), true), act('重做', step(x => call(api.stepGo(w.id, x.id))))] : state === 'you' ? [act('做好了', step(x => call(api.stepPlan(w.id, { op: 'ok', ids: [x.id] }))), true)] : ['broke', 'redo'].includes(state) ? [act('重派', step(x => call(api.stepGo(w.id, x.id))), true)] : !over ? [] : D.projects.find(p => p.id === w.projectId)?.room === 'editorial' ? [act('去看稿子', () => { ui.big(big); return 'stay'; }, true)] : [act('收掉', () => call(api.doneWork(w.projectId, w.id, { who: '你' })), true)],
+      acts: [...(w.waiting !== '你' ? [] : state === 'check' ? [act('没问题', step(x => call(api.stepPlan(w.id, { op: 'ok', ids: [x.id] }))), true), act('重做', step(x => call(api.stepGo(w.id, x.id))))] : state === 'you' ? [act('做好了', step(x => call(api.stepPlan(w.id, { op: 'ok', ids: [x.id] }))), true)] : ['broke', 'redo'].includes(state) ? [act('重派', step(x => call(api.stepGo(w.id, x.id))), true)] : !over ? [] : D.projects.find(p => p.id === w.projectId)?.room === 'editorial' ? [act('去看稿子', () => { ui.big(big); return 'stay'; }, true)] : [shut(w, true)]), ...(over && w.waiting === '你' || ['doing', 'ask'].includes(state) ? [] : [shut(w)])],
       go: async () => {
         const x = await detail(w), n = x.v.now, piece = D.projects.find(p => p.id === w.projectId)?.room === 'editorial' ? await call(api.piece(w.projectId, w.id)).catch(() => null) : null;
         const page = { title: w.title, sub: [w.projectName, n && `${n.who || '没定人'} ${STATE[n.state] || ''}`].filter(Boolean).join('，'), text: n?.out || n?.text || first(x.events[0]?.text) || '还没有内容', big, ask: '说一句，或者改要求', send: t => call(api.roomSay(w.projectId, w.id, t)) };
@@ -79,7 +80,7 @@ window.OrbCats = ui => {
       go: async () => T.page(botOf(r) || { id: r.botId, name: r.botName, model: '', here: true }, r.id),   // 就是那个 bot 的对话，停在这一条
     };
   };
-  const doingItem = r => { const run = runOf(r.id); return { id: `d:${r.id}`, face: face(r.botName), ring: r.queued ? '' : 'work', top: [r.botName, r.queued ? '在排队' : did(r.startedAt)], text: r.title || '在做', more: '', fresh: true, load: async it => { it.more = await lastStep(run); }, acts: [act('停', run.stop)], go: async () => livePage(r.title || '在做', run, null, () => { const x = D.inbox.find(y => y.id === r.id); return x && x.type !== 'brain' && runItem(x).go(); }) }; };
+  const doingItem = r => { const run = runOf(r.id); return { id: `d:${r.id}`, face: face(r.botName), ring: r.queued ? '' : 'work', top: [r.botName, r.queued ? '在排队' : did(r.startedAt)], text: r.title || '在做', more: '', fresh: true, load: async it => { it.more = await lastStep(run); }, acts: [act('停', run.stop)], go: async () => livePage(r.title || '在做', run, null, () => { const x = D.inbox.find(y => y.id === r.id); return x && runItem(x).go(); }) }; };
 
   // ---------------------------------------------------------------- 日历
   const today = () => D.cal?.date || '', days = d => Math.round((Date.parse(d) - Date.parse(today())) / 864e5), gap = d => { const n = days(d); return n < 0 ? `过了 ${-n} 天` : n === 0 ? '今天' : n === 1 ? '明天' : `${n} 天后`; };
@@ -149,7 +150,15 @@ window.OrbCats = ui => {
       acts: [...acts, ...(e.url && !['own', 'mcp'].includes(e.way) ? [act('打开网页', () => call(api.ais('open', { id: e.id })))] : [])], go: async () => ui.big(big) };
   };
   const aiLevel = () => ({ name: 'AI', load: () => fresh('ais'), source: () => [...(D.ais?.items || []).map(aiItem), { id: 'ai:+', top: [], ico: 0xE710, text: '加一家', go: async () => ui.big({ page: 'ai' }) }] });
-  const brains = () => D.inbox.filter(r => r.type === 'brain');
+  // 记忆：新交的 Mass 自己审。这里只列牵涉你定过的规矩、非你定不可的，和最近记下的
+  const cardItem = c => {
+    const keep = c.entries.length > 1 && c.action === '核实' ? c.entries : [], one = c.entries[0], done = (t, how, id, main) => act(t, async () => { toast(await call(api.cardDecide(c.id, how, id || ''))); D.cards = await call(api.cards()); }, main);
+    return { id: `m:${c.id}`, top: [c.kind, one.scope], call: true, text: c.why, more: keep.length ? keep.slice(0, 2).map((e, i) => `${'一二'[i]}、${e.title}`).join('；') : c.entries.map(e => e.title).join('；'),
+      acts: [...(keep.length ? keep.slice(0, 2).map((e, i) => done(`留${'一二'[i]}`, 'keep', e.id)) : c.action === '核实' ? [done('还对', 'accept', '', true), done('废弃', 'retire')] : (c.action === '合并' || c.action === '改写') && !c.title ? [] : [done({ 废弃: '废弃', 合并: '合并', 改写: '照这样改' }[c.action], 'accept', '', true)]), done(keep.length ? '都留' : '不动', 'decline')],
+      go: async () => ({ title: c.why, sub: c.kind, text: c.entries.map(e => `${e.title}\n${e.body || ''}`).join('\n\n') }) };
+  };
+  const madeItem = e => ({ id: `e:${e.id}`, top: [e.kind, e.scope, ago(e.createdAt)], text: e.title, more: first(e.body), acts: [act('不要', async () => { await call(api.brainReject(e.id)); stale('changed'); await fresh('brain'); toast('去掉了'); })], go: async () => ({ title: e.title, sub: `${e.kind}，${e.scope}`, text: e.body || '没有正文' }) });
+  const madeLevel = () => ({ name: '最近记下的', load: () => fresh('brain'), source: () => [...(D.brain?.items || [])].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 30).map(madeItem) });
   const T = window.OrbTalk({ api, call, D, first, live: r => { const run = runOf(r.id); return run ? livePage(first(r.work?.title || r.title) || '在做', run, null, () => null) : null; } });
   const lead = () => D.team.bots.find(b => b.lead);
   const botOf = r => (isHand(r.botId || r.forBot) && lead()) || D.team.bots.find(b => b.id === (r.botId || r.forBot)) || D.team.bots.find(b => b.name === r.botName);
@@ -196,8 +205,7 @@ window.OrbCats = ui => {
     { key: 'say', ico: 0xE8BD, name: '说', n: () => '' },
     { key: 'box', ico: 0xE90F, name: '工具', n: () => '', none: '工具箱是空的', load: () => Promise.all([fresh('toolbox'), fresh('ais').catch(() => {})]), items: () => [...(D.ais ? [(n => ({ id: 'k:ais', tail: n, big: { n, a: '家能用', b: '' }, top: [], text: 'AI', more: D.ais.items.filter(e => e.tone === 'ok').slice(0, 3).map(e => e.name).join('、'), level: aiLevel }))(D.ais.items.filter(e => e.tone === 'ok').length)] : []), ...(D.box?.plugins?.length ? [{ id: 'k:plugins', tail: D.box.plugins.length, big: { n: D.box.plugins.length, a: '个', b: '' }, top: [], text: '我们的插件', more: D.box.plugins.slice(0, 3).map(x => x.name).join('、'), level: () => ({ name: '插件', source: () => (D.box?.plugins || []).map(plugItem), load: () => fresh('toolbox') }) }] : []), ...(D.box?.kinds || []).map(k => ({ k, l: D.box.items.filter(x => x.kind === k) })).filter(x => x.l.length).map(({ k, l }) => ({ id: `k:${k}`, tail: l.length, big: { n: l.length, a: '样', b: '' }, top: [], text: k, more: l.slice(0, 3).map(x => x.name).join('、'), level: () => ({ name: k, items: l.map(toolItem) }) }))] },
     { key: 'rel', ico: 0xE789, name: '发行', n: () => (D.rel?.advice || []).filter(x => x.status === '等你定').length || '', call: true, items: relItems },
-    { key: 'brain', ico: 0xE82D, name: '记忆', n: () => brains().length || '', none: '没有待验收的', items: () => brains().map(r => ({
-      id: `m:${r.id}`, top: [r.title, ago(r.updatedAt)], text: r.question, more: first(String(r.text).split('\n\n')[1]), acts: [act('通过', () => call(api.brainAccept(r.id)), true), act('不要', () => call(api.brainReject(r.id)))], go: async () => ({ title: r.question, sub: r.title, text: String(r.text).split('\n\n').slice(1).join('\n\n') }) })) },
+    { key: 'brain', ico: 0xE82D, name: '记忆', n: () => D.cards.length || '', call: true, items: () => [...D.cards.map(cardItem), { id: 'k:made', top: [], ico: 0xE82D, text: '最近记下的', more: '', level: madeLevel }] },
   ];
   return { D, CATS, T, call, first, face, lookOf, jobs, did, count, working, light, full, team, stale, when, live: id => { const run = runOf(id); return run && livePage(jobs().find(j => j.id === id)?.title || '在做', run, null, () => null); } };
 };

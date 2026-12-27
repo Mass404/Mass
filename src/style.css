@@ -215,11 +215,6 @@ dialog select { display: block; width: 100%; margin-top: 4px; padding: 8px 10px;
 .card-entry details { flex: 1; min-width: 0; }
 .card-entry summary { cursor: pointer; }
 .card-entry .run-text { margin-top: 2px; color: var(--soft); }
-.brain-near { display: flex; align-items: baseline; gap: 12px; margin-top: 8px; color: var(--soft); }
-.brain-near details { flex: 1; min-width: 0; }
-.brain-near summary { cursor: pointer; list-style: none; }
-.brain-near summary::-webkit-details-marker { display: none; }
-.brain-near .run-text { margin-top: 4px; color: var(--muted); }
 .brain-rel { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin-top: 6px; }
 .brain-rel .muted { width: 3.5em; flex: none; }
 .brain-link { color: var(--accent); cursor: pointer; text-decoration: none; }
@@ -289,8 +284,6 @@ body { grid-template-columns: 216px 1fr; }
 }
 @media (prefers-color-scheme: dark) { .avatar { background: hsl(var(--h) 18% 26%); color: hsl(var(--h) 30% 78%); } }
 .avatar.big { width: 52px; height: 52px; border-radius: 16px; font-size: 22px; }
-.avatar.brain { background: var(--hover); color: var(--soft); }
-.avatar.brain svg { width: 14px; height: 14px; }
 
 /* 左边 */
 #side { padding-top: 12px; }
@@ -407,11 +400,6 @@ dialog h2 { font-size: 16px; margin-bottom: 16px; }
   background: var(--accent); box-shadow: 0 0 0 2px var(--bg); animation: pulse 1.2s infinite;
 }
 .run.waiting .avatar::after { background: var(--muted); animation: none; }
-.run.group .run-preview { color: var(--soft); }
-.run.group.open-group .run-row { background: var(--hover); border-radius: 8px; }
-.group-items { margin: 2px 0 8px 22px; }
-.group-items .run-who { display: none; }
-.group-items .avatar { display: none; }
 #settings-close { margin-right: -6px; }
 
 /* 收件箱卡片：一次一张 */

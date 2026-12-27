@@ -74,8 +74,8 @@
   let shown = '';
   function home() {
     const page = $('#inbox-list'), drafts = new Map([...page.querySelectorAll('.run textarea')].map(t => [t.closest('.run').dataset.run, t.value])), typing = document.activeElement?.closest?.('.run')?.dataset.run;
-    const mine = cardQueue().filter(r => r.type !== 'brain');
-    mine.push(...inbox.filter(r => expanded.has(r.id) && r.type !== 'brain' && !mine.includes(r)));   // 点开就算看过，正看着的别让它消失
+    const mine = cardQueue();
+    mine.push(...inbox.filter(r => expanded.has(r.id) && !mine.includes(r)));   // 点开就算看过，正看着的别让它消失
     const now = nowHtml();   // 先排它，等你的那几件（yourRows）是它顺手挑出来的
     const html = sect('等你的', askedHtml() + mine.map(runRow).join('') + yourRows || '<p class="hm-none">没有要你处理的</p>')
       + sect('接下来', soonHtml())

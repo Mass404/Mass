@@ -184,7 +184,7 @@ body.g-on #main #inbox .run.card { display: flex; flex-direction: column; min-he
 #inbox .run.card .run-text { flex: 0 1 auto; min-height: 3.5em; overflow: hidden auto; scrollbar-width: none; margin: 0; }
 #inbox .run.card .run-text::-webkit-scrollbar { display: none; }
 
-#inbox .run.card :is(.reply, .options, .run-log, .tl-box, .brain-near) { flex: none; margin: 0; }
+#inbox .run.card :is(.reply, .options, .run-log, .tl-box) { flex: none; margin: 0; }
 #inbox .run.card :is(.tl-box, .run-text):empty { display: none; }
 #inbox .run.card .options { display: flex; flex-wrap: wrap; gap: 10px; }
 

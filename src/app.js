@@ -5,7 +5,6 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 let bots = [];
 let current = null;          // 选中的 bot 编号
 let editing = null;
-let brainGroupOpen = false;    // 收件箱里大脑待验收那一行展开了没有
 let checkAsked = false;       // 点了版本号检查更新，等结果提示
 let view = 'chat';            // chat | inbox | brain | project | settings
 let panel = null;            // 对话右边：null | schedules | memory
@@ -90,7 +89,6 @@ new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) i
 
 // 谁交给谁：外部 agent 用 via，同事 bot 用 from，定时用 scheduleId；都没有就只显示 bot
 function runOrigin(r) {
-  if (r.type === 'brain') return null;
   if (r.via) return { name: r.via, av: avatar(r.via, 'sm') };
   if (r.from) return { name: r.from, av: avatar(r.from, 'sm') };
   if (r.scheduleId) return { name: '定时', av: `<span class="avatar sm brain">${ico('clock')}</span>` };
@@ -105,7 +103,7 @@ const arrowIco = () => `<span class="route-arrow">${ico('arrow')}</span>`;
 
 /** 这个 bot 现在怎样：等你 / 在干活 / 有新结果，三种里最要紧的那个 */
 const isHand = id => /^do-/.test(id || '');   // 分工（hands.js）：助理派到后台的活都算在和助理的对话里
-const itsRuns = b => inbox.filter(r => r.type !== 'brain' && [r.botId, r.forBot].some(id => id && (id === b.id || (b.lead && isHand(id)))));
+const itsRuns = b => inbox.filter(r => [r.botId, r.forBot].some(id => id && (id === b.id || (b.lead && isHand(id)))));
 function botState(b) {
   const mine = itsRuns(b), ask = mine.find(r => r.status === 'ask' && !r.via);
   if (ask) return { k: 'ask', text: firstLine(ask.question) };
@@ -424,7 +422,7 @@ async function readInbox() {
   for (const r of inbox) if (r.status === 'running') running.add(r.botId);
   for (const id of stopSent) if (!inbox.some(r => r.id === id && stoppable(r))) stopSent.delete(id);
   renderRunStops();
-  const n = inbox.filter(r => lobbyNeeds(r) && r.type !== 'brain').length + yourWorks().length;   // 待验收的记忆不算「等你」，在记忆页看
+  const n = inbox.filter(lobbyNeeds).length + yourWorks().length;
   $('#inbox-count').hidden = !n;
   $('#inbox-count').textContent = n;
   renderBots();
@@ -502,11 +500,6 @@ async function loadTraces() {
 
 function runBody(r) {
   if (r.status === 'running' || r.status === 'waiting') return '';
-  if (r.type === 'brain') return `<div class="run-body">
-    <div class="run-text">${md(r.text || '')}</div>
-    ${(r.similar || []).map(s => `<div class="brain-near"><details><summary>${esc(s.title)}</summary><div class="run-text">${md(s.body || '')}</div></details><button class="link-quiet" data-act="brain-replace" data-old="${esc(s.id)}">取代它</button></div>`).join('')}
-    <div class="options"><button class="chip-btn primary" data-act="brain-ok">通过</button><button class="chip-btn" data-act="brain-no">不要</button></div>
-  </div>`;
   const main = r.status === 'ask' ? r.question : r.text;
   return `<div class="run-body">
     <div class="tl-box" data-tl="${esc(r.id)}">${traceCache.has(traceKey(r)) ? traceHtml(r, traceCache.get(traceKey(r))) : ''}</div>
@@ -563,8 +556,8 @@ function jobInfo(j) {
 }
 const jobTime = j => (j.state === 'queued' ? since(j.since) : j.silentSince ? since(j.silentSince, '没消息') : '');
 
-// 要你处理的排个先后：在问你的 → 出错的 → 做完的 → 大脑待验收；同类新的在前
-const cardRank = r => (r.status === 'ask' ? 0 : r.status === 'failed' ? 1 : r.type === 'brain' ? 3 : 2);
+// 要你处理的排个先后：在问你的 → 出错的 → 做完的；同类新的在前
+const cardRank = r => (r.status === 'ask' ? 0 : r.status === 'failed' ? 1 : 2);
 function cardQueue() {
   return inbox.filter(lobbyNeeds).sort((a, b) => cardRank(a) - cardRank(b) || (b.updatedAt || '').localeCompare(a.updatedAt || ''));
 }
@@ -615,12 +608,12 @@ function nowHtml() {
 function runRow(r) {
   const open = expanded.has(r.id);
   const o = runOrigin(r);
-  const preview = r.status === 'running' ? (r.off ? '下班了，额度恢复了接着做' : '…') : r.status === 'waiting' ? `等能跑 ${modelLabel(r.need)} 的设备` : r.status === 'remote' ? '等另一台交回' : firstLine(r.status === 'ask' || r.type === 'brain' ? r.question : r.text);
+  const preview = r.status === 'running' ? (r.off ? '下班了，额度恢复了接着做' : '…') : r.status === 'waiting' ? `等能跑 ${modelLabel(r.need)} 的设备` : r.status === 'remote' ? '等另一台交回' : firstLine(r.status === 'ask' ? r.question : r.text);
   return `<article class="run ${r.status} ${needsMe(r) ? 'unread' : ''} ${open ? 'open' : ''}" data-run="${esc(r.id)}" data-bot="${esc(r.botId)}">
     <div class="run-row" data-act="toggle">
-      ${r.type === 'brain' ? `<span class="avatar brain">${ico('brain')}</span>` : avatar(r.botName)}
+      ${avatar(r.botName)}
       <span class="run-who">${o ? `${esc(o.name)}${arrowIco()}` : ''}${esc(r.botName)}</span>
-      <span class="run-title">${esc(r.type === 'brain' ? r.title : runTask(r, 60))}</span>
+      <span class="run-title">${esc(runTask(r, 60))}</span>
       <span class="run-preview">${open ? '' : esc(preview)}</span>
       ${stoppable(r) && r.botId ? runAct(r.id) : ''}
       <span class="run-time">${when(r.updatedAt || r.startedAt)}</span>
@@ -637,12 +630,8 @@ function renderInbox() {
   const drafts = new Map([...document.querySelectorAll('.run textarea')].map(t => [t.closest('.run').dataset.run, t.value]));
   const shown = showAll ? inbox : inbox.filter(r => needsMe(r) || ['running', 'waiting', 'remote'].includes(r.status) || expanded.has(r.id));
   const rest = inbox.length - shown.length;
-  // 大脑待验收的收成一行，点开才列出来，免得挤掉 bot 的活
-  const brainItems = shown.filter(r => r.type === 'brain');
-  const items = shown.filter(r => r.type !== 'brain');
-  const group = brainItems.length ? `<article class="run group ${brainGroupOpen ? 'open-group' : ''} unread"><div class="run-row" data-act="brain-group"><span class="avatar brain">${ico('brain')}</span><span class="run-who">大脑</span><span class="run-preview">${brainItems.length} 条待验收</span><span class="run-time">${when(brainItems[0].updatedAt)}</span></div></article>` : '';
   const back = `<div class="list-head"><button class="link-quiet" data-act="cards">${queue.length ? `${queue.length} 件要处理` : '现在'}</button></div>`;
-  $('#inbox-list').innerHTML = back + items.map(runRow).join('') + group + (brainGroupOpen ? `<div class="group-items">${brainItems.map(runRow).join('')}</div>` : '') + (rest || showAll ? `<button class="link-quiet more" data-act="all">${showAll ? '收起' : `已处理 ${rest}`}</button>` : '');
+  $('#inbox-list').innerHTML = back + shown.map(runRow).join('') + (rest || showAll ? `<button class="link-quiet more" data-act="all">${showAll ? '收起' : `已处理 ${rest}`}</button>` : '');
   for (const [id, v] of drafts) { const t = document.querySelector(`.run[data-run="${CSS.escape(id)}"] textarea`); if (t) t.value = v; }
   for (const el of document.querySelectorAll('.run-log')) if (openLogs.has(el.closest('.run').dataset.run)) { el.open = true; loadRunLog(el); }
   loadTraces();
@@ -709,23 +698,13 @@ $('#inbox-list').addEventListener('click', async e => {
   }
   if (btn.dataset.act === 'cards') { listMode = false; renderInbox(); return; }
   if (btn.dataset.act === 'to-work') { jumpToWork(btn.dataset.project, btn.dataset.work); return; }
-  if (btn.dataset.act === 'brain-group') { brainGroupOpen = !brainGroupOpen; renderInbox(); return; }
   const run = btn.closest('.run');
   if (btn.dataset.act === 'option') { replyRun(run, btn.textContent); return; }
-  if (['brain-ok', 'brain-no', 'brain-replace'].includes(btn.dataset.act)) {
-    const id = run.dataset.run;
-    const act = { 'brain-ok': () => window.mass.brainAccept(id), 'brain-no': () => window.mass.brainReject(id), 'brain-replace': () => window.mass.brainSupersede(id, btn.dataset.old) }[btn.dataset.act];
-    try { await call(act()); }
-    catch (error) { toast(error.message); return; }
-    expanded.delete(id);
-    loadInbox();
-    return;
-  }
   if (btn.dataset.act === 'toggle') {
     const id = run.dataset.run;
     if (expanded.has(id)) expanded.delete(id); else expanded.add(id);
     const r = inbox.find(x => x.id === id);
-    if (expanded.has(id) && r && r.type !== 'brain' && r.status !== 'ask' && r.status !== 'running' && !r.seen) await call(window.mass.seen(r.botId, id));
+    if (expanded.has(id) && r && r.status !== 'ask' && r.status !== 'running' && !r.seen) await call(window.mass.seen(r.botId, id));
     else renderInbox();
     if (expanded.has(id)) document.querySelector(`.run[data-run="${CSS.escape(id)}"] textarea`)?.focus();
   }
@@ -2019,7 +1998,7 @@ async function loadBrain() {
     $('#brain-list').innerHTML = brainItems.map(brainRow).join('');
   }
   counts = { ...counts, 待你定: cardCount };
-  $('#brain-tabs').innerHTML = ['现行', '待验收', '待你定', '已废弃', '体检'].map(t => `<button class="link-quiet ${t === brainTab ? 'on' : ''}" data-tab="${t}">${t}${counts && t in counts ? ` ${counts[t]}` : ''}</button>`).join('');
+  $('#brain-tabs').innerHTML = ['现行', '待验收', '待你定', '已废弃', '体检'].map(t => `<button class="link-quiet ${t === brainTab ? 'on' : ''}" data-tab="${t}">${t === '待验收' ? '新交的' : t}${counts && t in counts ? ` ${counts[t]}` : ''}</button>`).join('');
   $('#brain-kinds').hidden = !kinds;
   if (kinds) $('#brain-kinds').innerHTML = [['', '全部'], ['约定', '约定'], ['规范', '规范'], ['经验', '经验']]
     .map(([k, name]) => `<button class="link-quiet ${k === brainKind ? 'on' : ''}" data-kind="${k}">${name}${k && kinds[k] ? ` ${kinds[k]}` : ''}</button>`).join('');

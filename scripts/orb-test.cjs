@@ -73,9 +73,9 @@ function page(over = {}) {
   const w = (id, title, waiting, s, m = 5, more = {}) => ({ projectId: 'p1', projectName: 'Mass', id, title, waiting, lastEventAt: iso(m), idle: false, s, ...more });
   const data = {
     now: { open: [w('w1', '等你看的', '你', { state: 'check', who: '小桔', n: 1, of: 1 }), w('w2', '正在做的', '', { state: 'doing', who: '小桔', key: 'r2', text: '改列表', n: 2, of: 3, usual: { lo: 5 * 60e3, hi: 9 * 60e3, late: 12 * 60e3 } }), w('w3', '问你的', '你', { state: 'ask', who: '主管', n: 1, of: 1 }), w('w4', '放着的', '你', { state: 'todo' }, 9000, { idle: true }), w('w5', '步骤都过了', '你', null)], loose: [{ id: 'r9', botId: 'b1', botName: '小桔', title: '零活', startedAt: iso(3) }], stops: [{ id: 'r2', botId: 'b1', botName: '小桔', work: 'w2', startedAt: iso(4) }], away: [{ id: 'j1', bot: '主管', state: 'running', at: iso(2), title: 'x' }], busy: { b1: '改列表' } },
-    inbox: [{ id: 'r3', botId: 'b2', botName: '主管', status: 'ask', question: '用哪个？', options: ['甲', { label: '乙' }], work: { id: 'w3', title: '问你的', projectName: 'Mass' }, updatedAt: iso(1) }, { id: 'r4', botId: 'b1', botName: '小桔', status: 'done', seen: true, updatedAt: iso(1) }, { id: 'r5', botId: 'b1', botName: '小桔', status: 'done', via: 'x', seen: true, updatedAt: iso(1) }, { id: 'm1', type: 'brain', title: '经验', question: '一条经验', text: '**一条经验**\n\n细节', updatedAt: iso(9) }],
+    inbox: [{ id: 'r3', botId: 'b2', botName: '主管', status: 'ask', question: '用哪个？', options: ['甲', { label: '乙' }], work: { id: 'w3', title: '问你的', projectName: 'Mass' }, updatedAt: iso(1) }, { id: 'r4', botId: 'b1', botName: '小桔', status: 'done', seen: true, updatedAt: iso(1) }, { id: 'r5', botId: 'b1', botName: '小桔', status: 'done', via: 'x', seen: true, updatedAt: iso(1) }],
     calendar: { date: '2026-12-25', items: [{ id: 'c2', date: '2027-01-08', title: '晚的', state: 'open' }, { id: 'c1', date: '2026-12-26', time: '20:00', title: '早的', state: 'open' }, { id: 'c0', date: '2026-12-26', title: '办完的', state: 'done' }], posts: [] },
-    projects: [{ id: 'p1', name: 'Mass', open: 3 }, { id: 'p2', name: '零活', room: 'intern' }], team: { bots: [{ id: 'b1', name: '小桔', model: 'ocgo/x', look: 0, here: true }, { id: 'b2', name: '主管', model: 'ocgo/x', look: 3, here: true, lead: true }], quota: {} },
+    projects: [{ id: 'p1', name: 'Mass', open: 3 }, { id: 'p2', name: '零活', room: 'intern' }], team: { bots: [{ id: 'b1', name: '小桔', model: 'ocgo/x', look: 0, here: true }, { id: 'b2', name: '主管', model: 'ocgo/x', look: 3, here: true, lead: true }], quota: {} }, cards: [],
     view: { left: 5, due: [], kinds: [{ id: 'k1', game: '1', gameName: '甲游', edition: '正式版', color: '黄', left: 5, total: 9 }, { id: 'k2', game: '1', gameName: '甲游', edition: '正式版', color: '红', left: 3, total: 3 }], advice: [{ id: 'a1', status: '等你定', title: '报名', why: '有用', by: '主管' }, { id: 'a2', status: '做', title: '旧的' }] }, ...over,
   };
   const reply = { release: (op, a) => (op === 'view' ? data.view : op === 'give' && a.to === '老王' && !a.again ? new Error('老王 在 2026-12-01 已经拿过 1 个《甲游》正式版了。确定要再发，就说明再发一次') : op === 'codes' ? ['AAAAA'] : 'g1'), work: () => ({ v: { now: { id: 's1', who: '小桔', state: 'check', out: '改好了' } }, events: [] }), runTrace: () => ({ steps: [{ text: '看文件 a' }, { text: '改文件 b' }] }) };
@@ -113,7 +113,20 @@ async function cats() {
   await shelf[1].acts[0].fn(); ok('插件：没装的能装', shelf[1].state === '这台没装' && shelf[1].acts.map(a => a.t).join() === '安装' && x.calls.some(c => c[0] === 'toolbox' && c[1] === 'install' && c[2].id === 'live2d'));
   x.data.toolbox = { ...x.data.toolbox, plugins: [{ ...x.data.toolbox.plugins[1], own: { state: '没装', setup: true, job: { busy: true, step: '在下载' } } }] };
   const lv = box[1].level(); o.stale('toolbox'); ok('插件：报进度时列表不变空', lv.source().length === 2); await lv.load(); ok('插件：读到新的再换，显示在装', lv.source().length === 1 && lv.source()[0].state === '在装' && lv.source()[0].acts.length === 0);
-  await x.opened.at(-1).submit({ to: '老王', note: '' }); ok('再点才给', x.clip.length === 2); ok('记忆：通过、不要', of('brain').n() === 1 && of('brain').items()[0].acts.length === 2);
+  await x.opened.at(-1).submit({ to: '老王', note: '' }); ok('再点才给', x.clip.length === 2); 
+  // 记忆：新交的不来烦人，只列非用户定不可的
+  const E1 = { id: 'e1', title: '价格定 15 元', body: '', scope: 'hvz' }, E2 = { id: 'e2', title: '价格定 10 元', body: '', scope: 'hvz' };
+  ok('记忆：没有要定的就不显示数，只剩最近记下的', of('brain').n() === '' && of('brain').items().map(i => i.id).join() === 'k:made');
+  x.data.cards = [{ id: 'k1', kind: '冲突', action: '核实', why: '两个价格', entries: [E1, E2] }, { id: 'k2', kind: '过时', action: '废弃', why: '旧了', entries: [E1] }]; await o.full(); const mem = of('brain').items();
+  ok('记忆：冲突的挑一条留，过时的废弃或不动', of('brain').n() === 2 && mem[0].acts.length === 3 && mem[1].acts.map(a => a.t).join() === '废弃,不动', JSON.stringify(mem.map(m => (m.acts || []).map(a => a.t))));
+  await mem[0].acts[1].fn(); ok('记忆：留哪条就送哪条', x.calls.some(c => c[0] === 'cardDecide' && c[1] === 'k1' && c[2] === 'keep' && c[3] === 'e2'));
+  x.data.brainBrowse = { items: [{ ...E1, kind: '经验', createdAt: '2026-12-01T00:00:00Z' }, { ...E2, kind: '经验', createdAt: '2026-12-20T00:00:00Z' }] }; const made = mem.at(-1).level(); await made.load(); const list = made.source();
+  ok('最近记下的：新的在前，不想要能去掉', list.map(i => i.id).join() === 'e:e2,e:e1'); await list[0].acts[0].fn(); ok('去掉的是那一条', x.calls.some(c => c[0] === 'brainReject' && c[1] === 'e2'));
+  // 断了的活：能重派也能收掉；在等外面 agent 的也能收掉，在做的、在问的不给
+  const st = (state, waiting = '你') => { x.data.now = { ...x.data.now, open: [{ projectId: 'p1', projectName: 'Mass', id: 'wx', title: '断了的活', waiting, lastEventAt: new Date().toISOString(), idle: false, s: { state, who: '小桔', n: 1, of: 1 } }] }; }, acts = async (...a) => { st(...a); await o.full(); return of('now').items().find(i => i.id === 'w:wx').acts; };
+  const broke = await acts('broke'); ok('断了的：重派、收掉', broke.map(a => a.t).join() === '重派,收掉'); const c0 = x.calls.filter(c => c[0] === 'doneWork').length; await broke[1].fn(); ok('收掉的是那一件', x.calls.filter(c => c[0] === 'doneWork').length === c0 + 1 && x.calls.some(c => c[0] === 'doneWork' && c[2] === 'wx'));
+  ok('待检查的、等外面 agent 的也能收掉', (await acts('check')).at(-1).t === '收掉' && (await acts('broke', 'Claude Code')).map(a => a.t).join() === '收掉');
+  ok('在做的、在问的不给收', !(await acts('doing')).some(a => a.t === '收掉') && !(await acts('ask')).some(a => a.t === '收掉'));
 }
 /** 一个 bot 一整段对话：以前的、活、问题、这次的按时间排；三种状态 */
 async function talk() {

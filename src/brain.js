@@ -1,7 +1,7 @@
 // 大脑：所有 bot 共用的长期记忆，放在数据目录的 brain/，一条一个 JSON，跟着数据目录一起同步。
 // 条目：{ id, kind: 教训|规则|决定|操作要点, scope, status: 现行|待验收|已废弃, title, body, tags[], evidence[],
 //         pinned（常驻：每次都带上）, supersededBy, reason, source, createdAt, updatedAt, verifiedAt }
-// 只有「现行」的会被搜到、带给 bot；bot 交上来的是「待验收」，用户在收件箱里通过才算数。
+// 只有「现行」的会被搜到、带给 bot；新交的是「待验收」，每天自动审一遍，过了才算数。
 const fs = require('./fsturn');
 const path = require('path');
 const crypto = require('crypto');
@@ -131,8 +131,8 @@ function search(dataDir, query, { n = 5, minHits = 1, exclude = new Set(), maxDf
 }
 
 const pinned = dataDir => list(dataDir).filter(e => e.status === '现行' && e.pinned);
-// 工作台的 agent 交的（via 工作台）先过工作台那边的自动收录审查，审完还拿不准的（intake 有字）才来问用户
-const pending = dataDir => list(dataDir).filter(e => e.status === '待验收' && !(e.via === '工作台' && !e.intake)).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+/** 新交的、还没审的：Mass 每天自动审（checkup.js），不找用户 */
+const pending = dataDir => list(dataDir).filter(e => e.status === '待验收').sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
 
 /** 给 bot 看的一条 */
 const line = e => `- [${e.kind}·${e.scope}] ${e.title}${e.body ? `：${clip(e.body, 300)}` : ''}（${e.id}）`;
