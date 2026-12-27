@@ -37,15 +37,16 @@
   // ---------------------------------------------------------------- 右边
   const line = (name, html) => (html ? `<div class="ai-line"><span>${name}</span><div>${html}</div></div>` : '');
   function actions(e) {
-    if (e.login?.active) return btn('go', '打开登录页', 'button primary');
+    if (e.login?.active) return btn('go', '打开登录页', 'button primary') + (e.web ? btn('cancel', '取消') : '');
     if (e.busy) return '';
+    if (e.web) return !e.loggedIn ? btn('login', '登录', 'button primary') : e.more.length ? btn('login', '再登录一次', 'button primary') : e.github ? '' : btn('login', '重新登录');
     if (BY[e.id]) return !e.installed ? btn('install', '安装', 'button primary') : !e.loggedIn ? btn('login', '登录', 'button primary') : e.old ? btn('install', '更新', 'button primary') : '';
     if (e.id === 'colab') return btn('colab', '去设置');
     return e.way === 'key' && e.tone === 'off' ? btn('key', '填 key', 'button primary') : ['key', 'own', 'mcp'].includes(e.way) ? btn('key', '换 key') : '';
   }
-  const canTry = e => e.way === 'mcp' || (['ok', 'bad', 'out'].includes(e.tone) && (e.models.length || ['minimax', 'monid'].includes(e.id)));
+  const canTry = e => (e.way === 'mcp' && (!e.web || e.loggedIn)) || (['ok', 'bad', 'out'].includes(e.tone) && (e.models.length || ['minimax', 'monid'].includes(e.id)));
   function sideHtml(e) {
-    const words = e.login?.active ? (e.login.needCode ? '粘贴授权码' : '等浏览器授权') : e.login?.error || stateOf(e) || (e.tone === 'ok' ? '能用' : ''), say = said[e.id];
+    const words = e.login?.active ? (e.login.needCode ? '粘贴授权码' : e.login.code ? `网页上填 ${e.login.code}` : '等浏览器授权') : e.login?.error || stateOf(e) || (e.tone === 'ok' ? '能用' : ''), say = said[e.id];
     return `<h3>${esc(e.name)}</h3><div class="ai-facts">
       <div class="ai-act"><span class="ai-state" data-t="${e.login?.error ? 'bad' : e.tone}">${esc(words)}</span>${actions(e)}</div>
       ${form?.key === e.id ? `<form class="ai-key" data-form="key"><input name="key" type="password" autocomplete="off" placeholder="贴上 key" aria-label="key"><button class="button primary">存</button><p class="error"></p></form>` : ''}
@@ -54,6 +55,7 @@
       ${line('还剩', e.quota ? Q.full(e.quota) : esc(e.fact || ''))}
       ${line('谁在用', esc(who(e)))}
       ${line('说明', esc(e.note || ''))}
+      ${line('还要', esc((e.more || []).join('、')))}
       ${e.last ? line('上次', `${esc(e.last.who || '')} ${esc(e.last.tool)}<small>${esc(backAt(e.last.at))}${e.last.ok ? '' : '，没成'}</small>`) : ''}
       ${say ? line('试了', `<span class="${say.bad ? 'bad' : ''}">${esc(say.text)}</span>${say.ms ? `<small>${say.model ? `${esc(modelShort(say.model))} · ` : ''}${(say.ms / 1000).toFixed(1)} 秒</small>` : ''}`) : ''}</div>
       ${e.way === 'mcp' && e.tools.length ? `<div class="ai-models"><header><span>让用的工具</span><b>${e.tools.filter(t => t.on).length}</b> / ${e.tools.length}${e.tools.length > 12 ? `<input id="ai-q" type="search" placeholder="搜工具" aria-label="搜工具" autocomplete="off" spellcheck="false" value="${esc(q)}">` : ''}</header><div class="ai-chips"></div></div>` : e.models.length ? `<div class="ai-models"><header><span>模型</span><b>${e.lit.length}</b> / ${e.models.length}${e.models.length > 12 ? `<input id="ai-q" type="search" placeholder="搜模型" aria-label="搜模型" autocomplete="off" spellcheck="false" value="${esc(q)}">` : ''}</header><div class="ai-chips"></div></div>` : '<div class="ai-models"></div>'}
@@ -81,9 +83,9 @@
       ${f.id ? '' : `<label>哪家<select name="from"><option value="">选一家</option><optgroup label="填 key 就能用">${data.vendors.filter(x => !x.local).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}<option value="-url">别的，填网址</option></optgroup><optgroup label="这台电脑上跑的">${data.vendors.filter(x => x.local).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</optgroup><optgroup label="MCP 服务">${data.mcps.map(x => `<option value="-mcp:${x.id}">${esc(x.name)}</option>`).join('')}<option value="-mcp">别的，填网址</option></optgroup><optgroup label="没有接口"><option value="-note">只记一笔，自己打开用</option></optgroup></select></label>`}
       ${other || note ? `<label>${note ? '网址' : '接口地址'}<input name="url" autocomplete="off" spellcheck="false" placeholder="https://…" value="${esc(f.url || '')}"></label>` : ''}
       ${other || note || v || mcp ? `<label>名字<input name="name" autocomplete="off" maxlength="30" placeholder="${esc((v || mcp)?.name || '')}" value="${esc(f.name || '')}"></label>` : ''}
-      ${(v && !v.local) || other || mcp ? `<label>key<input name="key" type="password" autocomplete="off"></label>${/^-mcp/.test(f.from) ? '' : '<label class="rel-check"><input type="checkbox" name="free">免费档，只给实习生用</label>'}` : ''}
+      ${(v && !v.local) || f.from === '-url' || f.needKey ? `<label>key<input name="key" type="password" autocomplete="off"></label>${/^-mcp/.test(f.from) ? '' : '<label class="rel-check"><input type="checkbox" name="free">免费档，只给实习生用</label>'}` : ''}
       ${note ? `<fieldset class="ai-pick">${data.can.map(c => `<label><input type="checkbox" name="can" value="${c}"${(f.can || []).includes(c) ? ' checked' : ''}>${c}</label>`).join('')}</fieldset><label class="cal-note">备注<textarea name="note" spellcheck="false">${esc(f.note || '')}</textarea></label>` : ''}
-      <p class="error"></p><menu><i class="hr-gap"></i>${btn('back', '取消', 'button subtle')}<button class="button primary"${f.from ? '' : ' disabled'}>${note ? '记下' : '试连并加上'}</button></menu></form>`;
+      <p class="error"></p><menu><i class="hr-gap"></i>${btn('back', '取消', 'button subtle')}<button class="button primary"${f.from ? '' : ' disabled'}>${note ? '记下' : /^-mcp/.test(f.from) && !f.needKey ? '接上' : '试连并加上'}</button></menu></form>`;
   }
   function drawSide(force) {
     const box = page.querySelector('.cal-side');
@@ -114,7 +116,8 @@
       else if (kind === 'key') { if (!v.key.trim()) return f.elements.key.focus(); await run('key', { id, key: v.key }); form = null; delete said[id]; toast('key 存好了'); }
       else {
         const r = /^-mcp/.test(form.from) ? await run('link', { from: form.from.slice(5), url: v.url, name: v.name, key: v.key }) : form.from === '-note' ? await run('note', { id: form.id, name: v.name, url: v.url, note: v.note, can: new FormData(f).getAll('can') }) : await run('add', { from: form.from === '-url' ? '' : form.from, url: v.url, name: v.name, key: v.key, free: v.free === 'on' });
-        toast(r.tools !== undefined ? `接上了，${r.tools} 个工具` : r.n ? `加上了，${r.n} 个模型` : '记下了'); form = null; at = r.id; can = ''; pg = { list: 0, chips: 0 };
+        if (r.needKey) { form = { ...form, url: v.url, name: v.name, needKey: true }; drawSide(true); page.querySelector('.ai-form .error').textContent = '这一家没有网页登录，要填 key'; return page.querySelector('.ai-form [name=key]').focus(); }
+        toast(r.waiting ? '去浏览器里点允许' : r.tools !== undefined ? `接上了，${r.tools} 个工具` : r.n ? `加上了，${r.n} 个模型` : '记下了'); form = null; at = r.id; can = ''; pg = { list: 0, chips: 0 };
       }
       await readState(); await load(); drawSide(true);
     } catch (e) { if (f.isConnected) f.querySelector('.error').textContent = e.message; else toast(e.message); }
@@ -152,7 +155,9 @@
       if (act === 'try') { delete said[e.id]; said[e.id] = await run('try', { id: e.id }); }
       else if (act === 'open') await run('open', { id: e.id });
       else if (act === 'drop') { armed = false; await run('drop', { id: e.id }); at = ''; await readState(); }
-      else if (act === 'go') await call(window.mass.loginOpen(e.id));
+      else if (e.web && act === 'login') { const r = await run('login', { id: e.id }); toast(r.waiting ? '去浏览器里点允许' : `接上了，${r.tools} 个工具`); }
+      else if (e.web && act === 'cancel') await run('cancel', { id: e.id });
+      else if (act === 'go') await (e.web ? run('page', { id: e.id }) : call(window.mass.loginOpen(e.id)));
       else await call(BY[e.id][act]());
     } catch (err) { if (act === 'try') say(e.id, err); else toast(err.message); }
     busy = '';
@@ -161,7 +166,7 @@
 
   let timer = 0;
   const soon = () => { if (view !== 'ai') return; clearTimeout(timer); timer = setTimeout(() => load().catch(() => {}), 200); };
-  window.mass.onEvent(e => { if (['ais', 'features', 'synced', 'toolbox'].includes(e?.type)) soon(); });
+  window.mass.onEvent(e => { if (['ais', 'features', 'synced', 'toolbox', 'github'].includes(e?.type)) soon(); });
   window.addEventListener('focus', () => { if (view === 'ai') Promise.all(Object.values(BY).map(x => x.look())).then(soon); });   // 在浏览器里登录完切回来
   const ask = () => { if (view === 'ai') window.mass.quota().then(soon).catch(() => {}); };
   setInterval(ask, 60e3);

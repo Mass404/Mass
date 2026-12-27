@@ -1,14 +1,21 @@
 // 外面的 MCP 服务：Mass 自己去连，工具从 Mass 一处发给 bot 和别的 AI（12-26 用户：把 Cloudflare 的 MCP 接进来）。
-// 地址和 key 存成一条（main.js 的 saveKey，编号 m-…：系统加密，跟着口令同步）。
+// 地址和 key 存成一条（main.js 的 saveKey，编号 m-…：系统加密，跟着口令同步）。能网页登录的不存 key，记一笔 login，凭证在这台的 outside-auth.json（mcpauth.js）。
 // 哪些工具让用只记在这台（userData/outside.json），开关那一格用系统加密：有的 bot 写得到这个文件夹，不能让它给自己开权限。
 // 默认只开服务自己说「只读」的，别的要用户在「AI」页点亮。
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { cleanUrl } = require('./ais');
+const { challenge } = require('./mcpauth');
 
 const OWN = /^m-[a-z0-9-]{1,40}$/;
-const KNOWN = [{ id: 'cloudflare', name: 'Cloudflare', url: 'https://mcp.cloudflare.com/mcp' }];
+// scopes：登录时顺手要的只读权限（网站、部署、域名），要更多它会说；headers：GitHub 默认不给看 Actions，点名要
+const KNOWN = [
+  { id: 'cloudflare', name: 'Cloudflare', url: 'https://mcp.cloudflare.com/mcp', scopes: ['page.read', 'workers-scripts.read', 'zone.read', 'dns.read'] },
+  { id: 'github', name: 'GitHub', url: 'https://api.githubcopilot.com/mcp/', headers: { 'X-MCP-Toolsets': 'context,repos,issues,pull_requests,users,actions' } },
+];
+/** GitHub 不让别的程序自己登记登录，用 Mass 已经登着的 GitHub。只认它自己的地址，凭证不给别处 */
+const isGitHub = url => { try { return new URL(url).origin === 'https://api.githubcopilot.com'; } catch { return false; } };
 const VERSION = '2025-06-18', MAX = 4 * 1048576, SHOW = 60000;
 const clip = (s, n) => String(s || '').replace(/[\x00-\x1f]+/g, ' ').trim().slice(0, n);
 
@@ -19,13 +26,13 @@ function address(text) {
   cleanUrl(raw);
   return new URL(/^[a-z]+:\/\//i.test(raw) ? raw : `https://${raw}`).href;
 }
-const pack = d => JSON.stringify({ v: 1, name: d.name, url: d.url, key: d.key || '', ...(d.device ? { device: d.device } : {}) });
+const pack = d => JSON.stringify({ v: 1, name: d.name, url: d.url, key: d.key || '', ...(d.login ? { login: true } : {}), ...(d.device ? { device: d.device } : {}) });
 function unpack(id, text) {
   if (!OWN.test(id) || !text) return null;
   let d; try { d = JSON.parse(text); } catch { return null; }
   if (!d || d.gone || !d.name || !d.url) return null;
   try { if (address(d.url) !== d.url) return null; } catch { return null; }
-  return { id, name: clip(d.name, 30), url: d.url, key: String(d.key || ''), device: d.device || '' };
+  return { id, name: clip(d.name, 30), url: d.url, key: String(d.key || ''), login: d.login === true, device: d.device || '' };
 }
 function newId(url, used) {
   const word = new URL(url).hostname.replace(/^(mcp|api|www)\./, '').replace(/\.[a-z]+$/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || crypto.randomBytes(3).toString('hex');
@@ -62,17 +69,29 @@ async function answer(r, id) {
   } finally { reader.cancel().catch(() => {}); }
 }
 
-function connect({ url, key, fetch }) {
+/** key：填的那个；auth：网页登录的 { token(旧的), want(权限) }，token 给不出就是没登录 */
+function connect({ url, key, auth, headers = {}, fetch }) {
   let session = '', version = VERSION, hello = null, n = 0;
-  async function post(body, ms) {
+  async function post(body, ms, again = true) {
     let r;
+    const pass = auth ? await auth.token() : key;
+    if (auth && !pass) throw oops('没登录，请用户在 Mass 的「AI」页点登录', 401);
     try {
       r = await fetch(url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(ms), body: JSON.stringify(body), headers: {   // 不跟着跳转走，免得 key 被带去别的地址
-        'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'User-Agent': 'Mass/0.1',
-        ...(key ? { Authorization: `Bearer ${key}` } : {}), ...(session ? { 'Mcp-Session-Id': session } : {}), ...(hello ? { 'MCP-Protocol-Version': version } : {}),
+        ...headers, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'User-Agent': 'Mass/0.1',
+        ...(pass ? { Authorization: `Bearer ${pass}` } : {}), ...(session ? { 'Mcp-Session-Id': session } : {}), ...(hello ? { 'MCP-Protocol-Version': version } : {}),
       } });
-      if (r.status === 401) throw oops(key ? 'key 不对，或者过期了' : '要填 key', 401);
-      if (r.status === 403) throw oops('这个 key 没有权限', 403);
+      const says = [401, 403].includes(r.status) ? challenge(r.headers.get('www-authenticate')) : null;
+      if (r.status === 401) {
+        r.body?.cancel?.().catch(() => {});
+        const next = auth && again ? await auth.token(pass) : '';   // 401 是没进门，没动过手：换个新凭证再来一次
+        if (next && next !== pass) return await post(body, ms, false);
+        throw Object.assign(oops(auth ? '登录过期了，请用户在 Mass 的「AI」页重新登录' : key ? 'key 不对，或者过期了' : '要填 key', 401), { says });
+      }
+      if (r.status === 403) {
+        const miss = auth && says.error === 'insufficient_scope' ? auth.want(says.scope) : [];
+        throw oops(miss.length ? `登录时没给这个权限（${miss.join('、').slice(0, 200)}），请用户在 Mass 的「AI」页点「再登录一次」` : auth ? '这次登录没有权限做这个' : '这个 key 没有权限', 403);
+      }
       if (r.status === 404 && session) throw oops('这段连接过期了', 404);
       if (body.id === undefined) { r.body?.cancel?.().catch(() => {}); return null; }
       const m = await answer(r, body.id);
@@ -132,8 +151,9 @@ const TOOL = {
   }, required: ['action'] },
 };
 
-/** seal / unseal：给开关上锁的（主程序用系统加密）。file()：这台记权限的文件；conns()：接着的 [{ id, name, url, key }]；changed()：界面该重画了 */
-function make({ file, conns, fetch, seal, unseal, changed = () => {}, now = () => new Date().toISOString() }) {
+/** seal / unseal：给开关上锁的（主程序用系统加密）。file()：这台记权限的文件；conns()：接着的 [{ id, name, url, key, login }]；changed()：界面该重画了
+ * auth：网页登录的那几家问它 { token(d, 旧的), want(d, 权限), view(d), secrets(d) } */
+function make({ file, conns, fetch, seal, unseal, auth, changed = () => {}, now = () => new Date().toISOString() }) {
   const live = new Map(), full = new Map(), err = new Map();
   const read = () => { try { const v = JSON.parse(fs.readFileSync(file(), 'utf8')); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; } };
   function put(id, patch) {
@@ -141,7 +161,7 @@ function make({ file, conns, fetch, seal, unseal, changed = () => {}, now = () =
     fs.mkdirSync(path.dirname(file()), { recursive: true });
     fs.writeFileSync(`${file()}.tmp`, JSON.stringify(all, null, 2)); fs.renameSync(`${file()}.tmp`, file());
   }
-  const link = c => { const sig = `${c.url}\n${c.key}`; let l = live.get(c.id); if (l?.sig !== sig) { l = { sig, to: connect({ url: c.url, key: c.key, fetch }) }; live.set(c.id, l); full.delete(c.id); } return l.to; };
+  const link = c => { const sig = `${c.url}\n${c.login ? '登录' : c.key}`; let l = live.get(c.id); if (l?.sig !== sig) { l = { sig, to: connect({ url: c.url, key: c.key, headers: KNOWN.find(k => k.url === c.url)?.headers, fetch, ...(c.login ? { auth: { token: old => auth.token(c, old), want: s => auth.want(c, s) } } : {}) }) }; live.set(c.id, l); full.delete(c.id); } return l.to; };
   /** 用户点过的开关。锁打不开、不是这一家的就当没点过，只剩只读的 */
   let last = {};   // 工具多的一家要问几千遍，锁只开一次
   const picked = (id, rec) => {
@@ -190,7 +210,7 @@ function make({ file, conns, fetch, seal, unseal, changed = () => {}, now = () =
     if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('args 要是一个对象');
     let fine = false;
     try {
-      const r = await link(c).call(t.name, args), text = c.key ? words(r).split(c.key).join('***') : words(r);
+      const r = await link(c).call(t.name, args), text = (c.login ? auth.secrets(c) : [c.key]).filter(Boolean).reduce((t, k) => t.split(k).join('***'), words(r));
       if (r.isError) throw new Error(text);
       fine = true;
       return text;
@@ -201,7 +221,7 @@ function make({ file, conns, fetch, seal, unseal, changed = () => {}, now = () =
     /** 名册里的样子 */
     items: () => {
       const all = read();
-      return conns().map(c => { const rec = all[c.id] || {}, tools = rec.tools || []; return { id: c.id, name: c.name, url: new URL(c.url).origin, error: err.get(c.id) || '', tools: tools.map(t => ({ ...t, on: isOn(c.id, rec, t) })), last: rec.last || null }; });
+      return conns().map(c => { const rec = all[c.id] || {}, tools = rec.tools || []; return { id: c.id, name: c.name, url: new URL(c.url).origin, error: err.get(c.id) || '', auth: c.login ? { ...auth.view(c), github: isGitHub(c.url) } : null, tools: tools.map(t => ({ ...t, on: isOn(c.id, rec, t) })), last: rec.last || null }; });
     },
     set(id, name, on) {
       const rec = read()[id], t = rec?.tools?.find(x => x.name === name);
@@ -214,4 +234,4 @@ function make({ file, conns, fetch, seal, unseal, changed = () => {}, now = () =
 /** 存之前试一下：通了返回工具单 */
 const probe = ({ url, key, fetch }) => connect({ url, key, fetch }).tools();
 
-module.exports = { OWN, KNOWN, TOOL, address, pack, unpack, newId, probe, make };
+module.exports = { OWN, KNOWN, TOOL, isGitHub, address, pack, unpack, newId, probe, make };

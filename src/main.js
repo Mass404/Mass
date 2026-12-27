@@ -71,7 +71,23 @@ const plans = planops.make(() => dataDir(), {
 const mcpOut = require('./mcpout');
 /** 外面的 MCP：哪些工具让用只记在这台 */
 const outsideBook = mcpOut.make({ file: () => path.join(app.getPath('userData'), 'outside.json'), conns: () => ownMcps(), fetch: (u, o) => netFetch(u, o), changed: () => aisChanged(),
+  auth: {   // GitHub 用 Mass 登着的那个，别家的凭证在这台的 outside-auth.json
+    token: (d, old) => (mcpOut.isGitHub(d.url) ? ghFresh(old) : outAuth.token(d, old)), want: (d, s) => (mcpOut.isGitHub(d.url) ? [] : outAuth.want(d, s)),
+    view: d => { if (!mcpOut.isGitHub(d.url)) return outAuth.view(d); const v = githubView(), l = ghLogin.view(); return { loggedIn: v.loggedIn && !v.expired, expired: v.expired, more: [], login: l.busy ? { active: true, code: l.code } : l.error ? { error: l.error } : null }; },
+    secrets: d => (mcpOut.isGitHub(d.url) ? [ghToken(), ghSecret('refresh')] : outAuth.secrets(d.id)),
+  },
   seal: s => safeStorage.encryptString(s).toString('base64'), unseal: s => safeStorage.decryptString(Buffer.from(s, 'base64')) });
+const outAuthPath = () => path.join(app.getPath('userData'), 'outside-auth.json');
+/** 外面的 MCP 网页登录（src/mcpauth.js）：凭证加了密存这台，不同步 */
+const outAuth = require('./mcpauth').make({
+  fetch: (u, o) => netFetch(u, o), openUrl: u => require('electron').shell.openExternal(u), changed: () => aisChanged(),
+  load: id => { const t = readJson(outAuthPath(), {})[id]; if (typeof t !== 'string') return null; try { const v = JSON.parse(safeStorage.decryptString(Buffer.from(t, 'base64'))); return v.id === id ? v : null; } catch { return null; } },
+  save: (id, v) => {
+    const all = readJson(outAuthPath(), {}), tmp = `${outAuthPath()}.tmp`;
+    if (v) all[id] = safeStorage.encryptString(JSON.stringify({ ...v, id })).toString('base64'); else delete all[id];
+    fs.writeFileSync(tmp, JSON.stringify(all, null, 2)); fs.renameSync(tmp, outAuthPath());   // 续期的只能用一次，不能写一半
+  },
+});
 const entryBook = entryops.make(() => dataDir(), { changed: () => { send('', { type: 'entry' }); }, okFile: () => path.join(app.getPath('userData'), 'entry-run.json'),
   seal: s => safeStorage.encryptString(s).toString('base64'), unseal: s => safeStorage.decryptString(Buffer.from(s, 'base64')) });
 const workForBot = (name, onStart) => workops.forBot(workOps, name, onStart);
@@ -139,7 +155,7 @@ redactMod.setSource(() => {
     try { return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(String(v), 'base64')) : ''; } catch { return ''; }
   });
   // 自己加的那几家，地址和 key 存在一条里：要遮的是里面的 key
-  return [...Object.values(envKeys), ...saved.flatMap(v => { if (!v.startsWith('{')) return [v]; try { return [JSON.parse(v).key || '']; } catch { return [v]; } }), ghToken(), ghSecret('refresh')];
+  return [...Object.values(envKeys), ...saved.flatMap(v => { if (!v.startsWith('{')) return [v]; try { return [JSON.parse(v).key || '']; } catch { return [v]; } }), ...Object.keys(readJson(outAuthPath(), {})).flatMap(id => outAuth.secrets(id)), ghToken(), ghSecret('refresh')];
 });
 
 // ---------------------------------------------------------------- 密钥保险箱
@@ -214,6 +230,7 @@ function importKeys(keys) {
   let own = false;
   for (const p of keyIds()) if (keys[p] && keys[p] !== savedKey(p)) { saveKey(p, keys[p]); n++; own = own || ais.OWN.test(p) || mcpOut.OWN.test(p); }
   if (n) { for (const p of MODEL_KEYS) engine?.setKey(p, readKey(p)); registerDevice(); }
+  if (own) for (const id of Object.keys(readJson(outAuthPath(), {}))) if (savedKey(id) === ais.GONE) outAuth.drop(id).catch(() => {});   // 别台移出了：这台的登录也作废
   if (own) applyOwn(true).catch(e => console.error('名册没换上', e.message));
   return n;
 }
@@ -2837,10 +2854,15 @@ function aiRoster() {
     login: f, colab: { on: settings().colab === true, ready: !!colabCli() }, has: id => !!readKey(id), models: all, hidden: hiddenModels(all), sees: m => engine.canSee(m),
     quota: id => { const q = quotas[id], v = quotaView.view(q); return q ? { ...(v || { tiers: [] }), tight: quotaView.tightest(v), error: q.error || '' } : null; },
     off: id => duty.off(`${id}/`), bots: here.map(b => ({ name: b.name, model: b.model, fallback: readJson(path.join(b.dir, 'bot.json'), {}).fallback || '' })), devices: devices(), me: device().id,
-  }).map(e => ({ ...e, fact: e.id === 'colab' && c.on ? [`今天花了 ${c.spent} 点`, c.balance === null ? '' : `余额 ${c.balance}`].filter(Boolean).join('，') : e.free && e.way !== 'note' && use[e.id] ? `今天 ${use[e.id].n || 0} 件` : '', login: f[e.id]?.login || null, busy: !!f[e.id]?.busy, installed: f[e.id]?.installed, loggedIn: f[e.id]?.loggedIn, old: !!f[e.id]?.old }));
+  }).map(e => ({ ...e, fact: e.id === 'colab' && c.on ? [`今天花了 ${c.spent} 点`, c.balance === null ? '' : `余额 ${c.balance}`].filter(Boolean).join('，') : e.free && e.way !== 'note' && use[e.id] ? `今天 ${use[e.id].n || 0} 件` : '', ...(e.way === 'mcp' ? {} : { login: f[e.id]?.login || null, busy: !!f[e.id]?.busy, installed: f[e.id]?.installed, loggedIn: f[e.id]?.loggedIn, old: !!f[e.id]?.old }) }));
 }
 const aiOf = id => { const e = aiRoster().find(x => x.id === id); if (!e) throw new Error('名册里没有这一家了'); return e; };
 const mcpOf = id => { const d = ownMcps().find(x => x.id === id); if (!d) throw new Error('名册里没有这一家了'); return d; };
+/** 这个地址要不要登录：false 不用（直接连得上），true 能网页登录，null 只能填 key */
+async function mcpLogin(url) {
+  try { await mcpOut.probe({ url, key: '', fetch: netFetch }); return false; }
+  catch (e) { if (e.status !== 401) throw e; return await require('./mcpauth').find({ url, says: e.says, fetch: netFetch }) ? true : null; }
+}
 const cleanKey = k => { const key = String(k || '').trim(); if (/[^\x21-\x7e]/.test(key)) throw new Error('key 里有空格或中文，重新贴一次'); return key; };
 const aiOps = {
   view: () => ({ items: aiRoster(), can: ais.CAN, vendors: ais.vendors(engine.vendors?.() || {}), mcps: mcpOut.KNOWN }),
@@ -2849,12 +2871,32 @@ const aiOps = {
     const k = mcpOut.KNOWN.find(x => x.id === a.from), url = mcpOut.address(k ? k.url : a.url), key = cleanKey(a.key);
     if (!safeStorage.isEncryptionAvailable()) throw new Error('这台电脑上系统加密用不了');
     if (ownMcps().some(d => d.url === url)) throw new Error('已经接过这一家了');
-    const n = (await mcpOut.probe({ url, key, fetch: netFetch })).length, id = mcpOut.newId(url, ownIds().filter(x => savedKey(x) !== ais.GONE));
+    // 能网页登录的都网页登录（12-27 用户）；没有网页登录的那几家才要 key
+    const login = !key && (mcpOut.isGitHub(url) || await mcpLogin(url));
+    if (login === null) return { needKey: true };
+    const n = login ? 0 : (await mcpOut.probe({ url, key, fetch: netFetch })).length, id = mcpOut.newId(url, ownIds().filter(x => savedKey(x) !== ais.GONE));
     const name = String(a.name || '').trim() || k?.name || new URL(url).host, here = /^http:/.test(url);
-    setOwnKey(id, mcpOut.pack({ name: ownMcps().some(d => d.name === name) ? `${name} ${id.split('-').pop()}` : name, url, key, device: here ? device().id : '' }));
-    await outsideBook.look(mcpOf(id));
-    return { id, tools: n };
+    setOwnKey(id, mcpOut.pack({ name: ownMcps().some(d => d.name === name) ? `${name} ${id.split('-').pop()}` : name, url, key, login, device: here ? device().id : '' }));
+    if (!login) { await outsideBook.look(mcpOf(id)); return { id, tools: n }; }
+    try { return { id, ...await aiOps.login({ id }) }; } catch (e) { await dropOwn(id); throw e; }
   },
+  /** 网页登录：开了浏览器就返回，用户点完允许自己连上 */
+  login: async a => {
+    const d = mcpOf(String(a.id || '')), look = () => outsideBook.look(d);
+    if (!safeStorage.isEncryptionAvailable()) throw new Error('这台电脑上系统加密用不了，登录信息没地方安全地存');
+    if (!d.login) throw new Error('这一家用 key');
+    if (mcpOut.isGitHub(d.url)) {
+      if (ghToken() && !githubView().expired) return { tools: (await look()).length };
+      gh.error = null; ghLogin.start().then(() => ghToken() && look()).catch(() => {}); return { waiting: true };
+    }
+    const says = await mcpOut.probe({ url: d.url, key: '', fetch: netFetch }).then(() => ({}), e => { if (e.status !== 401) throw e; return e.says; });
+    const { done } = await outAuth.start(d, { says, scopes: mcpOut.KNOWN.find(k => k.url === d.url)?.scopes });
+    done.then(look).catch(() => {});
+    return { waiting: true };
+  },
+  cancel: a => { const d = mcpOf(String(a.id || '')); if (mcpOut.isGitHub(d.url)) ghLogin.cancel(); else outAuth.stop(d.id); },
+  /** 登录页关掉了：再开一次 */
+  page: async a => { const d = mcpOf(String(a.id || '')), u = mcpOut.isGitHub(d.url) ? github.DEVICE_PAGE : outAuth.page(d.id); if (u) await require('electron').shell.openExternal(u); },
   /** 让不让用这个工具 */
   tool: a => { mcpOf(a.id); outsideBook.set(a.id, String(a.name || ''), a.on === true); },
   /** 加一家：先试连，通了才存 */
@@ -2875,7 +2917,7 @@ const aiOps = {
   },
   key: async a => {
     const id = String(a.id || ''), key = cleanKey(a.key);
-    if (mcpOut.OWN.test(id)) { const d = mcpOf(id); await mcpOut.probe({ url: d.url, key, fetch: netFetch }); setOwnKey(id, mcpOut.pack({ ...d, key })); await outsideBook.look(mcpOf(id)); return; }
+    if (mcpOut.OWN.test(id)) { const d = mcpOf(id); if (d.login) throw new Error('这一家用网页登录'); await mcpOut.probe({ url: d.url, key, fetch: netFetch }); setOwnKey(id, mcpOut.pack({ ...d, key })); await outsideBook.look(mcpOf(id)); return; }
     if (!ais.OWN.test(id)) return void await setAiKey(id, key);
     const d = ownAis().find(x => x.id === id);
     if (!d) throw new Error('名册里没有这一家了');
@@ -2886,7 +2928,7 @@ const aiOps = {
   drop: async a => {
     const e = aiOf(String(a.id || ''));
     if (e.way === 'note') return void ais.dropNote(dataDir(), e.id);
-    if (e.way === 'mcp') { await dropOwn(e.id); return void outsideBook.drop(e.id); }
+    if (e.way === 'mcp') { await outAuth.drop(e.id); await dropOwn(e.id); return void outsideBook.drop(e.id); }
     if (e.way !== 'own') throw new Error('这家移不掉');
     const using = [...new Set([...e.bots, ...e.spare])];
     if (using.length) throw new Error(`${using.join('、')} 还在用，先换掉`);
@@ -2925,6 +2967,7 @@ async function dropOwn(id) {
 handle('ais', async (op, a) => {
   if (!Object.hasOwn(aiOps, op)) throw new Error('没有这个操作');
   const r = await aiOps[op](a || {});
+  if (['login', 'cancel'].includes(op)) aisChanged();
   if (['key', 'drop', 'note', 'refresh', 'link'].includes(op)) { aisChanged(); runSync().catch(() => {}); }
   return r;
 });

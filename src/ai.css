@@ -18,7 +18,7 @@ body.g-on #main .ai-row:hover { background: var(--hover); } body.g-on #main .ai-
 #ai .cal-side { min-height: 0; }
 body.g-on #main #ai .cal-side h3 { flex: none; display: flex; height: 40px; margin: 0; align-items: center; font-size: 1.25em; }
 .ai-facts { flex: none; display: flex; flex-direction: column; gap: 10px; }
-.ai-act { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; color: var(--dim); } .ai-state[data-t="ok"] { color: var(--run); }
+.ai-act { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; color: var(--dim); } .ai-act .ai-state { margin-right: auto; } .ai-state[data-t="ok"] { color: var(--run); }
 .ai-line { display: grid; grid-template-columns: 4.2em minmax(0, 1fr); align-items: baseline; } .ai-line > span { color: var(--dim); } .ai-line > div { min-width: 0; overflow-wrap: anywhere; user-select: text; } .ai-line small { margin-left: 10px; color: var(--dim); white-space: nowrap; }
 .ai-tag { display: inline-block; margin-right: 12px; font-style: normal; } .ai-tag.free { color: var(--dim); }
 .ai-line .q-lines { gap: 4px 18px; }

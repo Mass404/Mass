@@ -142,7 +142,10 @@ function roster(p) {
   }
   for (const g of p.plugins) out.push({ id: `plug:${g.id}`, plugin: g.id, name: g.name, way: 'plugin', can: CAN.filter(c => g.ai.includes(c)), note: g.what, state: g.ready ? '' : '没装', tone: g.ready ? 'ok' : 'off', models: [], lit: [], bots: [], spare: [], elsewhere: [] });
   // 外面的 MCP（mcpout.js）：亮着的是让用的工具
-  for (const m of p.mcps || []) out.push({ id: m.id, name: m.name, way: 'mcp', url: m.url, can: ['工具'], state: m.error || (m.tools.length ? '' : '还没连过'), tone: m.error ? 'bad' : m.tools.length ? 'ok' : 'off', tools: m.tools, last: m.last, models: [], lit: [], bots: [], spare: [], elsewhere: [] });
+  for (const m of p.mcps || []) {
+    const a = m.auth, [state, tone] = a?.login?.active ? ['等浏览器授权', 'off'] : a && !a.loggedIn ? (a.expired ? ['登录过期', 'bad'] : ['没登录', 'off']) : a?.more?.length ? ['要多给权限', 'ok'] : m.error ? [m.error, 'bad'] : m.tools.length ? ['', 'ok'] : ['还没连过', 'off'];
+    out.push({ id: m.id, name: m.name, way: 'mcp', url: m.url, can: ['工具'], state, tone, ...(a ? { web: true, github: !!a.github, loggedIn: a.loggedIn, more: a.more || [], login: a.login } : {}), tools: m.tools, last: m.last, models: [], lit: [], bots: [], spare: [], elsewhere: [] });
+  }
   for (const n of p.notes) out.push({ ...n, way: 'note', state: '自己打开用', tone: 'self', models: [], lit: [], bots: [], spare: [], elsewhere: [] });
   const rank = { ok: 0, '': 0, out: 1, self: 2, bad: 3, off: 4 };
   return out.map((e, i) => [e, i]).sort((a, b) => rank[a[0].tone] - rank[b[0].tone] || a[1] - b[1]).map(x => x[0]);
