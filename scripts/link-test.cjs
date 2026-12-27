@@ -29,6 +29,21 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   await wait(100);
   ok('端口被占不报错，port 为 0', busy.port === 0);
   busy.close(); srv.close();
+
+  // ---- 要等回话的
+  const asked = []; let hang = false;
+  const far = link.serve({ key: () => 'k2', onEvent: () => {}, onAsk: async q => { asked.push(q.n); if (hang) return new Promise(() => {}); if (q.n === 2) throw new Error('那头不肯'); return { n: q.n, 字: '好'.repeat(300000) }; }, port: 0, host: '127.0.0.1' });
+  const old = link.serve({ key: () => 'k2', onEvent: () => {}, port: 0, host: '127.0.0.1' });
+  await wait(100);
+  const at = (port, key = 'k2', ips = ['127.0.0.1']) => ({ lan: { ips, port, key } }), no = (p, q, o) => link.ask(p, q, o).then(() => null, e => e);
+  const v = await link.ask(at(far.port), { n: 1 }); ok('问：回的东西原样拿到，大的也行', v.n === 1 && v.字.length === 300000);
+  let e = await no(at(far.port), { n: 2 }); ok('问：那头报的错原样传回来，不算没连上', e.message === '那头不肯' && !e.off);
+  e = await no(at(far.port, 'bad'), { n: 3 }); ok('问：钥匙不对进不去', e.off && !asked.includes(3));
+  e = await no(at(old.port), { n: 4 }); ok('问：旧版不认，算没连上', e.off);
+  ok('问：没登记、不是局域网、没人听，都是没连上', (await no({}, {})).off && (await no(at(far.port, 'k2', ['8.8.8.8']), {})).off && (await no(at(1), {})).off);
+  ok('问：头一个地址不通试下一个', (await link.ask(at(far.port, 'k2', ['127.0.0.2', '127.0.0.1']), { n: 5 }, { timeout: 300 })).n === 5);
+  hang = true; e = await no(at(far.port, 'k2', ['127.0.0.1', 'localhost', '127.0.0.3']), { n: 6 }, { wait: 300 }); ok('问：送到了没回，只送一次，不换地址重来', !e.off && /没回/.test(e.message) && asked.filter(n => n === 6).length === 1, e.message);
+  far.close(); old.close();
   ok('局域网地址判断', link.privateV4('192.168.1.13') && link.privateV4('::ffff:10.0.0.2') && !link.privateV4('8.8.8.8') && !link.privateV4('172.40.0.1'));
   ok('本机地址列得出来（都是局域网的）', link.lanAddresses().every(link.privateV4));
 

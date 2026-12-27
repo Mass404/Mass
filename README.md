@@ -32,7 +32,7 @@ Mass 工作站的程序。现在能建 bot、和 bot 对话；bot 能给自己�
   - 旧数据自动换过来，只换一次；两周内开过的电脑都到 0.1.97 以上才换，之前这四间房锁着。
   - 测试只找不修；装备「上线前检查」里带三份通用清单，发版前先要它的结果。
 - AI 名册（`src/ais.js`，页面 `src/aiui.js`）：能用的 AI 都在「AI」页，写着能干什么、还剩多少、谁在用。加一家只要选名字填 key；认得 OpenAI 和 Claude 两种接口，也能填网址，或连本机的 Ollama、LM Studio。自己加的那家，地址和 key 存成加密的一条，跟着口令同步；连服务商时不跟跳转。没有接口的只记一笔，在数据目录 `ais.json`。插件的 `plugin.json` 写了 `ai` 就会列进来。别的 agent 用 MCP 工具 `ais` 查。
-- 外面的 MCP（`src/mcpout.js`，登录 `src/mcpauth.js`）：在「AI」页加一家，Cloudflare、GitHub 直接选，别的填网址。能网页登录的都网页登录，没有的才填 key；登录信息加密只存这台，不同步。默认只开只读的工具。bot 和外部 agent 都用 `outside` 这一个工具去调。
+- 外面的 MCP（`src/mcpout.js`，登录 `src/mcpauth.js`）：在「AI」页加一家，Cloudflare、GitHub 直接选，别的填网址。能网页登录的都网页登录，没有的才填 key；登录信息加密只存这台，不同步；只在一台登录就行，别台经局域网请它代查（`src/link.js` 的 `/ask`），让用哪些工具听登录的那台的。默认只开只读的工具。bot 和外部 agent 都用 `outside` 这一个工具去调。
 - 模型列表（`src/engine/providers.mjs`）：每天从两家公开的接口拉一次，存在本机，拉不到用上次的。「AI」页里亮着的才出现在 bot 设置里，默认只亮推荐的几个；哪些亮着跟着同步走。Command Code 的列表不写看不看图、思考档位，用 pi 自带的模型资料补；「GOAT 外」照 2026-12-20 的套餐页标，只提示不拦。每段对话带自己的会话编号（12-23 起 Command Code 必须有）。
 - 一件事：要求 + 步骤 + 记录。只存记录（`works/<项目>.json` 的 events），要求和步骤由 `src/steps.js` 从记录算出来；聊天室在 `src/room.js`，每台只写自己的 `rooms/<项目>/<设备>.jsonl`。
 - 测试：`npm test` 全跑（几个同时跑，没过的自动单独重跑一次）；`npm test -- jobs team` 只跑这几个；`npm test -- --changed` 只跑没提交的改动碰得到的（平时用这个，提交前全跑）。

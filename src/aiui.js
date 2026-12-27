@@ -39,12 +39,12 @@
   function actions(e) {
     if (e.login?.active) return btn('go', '打开登录页', 'button primary') + (e.web ? btn('cancel', '取消') : '');
     if (e.busy) return '';
-    if (e.web) return !e.loggedIn ? btn('login', '登录', 'button primary') : e.more.length ? btn('login', '再登录一次', 'button primary') : e.github ? '' : btn('login', '重新登录');
+    if (e.web) return e.via ? btn('login', '这台也登录') : !e.loggedIn ? btn('login', '登录', 'button primary') : e.more.length ? btn('login', '再登录一次', 'button primary') : e.github ? '' : btn('login', '重新登录');
     if (BY[e.id]) return !e.installed ? btn('install', '安装', 'button primary') : !e.loggedIn ? btn('login', '登录', 'button primary') : e.old ? btn('install', '更新', 'button primary') : '';
     if (e.id === 'colab') return btn('colab', '去设置');
     return e.way === 'key' && e.tone === 'off' ? btn('key', '填 key', 'button primary') : ['key', 'own', 'mcp'].includes(e.way) ? btn('key', '换 key') : '';
   }
-  const canTry = e => (e.way === 'mcp' && (!e.web || e.loggedIn)) || (['ok', 'bad', 'out'].includes(e.tone) && (e.models.length || ['minimax', 'monid'].includes(e.id)));
+  const canTry = e => (e.way === 'mcp' && (!e.web || e.loggedIn || e.via)) || (['ok', 'bad', 'out'].includes(e.tone) && (e.models.length || ['minimax', 'monid'].includes(e.id)));
   function sideHtml(e) {
     const words = e.login?.active ? (e.login.needCode ? '粘贴授权码' : e.login.code ? `网页上填 ${e.login.code}` : '等浏览器授权') : e.login?.error || stateOf(e) || (e.tone === 'ok' ? '能用' : ''), say = said[e.id];
     return `<h3>${esc(e.name)}</h3><div class="ai-facts">
@@ -55,6 +55,7 @@
       ${line('还剩', e.quota ? Q.full(e.quota) : esc(e.fact || ''))}
       ${line('谁在用', esc(who(e)))}
       ${line('说明', esc(e.note || ''))}
+      ${line('登录在', esc(e.via || ''))}
       ${line('还要', esc((e.more || []).join('、')))}
       ${e.last ? line('上次', `${esc(e.last.who || '')} ${esc(e.last.tool)}<small>${esc(backAt(e.last.at))}${e.last.ok ? '' : '，没成'}</small>`) : ''}
       ${say ? line('试了', `<span class="${say.bad ? 'bad' : ''}">${esc(say.text)}</span>${say.ms ? `<small>${say.model ? `${esc(modelShort(say.model))} · ` : ''}${(say.ms / 1000).toFixed(1)} 秒</small>` : ''}`) : ''}</div>

@@ -143,8 +143,8 @@ function roster(p) {
   for (const g of p.plugins) out.push({ id: `plug:${g.id}`, plugin: g.id, name: g.name, way: 'plugin', can: CAN.filter(c => g.ai.includes(c)), note: g.what, state: g.ready ? '' : '没装', tone: g.ready ? 'ok' : 'off', models: [], lit: [], bots: [], spare: [], elsewhere: [] });
   // 外面的 MCP（mcpout.js）：亮着的是让用的工具
   for (const m of p.mcps || []) {
-    const a = m.auth, [state, tone] = a?.login?.active ? ['等浏览器授权', 'off'] : a && !a.loggedIn ? (a.expired ? ['登录过期', 'bad'] : ['没登录', 'off']) : a?.more?.length ? ['要多给权限', 'ok'] : m.error ? [m.error, 'bad'] : m.tools.length ? ['', 'ok'] : ['还没连过', 'off'];
-    out.push({ id: m.id, name: m.name, way: 'mcp', url: m.url, can: ['工具'], state, tone, ...(a ? { web: true, github: !!a.github, loggedIn: a.loggedIn, more: a.more || [], login: a.login } : {}), tools: m.tools, last: m.last, models: [], lit: [], bots: [], spare: [], elsewhere: [] });
+    const a = m.auth, [state, tone] = a?.via ? (m.error ? [m.error, 'bad'] : ['', 'ok']) : a?.login?.active ? ['等浏览器授权', 'off'] : a && !a.loggedIn ? (a.expired ? ['登录过期', 'bad'] : ['没登录', 'off']) : a?.more?.length ? ['要多给权限', 'ok'] : m.error ? [m.error, 'bad'] : m.tools.length ? ['', 'ok'] : ['还没连过', 'off'];
+    out.push({ id: m.id, name: m.name, way: 'mcp', url: m.url, can: ['工具'], state, tone, ...(a ? { web: true, github: !!a.github, loggedIn: a.loggedIn, via: a.via || '', more: a.via ? [] : a.more || [], login: a.via && a.login?.error ? null : a.login } : {}), tools: m.tools, last: m.last, models: [], lit: [], bots: [], spare: [], elsewhere: [] });
   }
   for (const n of p.notes) out.push({ ...n, way: 'note', state: '自己打开用', tone: 'self', models: [], lit: [], bots: [], spare: [], elsewhere: [] });
   const rank = { ok: 0, '': 0, out: 1, self: 2, bad: 3, off: 4 };
@@ -160,7 +160,7 @@ const TOOL = {
 const brief = (list, { only } = {}) => list.filter(e => !only || e.can.includes(only)).map(e => ({
   name: e.name, can: e.can, usable: e.tone === 'ok' ? '能用' : [e.state, e.back && `${e.back} 恢复`].filter(Boolean).join('，'),
   ...(e.free ? { free: true } : {}), ...(e.quota?.tiers?.length ? { left: Object.fromEntries(e.quota.tiers.map(t => [t.label, `${t.left}%`])) } : {}),
-  ...(e.lit.length ? { models: e.lit } : {}), ...(e.bots.length ? { bots: e.bots } : {}), ...(e.elsewhere.length ? { elsewhere: e.elsewhere } : {}), ...(e.way === 'mcp' ? { how: `用 outside 工具，server 写「${e.name}」`, tools: e.tools.filter(t => t.on).map(t => t.name) } : e.way === 'note' ? { url: e.url, note: e.note } : e.way === 'plugin' ? { plugin: e.plugin } : {}),
+  ...(e.lit.length ? { models: e.lit } : {}), ...(e.bots.length ? { bots: e.bots } : {}), ...(e.elsewhere.length ? { elsewhere: e.elsewhere } : {}), ...(e.way === 'mcp' ? { how: `用 outside 工具，server 写「${e.name}」${e.via ? `（登录在 ${e.via}，那台代查）` : ''}`, tools: e.tools.filter(t => t.on).map(t => t.name) } : e.way === 'note' ? { url: e.url, note: e.note } : e.way === 'plugin' ? { plugin: e.plugin } : {}),
 }));
 
 module.exports = { CAN, BUILTIN, OWN, GONE, TOOL, vendors, cleanUrl, pack, unpack, newId, headers, listUrl, probe, notes, saveNote, dropNote, roster, brief };

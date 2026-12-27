@@ -71,6 +71,10 @@ const plans = planops.make(() => dataDir(), {
 const mcpOut = require('./mcpout');
 /** 外面的 MCP：哪些工具让用只记在这台 */
 const outsideBook = mcpOut.make({ file: () => path.join(app.getPath('userData'), 'outside.json'), conns: () => ownMcps(), fetch: (u, o) => netFetch(u, o), changed: () => aisChanged(),
+  away: c => {   // 登录在别台：最近在线的那台代查
+    const me = device().id, p = devices().filter(d => d.id !== me && d.lan && d.outside?.includes?.(c.id)).sort((a, b) => Date.parse(b.lastSeen || 0) - Date.parse(a.lastSeen || 0))[0];
+    return p ? { id: p.id, name: p.name || p.id, ask: q => link.ask(p, { ...q, type: 'outside', from: me }) } : null;
+  },
   auth: {   // GitHub 用 Mass 登着的那个，别家的凭证在这台的 outside-auth.json
     token: (d, old) => (mcpOut.isGitHub(d.url) ? ghFresh(old) : outAuth.token(d, old)), want: (d, s) => (mcpOut.isGitHub(d.url) ? [] : outAuth.want(d, s)),
     view: d => { if (!mcpOut.isGitHub(d.url)) return outAuth.view(d); const v = githubView(), l = ghLogin.view(); return { loggedIn: v.loggedIn && !v.expired, expired: v.expired, more: [], login: l.busy ? { active: true, code: l.code } : l.error ? { error: l.error } : null }; },
@@ -374,7 +378,7 @@ function registerDevice() {
   const dir = path.join(dataDir(), 'devices');
   fs.mkdirSync(dir, { recursive: true });
   gitVer = gitVer || sync.gitVersion();
-  fs.writeFileSync(path.join(dir, `${d.id}.json`), JSON.stringify({ id: d.id, name: d.name, app: app.getVersion(), jobs: jobs.CAP, claude: engine.claudeVersion?.() || '', tz: -new Date().getTimezoneOffset() * 60, git: gitVer, models: engine.runnableModels(), tools: d.tools || {}, notes: d.notes || [], health: healthOf(), quota: Object.fromEntries(Object.entries(quotas).filter(([, q]) => q.tiers || q.ids).map(([k, { error, ...q }]) => [k, q])), lastSeen: new Date().toISOString(), ...(linkServer?.port ? { inbox: inboxDir(), lan: { ips: process.env.MASS_LINK_IPS ? process.env.MASS_LINK_IPS.split(',') : link.lanAddresses(), port: linkServer.port, key: linkKey() } } : {}) }, null, 2));
+  fs.writeFileSync(path.join(dir, `${d.id}.json`), JSON.stringify({ id: d.id, name: d.name, app: app.getVersion(), jobs: jobs.CAP, claude: engine.claudeVersion?.() || '', tz: -new Date().getTimezoneOffset() * 60, git: gitVer, models: engine.runnableModels(), tools: d.tools || {}, notes: d.notes || [], health: healthOf(), quota: Object.fromEntries(Object.entries(quotas).filter(([, q]) => q.tiers || q.ids).map(([k, { error, ...q }]) => [k, q])), lastSeen: new Date().toISOString(), outside: outsideBook.mine(), ...(linkServer?.port ? { inbox: inboxDir(), lan: { ips: process.env.MASS_LINK_IPS ? process.env.MASS_LINK_IPS.split(',') : link.lanAddresses(), port: linkServer.port, key: linkKey() } } : {}) }, null, 2));
 }
 
 // 这台电脑上装了什么：在 bot 跑命令的那个 shell 里真跑一下 --version，跑得通才算有（Windows 的 python3 占位程序跑不通）
@@ -1061,6 +1065,11 @@ function linkPush(body) {
   const from = device();
   for (const p of linkPeers()) link.push(p, { ...body, from: from.id }).catch(() => {});
 }
+/** 别台要这台代查：现在只有外面的 MCP 一样 */
+function askedFrom(q) {
+  if (q?.type !== 'outside') throw new Error('不认得要做什么');
+  return outsideBook.answer(q, `${String(q.who || '').slice(0, 14)}（${deviceText(String(q.from || '')).slice(0, 12)}）`);
+}
 function startLink() {
   if (!app.isPackaged && !process.env.MASS_LINK_PORT) return;   // 开发版、测试不开局域网端口（不弹防火墙）；scripts/dev-two.cjs 会给端口
   // 开发时一台电脑起两份（scripts/dev-two.cjs）：各用各的端口、只听 127.0.0.1，不弹防火墙
@@ -1068,6 +1077,7 @@ function startLink() {
     port: +process.env.MASS_LINK_PORT || link.PORT, host: process.env.MASS_LINK_HOST || '0.0.0.0',
     key: () => linkKey(),
     onFile: transfer.receiver({ dir: inboxDir, onDone: gotFile }),
+    onAsk: q => askedFrom(q),
     onEvent: e => {
       if (e?.type === 'room') { if (e.entry?.dev === e.from) rooms.receive(e.entry); return; }
       if (e?.type === 'room-typing') return roomTyping(String(e.project || ''), String(e.name || '').slice(0, 40), !!e.on);
@@ -2887,11 +2897,11 @@ const aiOps = {
     if (!d.login) throw new Error('这一家用 key');
     if (mcpOut.isGitHub(d.url)) {
       if (ghToken() && !githubView().expired) return { tools: (await look()).length };
-      gh.error = null; ghLogin.start().then(() => ghToken() && look()).catch(() => {}); return { waiting: true };
+      gh.error = null; ghLogin.start().then(() => ghToken() && (registerDevice(), look())).catch(() => {}); return { waiting: true };
     }
     const says = await mcpOut.probe({ url: d.url, key: '', fetch: netFetch }).then(() => ({}), e => { if (e.status !== 401) throw e; return e.says; });
     const { done } = await outAuth.start(d, { says, scopes: mcpOut.KNOWN.find(k => k.url === d.url)?.scopes });
-    done.then(look).catch(() => {});
+    done.then(() => { registerDevice(); return look(); }).catch(() => {});   // 马上登记，别台不用等下一次报到
     return { waiting: true };
   },
   cancel: a => { const d = mcpOf(String(a.id || '')); if (mcpOut.isGitHub(d.url)) ghLogin.cancel(); else outAuth.stop(d.id); },
@@ -2928,7 +2938,7 @@ const aiOps = {
   drop: async a => {
     const e = aiOf(String(a.id || ''));
     if (e.way === 'note') return void ais.dropNote(dataDir(), e.id);
-    if (e.way === 'mcp') { await outAuth.drop(e.id); await dropOwn(e.id); return void outsideBook.drop(e.id); }
+    if (e.way === 'mcp') { await outAuth.drop(e.id); await dropOwn(e.id); outsideBook.drop(e.id); return void registerDevice(); }
     if (e.way !== 'own') throw new Error('这家移不掉');
     const using = [...new Set([...e.bots, ...e.spare])];
     if (using.length) throw new Error(`${using.join('、')} 还在用，先换掉`);

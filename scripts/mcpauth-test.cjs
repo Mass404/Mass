@@ -1,7 +1,7 @@
 // node scripts/mcpauth-test.cjs
 // 外面的 MCP 网页登录：起一个本机的假服务（MCP + 登录），照授权的规矩一条条查；「浏览器」是假的。再过一遍真的 main.js。凭证全是假的，不上网。
 const fs = require('fs'), os = require('os'), path = require('path'), http = require('http'), vm = require('vm'), crypto = require('crypto'), Module = require('module');
-const SRC = path.join(__dirname, '..', 'src'), MAIN = path.join(SRC, 'main.js'), A = require(path.join(SRC, 'mcpauth.js')), M = require(path.join(SRC, 'mcpout.js'));
+const SRC = path.join(__dirname, '..', 'src'), MAIN = path.join(SRC, 'main.js'), A = require(path.join(SRC, 'mcpauth.js')), M = require(path.join(SRC, 'mcpout.js')), link = require(path.join(SRC, 'link.js')), ais = require(path.join(SRC, 'ais.js'));
 let bad = 0;
 const ok = (name, cond, more) => { if (!cond) bad++; console.log(cond ? 'ok  ' : 'FAIL', name, cond ? '' : typeof more === 'string' ? more : JSON.stringify(more) ?? ''); };
 const why = async f => { try { await f(); return ''; } catch (e) { return e.message; } };
@@ -113,6 +113,24 @@ async function browser(link) {
   S.live.clear(); let n = S.done; S.renews = 0; ok('连：凭证突然不行了，续一次接着做，只做一遍', await call() === '好，***' && S.done === n + 1 && S.renews === 1);
   S.need = 'dns.read'; let e = await why(call); ok('权限不够：说差哪个，请用户点，不自己开网页', /dns\.read/.test(e) && /再登录一次/.test(e) && auth.view(d).more.join() === 'dns.read', e);
   await login(); ok('再登录：连那个权限一起要，之后就能用', seen.q.scope.split(' ').includes('dns.read') && !auth.view(d).more.length && await call() === '好，***', seen.q.scope); S.need = '';
+  // ---- 只在一台登录，另一台请它代查：真走局域网那条路
+  {
+    const two = { on: true }, plain = { seal: s => s, unseal: s => s }, none = { token: async () => '', want: () => [], view: () => ({ loggedIn: false, expired: false, more: [], login: null }), secrets: () => [] };
+    const owner = M.make({ file: () => path.join(root, 'owner.json'), conns: () => [d], fetch, ...plain, auth: { token: (c, old) => auth.token(c, old), want: (c, s) => auth.want(c, s), view: c => auth.view(c), secrets: c => auth.secrets(c.id) } });
+    const door = link.serve({ key: () => 'kk', onEvent() {}, onAsk: q => owner.answer(q, `${q.who}（乙机）`), port: 0, host: '127.0.0.1' }); await until(() => door.port);
+    const peer = { id: 'two', name: '甲机', lan: { ips: ['127.0.0.1'], port: door.port, key: 'kk' } };
+    const guest = M.make({ file: () => path.join(root, 'guest.json'), conns: () => [d], fetch, ...plain, auth: none, away: () => (two.on ? { id: peer.id, name: peer.name, ask: q => link.ask(peer, q, { timeout: 500 }) } : null) });
+    const got = await guest.look(d); ok('代查：工具单是那台的，开关也是那台的', got.length === 1 && got[0].name === 'look' && got[0].on === true && owner.mine().join() === 'm-a' && !guest.mine().length, got);
+    let gi = guest.items()[0]; ok('代查：名册里写登录在哪台', gi.auth.via === '甲机' && !gi.auth.loggedIn && gi.tools[0].on && !gi.error, gi);
+    const roster = ais.roster({ own: [], mcps: guest.items(), notes: [], plugins: [], login: {}, colab: {}, has: () => false, models: [], hidden: [], sees: () => false, quota: () => null, off: () => 0, bots: [], devices: [], me: 'x' }).find(x => x.id === 'm-a'); ok('代查：算能用', roster.tone === 'ok' && roster.via === '甲机', roster);
+    ok('代查：调得动，凭证没过来', await guest.run({ action: 'call', server: '甲', tool: 'look', args: {} }, '老克') === '好，***' && !fs.existsSync(path.join(root, 'guest.json')) && JSON.parse(fs.readFileSync(path.join(root, 'owner.json'), 'utf8'))['m-a'].last.who === '老克（乙机）');
+    owner.set('m-a', 'look', false); let e2 = await why(() => guest.run({ action: 'call', tool: 'look' })); ok('代查：那台关了的，这台用不了，也开不了', /甲机 上.*没开/.test(e2) && /甲机/.test(await why(async () => guest.set('m-a', 'look', true))), e2);
+    ok('代查：列出来写着没开', JSON.parse(await guest.run({ action: 'list' }))[0].off.join() === 'look'); owner.set('m-a', 'look', true);
+    ok('代查：地址不一样、不是登录的那种，不答', /没登录/.test(await why(() => owner.answer({ op: 'tools', id: 'm-a', url: 'https://evil.example/mcp' }))) && /没登录/.test(await why(() => guest.answer({ op: 'tools', id: 'm-a', url: d.url }))));
+    door.close(); peer.lan.port = 1; e2 = await why(() => guest.run({ action: 'call', tool: 'look' })); await why(() => guest.look(d)); ok('代查：那台没开，说清楚登录在哪', /登录在 甲机/.test(e2) && /连不上/.test(guest.items()[0].error), e2);
+    two.on = false; ok('代查：哪台都没登录，还是叫用户登录', /点登录/.test(await why(() => guest.run({ action: 'call', tool: 'look' }))));
+  }
+
   S.live.clear(); S.dead = true; e = await why(call); ok('续不上：叫用户重新登录', /重新登录/.test(e), e); S.dead = false;
   n = S.hits.length; ok('没登录：不去敲那头的门', /AI/.test(await why(call)) && S.hits.length === n);
   await login(); const last = await auth.token(d), ref = auth.secrets('m-a')[1]; await auth.drop('m-a'); ok('移出：告诉那头作废，这台删干净', S.revoked.includes(ref) && !box['m-a'] && last && marks > 0);
@@ -132,7 +150,7 @@ async function browser(link) {
     Notification: class { static isSupported() { return false; } }, BrowserWindow: {}, dialog: {}, Tray: {}, Menu: {}, nativeImage: {}, powerSaveBlocker: {},
   }, opened = [];
   const req = Module.createRequire(MAIN), mod = { exports: {} };
-  vm.compileFunction(fs.readFileSync(MAIN, 'utf8') + '\n;module.exports = { setEngine: e => { engine = e; }, redact, mcpApi, ownMcps, savedKey, githubPath };', ['require', 'module', 'exports', '__filename', '__dirname', 'process', 'console'], { filename: MAIN })(
+  vm.compileFunction(fs.readFileSync(MAIN, 'utf8') + '\n;module.exports = { setEngine: e => { engine = e; }, redact, mcpApi, ownMcps, savedKey, githubPath, askedFrom };', ['require', 'module', 'exports', '__filename', '__dirname', 'process', 'console'], { filename: MAIN })(
     id => (id === 'electron' ? electron : req(id)), mod, mod.exports, MAIN, SRC, { env: {}, argv: [], platform: process.platform, pid: process.pid }, { log() {}, error() {} });
   const X = mod.exports; X.setEngine({ runnableModels: () => [], knownModels: () => [], setOwn: async () => {}, setKey() {}, refreshModels: async () => true, vendors: () => ({}), canSee: () => false, readMessages: () => [], quotaAsks: () => ({}) });
   const run = async (op, a) => { const v = await handlers.ais(null, op, a); if (!v.ok) throw new Error(v.error); return v.value; }, at = async id => (await run('view')).items.find(x => x.id === id);
@@ -141,7 +159,17 @@ async function browser(link) {
   ok('接：不用填 key，开了浏览器就返回，名册里写着在等', l.waiting && opened.length === 1 && i.web && i.login.active && !i.loggedIn && i.state === '等浏览器授权' && i.tone === 'off', i);
   await run('page', { id: l.id }); ok('登录页关了能再开', opened[1] === opened[0]);
   await run('cancel', { id: l.id }); i = await at(l.id); ok('取消：还在名册里，能再登录', i?.state === '没登录' && !i.login && !i.loggedIn);
+  // 别台登着：走登记里的地址去问那台
+  const box2 = [], door2 = link.serve({ key: () => 'kb', onEvent() {}, onAsk: async q => { box2.push(q); return q.op === 'tools' ? { tools: [{ name: 'execute', what: '什么都能干', read: false, on: true }], last: null } : '乙机查到的'; }, port: 0, host: '127.0.0.1' }); await until(() => door2.port);
+  fs.mkdirSync(path.join(data, 'devices'), { recursive: true }); const devAt = path.join(data, 'devices', 'bbbb2222.json');
+  fs.writeFileSync(devAt, JSON.stringify({ id: 'bbbb2222', name: '乙机', lastSeen: new Date().toISOString(), outside: [l.id], lan: { ips: ['127.0.0.1'], port: door2.port, key: 'kb' } }));
+  await at(l.id); ok('别台登着：这台显示能用，写着登录在哪', await until(async () => (i = await at(l.id)).tools.length === 1) && i.tone === 'ok' && i.via === '乙机' && !i.loggedIn && !i.state, i);
+  ok('别台登着：别的 AI 在这台照样能调', await X.mcpApi.outside({ who: 'Codex', action: 'call', tool: 'execute', args: { a: 1 } }) === '乙机查到的' && box2.at(-1).args.a === 1 && box2.at(-1).from === 'aaaa1111' && /乙机/.test((await X.mcpApi.ais({ only: '工具' }))[0].how) && /乙机/.test(await why(() => run('tool', { id: l.id, name: 'execute', on: false }))), box2);
+  door2.close(); fs.rmSync(devAt); i = await at(l.id); ok('那台登出了：回到没登录', i.state === '没登录' && !i.via && !i.tools.length, i);
   act = 'yes'; await run('login', { id: l.id }); ok('登录：点完允许自己连上，工具出来了', await until(async () => (i = await at(l.id)).tone === 'ok' && i.tools.length === 1 && i.loggedIn && !i.login), i);
+  // 这台登着：别台来问就答，记下是谁从哪台问的
+  fs.mkdirSync(path.join(data, 'devices'), { recursive: true }); const dev = o => fs.writeFileSync(path.join(data, 'devices', 'bbbb2222.json'), JSON.stringify({ id: 'bbbb2222', name: '乙机', lastSeen: new Date().toISOString(), ...o })); dev({});
+  const q = { type: 'outside', from: 'bbbb2222', id: l.id, url: X.ownMcps()[0].url }; ok('别台来问：给工具单、代它调', (await X.askedFrom({ ...q, op: 'tools' })).tools[0].on === true && await X.askedFrom({ ...q, op: 'call', tool: 'look', args: {}, who: '小测' }) === '好，***' && (await at(l.id)).last.who === '小测（乙机）' && /不认得/.test(await why(async () => X.askedFrom({ ...q, type: 'other' }))));
   const tok = [...S.live.keys()].pop(), files = fs.readdirSync(user).filter(f => fs.statSync(path.join(user, f)).isFile()).map(f => fs.readFileSync(path.join(user, f), 'utf8')).join('\n');
   ok('凭证：不在界面数据里、不明文落盘、不进会同步的那条、进记录前遮掉', !JSON.stringify(await run('view')).includes(tok) && !files.includes(tok) && !/tok-|ref-/.test(X.savedKey(l.id)) && JSON.parse(X.savedKey(l.id)).login === true && X.redact(`用 ${tok}`) === '用 ***', X.savedKey(l.id));
   ok('别的 AI 能调；名册里说能用', await X.mcpApi.outside({ who: 'Codex', action: 'call', tool: 'look', args: {} }) === '好，***' && (await X.mcpApi.ais({ only: '工具' }))[0].usable === '能用');

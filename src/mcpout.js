@@ -2,6 +2,7 @@
 // 地址和 key 存成一条（main.js 的 saveKey，编号 m-…：系统加密，跟着口令同步）。能网页登录的不存 key，记一笔 login，凭证在这台的 outside-auth.json（mcpauth.js）。
 // 哪些工具让用只记在这台（userData/outside.json），开关那一格用系统加密：有的 bot 写得到这个文件夹，不能让它给自己开权限。
 // 默认只开服务自己说「只读」的，别的要用户在「AI」页点亮。
+// 登录在别台的（12-27 用户：两边不能共享吗）：凭证不能两台共用，续一次旧的就作废，所以请登录的那台代查。让用哪些工具听那台的，这台改不了。
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -152,9 +153,10 @@ const TOOL = {
 };
 
 /** seal / unseal：给开关上锁的（主程序用系统加密）。file()：这台记权限的文件；conns()：接着的 [{ id, name, url, key, login }]；changed()：界面该重画了
- * auth：网页登录的那几家问它 { token(d, 旧的), want(d, 权限), view(d), secrets(d) } */
-function make({ file, conns, fetch, seal, unseal, auth, changed = () => {}, now = () => new Date().toISOString() }) {
-  const live = new Map(), full = new Map(), err = new Map();
+ * auth：网页登录的那几家问它 { token(d, 旧的), want(d, 权限), view(d), secrets(d) }
+ * away(c)：这一家登录在别的哪台 → { id, name, ask(要问的) }，没有给 null */
+function make({ file, conns, fetch, seal, unseal, auth, away = () => null, changed = () => {}, now = () => new Date().toISOString() }) {
+  const live = new Map(), full = new Map(), err = new Map(), far = new Map();
   const read = () => { try { const v = JSON.parse(fs.readFileSync(file(), 'utf8')); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; } };
   function put(id, patch) {
     const all = read(); all[id] = { ...all[id], ...patch };
@@ -169,9 +171,24 @@ function make({ file, conns, fetch, seal, unseal, auth, changed = () => {}, now 
     if (last.id !== id || last.text !== rec.on) { let on = {}; try { const v = JSON.parse(unseal(rec.on)); if (v.id === id) on = v.on || {}; } catch { /* 不是我锁的 */ } last = { id, text: rec.on, on }; }
     return last.on;
   };
-  const isOn = (id, rec, t) => { const on = picked(id, rec); return Object.hasOwn(on, t.name) ? on[t.name] === true : t.read; };
+  const isOn = (id, rec, t) => { if ('on' in t) return t.on; const on = picked(id, rec); return Object.hasOwn(on, t.name) ? on[t.name] === true : t.read; };
+  /** 这台没登录、别台登录了：是哪台 */
+  const via = c => (c.login && !auth.view(c).loggedIn && away(c)) || null;
+  async function askFar(c, p, body) {
+    try { return await p.ask({ ...body, id: c.id, url: c.url }); }
+    catch (e) { throw new Error(e.off ? `${c.name} 登录在 ${p.name}，现在连不上那台` : `${p.name} 上：${e.message}`); }
+  }
+  async function lookFar(c, p) {
+    far.set(c.id, { ...(far.get(c.id)?.from === p.id ? far.get(c.id) : { tools: [], last: null }), from: p.id, at: Date.now() });
+    try {
+      const v = await askFar(c, p, { op: 'tools' }), tools = (Array.isArray(v?.tools) ? v.tools : []).filter(t => typeof t?.name === 'string' && t.name).map(t => ({ name: t.name, what: String(t.what || ''), schema: t.schema || { type: 'object' }, read: t.read === true, on: t.on === true }));
+      far.set(c.id, { from: p.id, at: Date.now(), tools, last: v.last || null }); err.delete(c.id);
+      return tools;
+    } catch (e) { err.set(c.id, e.message); throw e; } finally { changed(); }
+  }
   /** 重新要一遍工具单 */
   async function look(c) {
+    const p = via(c); if (p) return lookFar(c, p);
     try {
       const tools = await link(c).tools();
       full.set(c.id, tools); err.delete(c.id);
@@ -186,7 +203,7 @@ function make({ file, conns, fetch, seal, unseal, auth, changed = () => {}, now 
     if (!c) throw new Error(`${n ? '没有这一家' : 'server 写清是哪一家'}：${all.map(x => x.name).join('、')}`);
     return c;
   };
-  const toolsOf = async c => (link(c), full.get(c.id)) || look(c);
+  const toolsOf = async c => (!via(c) && (link(c), full.get(c.id))) || look(c);   // 别台的每次都问：开关可能刚改过
   async function list(a) {
     if (!a.server) {
       const out = [];
@@ -202,12 +219,14 @@ function make({ file, conns, fetch, seal, unseal, auth, changed = () => {}, now 
   async function run(a = {}, who = '') {
     if (a.action === 'list') return list(a);
     if (a.action !== 'call') throw new Error('action 写 list 或 call');
-    const c = need(a.server), tools = await toolsOf(c), t = tools.find(x => x.name === a.tool);
-    if (!t) throw new Error(`${c.name} 没有「${a.tool || ''}」这个工具：${tools.slice(0, 40).map(x => x.name).join('、')}`);
-    if (!isOn(c.id, read()[c.id], t)) throw new Error(`「${t.name}」用户没开。要用就请用户在 Mass 的「AI」页选 ${c.name}，把它点亮`);
+    const c = need(a.server), p = via(c);
     let args = a.args ?? {};
     if (typeof args === 'string') try { args = JSON.parse(args); } catch { throw new Error('args 要是一个对象'); }
     if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('args 要是一个对象');
+    if (p) return String(await askFar(c, p, { op: 'call', tool: String(a.tool || ''), args, who }));
+    const tools = await toolsOf(c), t = tools.find(x => x.name === a.tool);
+    if (!t) throw new Error(`${c.name} 没有「${a.tool || ''}」这个工具：${tools.slice(0, 40).map(x => x.name).join('、')}`);
+    if (!isOn(c.id, read()[c.id], t)) throw new Error(`「${t.name}」用户没开。要用就请用户在 Mass 的「AI」页选 ${c.name}，把它点亮`);
     let fine = false;
     try {
       const r = await link(c).call(t.name, args), text = (c.login ? auth.secrets(c) : [c.key]).filter(Boolean).reduce((t, k) => t.split(k).join('***'), words(r));
@@ -216,19 +235,34 @@ function make({ file, conns, fetch, seal, unseal, auth, changed = () => {}, now 
       return text;
     } finally { put(c.id, { last: { at: now(), who: clip(who, 30), tool: t.name, ok: fine } }); changed(); }
   }
+  /** 别台来问的。只答网页登录、这台真登着的；让用哪些工具照样看这台的开关。who 写成「谁（哪台）」 */
+  async function answer(q, who) {
+    const c = conns().find(x => x.login && x.id === q?.id && x.url === q.url);
+    if (!c || !auth.view(c).loggedIn) throw new Error('这一家没登录');
+    if (q.op === 'tools') { const tools = await look(c), rec = read()[c.id]; return { tools: tools.map(t => ({ ...t, on: isOn(c.id, rec, t) })), last: rec?.last || null }; }
+    if (q.op === 'call') return run({ action: 'call', server: c.id, tool: q.tool, args: q.args }, who);
+    throw new Error('不认得要做什么');
+  }
   return {
-    on: () => conns().length > 0, look, run,
+    on: () => conns().length > 0, look, run, answer,
+    /** 这台登着哪几家：登记出去，别台好来问 */
+    mine: () => conns().filter(c => c.login && auth.view(c).loggedIn).map(c => c.id),
     /** 名册里的样子 */
     items: () => {
       const all = read();
-      return conns().map(c => { const rec = all[c.id] || {}, tools = rec.tools || []; return { id: c.id, name: c.name, url: new URL(c.url).origin, error: err.get(c.id) || '', auth: c.login ? { ...auth.view(c), github: isGitHub(c.url) } : null, tools: tools.map(t => ({ ...t, on: isOn(c.id, rec, t) })), last: rec.last || null }; });
+      return conns().map(c => {
+        const p = via(c), f = p && far.get(c.id), rec = p ? { tools: f?.tools, last: f?.last } : all[c.id] || {}, tools = rec.tools || [];
+        if (p && (f?.from !== p.id || Date.now() - f.at > 60e3)) lookFar(c, p).catch(() => {});   // 先照手上的画，问到了会再画一遍
+        return { id: c.id, name: c.name, url: new URL(c.url).origin, error: err.get(c.id) || '', auth: c.login ? { ...auth.view(c), github: isGitHub(c.url), via: p?.name || '' } : null, tools: tools.map(({ schema, ...t }) => ({ ...t, on: isOn(c.id, rec, t) })), last: rec.last || null };
+      });
     },
     set(id, name, on) {
+      const c = conns().find(x => x.id === id), p = c && via(c); if (p) throw new Error(`这些开关在 ${p.name} 上点`);
       const rec = read()[id], t = rec?.tools?.find(x => x.name === name);
       if (!t) throw new Error('没有这个工具');
       put(id, { on: seal(JSON.stringify({ id, on: { ...picked(id, rec), [name]: on === true } })) }); changed();
     },
-    drop(id) { live.delete(id); full.delete(id); err.delete(id); const all = read(); delete all[id]; fs.writeFileSync(file(), JSON.stringify(all, null, 2)); },
+    drop(id) { live.delete(id); full.delete(id); err.delete(id); far.delete(id); const all = read(); delete all[id]; fs.writeFileSync(file(), JSON.stringify(all, null, 2)); },
   };
 }
 /** 存之前试一下：通了返回工具单 */
