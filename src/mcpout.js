@@ -17,7 +17,6 @@ const KNOWN = [
   { id: 'buffer', name: 'Buffer', url: 'https://mcp.buffer.com/mcp' },
   { id: 'tally', name: 'Tally', url: 'https://api.tally.so/mcp' },
   { id: 'meshy', name: 'Meshy', url: 'https://mcp.meshy.ai/mcp' },
-  { id: 'leonardo', name: 'Leonardo', url: 'https://mcp.leonardo.ai/v2/mcp' },
   { id: 'krea', name: 'Krea', url: 'https://api.krea.ai/mcp' },
 ];
 /** Buffer 只许存草稿，发由用户自己在 Buffer 里点（12-27 用户）。它没说草稿和「现在就发」一起填听谁的，所以带了发布方式的不送出去 */
