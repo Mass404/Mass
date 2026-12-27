@@ -26,9 +26,9 @@ let threw = ''; try { kb.note(d, { text: '可以放链接了', where: '小黑盒
 ok(/原话/.test(threw), '没有用户原话不能写规矩');
 ok(/规矩/.test(kb.note(d, { text: '填好的发布页留着给用户看，不要填一个关一个', where: '小黑盒', section: '规矩', said: '填完的要留在给我看的' })), '带用户原话能记规矩');
 ok(/## 规矩\n- 不放 Steam 链接\n- 填好的发布页留着给用户看，不要填一个关一个（\d\d-\d\d 用户原话：「填完的要留在给我看的」）/.test(fs.readFileSync(path.join(d, 'kb/平台/小黑盒.md'), 'utf8')), '规矩行标着用户原话');
-ok(/装备「填 X」/.test(kb.note(d, { text: '填 X 时首行限 120 字', section: '坑' }, gear)), '按装备名找到装备');
-ok(/## 坑\n- 填 X 时首行限 120 字/.test(fs.readFileSync(gear[0].path, 'utf8')), '装备文件补出坑节');
-ok(/装备「填 X」/.test(kb.note(d, { text: 'X 图片最多 4 张', where: 'publish-x', section: '做法' }, gear)), 'where 给装备 id');
+ok(/技能「填 X」/.test(kb.note(d, { text: '填 X 时首行限 120 字', section: '坑' }, gear)), '按技能名找到技能');
+ok(/## 坑\n- 填 X 时首行限 120 字/.test(fs.readFileSync(gear[0].path, 'utf8')), '技能文件补出坑节');
+ok(/技能「填 X」/.test(kb.note(d, { text: 'X 图片最多 4 张', where: 'publish-x', section: '做法' }, gear)), 'where 给技能编号');
 ok(/收件箱/.test(kb.note(d, { text: '某个和谁都不沾边的经验' })), '找不到家进收件箱');
 ok(fs.readFileSync(path.join(d, 'kb/收件箱.md'), 'utf8').includes('- 某个和谁都不沾边的经验'), '收件箱里有');
 threw = ''; try { kb.note(d, { text: 'x', where: '不存在的页' }); } catch (e) { threw = e.message; }

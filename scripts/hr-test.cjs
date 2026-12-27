@@ -19,7 +19,7 @@ json(path.join(data, 'devices', `${FAR.id}.json`), { id: FAR.id, name: FAR.name,
 let n = 0;
 const file = (id, name) => path.join(data, 'bots', id, name);
 const addBot = (id, name, on = ME, extra = {}) => {
-  json(file(id, 'bot.json'), { id, name, duty: `${name}的职责`, workdir: '', model: 'ocgo/x', allow: [], createdAt: new Date(Date.UTC(2026, 10, 1, 0, ++n)).toISOString(), ...extra });
+  json(file(id, 'bot.json'), { id, name, rules: `${name}的职责`, workdir: '', model: 'ocgo/x', allow: [], createdAt: new Date(Date.UTC(2026, 10, 1, 0, ++n)).toISOString(), ...extra });
   json(file(id, 'place.json'), { device: on.id, name: on.name });
   fs.writeFileSync(file(id, 'MEMORY.md'), '');
 };
@@ -95,9 +95,9 @@ async function main() {
   A.tick(); await sleep(300);
   ok('停用期间定时不跑', !prompts.includes('老克') && !A.active.size);
   const b = bot('ke');
-  await ipc('bots:update', 'ke', { name: '老克', duty: '改了职责', model: 'ocgo/y', allow: [], workdir: '', device: ME.id });
+  await ipc('bots:update', 'ke', { name: '老克', rules: '改了职责', model: 'ocgo/y', allow: [], workdir: '', device: ME.id });
   ok('停用的人照样能改卡片，存完还是停用', bot('ke').paused && bot('ke').duty === '改了职责');
-  ok('停用的不能设成主管', /复工/.test(await errOf(() => ipc('bots:update', 'ke', { name: '老克', duty: b.duty, model: b.model, allow: [], workdir: '', device: ME.id, lead: true }))));
+  ok('停用的不能设成主管', /复工|启用|打开/.test(await errOf(() => ipc('bots:update', 'ke', { name: '老克', model: b.model, allow: [], workdir: '', device: ME.id, lead: true }))));
 
   // ---- 复工
   await ipc('bots:patch', ['ke', 'far'], { paused: false });
@@ -112,7 +112,7 @@ async function main() {
   r = await ipc('bots:patch', ['write'], { paused: true });
   ok('正在干活：不能停用', !r.done && /正在干活/.test(r.failed[0]) && !bot('write').paused);
   ok('正在干活：不能换电脑', /正在干活/.test((await ipc('bots:patch', ['write'], { device: FAR.id })).failed[0]));
-  ok('正在干活：不能离职', /正在干活/.test(await errOf(() => ipc('bots:remove', 'write'))));
+  ok('正在干活：不能删', /正在干活/.test(await errOf(() => ipc('bots:remove', 'write'))));
   free(); hold = null;
   await until(() => !A.active.size, '写手做完');
   await sleep(200);
@@ -124,28 +124,23 @@ async function main() {
   const l = await ipc('bots:copy', 'lead');
   ok('复制主管：不会多出一个主管', !l.lead && A.store.list(data).filter(x => x.lead).length === 1);
   await ipc('bots:remove', c.id);
-  ok('离职：进回收站', !fs.existsSync(file(c.id, 'bot.json')) && fs.readdirSync(path.join(data, '回收站', 'bots')).length === 1);
+  ok('删除：进回收站', !fs.existsSync(file(c.id, 'bot.json')) && fs.readdirSync(path.join(data, '回收站', 'bots')).length === 1);
 
-  // ---- 岗位
-  require('../src/posts').ensure(data);   // 真的是启动时摆的
-  ok('启动就摆好固定房间的岗位', ['code', 'art', 'plan', 'test', 'editorial', 'publishing'].every(r => require('../src/posts').list(data).some(p => p.room === r)));
-  await ipc('posts:save', { project: 'Mass', name: '程序', job: 'coder' });   // 项目自己加的岗：只做这个项目
-  const list = await ipc('posts:list'), mass = list.find(p => p.label === 'Mass 程序');
-  await ipc('posts:assign', mass.id, 'ke');
-  ok('安排上岗：花名册和楼里都认', (await ipc('bots:list')).find(b => b.id === 'ke').post.label === 'Mass 程序' && (await seat('ke')).post === mass.id);
-  ok('主管不上项目的岗', /主管/.test(await errOf(() => ipc('posts:assign', mass.id, 'lead'))));
-  const sol = await ipc('projects:save', { name: 'SOL', dirs: [] });
-  ok('别的项目的活派不给他', /Mass 程序.*不接 SOL.*程序室/.test(await errOf(async () => A.mcpApi.send({ bot: '老克', task: '改点东西', project: 'SOL', from: '测试' }))));
-  ok('主管看得到缺人的岗位', /缺人的岗位.*编辑部 主笔/.test(A.colleaguesText('lead')) && !/缺人的岗位/.test(A.colleaguesText('ke')));
-  await ipc('posts:assign', mass.id, '');
-  ok('下岗', !(await ipc('bots:list')).find(b => b.id === 'ke').post);
+  // ---- 标签、规矩、技能
+  await ipc('bots:patch', ['ke'], { label: '主笔' });
+  ok('点一下换标签：花名册和工位都认', (await ipc('bots:list')).find(b => b.id === 'ke').line === 'editorial-writer' && (await seat('ke')).label === '主笔' && (await seat('ke')).line === 'editorial-writer');
+  ok('主笔不能换成免费档', /免费档/.test((await ipc('bots:patch', ['ke'], { model: 'gemini/x' }).catch(e => ({ failed: [e.message.includes('没有这个模型') ? '免费档' : e.message] }))).failed[0]));
+  ok('主管看得到什么活找谁，别人看不到', /写代码找程序/.test(A.colleaguesText('lead')) && !/写代码找程序/.test(A.colleaguesText('ke')) && /老克/.test(A.colleaguesText('lead')));
+  ok('技能：点一下加上，再点去掉', (await ipc('skills:use', 'devlog', 'ke', true)).includes('devlog') && (await ipc('bots:list')).find(b => b.id === 'ke').skills.includes('devlog') && !(await ipc('skills:use', 'devlog', 'ke', false)).includes('devlog'));
+  await ipc('bots:patch', ['ke'], { label: '' });
+  ok('标签去掉', !(await ipc('bots:list')).find(b => b.id === 'ke').line);
 
-  // ---- 程序室：哪个项目都接，但要写明是哪个；同一份代码一次一个人
+  // ---- 写代码的：哪个项目都接，但要写明是哪个；同一份代码一次一个人
   addBot('p1', '小主', ME); addBot('p2', '小程', ME);
-  const one = fs.mkdtempSync(path.join(root, 'sol-')), solo = await ipc('projects:save', { id: sol.id, name: 'SOL', dirs: [one] }), other = await ipc('projects:save', { name: '另一个', dirs: [] });
-  await ipc('posts:assign', 'code-lead', 'p1'); await ipc('posts:assign', 'code-coder', 'p2');
+  const one = fs.mkdtempSync(path.join(root, 'sol-')), solo = await ipc('projects:save', { name: 'SOL', dirs: [one] }), other = await ipc('projects:save', { name: '另一个', dirs: [] });
+  await ipc('bots:patch', ['p1'], { label: '主程' }); await ipc('bots:patch', ['p2'], { label: '程序' });
   ok('主管派活没说项目：退回去问', /写明是哪个/.test(await errOf(async () => A.mcpApi.send({ bot: '小主', task: '改一下', from: '测试' }))));
-  ok('同事派活没挂事：退回去问', /写明是哪个项目/.test(await errOf(async () => A.needHand(bot('p1'), ''))));
+  ok('同事派活没挂事：退回去问', /要知道是哪个项目/.test(await errOf(async () => A.needHand(bot('p1'), ''))));
   let go; hold = new Promise(res => { go = res; }); opened.length = 0;
   await A.mcpApi.send({ bot: '小主', task: '改一下', project: 'SOL', from: '测试' });
   await new Promise(res => setTimeout(res, 50));
@@ -155,11 +150,10 @@ async function main() {
   go(); hold = null; await new Promise(res => setTimeout(res, 50));
   await A.openChat('p2', false, 'SOL 怎么测'); await A.openChat('p2', false, '另一个怎么测');
   ok('聊天换了项目：换成那个项目的，前一个的文件夹收回', opened.at(-2).roots.includes(one) && opened.at(-1).post.atName === '另一个' && !opened.at(-1).roots.includes(one));
-  await ipc('posts:assign', 'code-lead', ''); await ipc('posts:assign', 'code-coder', '');
 
   // ---- 页面
   const html = fs.readFileSync(path.join(SRC, 'index.html'), 'utf8'), js = fs.readFileSync(path.join(SRC, 'hr.js'), 'utf8');
-  ok('页面载入了人事部', html.includes('<script src="hr.js">') && html.includes('<section id="hr" hidden>') && html.includes('id="hr-link"'));
+  ok('页面载入了团队页', html.includes('<script src="hr.js">') && html.includes('<section id="hr" hidden>') && html.includes('id="hr-link"'));
   ok('hr.js 不写内联 style 属性', !/style\s*=|setAttribute\(\s*['"]style/.test(js));
 }
 main().catch(e => { console.error(e); fail++; }).then(async () => {

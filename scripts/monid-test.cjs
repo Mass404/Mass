@@ -1,6 +1,6 @@
 // node scripts/monid-test.cjs —— 不连真的 Monid：用假的 fetch 看只发免费的、收费和限额怎么处理
 const fs = require('fs'), os = require('os'), path = require('path');
-const monid = require('../src/monid.js'), gear = require('../src/gear.js');
+const monid = require('../src/monid.js'), gear = require('../src/skills.js');
 let bad = 0;
 const ok = (n, c) => { console.log((c ? 'ok  ' : 'FAIL') + ' ' + n); if (!c) bad++; };
 const err = async f => { try { await f(); return ''; } catch (e) { return e.message; } };

@@ -5,7 +5,7 @@ const path = require('path');
 const crypto = require('crypto');
 const place = require('./place');
 const { redact } = require('./redact');
-const gear = require('./gear');
+const skills = require('./skills');
 const interns = require('./interns');
 
 const DEFAULT_MODEL = 'ocgo/deepseek-v4.1-flash';
@@ -18,14 +18,14 @@ function expand(dataDir, raw, doing) {
   const at = place.of(dataDir, raw.id);
   const local = place.paths(dataDir, raw, place.me());
   const workdir = local.workdir || dir;
-  const profile = gear.describe(dataDir, raw, doing);   // 职业、装备、边界、说话；duty 换成一行（职业；补充），手写的那段在 note
+  const profile = skills.describe(dataDir, raw, doing);   // 标签、规矩、常用的技能；duty 是给人看的一行（标签加头几条规矩）
   return {
     ...raw,
-    note: profile.note,
+    label: profile.label,
     duty: profile.line,
     profile,
-    post: profile.post,   // 在哪个岗（posts.js），没上岗是 null
-    dutyText: gear.promptText(profile),
+    post: profile.post,   // 标签对上了哪一行（posts.js），对不上是 null
+    dutyText: skills.promptText(profile),
     model: raw.model || DEFAULT_MODEL,
     ...(interns.isFree(raw.model) ? { intern: true, fallback: '' } : {}),   // 免费档 = 实习生，没有候补（interns.js）
     dir,
@@ -51,7 +51,7 @@ function readBots(dataDir) {
     .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
 }
 
-/** at：专业办公室的人这次做哪个项目（见 gear.describe） */
+/** at：做手艺活的人这次做哪个项目（见 skills.describe） */
 function get(dataDir, id, at) {
   const file = path.join(botsDir(dataDir), id, 'bot.json');
   if (!/^[a-z0-9-]+$/.test(id) || !fs.existsSync(file)) throw new Error(`没有这个 bot：${id}`);
@@ -68,9 +68,9 @@ function clean(input, here = true) {
   if (!model) throw new Error('bot 要选一个模型');
   const allow = [...new Set((Array.isArray(input.allow) ? input.allow : []).map(p => String(p).trim()).filter(Boolean))];
   const ids = v => [...new Set((Array.isArray(v) ? v : []).map(x => String(x).trim()).filter(x => /^[a-z0-9-]+$/.test(x)))];
-  // duty 存的是手写的「补充」；职业、加卸的装备、边界、说话都是编号
+  // label 是一个词，规矩一行一条；常用的技能只记编号
   const effort = String(input.effort || '').trim();
-  const out = { name, duty: String(input.note ?? input.duty ?? '').trim(), jobs: ids(input.jobs), gearAdd: ids(input.gearAdd), gearOff: ids(input.gearOff), limits: ids(input.limits), talk: ids(input.talk), workdir, model, allow };
+  const out = { name, label: String(input.label ?? '').replace(/\s+/g, ' ').trim().slice(0, 12), rules: String(input.rules ?? '').split('\n').map(s => s.trim()).filter(Boolean).join('\n'), skills: ids(input.skills), workdir, model, allow };
   if (/^[a-z0-9-]+$/.test(effort)) out.effort = effort;   // 思考强度：不设/空着就照旧，运行时按模型真实支持的档位传
   if (input.lead) out.lead = true;
   return out;
@@ -115,8 +115,8 @@ function update(dataDir, id, input) {
   const moved = !!me && !!input.device && String(input.device) !== old.device;
   if (moved) place.checkTarget(dataDir, String(input.device));
   const here = moved ? [me, place.EVERYWHERE].includes(String(input.device)) : old.here;
-  const fields = clean(input, here);
-  const raw = { id, ...fields, ...(was.paused ? { paused: true } : {}), ...(was.fallback ? { fallback: was.fallback } : {}), createdAt: old.createdAt };   // 停用只在人事部改，编辑框存的时候照旧
+  const fields = clean({ label: was.label, rules: was.rules, skills: was.skills, ...input }, here);   // 没给的照旧
+  const raw = { id, ...fields, ...(was.paused ? { paused: true } : {}), ...(was.fallback ? { fallback: was.fallback } : {}), createdAt: old.createdAt };   // 停用只在团队页改，编辑框存的时候照旧
   if (raw.paused && raw.lead) throw new Error('停用的 bot 不能当主管，先复工');
   const inBotJson = here && place.inBotJson(dataDir, id);
   if (!inBotJson) Object.assign(raw, { workdir: was.workdir || '', allow: was.allow || [] });
@@ -129,8 +129,8 @@ function update(dataDir, id, input) {
   return get(dataDir, id);
 }
 
-// 人事部：只改给了的那几项（换模型和思考强度、换电脑、停用 / 复工），别的一概不碰，所以绑在别台的也能改
-function patch(dataDir, id, { model, effort, device, paused, fallback } = {}) {
+// 团队页：只改给了的那几项（换模型和思考强度、换电脑、停用 / 复工），别的一概不碰，所以绑在别台的也能改
+function patch(dataDir, id, { model, effort, device, paused, fallback, label } = {}) {
   const old = get(dataDir, id);
   const file = path.join(old.dir, 'bot.json');
   const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -146,6 +146,7 @@ function patch(dataDir, id, { model, effort, device, paused, fallback } = {}) {
   }
   if (effort !== undefined) { if (/^[a-z0-9-]+$/.test(effort)) raw.effort = effort; else delete raw.effort; }   // 空着 = 默认
   if (fallback !== undefined) { if (fallback) raw.fallback = String(fallback); else delete raw.fallback; }   // 候补模型（standin.js）
+  if (label !== undefined) raw.label = String(label || '').replace(/\s+/g, ' ').trim().slice(0, 12);
   if (paused === true) raw.paused = true;
   if (paused === false && raw.paused) {
     delete raw.paused;
@@ -158,7 +159,28 @@ function patch(dataDir, id, { model, effort, device, paused, fallback } = {}) {
   return get(dataDir, id);
 }
 
-// 复制一个：职业、装备、模型、边界、路径、在哪台都一样；记忆、对话、定时不带，也不当主管。bot 之间按名字找人，名字不能重
+/** 在对话里定规矩：加一条、去掉一条。去掉时给原话或能认出是哪条的一段 */
+function rule(dataDir, id, { add, drop } = {}) {
+  const file = path.join(get(dataDir, id).dir, 'bot.json'), raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  let list = skills.rulesOf(raw);
+  const said = [], one = t => redact(String(t || '')).replace(/\s+/g, ' ').trim();
+  if (one(drop)) {
+    const hit = list.filter(r => r === one(drop)).concat(list.filter(r => r !== one(drop) && r.includes(one(drop))));
+    if (!hit.length) throw new Error(`没有这条规矩：${one(drop)}`);
+    if (hit.length > 1 && hit[0] !== one(drop)) throw new Error(`对上了 ${hit.length} 条，说清楚是哪条：${hit.join(' / ')}`);
+    list = list.filter(r => r !== hit[0]); said.push(`去掉了：${hit[0]}`);
+  }
+  if (one(add)) {
+    if (one(add).length > 200) throw new Error('一条规矩写短点，200 字以内，一条一个意思');
+    if (!list.includes(one(add))) list.push(one(add));
+    said.push(`记下了：${one(add)}`);
+  }
+  if (!said.length) throw new Error('写明要加哪条（add）或去掉哪条（drop）');
+  fs.writeFileSync(file, JSON.stringify({ ...raw, rules: list.join('\n') }, null, 2));
+  return said.join('；');
+}
+
+// 复制一个：标签、规矩、技能、模型、路径、在哪台都一样；记忆、对话、定时不带，也不当主管。bot 之间按名字找人，名字不能重
 function copy(dataDir, id) {
   const old = get(dataDir, id), names = new Set(list(dataDir).map(b => b.name));
   const { lead, paused, ...raw } = JSON.parse(fs.readFileSync(path.join(old.dir, 'bot.json'), 'utf8'));
@@ -194,7 +216,6 @@ function memory(dataDir, id) {
 function remove(dataDir, id) {
   const bot = get(dataDir, id);
   if (bot.lead) throw new Error('主管不能删：先把别的 bot 设成主管');
-  require('./posts').leave(dataDir, id);   // 岗位空出来
   const bin = path.join(dataDir, '回收站', 'bots');
   fs.mkdirSync(bin, { recursive: true });
   const to = path.join(bin, `${id}-${new Date().toISOString().replace(/[:.]/g, '-')}`);
@@ -206,7 +227,7 @@ function remove(dataDir, id) {
   return { id, name: bot.name, to };
 }
 
-module.exports = { list, get, create, update, patch, copy, remove, allowFolder, memory, DEFAULT_MODEL };
+module.exports = { list, get, create, update, patch, rule, copy, remove, allowFolder, memory, DEFAULT_MODEL };
 
 // ---------------------------------------------------------------- 定时
 // bots/<编号>/schedules.json：[{ id, what, every: hour|day|weekday|week, at: "HH:MM", day: 0-6（每周几，0=周日）, createdAt, lastRun }]

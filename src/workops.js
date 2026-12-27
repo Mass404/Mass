@@ -13,7 +13,7 @@ function ensureBrand(dir) {
   if (!projects.projects(dir).some(p => require('./posts').roomOf(p).room === 'editorial')) projects.saveProject(dir, { name: '厂牌', dirs: [], scope: '宣发' });
 }
 
-/** opts.changed(ref, 改之前的事)：要求、步骤变了，主进程据此告诉正在做的人；opts.nameOf(岗位)：流程模板里的岗位现在是谁 */
+/** opts.changed(ref, 改之前的事)：要求、步骤变了，主进程据此告诉正在做的人；opts.nameOf(哪一行)：流程模板里的这一步现在归谁 */
 function make(dataDir, opts = {}) {
   const d = () => (typeof dataDir === 'function' ? dataDir() : dataDir);
   const ref = workId => { const f = projects.find(d(), String(workId)); return { project: f.project.id, id: f.work.id }; };

@@ -1,7 +1,7 @@
-// 「工具」页的两个架子：工具箱（外面找到的）、插件（自己的）。左边一样一行，右边选中的那样。数据和规矩在 toolbox.js。
+// 「工具」页的三个架子：技能（固定做法，所有 bot 共用）、工具箱（外面找到的）、插件（自己的）。左边一样一行，右边选中的那样。技能在 skills.js，另外两个的数据和规矩在 toolbox.js。
 (() => {
   const page = $('#box'), run = (op, a) => call(window.mass.toolbox(op, a));
-  let data = null, tab = 'items', at = '', form = null, pageNo = { main: 0, text: 0 }, q = '', kind = '', busy = false, armed = false;
+  let data = null, tab = 'skills', at = '', form = null, pageNo = { main: 0, text: 0 }, q = '', kind = '', busy = false, armed = false;
   const opt = (v, t, cur) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(t)}</option>`;
   const input = (name, label, value = '', more = '') => `<label>${label}<input name="${name}" autocomplete="off" value="${esc(value)}" ${more}></label>`;
   const select = (name, label, list, cur) => `<label>${label}<select name="${name}">${list.map(x => (Array.isArray(x) ? opt(x[0], x[1], cur) : opt(x, x, cur))).join('')}</select></label>`;
@@ -11,18 +11,20 @@
   const tone = u => (/^可商用/.test(u) ? 'ok' : /别进游戏|不可商用/.test(u) ? 'bad' : '');
   const projName = id => projects.find(p => p.scope === id)?.name || id;
   const has = (texts, words) => { const h = texts.join('\n').toLowerCase(); return words.every(w => h.includes(w)); };
-  const cur = () => (tab === 'items' ? data.items : data.plugins).find(x => x.id === at);
+  const cur = () => data[tab].find(x => x.id === at);
+  const text = new Map(), usersOf = id => bots.filter(b => (b.skills || []).includes(id));   // 技能全文读过一次就留着；谁常用它
   function shown() {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    if (tab === 'skills') return data.skills.filter(s => (!kind || s.group === kind) && has([s.name, s.group, s.in, s.out, ...usersOf(s.id).map(b => b.name)], words));
     if (tab === 'plugins') return data.plugins.filter(p => (!kind || p.group === kind) && has([p.name, p.group, p.what, p.how], words));
     return data.items.filter(i => (!kind || i.kind === kind) && has([i.name, i.summary, i.why, i.verdict, i.notes, i.kind, i.license, i.url, ...i.tags, ...i.projects.map(projName), i.repo?.description], words));
   }
   const row = (x, sub, right, u = '') => `<button type="button" class="cal-row rel-row${x.id === at ? ' on' : ''}${x.status === '不行' ? ' off' : ''}" data-act="pick" data-id="${esc(x.id)}"><span class="cal-dot"></span><span class="cal-t"><b>${esc(x.name)}</b><small>${esc(sub)}</small></span><span class="rel-n" data-u="${u}">${esc(right)}</span></button>`;
-  const rowOf = x => (tab === 'items' ? row(x, x.summary || x.kind, x.use, tone(x.use)) : row(x, x.what, x.own ? (x.own.job?.busy ? '在装' : x.own.state === '好了' ? '' : x.own.state) : x.here ? '' : x.others.length ? `在 ${x.others.join('、')}` : '找不到文件夹', x.here || x.others.length ? '' : 'bad'));
+  const rowOf = x => (tab === 'skills' ? row(x, x.out || x.in, usersOf(x.id).map(b => b.name).join('、')) : tab === 'items' ? row(x, x.summary || x.kind, x.use, tone(x.use)) : row(x, x.what, x.own ? (x.own.job?.busy ? '在装' : x.own.state === '好了' ? '' : x.own.state) : x.here ? '' : x.others.length ? `在 ${x.others.join('、')}` : '找不到文件夹', x.here || x.others.length ? '' : 'bad'));
 
   function drawList() {
     const el = page.querySelector('.cal-main .cal-list'), pg = page.querySelector('.cal-main .cal-pager'), rows = shown().map(rowOf);
-    el.innerHTML = rows[0] || `<p class="muted">${q || kind ? '没搜到' : tab === 'items' ? '还没记东西，点「记一样」贴个链接' : '架子空着，点「加插件」选文件夹'}</p>`;
+    el.innerHTML = rows[0] || `<p class="muted">${q || kind ? '没搜到' : tab === 'skills' ? '还没有技能' : tab === 'items' ? '还没记东西，点「记一样」贴个链接' : '架子空着，点「加插件」选文件夹'}</p>`;
     pg.hidden = true;
     if (!rows.length) return;
     const per = Math.max(1, Math.floor(el.clientHeight / (el.firstElementChild.offsetHeight || 1))), i = turn(pg, 'main', Math.ceil(rows.length / per));
@@ -34,11 +36,11 @@
       box.dataset.tab = tab;
       box.innerHTML = `<header class="cal-head"><span class="rel-tabs"></span>
         <input id="box-q" type="search" placeholder="搜名字、用途" aria-label="搜" autocomplete="off" value="${esc(q)}"></header><nav class="box-kinds"></nav>
-        <div class="cal-list"></div><footer><button type="button" class="button primary" data-act="add">${tab === 'items' ? '记一样' : '加插件'}</button><span class="muted box-n"></span>${pager('main')}</footer>`;
+        <div class="cal-list"></div><footer>${tab === 'skills' ? '' : `<button type="button" class="button primary" data-act="add">${tab === 'items' ? '记一样' : '加插件'}</button>`}<span class="muted box-n"></span>${pager('main')}</footer>`;
     }
-    box.querySelector('.rel-tabs').innerHTML = [['items', '工具箱'], ['plugins', '插件']].map(([k, name]) => `<button type="button" class="mem-kind ${k === tab ? 'on' : ''}" data-act="tab" data-tab="${k}">${name}</button>`).join('');
+    box.querySelector('.rel-tabs').innerHTML = [['skills', '技能'], ['items', '工具箱'], ['plugins', '插件']].map(([k, name]) => `<button type="button" class="mem-kind ${k === tab ? 'on' : ''}" data-act="tab" data-tab="${k}">${name}</button>`).join('');
     const all = data[tab], of = x => (tab === 'items' ? x.kind : x.group), chip = (k, name, c) => `<button type="button" class="mem-kind ${k === kind ? 'on' : ''}" data-act="kind" data-k="${esc(k)}"${c ? '' : ' disabled'}>${esc(name)}<b>${c}</b></button>`;
-    box.querySelector('.box-kinds').innerHTML = chip('', '全部', all.length) + (tab === 'items' ? data.kinds : data.groups).map(k => chip(k, k, all.filter(x => of(x) === k).length)).join('');
+    box.querySelector('.box-kinds').innerHTML = chip('', '全部', all.length) + (tab === 'items' ? data.kinds : tab === 'skills' ? data.skillGroups : data.groups).map(k => chip(k, k, all.filter(x => of(x) === k).length)).join('');
     box.querySelector('.box-n').textContent = q ? `找到 ${n} 样` : '';
     drawList();
   }
@@ -54,6 +56,9 @@
   const plugHtml = p => `<h3 class="box-title" title="${esc(p.name)}">${esc(p.name)}</h3>
       <div class="box-text">${para('', p.what)}${para('怎么用', p.how)}${p.path ? para('文件夹', p.path) : ''}${p.own ? plugState(p.own) : ''}${p.here ? '' : para('', p.path ? '这个文件夹不在了，点「改」重新选' : '这台电脑没装', 'bad')}${para('还在', p.others.join('、'))}</div>
       <footer>${p.own?.job?.busy ? '<button type="button" class="button subtle" data-act="install-stop">停下</button>' : p.own?.setup && p.own.state !== '好了' ? `<button type="button" class="button primary" data-act="install">${p.own.state === '要升级' ? '升级' : '安装'}</button>` : ''}${p.here ? `<button type="button" class="${p.own ? 'link-quiet' : 'button primary'}" data-act="open">打开文件夹</button>` : ''}<button type="button" class="link-quiet" data-act="edit">改</button><button type="button" class="link-quiet danger" data-act="del" title="只从架子上拿掉，文件夹不动">${armed ? '再点一次移出' : '移出'}</button>${pager('text')}</footer>`;
+  const skillHtml = s => `<h3 class="box-title" title="${esc(s.name)}">${esc(s.name)}</h3><div class="box-sts">${bots.filter(b => !b.intern).map(b => `<button type="button" class="mem-kind ${(b.skills || []).includes(s.id) ? 'on' : ''}" data-act="use" data-bot="${esc(b.id)}">${esc(b.name)}</button>`).join('')}</div>
+      <div class="box-text"><div class="sk-text">${text.has(s.id) ? md(text.get(s.id).trim()).replace(/^#+ (.+)$/gm, '<b>$1</b>') : ''}</div></div>
+      <footer>${pager('text')}</footer>`;
   const formEnd = ok => `<p class="error"></p><menu><i class="hr-gap"></i><button type="button" class="button subtle" data-act="back">取消</button><button class="button primary">${ok}</button></menu>`;
   const formHtml = f => (tab === 'items' ? `<form class="cal-form" data-op="save"><h3>${f.id ? `改 ${esc(f.name)}` : '记一样'}</h3>${f.id ? '<div class="box-cols"><div>' : ''}${input('url', '链接', f.url, 'placeholder="https://…"')}${input('name', f.id ? '名字' : '名字（GitHub 的不用填）', f.name)}${input('summary', '一句话：干什么用的', f.summary)}
       <div class="cal-two">${select('kind', '类别', data.kinds, f.kind || kind || '其他')}${select('status', '状态', data.statuses, f.status || '看到了')}</div><div class="cal-two">${input('license', '许可证', f.license, 'placeholder="MIT、CC BY 4.0…"')}${select('use', '能不能进游戏', [['', '按许可证判断'], ...Object.keys(data.uses)], f.useSet ? f.use : '')}</div>${f.id ? '</div><div>' : ''}
@@ -70,11 +75,17 @@
     page.classList.toggle('wide', !!form?.id && tab === 'items');   // 改：项目多，铺满整页，左右两栏
     if (form) { box.innerHTML = formHtml(form); box.querySelector(form.path !== undefined ? '[name=name]' : 'input')?.focus(); return; }
     const x = cur();
-    box.innerHTML = !x ? `<p class="muted rel-pick">${tab === 'items' ? '点左边一样看说明' : '点左边一个插件看怎么用'}</p>` : tab === 'items' ? itemHtml(x) : plugHtml(x);
+    box.innerHTML = !x ? `<p class="muted rel-pick">${tab === 'skills' ? '点左边一个看怎么做' : tab === 'items' ? '点左边一样看说明' : '点左边一个插件看怎么用'}</p>` : tab === 'skills' ? skillHtml(x) : tab === 'items' ? itemHtml(x) : plugHtml(x);
     drawText();
+    if (x && tab === 'skills' && !text.has(x.id)) window.mass.readSkill(x.id).then(r => { text.set(x.id, r.ok ? r.value : r.error); if (at === x.id) drawSide(); });
   }
   function draw() { if (data && view === 'box') { drawMain(); drawSide(); } }
-  const load = async () => { data = await run('view', {}); draw(); };
+  const load = async () => {
+    const [d] = await Promise.all([run('view', {}), readState()]);
+    text.clear();
+    data = { ...d, skills: appState.skills || [], skillGroups: [...new Set((appState.skills || []).map(s => s.group).filter(Boolean))] };
+    draw();
+  };
   const go = f => { form = f; armed = false; pageNo.text = 0; drawSide(true); drawList(); };
 
   page.innerHTML = '<div class="cal-main"></div><aside class="cal-side"></aside>';
@@ -99,6 +110,7 @@
       if (act === 'tab') { if (tab === b.dataset.tab) return; tab = b.dataset.tab; at = ''; form = null; q = kind = ''; pageNo = { main: 0, text: 0 }; drawMain(); return drawSide(true); }
       if (act === 'kind') { kind = b.dataset.k; pageNo.main = 0; return drawMain(); }
       if (act === 'pick') { at = b.dataset.id; return go(null); }
+      if (act === 'use') { b.disabled = true; await call(window.mass.useSkill(x.id, b.dataset.bot, !b.classList.contains('on'))); await loadBots(); drawSide(); return drawList(); }
       if (act === 'back') return go(null);
       if (act === 'add') { if (tab === 'items') return go({}); const p = await run('pick', {}); return p && go(p); }
       if (act === 'folder') { const p = await run('pick', {}); if (p) page.querySelector('[name=path]').value = p.path; return; }

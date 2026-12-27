@@ -149,7 +149,7 @@ function shellTools(cwd, settingsManager) {
 const text = t => ({ content: [{ type: 'text', text: t }], details: {} });
 
 // 实习生（免费档）只有这几样：自己那个文件夹的读写，和看公开网页。没有命令行，也没有 Mass 的别的工具
-// 带了出图、配音装备的多那几样 MiniMax 工具（12-22 用户定：MiniMax 实习生管出图和音频）
+// 常用出图、配音技能的多那几样 MiniMax 工具（12-22 用户定：MiniMax 实习生管出图和音频）
 const INTERN_TOOLS = ['read', 'write', 'edit', 'ls', 'web_read'];
 const internTools = intern => [defineTool({
   name: 'web_read', label: '看网页',

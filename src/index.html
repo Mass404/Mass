@@ -12,7 +12,7 @@
 <body class="g-on g-room lite">
   <aside id="side">
     <button id="inbox-link" class="nav-item"><i class="ico" data-ico="now"></i><span class="nav-label">现在</span><span id="inbox-count" class="count" hidden></span></button>
-    <button id="hr-link" class="nav-item"><i class="ico" data-ico="team"></i><span class="nav-label">人事部</span></button>
+    <button id="hr-link" class="nav-item"><i class="ico" data-ico="team"></i><span class="nav-label">团队</span></button>
     <button id="cal-link" class="nav-item"><i class="ico" data-ico="clock"></i><span class="nav-label">日历</span></button>
     <button id="brain-link" class="nav-item"><i class="ico" data-ico="brain"></i><span class="nav-label">大脑</span></button>
     <div class="side-group"><span>项目</span><button id="new-project" class="icon" title="新建项目" aria-label="新建项目"><i class="ico" data-ico="plus"></i></button></div>
@@ -64,7 +64,6 @@
         <button id="new-chat" class="icon" title="新对话" aria-label="新对话"><i class="ico" data-ico="compose"></i></button>
       </header>
       <div class="chat-body">
-        <section id="deeds" hidden></section>
         <div id="log" class="log"></div>
         <aside id="panel" class="memory" hidden>
           <div id="panel-schedules">
@@ -135,49 +134,21 @@
     </section>
   </main>
 
-  <dialog id="bot-dialog" class="bag-dlg">
+  <dialog id="bot-dialog">
     <form method="dialog" id="bot-form">
-      <h2 id="bot-dialog-title" class="bd-title"></h2>
-      <div class="bd-tabs" role="tablist"><button type="button" class="bd-tab" data-page="gear" aria-pressed="true">装备</button><button type="button" class="bd-tab" data-page="set" aria-pressed="false">设置</button></div>
-      <!-- 装备页：职业、头像和名字、身上、能装的、说明条、边界和说话 -->
-      <div class="bd-page" data-page="gear">
-        <div id="f-post" class="bd-post" hidden></div>
-        <div id="f-jobs" class="bd-badges"></div>
-        <div class="bd-main">
-          <div class="bd-hero">
-            <div class="bd-ribbon"><input id="f-name" maxlength="40" placeholder="名字" aria-label="名字"></div>
-            <img id="bd-char" alt="" draggable="false">
-            <div class="bd-floor"></div>
-          </div>
-          <div class="bd-box">
-            <div class="bd-cap">身上 <span id="bag-n"></span></div>
-            <div id="f-gear" class="bag-grid"></div>
-          </div>
-          <div class="bd-box bd-shelf">
-            <div id="bag-tabs" class="bag-tabs"></div><span id="bag-spg" class="bag-spg"></span>
-            <div id="bag-shelf" class="bag-grid"></div>
-          </div>
+      <div class="bt-cols">
+        <div class="bt-who">
+          <div class="bt-top"><img id="bd-char" alt="" draggable="false"><label>名字<input id="f-name" maxlength="40" autocomplete="off"></label><label>标签<input id="f-label" maxlength="12" autocomplete="off" list="f-labels"><datalist id="f-labels"></datalist></label></div>
+          <label class="bt-rules">规矩<textarea id="f-rules" spellcheck="false"></textarea></label>
         </div>
-        <div id="bag-info" class="bd-strip"></div>
-        <div class="bd-toggles"><span class="bd-tname">边界</span><span id="f-limits" class="bd-pills"></span></div>
-        <div class="bd-toggles"><span class="bd-tname">说话</span><span id="f-talk" class="bd-pills"></span></div>
-      </div>
-      <!-- 设置页：跑在哪、目录、模型这些，不用像游戏 -->
-      <div class="bd-page bd-set" data-page="set" hidden>
-        <div class="bot-col">
-          <label>在哪台电脑上跑<select id="f-device"></select></label>
-          <label>工作目录
-            <span class="row"><input id="f-workdir"><button type="button" id="f-pick" class="button subtle">选…</button></span>
-          </label>
-          <label>允许的文件夹<div id="f-allow" class="allow-list"></div><button type="button" id="f-allow-add" class="link-quiet">加…</button></label>
-        </div>
-        <div class="bot-col">
-          <label>模型服务<select id="f-engine"></select></label>
+        <div class="bt-set">
+          <label>电脑<select id="f-device"></select></label>
+          <label>服务<select id="f-engine"></select></label>
           <label>模型<select id="f-model"></select></label>
           <label id="f-effort-row" hidden>思考强度<select id="f-effort"></select></label>
-          <span id="f-effort-none" class="muted small" hidden>这个模型暂不支持选思考强度</span>
+          <label>工作目录<span class="row"><input id="f-workdir"><button type="button" id="f-pick" class="link-quiet">选</button></span></label>
+          <label>允许的文件夹<div id="f-allow" class="allow-list"></div><button type="button" id="f-allow-add" class="link-quiet">加</button></label>
           <label class="lead-row"><span>主管</span><input type="checkbox" class="switch" id="f-lead"></label>
-          <label>补充<textarea id="f-duty" rows="4" placeholder="职业和装备说不到的，写在这里"></textarea></label>
         </div>
       </div>
       <p id="bot-error" class="error"></p>
@@ -208,7 +179,7 @@
   <script src="app.js"></script>
   <script src="stepsui.js"></script>
   <script src="quotaui.js"></script>
-  <script src="postsui.js"></script>
+  <script src="crewui.js"></script>
   <script src="hr.js"></script>
   <script src="calui.js"></script>
   <script src="shipui.js"></script>

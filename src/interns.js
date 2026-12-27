@@ -1,7 +1,7 @@
-// 实习生办公室（12-22 用户定）：各家的免费档单独坐一间，额度说不准，不干正式工作。
-// 是不是实习生只看模型：用了免费档的模型就是，不管坐在哪。免费档的条款都写了会拿内容去改进产品（谷歌还可能有人看），
+// 实习生（12-22 用户定）：用各家免费档的 bot，额度说不准，不干正式工作。
+// 是不是实习生只看模型：用了免费档的模型就是。免费档的条款都写了会拿内容去改进产品（谷歌还可能有人看），
 // 所以限制跟着模型走：开头不带记忆、规矩、项目资料；只有自己这件活的文件夹和看公开网页的工具，没有命令行；不找同事，不当候补。
-// 以后接别家的免费档：在 FREE 里加一行，posts.js 里加个岗。
+// 以后接别家的免费档：在 FREE 里加一行。
 const fs = require('./fsturn');
 const path = require('path');
 
@@ -15,11 +15,8 @@ const isIntern = bot => isFree(bot?.model);
 const MARK = '【实习生做的，要复核】';
 const mark = text => (String(text || '').startsWith(MARK) ? text : `${MARK}${text || ''}`);
 
-/** 这个模型能不能坐这个岗；能就返回 '' */
-function fits(model, post) {
-  if (isFree(model)) return post && post.room !== 'intern' ? `${FREE[service(model)]} 是免费档，只能坐实习生办公室` : '';
-  return post?.room === 'intern' ? '实习生办公室只坐免费档的模型' : '';
-}
+/** 这个 bot 能不能换成这个模型；能就返回 ''。做着正经活的（标签认得出做哪一行）不能换免费档：免费的会拿内容去训练 */
+const fits = (model, post) => (isFree(model) && post && post.room !== 'intern' ? `${FREE[service(model)]} 是免费档，会拿内容去训练，只给实习生用。真要换，先把它的标签去掉` : '');
 
 /** 派给实习生的话里不能指着这台电脑上的文件：它读不到，内容也不该给 */
 function refuseTask(task) {

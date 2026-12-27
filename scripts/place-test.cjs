@@ -17,8 +17,8 @@ const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const A = { id: 'aaaa1111', name: 'Mass-PC' }, B = { id: 'bbbb2222', name: 'Laptop' };
 const on = (d, sync = true) => place.setup({ ...d, sync: () => sync });
 const register = (dir, d) => json(path.join(dir, 'devices', `${d.id}.json`), { id: d.id, name: d.name, lastSeen: new Date().toISOString() });
-const oldBot = (dir, id, extra = {}) => json(path.join(dir, 'bots', id, 'bot.json'), { id, name: id, duty: '', workdir: '', model: 'ocgo/x', allow: [], createdAt: '2026-11-01T00:00:00.000Z', ...extra });
-const input = (b, extra = {}) => ({ name: b.name, duty: b.duty, model: b.model, workdir: '', allow: [], ...extra });
+const oldBot = (dir, id, extra = {}) => json(path.join(dir, 'bots', id, 'bot.json'), { id, name: id, rules: '', workdir: '', model: 'ocgo/x', allow: [], createdAt: '2026-11-01T00:00:00.000Z', ...extra });
+const input = (b, extra = {}) => ({ name: b.name, rules: b.duty, model: b.model, workdir: '', allow: [], ...extra });
 
 const wA = tmp('workA'), wB = tmp('workB'), xA = tmp('allowA'), xB = tmp('allowB');
 const ghost = path.join(os.tmpdir(), 'place-test-only-on-other-machine');
@@ -35,7 +35,7 @@ let bot = store.get(d, 'old');
 ok('老 bot 在 Mass-PC 能跑', bot.here && errOf(() => place.needHere(d, bot)) === '');
 ok('老 bot 在 Mass-PC 路径不变', bot.workdir === wA && bot.allow.join() === xA);
 ok('老 bot 读一遍不落 place.json / at', !fs.existsSync(path.join(d, 'bots', 'old', 'place.json')) && !fs.existsSync(path.join(d, 'bots', 'old', 'at')));
-store.update(d, 'old', input(bot, { workdir: wA, allow: [xA], duty: '' }));
+store.update(d, 'old', input(bot, { workdir: wA, allow: [xA], rules: '' }));
 // 职业、装备这些字段存一次会补上空的；原来有的都不能变
 const kept = JSON.parse(fs.readFileSync(botFile, 'utf8'));
 ok('Mass-PC 上原样保存老 bot：原来的字段都不变', Object.entries(JSON.parse(original)).every(([k, v]) => JSON.stringify(kept[k]) === JSON.stringify(v)));
@@ -88,26 +88,26 @@ fs.rmSync(path.join(d, 'devices', 'devdev00.json'));
 
 // ---- 两个 deviceId 读出不同 workdir；非本机可保存
 on(A);
-let nb = store.create(d, input({ name: '新的', duty: '', model: 'ocgo/x' }, { workdir: wA, allow: [xA] }));
+let nb = store.create(d, input({ name: '新的', rules: '', model: 'ocgo/x' }, { workdir: wA, allow: [xA] }));
 ok('新建默认绑创建的那台', read(path.join(nb.dir, 'place.json')).device === A.id && nb.here);
 ok('Mass-PC 新建：路径还在 bot.json', read(path.join(nb.dir, 'bot.json')).workdir === wA);
 ok('明确绑本机：定时直接跑，不抢单', place.scheduleMode(d, nb.id, true) === 'direct');
 on(B);
-let bb = store.create(d, input({ name: '笔记本的', duty: '', model: 'ocgo/x' }, { workdir: wB, allow: [xB] }));
+let bb = store.create(d, input({ name: '笔记本的', rules: '', model: 'ocgo/x' }, { workdir: wB, allow: [xB] }));
 ok('第二台新建绑第二台', bb.here && bb.device === B.id && bb.workdir === wB);
 ok('第二台新建：路径在 at/<本机>，bot.json 里不放', read(path.join(bb.dir, 'at', `${B.id}.json`)).workdir === wB && read(path.join(bb.dir, 'bot.json')).workdir === '');
 ok('第二台读自己的 bot', store.get(d, bb.id).workdir === wB);
 on(A);
 ok('Mass-PC 读第二台的 bot：不在本机、不拿那台路径', !store.get(d, bb.id).here && store.get(d, bb.id).workdir === bb.dir);
 ok('绑别台的定时跳过', place.scheduleMode(d, bb.id, true) === 'skip' && place.scheduleMode(d, bb.id, false) === 'skip');
-let err = errOf(() => store.update(d, bb.id, input(bb, { duty: '改了职责', workdir: ghost, allow: [ghost] })));
+let err = errOf(() => store.update(d, bb.id, input(bb, { rules: '改了职责', workdir: ghost, allow: [ghost] })));
 ok('非本机可保存（工作目录在这台不存在）', err === '' && store.get(d, bb.id).duty === '改了职责');
 ok('非本机保存不改那台的路径', read(path.join(bb.dir, 'at', `${B.id}.json`)).workdir === wB && !fs.existsSync(path.join(bb.dir, 'at', `${A.id}.json`)));
 ok('非本机保存不往 bot.json 塞路径', read(path.join(bb.dir, 'bot.json')).workdir === '' && read(path.join(bb.dir, 'bot.json')).allow.length === 0);
 ok('绑定不会被 update 抹掉', read(path.join(bb.dir, 'place.json')).device === B.id);
 ok('本机 bot 的工作目录仍然要在', /工作目录不在/.test(errOf(() => store.update(d, nb.id, input(nb, { workdir: ghost })))));
 ok('新建直接绑别台：不查路径、不写路径', (() => {
-  const x = store.create(d, input({ name: '远的', duty: '', model: 'ocgo/x' }, { workdir: ghost, device: B.id }));
+  const x = store.create(d, input({ name: '远的', rules: '', model: 'ocgo/x' }, { workdir: ghost, device: B.id }));
   return !x.here && x.device === B.id && !fs.existsSync(path.join(x.dir, 'at')) && read(path.join(x.dir, 'bot.json')).workdir === '';
 })());
 
@@ -128,7 +128,7 @@ ok('改回 Mass-PC', store.get(d, 'old').here && store.get(d, 'old').workdir ===
 json(path.join(d, 'bots', 'old', 'place.json'), { device: 'gone0000', name: '旧笔记本' });
 bot = store.get(d, 'old');
 ok('绑到已不在的设备：不能跑、显示记下的名字', !bot.here && bot.deviceName === '旧笔记本');
-ok('这时不带 device 也能改别的字段', errOf(() => store.update(d, 'old', input(bot, { duty: 'x' }))) === '');
+ok('这时不带 device 也能改别的字段', errOf(() => store.update(d, 'old', input(bot, { rules: 'x' }))) === '');
 ok('不能新绑到没登记的设备', /没有这台电脑/.test(errOf(() => store.update(d, 'old', input(bot, { device: 'nope' })))));
 ok('能改回本机', errOf(() => store.update(d, 'old', input(bot, { device: A.id, workdir: wA, allow: [xA] }))) === '' && store.get(d, 'old').here);
 fs.writeFileSync(path.join(d, 'bots', 'old', 'place.json'), '{ 坏的');

@@ -1,4 +1,4 @@
-// 发行部的六页：策略建议、激活码、联系人，加上 shipui.js 里的上传、反馈、翻译。从发行部房间左下角进。数据和规矩在 steamkeys.js、contacts.js。
+// 发行部的六页：策略建议、激活码、联系人，加上 shipui.js 里的上传、反馈、翻译。从左边「发行」进。数据和规矩在 steamkeys.js、contacts.js。
 (() => {
   const page = $('#rel'), run = (op, a) => call(window.mass.release(op, a));
   let tab = 'keys', data = null, side = { kind: 'list' }, pageNo = { main: 0, side: 0 }, q = '', status = '', busy = false;

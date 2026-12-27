@@ -1,9 +1,9 @@
-// 职业和装备：bot 选职业就带一套默认装备，可以再加或卸单件（设计见工作台页「Mass bot 能力包与标签（草案）」）。
-// 装备放在数据目录 gear/<id>/GEAR.md（跟着同步，两台一样），职业表在 gear/jobs.json。
-// 第一次用时从 gear-seed.js 写出来，之后以文件为准：已有的文件不覆盖，bot 和用户改过的留着。
+// 技能：一件闭环的活的固定做法（拿到什么、交出什么、怎么算做完、步骤）。所有 bot 共用一个库，谁都能照着做；bot 身上只记它常用哪几个。
+// 文件在数据目录 gear/<编号>/GEAR.md（以前叫装备，位置和文件名不动，别处都指着它），跟着同步，两台一样。
+// 第一次用时从 skills-seed.js 写出来，之后以文件为准：已有的文件不覆盖，bot 和用户改过的留着。
 const fs = require('./fsturn');
 const path = require('path');
-const seed = require('./gear-seed');
+const seed = require('./skills-seed');
 const posts = require('./posts');
 const projects = require('./projects');
 
@@ -13,11 +13,11 @@ const fileOf = (dataDir, id) => path.join(gearDir(dataDir), id, 'GEAR.md');
 function gearMd(g) {
   const head = ['---', `id: ${g.id}`, `name: ${g.name}`, `group: ${g.group}`, `in: ${g.in}`, `out: ${g.out}`, `done: ${g.done}`, `tools: ${(g.tools || []).join(', ')}`, '---'];
   const body = [`# ${g.name}`, '', `- 拿到：${g.in}`, `- 交出：${g.out}`, `- 怎么算做完：${g.done}`, `- 要用的工具：${(g.tools || []).join('、') || '（只用命令行和文件）'}`, '', '## 步骤', '',
-    ...(g.steps?.length ? g.steps.map((s, i) => `${i + 1}. ${s}`) : ['（还没写。第一次做完这件活，在交回里写一句「装备「' + g.name + '」补步骤：……」，把实际做法一步步列出来。）']), ...(g.extra ? ['', g.extra] : [])];
+    ...(g.steps?.length ? g.steps.map((s, i) => `${i + 1}. ${s}`) : ['（还没写。第一次做完这件活，在交回里写一句「技能「' + g.name + '」补步骤：……」，把实际做法一步步列出来。）']), ...(g.extra ? ['', g.extra] : [])];
   return [...head, '', ...body, ''].join('\n');
 }
 
-/** 缺的装备文件和职业表补上；已有的不动（改过名的先升级一次，见 gear-seed 的 RENAMED / RETITLED） */
+/** 缺的技能文件和职业表补上；已有的不动（改过名的先升级一次，见 skills-seed.js 的 RENAMED / RETITLED） */
 function ensure(dataDir) {
   const root = gearDir(dataDir);
   upgrade(dataDir);
@@ -96,11 +96,15 @@ function upgrade(dataDir) {
       fs.writeFileSync(jf, JSON.stringify(jobs, null, 2) + '\n');
     }
   } catch {}
-  // 发版前先过测试（12-22）：说明被改过也只加这一行
-  try {
-    const f = fileOf(dataDir, 'release'), t = fs.readFileSync(f, 'utf8');
-    if (!t.includes('测试室')) fs.writeFileSync(f, t.replace(/^(- 要用的工具：.*)$/m, '$1\n- 开始前：要有测试室这一版的「上线前检查」结果；测试室没人时自己照那份清单过一遍，写明是自查。有不过或没测的，列给用户定'));
-  } catch {}
+  // 装备改叫技能、测试室没有了（12-27）：文件里的叫法跟着换，别的不动
+  for (const d of fs.readdirSync(root, { withFileTypes: true })) {
+    if (!d.isDirectory()) continue;
+    const f = path.join(root, d.name, 'GEAR.md');
+    try {
+      const t = fs.readFileSync(f, 'utf8'), n = t.replace(/这件装备/g, '这个技能').replace('看他的职业和装备', '看他的标签和常用的技能').replace(/装备(?=「)/g, '技能').replace('要有测试室这一版的', '要有这一版的').replace('测试室没人时自己', '没有测试时自己');
+      if (n !== t) fs.writeFileSync(f, n);
+    } catch {}
+  }
   // 测试（12-22 专业办公室）：职业表里没有就补上
   try {
     const jobs = JSON.parse(fs.readFileSync(jf, 'utf8'));
@@ -127,7 +131,7 @@ function parse(text) {
   return meta;
 }
 
-// 装备文件头的缓存：列 bot 时每个 bot 都要过一遍全部装备，每次重读几十个文件太慢（12-21 用户嫌打开房间慢）。文件改了（时间或大小变了）才重读
+// 技能文件头的缓存：列 bot 时每个 bot 都要过一遍全部技能，每次重读几十个文件太慢（12-21 用户嫌打开房间慢）。文件改了（时间或大小变了）才重读
 const metaCache = new Map();
 function metaOf(f) {
   let st;
@@ -139,8 +143,9 @@ function metaOf(f) {
   return meta;
 }
 
-/** 全部装备：{ id, name, group, in, out, done, tools[], path } */
+/** 全部技能：{ id, name, group, in, out, done, tools[], path } */
 const all = dataDir => fs.memo(`gear|${dataDir}`, () => readAll(dataDir)).slice();
+const GROUP = { 主管: '派活', 资料员: '记忆', 助理: '杂事' };   // 文件里写的还是以前的职业名
 function readAll(dataDir) {
   const root = gearDir(dataDir);
   if (!fs.existsSync(root)) return [];
@@ -149,7 +154,7 @@ function readAll(dataDir) {
     if (!d.isDirectory()) continue;
     const f = path.join(root, d.name, 'GEAR.md'), meta = metaOf(f);
     if (!meta) continue;
-    out.push({ id: d.name, name: meta.name || d.name, group: meta.group || '', in: meta.in || '', out: meta.out || '', done: meta.done || '', tools: (meta.tools || '').split(',').map(s => s.trim()).filter(Boolean), path: f });
+    out.push({ id: d.name, name: meta.name || d.name, group: GROUP[meta.group] || meta.group || '', in: meta.in || '', out: meta.out || '', done: meta.done || '', tools: (meta.tools || '').split(',').map(s => s.trim()).filter(Boolean), path: f });
   }
   const order = new Map(seed.GEAR.map((g, i) => [g.id, i]));
   return out.sort((a, b) => (order.get(a.id) ?? 999) - (order.get(b.id) ?? 999) || a.name.localeCompare(b.name));
@@ -161,58 +166,42 @@ function readJobs(dataDir) {
   return seed.JOBS;
 }
 
-/** 这个 bot 身上的装备编号：职业默认的 + 加的 − 卸的 */
-function equippedIds(dataDir, raw) {
-  const byJob = new Map(jobs(dataDir).map(j => [j.id, j]));
-  const ids = new Set();
-  for (const j of raw.jobs || []) for (const g of byJob.get(j)?.gear || []) ids.add(g);
-  for (const g of raw.gearAdd || []) ids.add(g);
-  for (const g of raw.gearOff || []) ids.delete(g);
-  return [...ids];
-}
-
-/** bot 展开用：职业名、装备、边界和说话的话、一行职责 */
-// 上了岗的：职业和装备照岗位的来，边界两边都算（取严的），自己身上选的职业装备先放着，下岗了再用
-// at：专业办公室的人这次在做哪个项目（项目编号，可以给几个，头一个是主要的）；目录、规矩、记忆都只给它的
-function describe(dataDir, raw0, at) {
-  const post = raw0.id ? posts.of(dataDir, raw0.id) : null;
-  const raw = post ? { ...raw0, jobs: post.job ? [post.job] : [], gearAdd: post.gearAdd, gearOff: post.gearOff, limits: [...(raw0.limits || []), ...(post.limits || [])] } : raw0;
-  const jobNames = (raw.jobs || []).map(id => jobs(dataDir).find(j => j.id === id)?.name).filter(Boolean);
-  const byId = new Map(all(dataDir).map(g => [g.id, g]));
-  const gear = equippedIds(dataDir, raw).map(id => byId.get(id)).filter(Boolean);
-  const limits = seed.LIMITS.filter(l => (raw.limits || []).includes(l.id));
-  const talk = seed.TALK.filter(t => (raw.talk || []).includes(t.id));
-  const note = String(raw.duty || '').trim();
-  const line = [post ? posts.label(post) : jobNames.join('、'), post?.note, note].filter(Boolean).join('；');
-  // 老项目维护的岗位：管的是标了 maint 的那几个项目，目录是它们的
-  const maint = post?.room === 'legacy' ? projects.projects(dataDir).filter(p => p.maint) : [];
-  const pro = !!post && posts.isPro(post.room), doing = pro ? [].concat(at || []).map(id => projects.projects(dataDir).find(p => p.id === id || p.aliases?.includes(id))).filter(Boolean) : [];
+/** bot 展开用：做哪一行、能用的目录、规矩、常用的技能、给人看的一行话 */
+// at：做手艺活的人这次在做哪个项目（项目编号，可以给几个，头一个是主要的）；目录、规矩、记忆都只给它的
+function describe(dataDir, raw, at) {
+  const post = posts.of(dataDir, raw), pro = !!post && posts.isPro(post.room);
+  const doing = pro ? [].concat(at || []).map(id => projects.projects(dataDir).find(p => p.id === id || p.aliases?.includes(id))).filter(Boolean) : [];
   if (doing.length) { post.at = doing[0].id; post.atName = doing[0].name; }
-  const dirs = pro ? doing.flatMap(p => projects.localDirs(dataDir, p)) : !post || posts.isShared(post.room) ? [] : post.room === 'legacy' ? maint.flatMap(p => projects.localDirs(dataDir, p)) : projects.localDirs(dataDir, projects.getProject(dataDir, post.project));
-  if (post?.room === 'legacy') post.maintNames = maint.map(p => p.name);
-  return { post, dirs, jobNames, gear, limits, talk, note, line };
+  const byId = new Map(all(dataDir).map(g => [g.id, g]));
+  const mine = (raw.skills || []).map(id => byId.get(id)).filter(Boolean);
+  const rules = rulesOf(raw), label = String(raw.label || '').trim();
+  let line = label;
+  for (const r of rules) { if (line.length + r.length > 160) break; line += (line ? '；' : '') + r.replace(/。$/, ''); }
+  return { post, dirs: doing.flatMap(p => projects.localDirs(dataDir, p)), label, rules, skills: mine, others: post?.room === 'intern' ? [] : all(dataDir).filter(g => !mine.includes(g)), line };
 }
+/** 规矩一行一条 */
+const rulesOf = raw => String(raw.rules || '').split('\n').map(s => s.trim()).filter(Boolean);
 
 /** 写进 bot 开头的几节 */
 function promptText(d) {
-  const parts = [];
-  if (d.post) {
-    const all = posts.isShared(d.post.room), pro = posts.isPro(d.post.room);
-    const legacy = d.post.room === 'legacy' ? `接这几个老项目的维护：${(d.post.maintNames || []).join('、') || '（还没有）'}；别的项目的不接。` : '';
-    if (pro) parts.push([`岗位：${posts.label(d.post)}。各个项目的活都接，一次只做一个。`,
-      d.post.at ? `现在做的是「${d.post.atName}」：只看、只改它的东西，别的项目的做法和规矩不要套过来。` : '现在没写是哪个项目：从用户的话里看得出就照那个做，看不出就先问，不要猜。',
-      '给玩家、读者看的字（标题、帖子、商店文案、更新日志、游戏里的字）不自己写，把要点写清楚，在交回里请主笔来写。',
-      `学到的东西用 brain_propose 交：只对这个项目有用的不用填范围；哪个项目都用得上的手艺，范围填「${posts.FIXED.find(f => f.room === d.post.room).scope}」。`].join('\n'));
-    else parts.push(`岗位：${posts.label(d.post)}。${legacy || (all ? '各个游戏的活都接。' : `只做 ${d.post.projectName} 的活，别的项目的不接，说清楚该找那个项目的人。`)}`);
-    if (d.post.note) parts.push(`岗位要做的：${d.post.note}`);
-    if (d.dirs.length) parts.push(`${d.post.room === 'legacy' ? '这些项目' : pro ? d.post.atName : d.post.projectName} 在这台电脑上的目录：${d.dirs.join('、')}`);
-  } else if (d.jobNames.length) parts.push(`职业：${d.jobNames.join('、')}。`);
-  if (d.talk.length) parts.push(`说话：${d.talk.map(t => t.text).join('')}`);
-  if (d.note) parts.push(`补充：${d.note}`);
-  let text = parts.join('\n') || '（还没定职业）';
-  if (d.limits.length) text += `\n\n### 边界（一定要守）\n${d.limits.map(l => '- ' + l.text).join('\n')}`;
-  if (d.gear.length) text += `\n\n### 你的装备\n每件装备是一件闭环的活的固定做法。接到的活对得上哪件，先读那件的文件（步骤、路径、检查方法都在里面）照着做；对不上就照常自己判断。没装的活也可以做，只是没有现成做法。\n${d.gear.map(g => `- ${g.name}：${g.in} → ${g.out}（${g.path}）`).join('\n')}\n\n装备里写的和实际不一样（路径变了、命令报错、少一步），或者步骤还空着，做完后在交回里写一句「装备「名字」要改：……」。装备文件是大家共用的，不要自己直接改，由用户点头后改。`;
-  return text;
+  const pro = d.post && posts.isPro(d.post.room), parts = [];
+  if (d.label) parts.push(`你是${d.label}。`);
+  if (pro) parts.push(d.post.at ? `现在做的是「${d.post.atName}」：只看、只改它的东西，别的项目的做法和规矩不要套过来。` : '各个项目的活都接，一次只做一个。现在没写是哪个项目：从用户的话里看得出就照那个做，看不出就先问，不要猜。',
+    '给玩家、读者看的字（标题、帖子、商店文案、更新日志、游戏里的字）不自己写，把要点写清楚，在交回里请写稿的来写。',
+    `学到的东西用 brain_propose 交：只对这个项目有用的不用填范围；哪个项目都用得上的手艺，范围填「${d.post.scope}」。`);
+  if (d.dirs.length) parts.push(`${d.post.atName} 在这台电脑上的目录：${d.dirs.join('、')}`);
+  let text = parts.join('\n');
+  if (d.rules.length) text += `${text ? '\n\n' : ''}### 规矩（用户定的，一定要守）\n${d.rules.map(r => '- ' + r).join('\n')}`;
+  if (d.skills.length || d.others.length) text += `${text ? '\n\n' : ''}### 技能\n每个技能是一件活的固定做法。接到的活对得上哪个，先读它的文件（步骤、路径、检查方法都在里面）照着做；对不上就照常自己判断。`
+    + (d.skills.length ? `\n你常用的：\n${d.skills.map(g => `- ${g.name}：${g.in} → ${g.out}（${g.path}）`).join('\n')}` : '')
+    + (d.others.length ? `\n别的也能用，文件在 ${path.dirname(path.dirname(d.others[0].path))}${path.sep}<编号>${path.sep}GEAR.md：${d.others.map(g => `${g.name}（${g.id}）`).join('、')}` : '');
+  return text || '（还没说它做什么）';
 }
 
-module.exports = { ensure, all, jobs, equippedIds, describe, promptText, LIMITS: seed.LIMITS, TALK: seed.TALK };
+/** 一个技能的全文，技能页点开看 */
+function read(dataDir, id) {
+  if (!/^[a-z0-9-]+$/.test(String(id))) throw new Error('没有这个技能');
+  try { return fs.readFileSync(fileOf(dataDir, id), 'utf8').replace(/^---[\s\S]*?---\s*/, '').replace(/^# .*\n+/, ''); } catch { throw new Error('没有这个技能'); }
+}
+
+module.exports = { ensure, all, jobs, describe, promptText, rulesOf, read };

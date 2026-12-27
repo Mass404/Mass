@@ -95,7 +95,7 @@
     const links = c.links.map(l => `<a class="pc-link" href="${esc(l.url)}" data-act="pc-open">${esc(l.platform)}</a>`).join('');
     const chars = paras(c.text).join('').length;
     const act = c.stage === '待你审' && !n ? `<button type="button" class="dk-btn go big" data-act="pc-ok"${off}>通过</button>`
-      : (c.stage === '已通过' || (c.stage === '已发布' && c.approved && !c.cleaned)) && !n ? (c.editor ? `<button type="button" class="dk-btn go big" data-act="pc-edit"${off}>${c.stage === '已发布' ? `让${esc(c.editor)}核对、发剩下的平台` : `交给${esc(c.editor)}配图、填发布页`}</button>` : '<p class="dk-hint">编辑岗还没人，在人事部安排一个就能交过去</p>')
+      : (c.stage === '已通过' || (c.stage === '已发布' && c.approved && !c.cleaned)) && !n ? (c.editor ? `<button type="button" class="dk-btn go big" data-act="pc-edit"${off}>${c.stage === '已发布' ? `让${esc(c.editor)}核对、发剩下的平台` : `交给${esc(c.editor)}配图、填发布页`}</button>` : '<p class="dk-hint">没有标签是「编辑」的 bot，给一个写上就能交过去</p>')
         : '';
     return `<div class="dk-stage"><em data-stage="${esc(c.stage)}">${esc(c.stage)}</em><span>第 ${c.version} 版 · ${esc(nameOf(c.by))} · ${chars} 字</span></div>
       ${waitsHtml(ctx.w)}${sendRows(ctx.w, ['ready'], 'dk-btn')}${links ? `<div class="dk-links">已发：${links}</div>` : ''}

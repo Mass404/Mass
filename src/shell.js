@@ -23,7 +23,7 @@
   const team = document.createElement('div');
   team.className = 'side-group'; team.innerHTML = '<span>bot</span>';
   team.append($('#new-bot'));
-  $('#bots').before(team);
+  $('#projects').previousElementSibling.before(team, $('#bots'));   // bot 排在项目上面：平常找的就是它们
   $('#open-settings').innerHTML = '设置';
   $('#lead-input').placeholder = '交给主管做的事';
 
@@ -69,7 +69,7 @@
     });
     return rows.join('');
   }
-  const ROOMS = new Set(['code', 'art', 'plan', 'test', 'legacy', 'intern', 'publishing']);   // 办公室，不是项目
+  const ROOMS = new Set(['intern', 'publishing']);   // 不是项目：零活、发行有自己的入口
 
   let shown = '';
   function home() {

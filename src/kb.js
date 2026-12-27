@@ -1,6 +1,6 @@
 // 知识页：按「什么时候用」分家的记忆（设计见工作台页「Mass 记忆结构：按「什么时候用」分家」，12-21 起编辑部试点）。
 //   kb/<家>/<名>.md：平台、工具、项目、口味、岗位、资料；kb/收件箱.md 放分不进去的。
-//   做某件活的做法和坑写在装备 gear/<id>/GEAR.md 的「## 坑」节里，不另开页。
+//   做某件活的做法和坑写在技能 gear/<id>/GEAR.md 的「## 坑」节里，不另开页。
 //   页头 keys：说到这些词就带这页；rooms：这些房间的 bot 每次都带。
 //   页里分节（## 规矩 / ## 做法 / ## 坑 / ## 事实 …），一行一条；规矩节只有用户改。
 const fs = require('./fsturn');
@@ -97,13 +97,13 @@ function sectionLines(text, section) {
 const allLines = text => text.split(/\r?\n/).filter(l => /^\s*-\s/.test(l));
 
 /**
- * 记一条。where：装备 id / 装备名 / 页名（可空，空就按词找家，找不到进收件箱）；section：做法 / 坑 / 事实。
- * gear：装备表 [{ id, name, path }]，用来认 where 和按名字找家。返回一句结果。
+ * 记一条。where：技能编号 / 技能名 / 页名（可空，空就按词找家，找不到进收件箱）；section：做法 / 坑 / 事实。
+ * gear：技能表 [{ id, name, path }]，用来认 where 和按名字找家。返回一句结果。
  */
 function note(d, { text, where = '', section = '坑', by = '', said = '' }, gear = []) {
   text = String(text || '').replace(/\s+/g, ' ').trim();
   if (!text) throw new Error('text 不能空');
-  if (text.length > 400) throw new Error('一条太长（超过 400 字）：拆成几条，或者是整套做法的话写进装备步骤（交回里说「装备要改」）');
+  if (text.length > 400) throw new Error('一条太长（超过 400 字）：拆成几条，或者是整套做法的话写进技能的步骤（交回里说「装备要改」）');
   section = String(section || '坑').trim();
   // 规矩只记用户亲口说的：said 放用户原话，行尾标「用户原话」，主管体检时核（12-22 用户在聊天里给编辑定开网页的规矩，原来没地方放）
   said = String(said || '').replace(/\s+/g, ' ').trim();
@@ -114,16 +114,16 @@ function note(d, { text, where = '', section = '坑', by = '', said = '' }, gear
   let target = null;
   if (w) {
     const g = gear.find(x => x.id === w || x.name === w);
-    if (g) target = { file: g.path, label: `装备「${g.name}」` };
+    if (g) target = { file: g.path, label: `技能「${g.name}」` };
     else {
       const p = pages.find(x => x.name === w) || pages.find(x => x.keys.includes(w));
       if (p) target = { file: p.file, label: `${p.kind}页「${p.name}」` };
-      else throw new Error(`没有叫「${w}」的装备或知识页；不确定就别填 where`);
+      else throw new Error(`没有叫「${w}」的技能或知识页；不确定就别填 where`);
     }
   } else {
     const g = gear.find(x => has(text, x.name));
     const p = match(d, text, pages)[0];
-    if (g) target = { file: g.path, label: `装备「${g.name}」` };
+    if (g) target = { file: g.path, label: `技能「${g.name}」` };
     else if (p) target = { file: p.file, label: `${p.kind}页「${p.name}」` };
   }
   const by_ = by ? ` ${by}` : '';

@@ -32,7 +32,7 @@ const regFar = patch => json(path.join(data, 'devices', `${FAR.id}.json`), { id:
 regFar();
 let botN = 0;
 const addBot = (id, name, on = ME, extra = {}) => {
-  json(path.join(data, 'bots', id, 'bot.json'), { id, name, duty: `${name}的职责`, workdir: '', model: 'ocgo/x', allow: [], createdAt: new Date(Date.UTC(2026, 10, 1, 0, ++botN)).toISOString(), ...extra });
+  json(path.join(data, 'bots', id, 'bot.json'), { id, name, rules: `${name}的职责`, workdir: '', model: 'ocgo/x', allow: [], createdAt: new Date(Date.UTC(2026, 10, 1, 0, ++botN)).toISOString(), ...extra });
   json(path.join(data, 'bots', id, 'place.json'), { device: on.id, name: on.name });
 };
 addBot('ke', '老克');
@@ -176,9 +176,9 @@ async function dataTests() {
 
 async function lookTests() {
   const looks = async () => Object.fromEntries((await get()).bots.map(b => [b.id, b.look])), a = await looks();
-  A.store.update(data, 'ke', { name: '老克改名', duty: '', model: 'ocgo/x' });
+  A.store.update(data, 'ke', { name: '老克改名', rules: '', model: 'ocgo/x' });
   ok('改名不换星球', (await looks()).ke === a.ke);
-  A.store.update(data, 'ke', { name: '老克', duty: '老克的职责', model: 'ocgo/x' });
+  A.store.update(data, 'ke', { name: '老克', rules: '老克的职责', model: 'ocgo/x' });
 }
 
 async function todoTests() {

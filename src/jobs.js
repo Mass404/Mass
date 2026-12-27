@@ -1002,7 +1002,7 @@ function make(deps) {
     let bot;
     try { bot = store.get(dir(), job.to.bot); } catch { return { fail: `${job.to.name} 这个 bot 已删，没跑` }; }
     if (!bot.here) return { fail: `${bot.name} 改绑到 ${bot.deviceName}，没跑` };
-    if (bot.paused) return { fail: `${bot.name} 停用了，没跑。换个人，或者让用户在人事部给它复工` };
+    if (bot.paused) return { fail: `${bot.name} 停用了，没跑。换个人，或者让用户在团队页打开它` };
     if (!deps.canRun(bot)) return { fail: `那台电脑跑不了 ${bot.name} 用的模型 ${bot.model}，没跑。在那台上登录或填 key，或者给它换个模型再派` };
     if (deps.active.has(bot.id) || deps.repoBusy?.(bot, job.work?.project)) return null;   // 同一个项目的代码，一台上一次只让一个程序动
     for (const e of deps.running.values()) if (e.bot?.workdir && overlaps(e.bot.workdir, bot.workdir)) return null;

@@ -1,6 +1,6 @@
 // 整理资料库：自己合并、精简、废弃，待验收审完转现行，只有牵涉约定的留卡片。模型用假的。node scripts/checkup-test.cjs
 const fs = require('fs'), os = require('os'), path = require('path');
-const brain = require('../src/brain'), checkup = require('../src/checkup'), gear = require('../src/gear');
+const brain = require('../src/brain'), checkup = require('../src/checkup'), gear = require('../src/skills');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'checkup-'));
 let fail = 0;
 const ok = (n, c, more = '') => { console.log(`${c ? 'ok  ' : 'FAIL'} ${n}${c ? '' : ' ' + more}`); if (!c) fail++; };

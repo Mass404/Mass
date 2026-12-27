@@ -12,7 +12,7 @@ body.lite {
   --dim: var(--muted); --rule: var(--line); --wait: var(--call); --bad: var(--call); --act: var(--ink); --pick: var(--hover);
   grid-template-columns: 200px minmax(0, 1fr);
 }
-body.lite, body.lite :is(button, input, textarea, select), body.lite dialog :is(h2, label, .post-limits, p, span, em) { font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif !important; }
+body.lite, body.lite :is(button, input, textarea, select), body.lite dialog :is(h2, label, p, span, em) { font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif !important; }
 
 /* ---------------------------------------------------------------- 左栏 */
 .lite #side { padding: 14px 10px 0; gap: 0; overflow: auto; scrollbar-width: none; }
@@ -103,31 +103,27 @@ body.lite .q-bar { display: inline-block; width: 44px; height: 4px; min-width: 0
 body.lite :is(.q-cell, .q-line) em { font-style: normal; color: var(--muted); } body.lite :is(.q-cell, .q-line) b { font-weight: 400; } body.lite :is(.q-none, .q-line > span) { color: var(--muted); } body.lite .q-err { color: var(--call); }
 body.lite #main .work-title { font-size: 16px; font-weight: 600; } body.lite .cal-main > footer { gap: 16px; } body.lite .proj-edit input[name="name"] { font-size: 14px; font-weight: 400; }
 
-/* ---------------------------------------------------------------- bot 的编辑窗口：背包换成一排排名字 */
-body.lite #bot-dialog.bag-dlg { width: min(820px, 94vw); max-height: 92vh; overflow: auto; scrollbar-width: none; border-radius: 10px; background: var(--bg); box-shadow: 0 0 0 1px var(--line), 0 12px 40px rgb(0 0 0 / .2); }
-body.lite #bot-dialog.bag-dlg #bot-form { padding: 20px 24px; }
-body.lite #bot-dialog :is(#bot-form, .bd-hero, .bd-box, .bd-strip, .bd-set, .bd-tab, .bag-tab, .bag-slot, .bag-pg, .gp-chip, .bd-pills button, menu .button.subtle, menu .button.primary) { border: 0; border-image: none; image-rendering: auto; text-shadow: none; filter: none; clip-path: none; }
-body.lite #bot-dialog :is(.bd-title, .bd-cap, .bd-tname, .bag-spg, .error, #bot-del, .bd-set label, .bd-post) { color: var(--muted) !important; text-shadow: none !important; }
-body.lite #bot-dialog .bd-title { color: var(--ink) !important; font-size: 16px; font-weight: 600; } body.lite #bot-dialog :is(.error, #bot-del) { color: var(--call) !important; }
-body.lite #bot-dialog .bd-post { margin: 0 0 10px; padding: 0; background: none; box-shadow: none; }
-body.lite #bot-dialog .bd-tabs { top: 18px; right: 24px; gap: 20px; }
-body.lite #bot-dialog :is(.bd-tab, .bag-tab) { width: auto; min-width: 0; height: auto; padding: 4px 0 5px; background: none; color: var(--muted); font-size: 14px; box-shadow: none; }
-body.lite #bot-dialog :is(.bd-tab, .bag-tab)[aria-pressed="true"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
-body.lite #bot-dialog .bd-main { grid-template-columns: 96px minmax(0, 1fr); gap: 16px 24px; } body.lite #bot-dialog .bd-shelf { grid-column: 1 / -1; }
-body.lite #bot-dialog .bd-hero { padding: 0; background: none; } body.lite #bot-dialog .bd-hero #bd-char { width: 72px; height: auto; margin: 0; image-rendering: auto; } body.lite #bot-dialog .bd-floor { display: none; }
-body.lite #bot-dialog .bd-ribbon { order: 2; width: 100%; height: auto; margin: 8px 0 0; background: none; } body.lite #bot-dialog .bd-ribbon input { width: 100%; padding: 5px 8px; color: var(--ink); text-align: center; text-shadow: none; }
-body.lite #bot-dialog .bd-box { gap: 6px; padding: 0; background: none; } body.lite #bot-dialog .bag-tabs { display: flex; flex-wrap: wrap; gap: 2px 18px; width: auto; }
-body.lite #bot-dialog .bag-grid { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 6px; }
-body.lite #bot-dialog .bag-slot { display: block; width: auto; height: auto; padding: 4px 10px; border-radius: 6px; background: var(--field); color: var(--ink); box-shadow: none; } body.lite #bot-dialog .bag-slot > * { display: none; } body.lite #bot-dialog .bag-slot::after { content: attr(aria-label); }
-body.lite #bot-dialog .bag-slot.empty { display: none; } body.lite #bot-dialog .bag-slot:hover { background: var(--hover); } body.lite #bot-dialog .bag-slot.worn { color: var(--muted); } body.lite #bot-dialog .bag-slot.sel { outline: 1px solid var(--ink); outline-offset: 0; }
-body.lite #bot-dialog :is(.gp-chip, .bd-pills button) { width: auto; min-width: 0; height: auto; padding: 4px 10px; border-radius: 6px; background: var(--field) !important; color: var(--ink) !important; box-shadow: none !important; font-size: 13px; }
-body.lite #bot-dialog :is(.gp-chip, .bd-pills button)[aria-pressed="true"] { background: var(--ink) !important; color: var(--bg) !important; }
-body.lite #bot-dialog .bd-strip { min-height: 40px; margin: 12px 0 8px; padding: 0; background: none; } body.lite #bot-dialog .bag-hint { color: var(--muted); }
-body.lite #bot-dialog .bd-set { min-height: 0; padding: 12px 0 0; background: none; } body.lite #bot-dialog .bag-pg { color: var(--ink); }
-body.lite #bot-dialog menu :is(.button.subtle, .button.primary) { min-width: 72px; height: 34px; border-radius: 6px; font-size: 14px; text-shadow: none; } body.lite #bot-dialog menu .button.subtle { background: var(--field); color: var(--ink); } body.lite #bot-dialog menu .button.primary { background: var(--ink); color: var(--bg); }
-body.lite #bot-dialog.bag-dlg { box-shadow: 0 0 0 1px var(--line), 0 12px 40px rgb(0 0 0 / .2) !important; }
-body.lite #bot-dialog .bag-slot, body.lite #bot-dialog #f-gear .bag-slot[data-id] { border: 0 !important; border-image: none !important; background: var(--field) !important; box-shadow: none !important; opacity: 1; } body.lite #bot-dialog .bag-slot:hover { background: var(--hover) !important; }
-body.lite #bot-dialog.bag-dlg menu .button.subtle { background: var(--field) !important; } body.lite #bot-dialog.bag-dlg menu .button.primary { background: var(--ink) !important; }
+/* ---------------------------------------------------------------- bot 的设置：左边它是谁、守什么规矩，右边用什么、在哪跑 */
+body.lite #bot-dialog { width: min(860px, 94vw); max-width: none; padding: 24px 28px 18px; scrollbar-width: none; } body.lite #bot-form { padding: 0; }
+body.lite .bt-cols { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 30px; } body.lite #bot-form label { display: grid; gap: 5px; margin: 0; color: var(--muted); font-size: 13px; }
+body.lite .bt-top { display: grid; grid-template-columns: 52px minmax(0, 1fr) 8em; gap: 14px; align-items: end; margin-bottom: 16px; } body.lite #bd-char { width: 52px; height: 52px; margin-bottom: -6px; object-fit: contain; } body.lite .bt-top:has(#bd-char[hidden]) { grid-template-columns: minmax(0, 1fr) 8em; }
+body.lite .bt-who { display: flex; flex-direction: column; } body.lite #bot-form .bt-rules { flex: 1; grid-template-rows: auto minmax(0, 1fr); } body.lite #f-rules { min-height: 300px; padding: 10px 12px; resize: none; line-height: 1.75; font-size: 14px; scrollbar-width: none; }
+body.lite :is(.bt-set, .bt-set label, .bt-set .row, #f-allow, .allow-row) { min-width: 0; } body.lite .bt-set { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; } body.lite .bt-set label { grid-template-columns: minmax(0, 1fr); } body.lite .bt-set select { width: 100%; } body.lite #f-allow-add { justify-self: start; padding: 0; } body.lite #f-allow { max-height: 132px; overflow: auto; scrollbar-width: none; } body.lite #bot-form :is(input, select, textarea) { margin-top: 0; } body.lite #bot-form .switch { width: 32px; height: 18px; } body.lite #bot-form .lead-row { display: flex; align-items: center; justify-content: space-between; color: var(--ink); }
+body.lite #bot-form menu { position: static; margin: 14px 0 0; padding: 0; align-items: center; } body.lite #bot-del { margin-right: auto; } body.lite #bot-form :is(.allow-row span, #f-workdir) { font-size: 13px; }
+/* ---------------------------------------------------------------- 对话：一个 bot 一段，活和结果也在里面 */
+body.lite .ln-day { margin: 12px 0 0; color: var(--muted); font-size: 12px; text-align: center; } body.lite .ln-more { display: block; margin: 0 auto 8px; }
+body.lite .ln-note + .ln-note { margin-top: -8px; } body.lite .ln-note { margin: 0; padding: 0 0 0 42px; color: var(--muted); font-size: 13px; line-height: 1.7; }
+body.lite #log .run.ln { margin: 0 0 0 42px; padding: 9px 14px; border-radius: 8px; background: var(--field); } body.lite #log .run.ln.s-ask { padding-left: 12px; border-left: 2px solid var(--call); background: none; border-radius: 0; }
+body.lite .ln-head { display: flex; align-items: baseline; gap: 10px; cursor: pointer; color: var(--muted); font-size: 13px; } body.lite .ln-head b { flex: none; color: var(--soft); font-weight: 600; } body.lite .ln-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.lite .ln-head em { flex: none; font-style: normal; } body.lite .s-work .ln-head em { color: var(--run); } body.lite :is(.s-ask, .s-bad) .ln-head em { color: var(--call); }
+body.lite #log .ln .run-text { margin-top: 5px; color: var(--ink); white-space: pre-wrap; line-height: 1.7; } body.lite #log .ln.long:not(.open) .run-text { max-height: 8.5em; overflow: hidden; mask-image: linear-gradient(#000 70%, transparent); }
+body.lite #log .ln .options { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; } body.lite #log .ln .reply { margin-top: 10px; background: var(--bg); } body.lite #log .ln.s-ask .reply { background: var(--field); }
+/* 名单：等你 / 有新结果 / 在干活，一个点 */
+body.lite .bot-dot { flex: none; width: 6px; height: 6px; margin-left: auto; border-radius: 50%; } body.lite [data-s=""] > .bot-dot { display: none; } body.lite [data-s="ask"] > .bot-dot { background: var(--call); } body.lite [data-s="new"] > .bot-dot { background: var(--ink); } body.lite [data-s="work"] > .bot-dot { background: var(--run); animation: pulse 1.6s infinite; } body.lite #bots [data-s="work"] .bot-nm { color: var(--run); } body.lite #bots :is([data-s="ask"], [data-s="new"]) .bot-nm { font-weight: 600; }
+/* 项目右边：谁在做 */
+body.lite .crew-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 0; text-align: left; } body.lite .crew-row img { width: 26px; height: 26px; object-fit: contain; } body.lite .crew-row em { margin-left: auto; }
+body.lite .crew-doing { display: grid; gap: 1px; padding: 0 0 8px 34px; color: var(--muted); font-size: 12.5px; } body.lite .crew-doing[data-act] { cursor: pointer; } body.lite .crew-doing b { color: var(--run); font-weight: 400; } body.lite .crew-doing:is(.s-ask, .s-off) b { color: var(--call); } body.lite .crew-doing i { margin-left: 8px; color: var(--muted); font-style: normal; } body.lite .crew-doing span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.lite .hr-word { width: 100%; margin-bottom: 6px; padding: 5px 8px; } body.lite .sk-text { white-space: pre-wrap; font-size: 14px; line-height: 1.75; } body.lite .sk-text b { font-weight: 600; }
 /* 点开的一条、回复框 */
 body.lite #inbox .run .run-body, body.lite #inbox .run .run-body * { opacity: 1; } body.lite .reply { align-items: center; padding: 4px 6px 4px 12px; border-radius: 8px; background: var(--field); }
 /* 审稿桌、下拉 */
@@ -135,7 +131,7 @@ body.lite #main .desk .dk-btn { border-radius: 6px !important; background: var(-
 body.lite .dk-paper { box-shadow: none; border-left: 1px solid var(--line); border-right: 1px solid var(--line); background: var(--bg); } body.lite .dk-tabs { border-bottom: 1px solid var(--line); }
 body.lite .desk :is(.dk-item, .dk-t, .dk-card) { border-radius: 6px; background: var(--field); box-shadow: none; } body.lite .desk :is(.dk-item, .dk-t).on { background: var(--hover); }
 body.lite select { min-height: 32px; padding: 0 8px; } body.lite input.switch { border: 0; } body.lite input.switch:not(:checked) { background: var(--line); }
-body.lite #bot-dialog.bag-dlg #bot-form { padding-bottom: 20px; } body.lite #bot-dialog.bag-dlg menu { margin-bottom: 0; }
+
 body.lite .wk-flows { flex-wrap: wrap; white-space: nowrap; gap: 4px 18px; }
 @media (max-width: 1040px) { body.lite .wk { grid-template-columns: minmax(0, 1fr) minmax(220px, 32%); column-gap: 24px; } body.lite .wk-usual, body.lite .wk-time { display: none; } }
 /* 红的只留给要你动手的：等别人回答、别人那边断了的不红 */

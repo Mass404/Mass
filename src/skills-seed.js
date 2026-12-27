@@ -5,12 +5,12 @@
 const GEAR = [
   // 主管
   { id: 'split-and-assign', name: '拆活派活', group: '主管', in: '用户一句需求', out: '几条派出去的活 + 一句汇报', done: '每条活都有人接、有交回',
-    steps: ['先想清楚用户要的结果长什么样，再拆成能各自交回的几条活。', '每条活找最合适的同事（看他的职业和装备），派活时写清拿到什么、交出什么、怎么算做完。', '交回后按「审一份交回」过一遍，不合格就要返工。', '给用户的汇报：一句结论 + 要用户做或定的事。'] },
+    steps: ['先想清楚用户要的结果长什么样，再拆成能各自交回的几条活。', '每条活找最合适的同事（看他的标签和常用的技能），派活时写清拿到什么、交出什么、怎么算做完。', '交回后按「审一份交回」过一遍，不合格就要返工。', '给用户的汇报：一句结论 + 要用户做或定的事。'] },
   { id: 'review-return', name: '审一份交回', group: '主管', in: '同事交回的结果', out: '通过 / 返工意见', done: '对照原需求逐条过',
     steps: ['把原需求和交回并排对照，逐条看做到没有。', '能自己核实的就核实（看文件、跑命令），不只看对方说了什么。', '不合格写清哪条没做到、要怎么改，派回去。'] },
   { id: 'assign-other-pc', name: '派到另一台电脑', group: '主管', in: '一条活 + 目标电脑', out: '那台的交回', done: '那台在线、活已挂在事上、拿到交回', tools: ['Mass 派活接口'],
     steps: ['先看「这台电脑」一节里的电脑列表：目标电脑 15 分钟内报到过才算在线。', '派给绑在那台（或每台电脑）的同事；跨电脑派活必须挂在一件事上。', '活里写死路径和不能碰的东西（例：不要看盘根目录、不改系统设置），那台的同事看不到这边的对话。', '等交回；那台不在线就告诉用户，不要一直等。'] },
-  { id: 'weekly-checkup', name: '整理资料库', group: '主管', in: '大脑里现行和待验收的记忆', out: '一句话汇报 + 少数等用户定的卡片', done: '重复的合了、啰嗦的精简了、过时没用的废了、待验收的审完了', tools: ['brain_checkup'],
+  { id: 'weekly-checkup', name: '整理记忆', group: '主管', in: '大脑里现行和待验收的记忆', out: '一句话汇报 + 少数等用户定的卡片', done: '重复的合了、啰嗦的精简了、过时没用的废了、待验收的审完了', tools: ['brain_checkup'],
     steps: ['调一次 brain_checkup（不带参数 = 全部；用户只问某个项目时给 scope）。它用你的模型分批看完，合并、精简、废弃会自己做掉，没毛病的待验收直接转现行，要几分钟，等它回来。', '你不要自己去改或删大脑的文件，全交给 brain_checkup。', '汇报只要一两句：看了几条，合并、精简、废弃、转现行各几条。有几批没看成就照实说。', '只有牵涉用户「约定」的（要废弃约定、拿不准约定对不对、和约定冲突）才留卡片；有的话说一句「有 N 张要你定，在大脑 · 待你定」，没有就不提。'] },
   { id: 'system-check', name: '底层排查', group: '主管', in: '每台电脑报上来的底层情况', out: '有问题的地方 + 该谁去做什么', done: '每台的登录、同步、key、额度、版本都看过', tools: ['system_check'],
     steps: ['调一次 system_check，它列出每台电脑的 GitHub 登录、同步、key、额度、Mass 版本。', '没问题就不打扰用户，只在汇报里写一句「都正常」。', '有问题的：说清哪台、什么问题、用户要在哪台点什么（比如在 Mass-PC 设置里重新登录 GitHub）。你自己改不了登录和 key，不要去碰。', '同一个问题上次已经报过、还没变的，只提一句还在。'] },
@@ -24,7 +24,7 @@ const GEAR = [
     steps: ['找仓库自带的测试脚本（package.json、scripts/）。', '一个个跑，失败的重跑一次分清是不是偶发。', '交回：通过几个、失败的原样报错。'] },
   // 12-18 用户：装备按平台分（Steam 和 itch、小黑盒和小红书差得多），不按项目分——各项目提 git 发版只差在项目自己的做法，那些写进项目的规范
   { id: 'release', name: '发一个版本', group: '程序', in: '所在项目里已提交的改动', out: '发布出去的新版本', done: '照项目的发版规范核对过', tools: ['git'],
-    steps: ['只在用户说发版时做。', '先要有测试室这一版的「上线前检查」结果：还没有就先让测试去做；测试室没人时自己照那份清单过一遍，并写明是自查。有不过或没测的，列给用户定。', '先查所在项目的发版规范（recall 搜「项目名 发版」）：版本号在哪改、用什么命令打包上传、发完怎么核对，全照它做。', '这个项目还没有发版规范：先问用户怎么发，照做；做完用 brain_propose 交一条规范（范围写这个项目），下次就照它。', '改版本号，提交，推送；按规范打包上传（几分钟的放后台）。', '照规范核对，交回版本号、发布页链接和核对结果。'] },
+    steps: ['只在用户说发版时做。', '先要有这一版的「上线前检查」结果：还没有就先让测试去做；没有测试时自己照那份清单过一遍，并写明是自查。有不过或没测的，列给用户定。', '先查所在项目的发版规范（recall 搜「项目名 发版」）：版本号在哪改、用什么命令打包上传、发完怎么核对，全照它做。', '这个项目还没有发版规范：先问用户怎么发，照做；做完用 brain_propose 交一条规范（范围写这个项目），下次就照它。', '改版本号，提交，推送；按规范打包上传（几分钟的放后台）。', '照规范核对，交回版本号、发布页链接和核对结果。'] },
   { id: 'set-value-export', name: '改一个数值并导出', group: '程序', in: '条目 + 新值', out: '条目改动 + 导出', done: '游戏里读到新值', tools: ['条目'],
     steps: ['用 entry 的 get 看现值，set 改，export 导出。', '不要直接改游戏仓库里导出来的配置。'] },
   // 测试
@@ -148,28 +148,16 @@ const JOBS = [
   { id: 'composer', name: '作曲', gear: [] },
 ];
 
-const LIMITS = [
-  { id: 'readonly', name: '只看不改', text: '只读、只查，不写也不改任何文件。' },
-  { id: 'no-system', name: '不碰系统设置', text: '不改 PATH、注册表、防火墙、计划任务，不提权；要改就交给用户。' },
-  { id: 'ask-first', name: '花钱发布先问', text: '花钱、发消息、发布、删除之前先问用户。' },
-  { id: 'no-publish', name: '不点发布', text: '发帖、发视频只把内容填好、标签选好就停下，发布按钮由用户亲手点。' },
-  { id: 'no-root', name: '不看盘根目录', text: '不列也不读 C:\\、D:\\ 这种盘根目录，只在给定的文件夹里做。' },
-  { id: 'no-password', name: '不碰密码', text: '不输入、不保存任何密码；要登录就交给用户。' },
-];
 
-const TALK = [
-  { id: 'short', name: '回答简短', text: '回答简短。' },
-  { id: 'zh', name: '用中文', text: '用中文。' },
-  { id: 'conclusion', name: '先给结论', text: '先给结论再说理由。' },
-  { id: 'evidence', name: '汇报带证据', text: '汇报做完的事时带一行证据（命令输出、文件路径、链接）。' },
-];
 
-module.exports = { GEAR, JOBS, LIMITS, TALK };
+
+
+module.exports = { GEAR, JOBS };
 
 // 改过名的装备：数据目录里已有的照这个升级一次（gear.ensure）
 // id 改了：旧文件夹换成新的（旧的做法已经挪进项目规范）；名字改了：旧名字还没被人改过才换
 module.exports.RENAMED = { 'release-mass': 'release', 'publish-post': ['publish-xiaoheihe', 'publish-xiaohongshu', 'publish-x', 'publish-wechat', 'publish-douyin', 'publish-bilibili', 'publish-youtube', 'publish-tiktok', 'reddit-comment'] };   // 一个拆成几个的给数组
-module.exports.RETITLED = { 'edit-store-page': ['改一次商店页', '改一次Steam商店页'], 'upload-build': ['上传一个版本', '传一版到Steam'] };
+module.exports.RETITLED = { 'weekly-checkup': ['整理资料库', '整理记忆'], 'edit-store-page': ['改一次商店页', '改一次Steam商店页'], 'upload-build': ['上传一个版本', '传一版到Steam'] };
 
 // 装备步骤整篇换过的：数据目录里的文件还带着这句旧话（没被人改过）就照种子重写一次
 module.exports.REWRITTEN = Object.fromEntries(['publish-xiaoheihe', 'publish-xiaohongshu', 'publish-x', 'publish-wechat', 'publish-douyin', 'publish-bilibili', 'publish-youtube', 'publish-tiktok'].map(id => [id, '只在用户的 Chrome 里发'])

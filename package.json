@@ -20,7 +20,6 @@
     "files": [
       "src/**/*",
       "assets/team/planet/**/*",
-      "assets/gear/**/*",
       "assets/icon/icon_64.png",
       "assets/CREDITS.md",
       "package.json"

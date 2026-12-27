@@ -12,7 +12,7 @@ function refuse(bot, fallback, { known, canSee } = {}) {
   if (interns.isIntern(bot)) return '实习生不配候补：免费额度用完就下班，不拿付费的顶';
   if (interns.isFree(fallback)) return '免费档只给实习生用，不当候补';
   if (service(fallback) === service(bot.model)) return `候补和主模型是同一家的，会一起断，换别家的`;
-  if (bot.post?.id === 'editorial-writer' && !/gemini/i.test(fallback)) return '文字都由 Gemini 写，主笔的候补也要选 Gemini';
+  if (bot.post?.id === 'editorial-writer' && !/gemini/i.test(fallback)) return '文字都由 Gemini 写，写稿的候补也要选 Gemini';
   if (bot.post?.id === 'editorial-editor' && canSee && !canSee(fallback)) return `${short(fallback)} 看不了图，编辑要挑图、核对截图，换一个`;
   return '';
 }

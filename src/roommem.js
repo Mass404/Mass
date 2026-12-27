@@ -1,10 +1,10 @@
-// 哪间办公室看哪些记忆。记忆都在大脑（图书馆）里，一条只存一份；这里只决定从哪间看得到。
-//   项目办公室、Mass 开发室：范围（scope）是这个项目的；项目没选范围就用项目名当范围
-//   编辑部：范围是「宣发」的，加上别处标了宣发类标签的
-//   发行部：哪个游戏的都算，按标签认（商店、Steamworks、发版、激活码…）
-//   专业办公室：这门手艺自己的（范围是 程序 / 美术 / 策划 / 测试）；干活时加上手上那个项目的，别的项目的一概不带
-//   通用、本机：哪间都看得到，单独一栏
-// 上岗的 bot 也按这个读：先看自己办公室的，要翻整个图书馆得自己说。
+// 做哪一行看哪些记忆。记忆都在大脑里，一条只存一份；这里只决定带哪些。
+//   项目：范围（scope）是这个项目的；项目没选范围就用项目名当范围
+//   写稿、编辑、视频：范围是「宣发」的，加上别处标了宣发类标签的
+//   发行：哪个游戏的都算，按标签认（商店、Steamworks、发版、激活码…）
+//   程序、美术、策划、测试：这门手艺自己的；干活时加上手上那个项目的，别的项目的一概不带
+//   通用、本机：都看得到
+// 要翻整个大脑得自己说。
 const brain = require('./brain');
 const projects = require('./projects');
 const posts = require('./posts');
@@ -18,15 +18,16 @@ const TAGS = {
 };
 
 const scopeOf = p => String(p.scope || p.name).slice(0, 20);
-/** 这条是不是这间办公室自己的 */
-function own(p) {
-  const { room } = posts.roomOf(p), scope = scopeOf(p), tags = TAGS[room];
+/** 这条是不是这一类自己的 */
+function mineOf(room, scope) {
+  const tags = TAGS[room];
   // 靠标签认的不收出图经验：「商店主视觉怎么画」是画图的事
   return e => e.scope === scope || (!!tags && !COMMON.has(e.scope) && (e.tags || []).some(t => tags.has(String(t).toLowerCase())) && !(e.tags || []).includes('出图'));
 }
+const own = p => mineOf(posts.roomOf(p).room, scopeOf(p));
 const common = e => COMMON.has(e.scope);
 
-/** 办公室页面用：kind 是 规范 / 经验 / 约定 / 通用 / ''（只要数） */
+/** 项目页面用：kind 是 规范 / 经验 / 约定 / 通用 / ''（只要数） */
 function browse(dataDir, projectId, { kind = '', q = '' } = {}) {
   const p = projects.getProject(dataDir, projectId), mine = own(p);
   const live = brain.list(dataDir).filter(e => e.status === '现行');
@@ -43,17 +44,15 @@ function scopesIn(dataDir, text) {
   return [...new Set([...brain.scopesIn(text), ...extra])];
 }
 
-/** 上岗的 bot 看什么；没上岗（主管、助理）是 null，整个图书馆都看 */
+/** 有标签的 bot 看什么；没标签的（主管、新来的）是 null，整个大脑都看 */
 function forPost(dataDir, post) {
   if (!post) return null;
-  const all = projects.projects(dataDir), p = all.find(x => x.id === post.project);
-  if (!p) return null;
-  const pro = posts.isPro(posts.roomOf(p).room), at = pro && post.at ? all.find(x => x.id === post.at) : null;
-  const craft = own(p), ofAt = at && own(at), mine = at ? e => craft(e) || ofAt(e) : craft;
-  const others = new Set(all.filter(x => x !== p && x !== at && !['mass', 'workbench'].includes(x.scope)).map(scopeOf));
+  const all = projects.projects(dataDir), at = post.at ? all.find(x => x.id === post.at) : null, home = post.project ? all.find(x => x.id === post.project) : null;
+  const scope = post.scope || (home ? scopeOf(home) : post.name), craft = mineOf(post.room, scope), ofAt = at && own(at), mine = at ? e => craft(e) || ofAt(e) : craft;
+  const others = new Set(all.filter(x => x !== home && x !== at && scopeOf(x) !== scope && !['mass', 'workbench'].includes(x.scope)).map(scopeOf));
   return {
-    name: at ? at.name : posts.roomOf(p) === posts.DEV ? p.name : posts.roomOf(p).title,
-    scope: scopeOf(at || p),
+    name: at ? at.name : post.name,
+    scope: at ? scopeOf(at) : scope,
     only: !!at,   // 手上有项目：别的项目的不自动带
     own: mine,
     /** 自己的、通用的，和这次说到的那个项目的 */

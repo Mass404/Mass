@@ -108,7 +108,7 @@
   function form(e) {
     editing = e;
     const opt = (v, t, cur) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(t)}</option>`;
-    const can = projects.filter(p => !p.pro);
+    const can = projects;
     page.querySelector('.cal-side').innerHTML = `<form class="cal-form"><h3>${e.id ? '改这一条' : '加一条'}</h3>
       <label>什么事<input name="title" maxlength="80" autocomplete="off" value="${esc(e.title || '')}"></label>
       <div class="cal-two"><label>哪天<input name="date" autocomplete="off" value="${esc(e.date)}"></label><label>几点<input name="time" autocomplete="off" placeholder="可以不填" value="${esc(e.time || '')}"></label></div>

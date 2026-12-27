@@ -104,10 +104,21 @@ const runTask = (r, max = 120) => {
 // 这件活拉了哪些同事：小头像，名字放在 title 里
 const arrowIco = () => `<span class="route-arrow">${ico('arrow')}</span>`;
 
+/** 这个 bot 现在怎样：等你 / 在干活 / 有新结果，三种里最要紧的那个 */
+const itsRuns = b => inbox.filter(r => r.type !== 'brain' && (r.botId === b.id || r.forBot === b.id));
+function botState(b) {
+  const mine = itsRuns(b), ask = mine.find(r => r.status === 'ask' && !r.via);
+  if (ask) return { k: 'ask', text: firstLine(ask.question) };
+  if (busy.has(b.id) || running.has(b.id) || nowInfo.busy[b.id]) return { k: 'work', text: nowInfo.busy[b.id] ? runTask({ title: nowInfo.busy[b.id] }, 40) : '' };
+  const news = mine.find(needsMe);
+  return news ? { k: 'new', text: runTask(news, 40) } : { k: '', text: '' };
+}
+const STATE_RANK = { ask: 0, new: 1, work: 2 };
 function renderBots() {
-  $('#bots').innerHTML = bots.map(b => `
-    <button class="bot-item ${b.id === current ? 'active' : ''} ${busy.has(b.id) || running.has(b.id) ? 'working' : ''}" data-id="${esc(b.id)}">
-      ${avatar(b.name)}<span class="bot-name"><span class="bot-nm">${esc(b.name)}</span>${nowInfo.busy[b.id] ? `<span class="bot-doing">${esc(runTask({ title: nowInfo.busy[b.id] }, 16))}</span>` : ''}</span>
+  const rows = bots.filter(b => !b.paused || b.id === current).map((b, i) => ({ b, i, s: botState(b) })).sort((x, y) => y.b.lead - x.b.lead || (STATE_RANK[x.s.k] ?? 3) - (STATE_RANK[y.s.k] ?? 3) || x.i - y.i);
+  $('#bots').innerHTML = rows.map(({ b, s }) => `
+    <button class="bot-item ${b.id === current && view === 'chat' ? 'active' : ''}" data-id="${esc(b.id)}" data-s="${s.k}"${s.text ? ` title="${esc(s.text)}"` : ''}>
+      ${avatar(b.name)}<span class="bot-name"><span class="bot-nm">${esc(b.name)}</span>${s.text ? `<span class="bot-doing">${esc(s.text)}</span>` : ''}</span><i class="bot-dot"></i>
     </button>`).join('');
   $('#empty').innerHTML = bots.length ? '' : '<button id="empty-new" class="button primary">新建 bot</button>';
   $('#empty').hidden = !!current || view === 'inbox' || view === 'team' || view === 'brain' || view === 'project' || view === 'hr' || view === 'cal';
@@ -188,21 +199,61 @@ function itemHtml(m) {
   return '';
 }
 
+// 一个 bot 一段对话：以前聊的、派来的活和结果（past）和现在这次的（now）按时间排在一起
+let past = { id: '', items: [], more: false, n: 150 }, nowTalk = [];
+const pastWho = r => { const o = runOrigin(r); return o ? `${esc(o.name)}` : ''; };
+/** 对话里的一件活：谁派的、做什么、结果；问你的直接在这里回 */
+function lineRun(r) {
+  const open = expanded.has(r.id), ask = r.status === 'ask', doing = ['running', 'waiting', 'remote'].includes(r.status), main = ask ? r.question : doing ? '' : r.text, who = pastWho(r);
+  const long = String(main || '').length > 260 || String(main || '').split('\n').length > 7;
+  return `<article class="run ln s-${ask ? 'ask' : doing ? 'work' : r.status === 'failed' ? 'bad' : 'done'}${open ? ' open' : ''}${long ? ' long' : ''}" data-run="${esc(r.id)}" data-bot="${esc(r.botId)}">
+    <div class="ln-head" data-act="ln-open">${who ? `<b>${who}</b>` : ''}<span class="ln-t">${esc(runTask(r, 80))}</span>${r.work?.title ? `<button class="link-quiet" data-act="to-work" data-project="${esc(r.work.project)}" data-work="${esc(r.work.id)}">${esc(r.work.projectName || '')}</button>` : ''}${stoppable(r) && r.botId ? runAct(r.id) : ''}<em>${ask ? '等你' : r.far ? '那台在做' : doing ? '在做' : r.status === 'failed' ? '没做成' : ''}</em></div>
+    ${main ? `<div class="run-text">${md(main)}</div>` : ''}
+    ${ask && (r.options || []).length ? `<div class="options">${r.options.map(o => `<button class="chip-btn" data-act="option">${esc(o)}</button>`).join('')}</div>` : ''}
+    ${ask || (open && r.botId && !doing) ? `<form class="reply"><textarea rows="1" aria-label="回它"></textarea><button class="send" type="submit" aria-label="发送">${ico('send')}</button></form>` : ''}
+    ${open && !r.id.startsWith('job:') ? `<div class="tl-box" data-tl="${esc(r.id)}">${traceCache.has(traceKey(r)) ? traceHtml(r, traceCache.get(traceKey(r))) : ''}</div><details class="run-log"><summary>完整记录</summary><div class="log"></div></details>` : ''}
+  </article>`;
+}
 function renderLog(messages) {
-  const bot = bots.find(b => b.id === current);
-  const parts = [];
-  for (let i = 0; i < messages.length; i++) {
-    if (messages[i].kind !== 'tool') { parts.push(itemHtml(messages[i])); continue; }
+  nowTalk = messages;
+  const log = $('#log'), bot = bots.find(b => b.id === current), drafts = new Map([...log.querySelectorAll('.run textarea')].map(t => [t.closest('.run').dataset.run, [t.value, t === document.activeElement]]));
+  let at = 0;
+  const all = [...(past.id === current ? past.items : []), ...messages.map(m => ({ at: at = Math.max(at, m.at || 0) || Date.now(), m }))].map((x, i) => ({ ...x, i })).sort((a, b) => a.at - b.at || a.i - b.i);
+  const parts = past.id === current && past.more ? ['<button class="link-quiet ln-more" data-act="ln-more">更早的</button>'] : [];
+  let day = null;
+  for (let i = 0; i < all.length; i++) {
+    const x = all[i], d = placeTime(x.at);
+    if (d && d.day !== day) { day = d.day; const n = d.day - placeTime(Date.now()).day; parts.push(`<div class="ln-day">${{ 0: '今天', '-1': '昨天' }[n] || `${d.mo}月${d.da}日`}</div>`); }
+    if (x.run) { parts.push(lineRun(x.run)); continue; }
+    if (x.note) { parts.push(`<div class="ln-note">${esc(x.note)}</div>`); continue; }
+    if (x.m.kind !== 'tool') { parts.push(itemHtml(x.m)); continue; }
     const run = [];
-    while (i < messages.length && messages[i].kind === 'tool') run.push(messages[i++]);
+    while (i < all.length && all[i].m?.kind === 'tool') run.push(all[i++].m);
     i--;
     parts.push(toolsHtml(run));
   }
-  $('#log').innerHTML = messages.length ? parts.join('')
-    : bot ? `<div class="chat-empty">${avatar(bot.name, 'big')}<div class="chat-empty-name">${esc(bot.name)}</div>${bot.lead ? '' : `<div class="chat-empty-duty">${esc(bot.duty || '')}</div>`}</div>` : '';
-  for (const g of document.querySelectorAll('#log .tools')) syncTools(g);
+  log.innerHTML = all.length ? parts.join('') : bot ? `<div class="chat-empty">${avatar(bot.name, 'big')}<div class="chat-empty-name">${esc(bot.name)}</div></div>` : '';
+  for (const [id, [v, on]] of drafts) { const t = v || on ? log.querySelector(`.run[data-run="${CSS.escape(id)}"] textarea`) : null; if (t) { t.value = v; if (on) t.focus(); } }   // 正在回的话：重画不冲掉
+  for (const g of log.querySelectorAll('.tools')) syncTools(g);
   loadShotThumbs();
+  loadTraces();
   scrollDown();
+}
+/** 重新取以前那一段；正在出字的先不动，出完会整段重画 */
+let pastTimer = 0;
+async function loadPast(id = current, n = past.id === id ? past.n : 150) {
+  const r = await window.mass.past(id, n);
+  if (!r.ok || current !== id || view !== 'chat') return;
+  past = { id, n, ...r.value };
+  if (!live.get(id)?.text && !busy.has(id)) keepScroll(() => renderLog(nowTalk));
+  if (!document.hidden) for (const x of past.items) if (x.run && !x.run.seen && !['ask', 'running', 'waiting', 'remote'].includes(x.run.status)) window.mass.seen(x.run.botId, x.run.id);   // 在对话里看到了就算看过
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && view === 'chat' && current) loadPast().catch(() => {}); });   // 窗口藏着时来的结果不算看过，回来看到了才算
+/** 正往上翻着看：重画以后还停在原来那里；本来就在最底下的照旧跟到底 */
+function keepScroll(fn) {
+  const log = $('#log'), up = log.scrollHeight - log.scrollTop - log.clientHeight;
+  fn();
+  if (up > 160) log.scrollTop = log.scrollHeight - log.clientHeight - up;
 }
 
 // 按主进程给的一段对话重画；正在出的那条（streaming 是已经出了的字）接着往后面的 delta 上写
@@ -248,29 +299,6 @@ function setBusy(id, on) {
   renderBots();
 }
 
-// 主管室：左边是主管在做的、做完的、接下来的，右边是对话（12-22 用户：要显示主管做的那些事情）
-let deedOpen = '';
-const deedAt = at => { const d = placeTime(at); if (!d) return ''; const n = d.day - placeTime(Date.now()).day; return `${({ 0: '今天', '-1': '昨天', 1: '明天' })[n] || `${d.mo}/${d.da}`} ${d.hm}`; };
-async function loadDeeds() {
-  const box = $('#deeds'), bot = bots.find(b => b.id === current), lead = !!bot?.lead;
-  $('#chat').classList.toggle('is-lead', lead);
-  box.hidden = !lead;
-  if (!lead) return;
-  const d = await call(window.mass.deeds(bot.id));
-  if (current !== bot.id) return;
-  const row = x => { const key = x.id || x.at; return `<button type="button" class="deed${deedOpen === key ? ' open' : ''}" data-deed="${esc(key)}" data-state="${x.state}"><span class="deed-top"><b>${esc(x.title)}</b>${x.state === 'failed' ? '<em>没做成</em>' : ''}<time>${deedAt(x.at)}</time></span>${x.text ? `<span class="deed-text">${esc(x.text)}</span>` : ''}</button>`; };
-  const html = `${d.doing.length ? `<h3>在做</h3>${d.doing.map(row).join('')}` : ''}
-    ${d.next.length ? `<h3>接下来</h3><div class="deed-next">${d.next.slice(0, 4).map(x => `<span title="${esc(x.when)}"><b>${esc(x.title)}</b> ${deedAt(x.at)}</span>`).join('')}</div>` : ''}
-    <h3>做完的</h3><div class="deed-list">${d.done.map(row).join('') || '<p class="muted">还没有</p>'}</div>`;
-  if (box.dataset.html !== html) { box.dataset.html = html; box.innerHTML = html; }
-}
-$('#deeds').addEventListener('click', e => {
-  const b = e.target.closest('[data-deed]');
-  if (!b) return;
-  deedOpen = deedOpen === b.dataset.deed ? '' : b.dataset.deed;
-  loadDeeds();
-});
-
 async function selectBot(id) {
   current = id;
   showView('chat');
@@ -280,19 +308,22 @@ async function selectBot(id) {
   $('#bot-name').textContent = bot.name;
   $('#bot-avatar').outerHTML = avatar(bot.name).replace('class="avatar ', 'id="bot-avatar" class="avatar ');
   $('#bot-model').textContent = modelLabel(bot.model, bot.device);
-  $('#bot-note').textContent = bot.paused ? '停用了，在人事部复工了才接活' : !bot.here ? `在 ${bot.deviceName} 上` : [bot.model, bot.fallback].some(m => appState.runnable.includes(m)) ? '' : `本机跑不了 ${modelLabel(bot.model)}`;
+  $('#bot-note').textContent = bot.paused ? '停用了，在团队页打开才接活' : !bot.here ? `在 ${bot.deviceName} 上` : [bot.model, bot.fallback].some(m => appState.runnable.includes(m)) ? '' : `本机跑不了 ${modelLabel(bot.model)}`;
   $('#composer').hidden = !bot.here || bot.paused;
   renderAttach();
   renderRunStops();
   renderBots();
   loadPanel();
-  loadDeeds();
+  if (past.id !== id) past = { id: '', items: [], more: false, n: 150 };
   $('#log').innerHTML = '';
   try {
     const r = await call(window.mass.open(id, false));
     if (current !== id) return;
     applyChat(r);
     setBusy(id, r.busy);
+    await loadPast(id);
+    const ask = [...document.querySelectorAll('#log .run.s-ask')].at(-1);   // 有事问你：直接停在那一条
+    if (ask) ask.scrollIntoView({ block: 'center' });
   } catch (error) { $('#log').innerHTML = `<div class="msg error">${esc(error.message)}</div>`; }
   $('#input').focus();
 }
@@ -621,7 +652,6 @@ async function loadRunLog(details) {
   details.querySelector('.log').innerHTML = messages.map(itemHtml).join('');
 }
 
-window.MassMaint = () => projects.filter(p => p.maint).map(p => p.id);
 // 干活中途补一句话：哪一页的「插话」都走这里
 let sayTo = '';
 document.addEventListener('click', e => {
@@ -645,9 +675,19 @@ $('#say-form').addEventListener('submit', async e => {
   toast('送过去了');
 });
 
+$('#log').addEventListener('click', e => {
+  const btn = e.target.closest('[data-act]'), run = btn?.closest('.run'), act = btn?.dataset.act;
+  if (act === 'ln-more') { loadPast(current, past.n + 150).catch(() => {}); return; }
+  if (!run) return;
+  if (act === 'job-act') doJobAct(btn);
+  else if (act === 'run-stop') doRunStop(btn);
+  else if (act === 'to-work') jumpToWork(btn.dataset.project, btn.dataset.work);
+  else if (act === 'option') replyRun(run, btn.textContent);
+  else if (act === 'ln-open') { const id = run.dataset.run; if (expanded.has(id)) expanded.delete(id); else expanded.add(id); if (!busy.has(current)) keepScroll(() => renderLog(nowTalk)); }
+});
 async function replyRun(run, answer) {
   if (!answer.trim()) return;
-  try { await call(window.mass.reply(run.dataset.bot, run.dataset.run, answer.trim())); }
+  try { await call(window.mass.reply(run.dataset.bot, run.dataset.run, answer.trim())); if (run.closest('#log')) scrollDown(); }
   catch (error) { toast(error.message); }
 }
 
@@ -688,25 +728,27 @@ $('#inbox-list').addEventListener('click', async e => {
     if (expanded.has(id)) document.querySelector(`.run[data-run="${CSS.escape(id)}"] textarea`)?.focus();
   }
 });
-$('#inbox-list').addEventListener('keydown', e => {
-  if (e.target.matches('.reply textarea') && e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+for (const box of [$('#inbox-list'), $('#log')]) {
+  box.addEventListener('keydown', e => {
+    if (e.target.matches('.reply textarea') && e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      replyRun(e.target.closest('.run'), e.target.value);
+    }
+  });
+  box.addEventListener('submit', e => {
     e.preventDefault();
-    replyRun(e.target.closest('.run'), e.target.value);
-  }
-});
-$('#inbox-list').addEventListener('submit', e => {
-  e.preventDefault();
-  const t = e.target.querySelector('textarea');
-  if (t?.value.trim()) replyRun(e.target.closest('.run'), t.value);
-});
-$('#inbox-list').addEventListener('toggle', e => {
-  if (e.target.matches('.tl-sub')) {
-    const k = e.target.dataset.k;
-    if (e.target.open) openSubs.add(k); else openSubs.delete(k);
-    return;
-  }
-  if (e.target.open) loadRunLog(e.target);
-}, true);
+    const t = e.target.querySelector('textarea');
+    if (t?.value.trim()) replyRun(e.target.closest('.run'), t.value);
+  });
+  box.addEventListener('toggle', e => {
+    if (e.target.matches('.tl-sub')) {
+      const k = e.target.dataset.k;
+      if (e.target.open) openSubs.add(k); else openSubs.delete(k);
+      return;
+    }
+    if (e.target.open) loadRunLog(e.target);
+  }, true);
+}
 
 // ---------------------------------------------------------------- 项目
 // 左栏列表、项目页（人 / 进行中 / 已完成 / 规范）、一件事的详情（时间线）
@@ -776,18 +818,16 @@ async function renderProject() {
   if (!p) { box.innerHTML = ''; return; }
   const id = p.id;
   const mem = proj.mem;
-  const pro = p.pro ? await call(window.mass.roomWorks(p.room)) : null;
-  proj.room = pro;
   proj.advice = p.room === 'publishing' ? await window.mass.release('advice').then(r => (r.ok ? r.value : []), () => []) : [];
   await inboxLoad;   // 谁在做这件事从那里来
-  [projData, projMem] = await Promise.all([fetchProjData(p), call(window.mass.projectMemory(p.id, mem ? { kind: mem.kind, q: mem.q } : {})), window.MassPosts?.load()]);
+  [projData, projMem] = await Promise.all([fetchProjData(p), call(window.mass.projectMemory(p.id, mem ? { kind: mem.kind, q: mem.q } : {})), window.MassCrew.load()]);
   if (view !== 'project' || proj.id !== id || proj.mem !== mem) return;
   const here = proj.work || 'room', said = box.querySelector('.pw-note input'), draft = said?.closest('form').dataset.work === here ? said.value : '', saying = said && said === document.activeElement ? [said.selectionStart, said.selectionEnd] : null;   // 画之前才取：等数据那一会儿可能又打了几个字
   const typing = document.activeElement?.id === 'proj-mem-q' ? document.activeElement : null, typed = typing?.value;
   const work = proj.work && projData.find(w => w.id === proj.work);
   // 编辑部的稿件：整页换成审稿桌（desk.js）
   const piece = work && p.room === 'editorial' ? await window.mass.piece(p.id, work.id).then(r => (r.ok ? r.value : null), () => null) : null;
-  const chat = p.room !== 'intern' && !p.pro && (work || proj.tab === 'room');
+  const chat = p.room !== 'intern' && (work || proj.tab === 'room');
   if (chat) await window.MassSteps.load(p.id, work?.id).catch(() => {});
   if (view !== 'project' || proj.id !== id) return;
   if (piece && !proj.raw && window.MassDesk.isDesk(work)) {
@@ -851,7 +891,7 @@ function onHtml(w) {
   return w.waiting ? `<span class="pw-wait">等 ${esc(nameOf(w.waiting))}</span>` : '';
 }
 
-// 一间办公室一屏（12-22 改版）：左边是事，等你的在最上；右边是人；底下一行放做完的、参与的人、记忆、用量，点了换掉左边那块
+// 一个项目一屏：左边是事，等你的在最上；右边是人；底下一行放做完的、参与的人、记忆、用量，点了换掉左边那块
 function projectHtml(p) {
   const byLast = (a, b) => lastAt(b).localeCompare(lastAt(a));
   const open = projData.filter(w => w.status !== 'done').sort(byLast), done = projData.filter(w => w.status === 'done').sort(byLast);
@@ -865,19 +905,15 @@ function projectHtml(p) {
     return `<div class="pp-row">${avatar(x.who, 'sm')}<span class="pp-name">${esc(nameOf(x.who))}</span><span class="pp-n">${x.works.size} 件事</span>${u ? `<span class="run-usage">${u}</span>` : ''}</div>`;
   }).join('');
   const back = t => `<h3><button class="link-quiet" data-act="p-tab" data-tab="">‹ 返回</button>${t}</h3>`;
-  const maint = p.room === 'legacy' ? projects.filter(x => x.maint) : [];
   const now = () => `<h3>${p.room === 'editorial' ? '稿件' : '进行中'}<button class="link-quiet h3-add" data-act="p-add">＋ ${p.room === 'editorial' ? '新开一篇' : '新开一件'}</button></h3>${proj.adding ? '<input class="new-work" autocomplete="off" aria-label="新事">' : ''}
-    ${adviceHtml()}${mine.map(row).join('')}${openGroups(open.filter(w => !mine.includes(w)), row)}${open.length || proj.adding ? '' : '<p class="muted">没有进行中的事</p>'}
-    ${p.room === 'legacy' ? `<h3>接管的项目</h3>${maint.map(x => `<div class="pw-row" data-act="p-goto" data-id="${esc(x.id)}"><span class="pw-title">${esc(x.name)}</span>${x.open ? `<span class="pw-wait">${x.open} 件没做完</span>` : ''}</div>`).join('') || '<p class="muted">还没有。项目「改」里选「不再开发新内容」就交过来了。</p>'}` : ''}`;
-  // 专业办公室：不放自己的事，列这间的人手上没做完的，点开到那个项目里看
-  const craft = () => `<h3>手上的活</h3>${(proj.room || []).map(w => `<div class="pw-row" data-act="p-goto" data-id="${esc(w.project)}" data-work="${esc(w.id)}"><span class="pw-title">${esc(w.title)}</span><span class="pw-wait">${esc(w.projectName)}</span></div>`).join('') || '<p class="muted">手上没有活。派活在项目的事里点「派给…」，或者跟主管说。</p>'}`;
-  const main = p.pro && !proj.tab ? craft() : proj.editing ? projectEditHtml(p) : proj.tab === 'done' ? back(`做完的 ${done.length}`) + done.map(row).join('') : proj.tab === 'room' ? `${back('聊天室')}<div class="pj-talk">${window.MassSteps.talkHtml(p.id, '')}</div>` : proj.tab === 'people' ? back(`参与的人 ${who.length}`) + ppl() : now();
+    ${adviceHtml()}${mine.map(row).join('')}${openGroups(open.filter(w => !mine.includes(w)), row)}${open.length || proj.adding ? '' : '<p class="muted">没有进行中的事</p>'}`;
+  const main = proj.editing ? projectEditHtml(p) : proj.tab === 'done' ? back(`做完的 ${done.length}`) + done.map(row).join('') : proj.tab === 'room' ? `${back('聊天室')}<div class="pj-talk">${window.MassSteps.talkHtml(p.id, '')}</div>` : proj.tab === 'people' ? back(`参与的人 ${who.length}`) + ppl() : now();
   const total = usageText(who.reduce((a, x) => ({ input: a.input + x.input, output: a.output + x.output, cost: a.cost + x.cost }), { input: 0, output: 0, cost: 0 }));
   const memN = p.room === 'intern' ? 0 : MEM_KINDS.reduce((n, k) => n + (projMem.counts[k] || 0), 0);
   return `<div class="pj" data-room="${esc(p.room)}"><div class="proj-title"><button data-act="p-edit">改</button><button data-act="p-new">＋ 新项目</button></div>
     <div class="pj-main">${main}</div>
-    <aside class="pj-side">${window.MassPosts?.html(p.id) || ''}</aside>
-    <footer class="pj-foot">${p.pro || p.room === 'intern' ? '' : `<button class="link-quiet" data-act="p-tab" data-tab="room">聊天室${window.MassSteps.news(p.id, p.lastSaid) ? '<b class="tk-new"></b>' : ''}</button>`}${p.room === 'publishing' ? '<button class="link-quiet" data-act="p-rel" data-tab="advice">策略建议</button><button class="link-quiet" data-act="p-rel" data-tab="keys">激活码</button><button class="link-quiet" data-act="p-rel" data-tab="contacts">联系人</button><button class="link-quiet" data-act="p-rel" data-tab="upload">上传</button><button class="link-quiet" data-act="p-rel" data-tab="feedback">反馈</button><button class="link-quiet" data-act="p-rel" data-tab="texts">翻译</button>' : p.room === 'code' ? '<button class="link-quiet" data-act="p-git">代码仓库</button>' : ''}${done.length ? `<button class="link-quiet" data-act="p-tab" data-tab="done">做完的 ${done.length}</button>` : ''}${who.length ? `<button class="link-quiet" data-act="p-tab" data-tab="people">参与的人 ${who.length}</button>` : ''}${memN ? `<button class="link-quiet" data-act="p-mem" data-kind="${MEM_KINDS.find(k => projMem.counts[k])}">记忆 ${memN}</button>` : ''}${total ? `<span>${total}</span>` : ''}</footer></div>`;
+    <aside class="pj-side">${window.MassCrew.html(p.id)}</aside>
+    <footer class="pj-foot">${p.room === 'intern' ? '' : `<button class="link-quiet" data-act="p-tab" data-tab="room">聊天室${window.MassSteps.news(p.id, p.lastSaid) ? '<b class="tk-new"></b>' : ''}</button>`}${p.room === 'publishing' ? '<button class="link-quiet" data-act="p-rel" data-tab="advice">策略建议</button><button class="link-quiet" data-act="p-rel" data-tab="keys">激活码</button><button class="link-quiet" data-act="p-rel" data-tab="contacts">联系人</button><button class="link-quiet" data-act="p-rel" data-tab="upload">上传</button><button class="link-quiet" data-act="p-rel" data-tab="feedback">反馈</button><button class="link-quiet" data-act="p-rel" data-tab="texts">翻译</button>' : p.room === 'code' ? '<button class="link-quiet" data-act="p-git">代码仓库</button>' : ''}${done.length ? `<button class="link-quiet" data-act="p-tab" data-tab="done">做完的 ${done.length}</button>` : ''}${who.length ? `<button class="link-quiet" data-act="p-tab" data-tab="people">参与的人 ${who.length}</button>` : ''}${memN ? `<button class="link-quiet" data-act="p-mem" data-kind="${MEM_KINDS.find(k => projMem.counts[k])}">记忆 ${memN}</button>` : ''}${total ? `<span>${total}</span>` : ''}</footer></div>`;
 }
 
 function projectEditHtml(p) {
@@ -888,12 +924,12 @@ function projectEditHtml(p) {
     ${f('名字', `<input name="name" value="${esc(p.name)}" autocomplete="off">`)}
     ${places.length > 1 ? places.map(d => f(`文件夹 ${esc(deviceLabel(d, places))}`, box(d))).join('') : f('文件夹', box(places[0]))}
     ${f('记忆范围', `<select name="scope"><option value="">无</option>${projScopes.map(s => `<option ${s === p.scope ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>`)}
-    ${p.room === 'dev' ? f('状态', `<select name="maint"><option value="">还在开发新内容</option><option value="1" ${p.maint ? 'selected' : ''}>不再开发新内容：交给老项目维护</option></select>`) : ''}
+    ${p.room === 'dev' ? f('状态', `<select name="maint"><option value="">还在开发新内容</option><option value="1" ${p.maint ? 'selected' : ''}>不再开发新内容</option></select>`) : ''}
     <div class="proj-acts"><button class="button primary" type="submit">保存</button><button class="link-quiet" type="button" data-act="p-cancel">取消</button><button class="link-quiet danger" type="button" data-act="p-del">${proj.confirmDel ? '再点一次删除' : '删除项目'}</button></div>
   </form>`;
 }
 
-// 这间办公室的记忆：一类一个按钮，点开是单独一页。改、废弃都在图书馆（资料库）里做，这里只看
+// 这个项目的记忆：一类一个按钮，点开是单独一页。改、废弃都在图书馆（资料库）里做，这里只看
 const MEM_KINDS = ['规范', '经验', '约定', '通用'];
 const memKinds = on => MEM_KINDS.map(k => `<button type="button" class="mem-kind ${k === on ? 'on' : ''}" data-act="p-mem" data-kind="${k}">${k}<b>${projMem.counts[k] || 0}</b></button>`).join('');
 function memHtml(p) {
@@ -935,7 +971,7 @@ const doingOn = id => [...(nowInfo.stops || []).filter(r => r.work === id).map(r
 const doingHtml = id => doingOn(id).map(d => `<div class="tell-now">${avatar(d.bot, 'xs')}<b>${esc(d.bot)}</b><span title="${esc(d.title)}">${d.queued ? '排队' : d.ask ? '等回答' : '在做'}：${esc(d.title)}</span>${d.act.replace(sayAct(d.id), '')}</div>`).join('');
 function tellOptions(p, w) {
   const id = w.id;
-  const on = doingOn(id).filter(d => !d.ask), rest = window.MassPosts?.crew(p.id) || [];
+  const on = doingOn(id).filter(d => !d.ask), rest = window.MassCrew.crew();
   const list = [...on.map(d => ({ v: `say:${d.id}`, t: `${d.bot} · 在做` })), ...rest.filter(b => !on.some(d => d.bot === b.name)).map(b => ({ v: `bot:${b.id}`, t: `${b.name}${b.post ? ` · ${b.post}` : ''}` })), { v: '', t: '只记一笔' }];
   const was = tellTo.get(id), last = [...(w.events || [])].reverse().map(e => rest.find(b => b.name === e.who)).find(Boolean);   // 没人在做：默认说给刚做过这件事的
   const pick = list.some(o => o.v === was) ? was : on.length ? list[0].v : last ? `bot:${last.id}` : '';
@@ -1161,7 +1197,7 @@ window.mass.onEvent(e => {
   if (e.type === 'github') { refreshAccount(); return; }
   if (e.type === 'showInbox') { $('#inbox-link').click(); return; }
   if (e.type === 'plan') { clearTimeout(onPlan); onPlan = setTimeout(() => { loadInbox(); loadProjects(); }, 300); return; }   // 待办改了：做完的事要从「现在」走，项目后面的数也跟着变
-  if (e.type === 'changed') { loadInbox(); loadProjects(); if (e.botId === current && panel) loadPanel(); if (view === 'chat') loadDeeds(); return; }
+  if (e.type === 'changed') { loadInbox(); loadProjects(); if (e.botId === current && panel) loadPanel(); if (view === 'chat' && current) { clearTimeout(pastTimer); pastTimer = setTimeout(() => loadPast().catch(() => {}), 250); } return; }
   if (e.type === 'busy') { setBusy(e.botId, true); return; }
   if (e.type === 'idle') {
     setBusy(e.botId, false);
@@ -1396,96 +1432,12 @@ function showBotPaths() {
   renderAllow();
 }
 
-// 职业和装备（12-18）：选职业带一套默认装备；身上的格子点一下卸下，下面的格子点一下装上；鼠标停在哪件，下面一行写它是干什么的
-let botPost = null, gearDraft = null, bagTab = '', bagSel = '', wornPage = 0, shelfPage = 0;
-const PAGE = 12;   // 身上 4×3、能装的 6×2，放不下就翻页（不滚动）
-const pager = (kind, page, pages) => pages > 1 ? `<span class="bag-pager"><button type="button" class="bag-pg" data-pg="${kind}" data-d="-1" ${page ? '' : 'disabled'} aria-label="上一页">‹</button>${page + 1}/${pages}<button type="button" class="bag-pg" data-pg="${kind}" data-d="1" ${page < pages - 1 ? '' : 'disabled'} aria-label="下一页">›</button></span>` : '';
-const BAG_ROWS = 3, BAG_COLS = 4;   // 身上 3×4、能装的每页 3×4，不滚动
-function gearIcon(g) {
-  return `<img class="bag-img" src="../assets/gear/${esc(g.id)}.png" alt="" draggable="false" data-ph="${esc([...g.name][0] || '?')}">`;
-}
-// 还没画图的装备：格子里放名字第一个字（页面不许内联 onerror，用捕获阶段的 error）
-document.addEventListener('error', e => {
-  const img = e.target;
-  if (img?.classList?.contains('bag-img')) img.replaceWith(Object.assign(document.createElement('span'), { className: 'bag-ph', textContent: img.dataset.ph }));
-}, true);
-function renderGearPick() {
-  const cat = appState.gear || { jobs: [], items: [], limits: [], talk: [] };
-  const d = gearDraft, byId = new Map(cat.items.map(g => [g.id, g]));
-  const fromJobs = new Set(cat.jobs.filter(j => d.jobs.has(j.id)).flatMap(j => j.gear));
-  const on = [...new Set([...fromJobs, ...d.gearAdd])].filter(id => !d.gearOff.has(id) && byId.has(id));
-  const chip = (kind, id, name, pressed, title = '') => `<button type="button" class="gp-chip ${kind === 'job' ? 'bd-badge' : 'bd-pill'}" data-kind="${kind}" data-id="${esc(id)}" aria-pressed="${pressed}" title="${esc(title)}">${esc(name)}</button>`;
-  const slot = (g, where) => g ? `<button type="button" class="bag-slot${bagSel === g.id ? ' sel' : ''}" data-kind="${where}" data-id="${esc(g.id)}" aria-label="${esc(g.name)}">${gearIcon(g)}</button>` : '<span class="bag-slot empty"></span>';
-  $('#f-jobs').innerHTML = cat.jobs.map(j => chip('job', j.id, j.name, d.jobs.has(j.id), j.gear.length ? `带 ${j.gear.length} 件装备` : '还没有装备：做过几次后从实际做法里长出来')).join('');
-  // 身上：放不下就分页（一般用不到）
-  const cap = BAG_ROWS * BAG_COLS, mine = on.map(id => byId.get(id));
-  const wPages = Math.max(1, Math.ceil(mine.length / PAGE)); wornPage = Math.min(wornPage, wPages - 1);
-  $('#f-gear').innerHTML = Array.from({ length: cap }, (_, i) => slot(mine[wornPage * PAGE + i], 'gear')).join('');
-  $('#bag-n').innerHTML = `${mine.length} 件${pager('worn', wornPage, wPages)}`;
-  $('#bd-char').src = picOf(faceOf(editing?.name || '')); $('#bd-char').hidden = !editing;   // 新来的还没编号，定不了是哪颗
-  // 能装的：按组分页
-  const groups = [...new Set([...cat.jobs.map(j => j.name), ...cat.items.map(g => g.group)])].filter(gr => cat.items.some(g => g.group === gr));   // 按职业的顺序
-  if (!groups.includes(bagTab)) bagTab = groups[0] || '';
-  $('#bag-tabs').innerHTML = groups.map(gr => `<button type="button" class="bag-tab" data-tab="${esc(gr)}" aria-pressed="${gr === bagTab}">${esc(gr)}</button>`).join('');
-  const shelfAll = cat.items.filter(g => g.group === bagTab);
-  const sPages = Math.max(1, Math.ceil(shelfAll.length / PAGE)); shelfPage = Math.min(shelfPage, sPages - 1);
-  const shelf = shelfAll.slice(shelfPage * PAGE, shelfPage * PAGE + PAGE);
-  $('#bag-spg').innerHTML = pager('shelf', shelfPage, sPages);
-  $('#bag-shelf').innerHTML = Array.from({ length: PAGE }, (_, i) => {
-    const g = shelf[i];
-    return g ? slot(g, 'shelf').replace('class="bag-slot', `class="bag-slot${on.includes(g.id) ? ' worn' : ''}`) : '<span class="bag-slot empty"></span>';
-  }).join('');
-  const g = byId.get(bagSel);
-  $('#bag-info').innerHTML = g ? `<b>${esc(g.name)}</b>　${esc(g.in)} → ${esc(g.out)}<span class="bag-hint">${on.includes(g.id) ? '点身上那格卸下' : '点一下装上'}</span>` : '<span class="bag-hint">鼠标停在上面看它管什么活；身上的点一下卸下，没装的点一下装上</span>';
-  $('#f-limits').innerHTML = cat.limits.map(l => chip('limit', l.id, l.name, d.limits.has(l.id))).join('');
-  $('#f-talk').innerHTML = cat.talk.map(t => chip('talk', t.id, t.name, d.talk.has(t.id))).join('');
-}
-function botPage(name) {
-  for (const t of document.querySelectorAll('#bot-dialog .bd-tab')) t.setAttribute('aria-pressed', String(t.dataset.page === name));
-  for (const p of document.querySelectorAll('#bot-dialog .bd-page')) p.hidden = p.dataset.page !== name;
-}
-$('#bot-dialog').addEventListener('click', e => {
-  const pg = e.target.closest('.bd-tab');
-  if (pg) { botPage(pg.dataset.page); return; }
-  if (!gearDraft) return;
-  const tab = e.target.closest('.bag-tab');
-  if (tab) { bagTab = tab.dataset.tab; shelfPage = 0; renderGearPick(); return; }
-  const pgBtn = e.target.closest('.bag-pg');
-  if (pgBtn) { if (pgBtn.dataset.pg === 'worn') wornPage += +pgBtn.dataset.d; else shelfPage += +pgBtn.dataset.d; renderGearPick(); return; }
-  const b = e.target.closest('.gp-chip, .bag-slot[data-id]');
-  if (!b) return;
-  const { kind, id } = b.dataset, d = gearDraft;
-  const flip = set => set.has(id) ? set.delete(id) : set.add(id);
-  if (kind === 'job') { if (botPost && !d.jobs.has(id)) d.jobs.clear(); flip(d.jobs); }   // 一个岗位一个职业
-  else if (kind === 'limit') flip(d.limits);
-  else if (kind === 'talk') flip(d.talk);
-  else if (kind === 'gear') { if (d.gearAdd.has(id)) d.gearAdd.delete(id); else d.gearOff.add(id); }
-  else if (kind === 'shelf') {
-    if (b.classList.contains('worn')) { if (d.gearAdd.has(id)) d.gearAdd.delete(id); else d.gearOff.add(id); }
-    else if (d.gearOff.has(id)) d.gearOff.delete(id); else d.gearAdd.add(id);
-  }
-  bagSel = kind === 'gear' || kind === 'shelf' ? id : bagSel;
-  bagSel = ''; wornPage = 0; shelfPage = 0;
-  botPage('gear');
-  renderGearPick();
-});
-$('#bot-dialog').addEventListener('mouseover', e => {
-  const b = e.target.closest('.bag-slot[data-id]');
-  if (!b || !gearDraft || b.dataset.id === bagSel) return;
-  bagSel = b.dataset.id;
-  for (const x of document.querySelectorAll('#bot-dialog .bag-slot.sel')) x.classList.remove('sel');
-  for (const x of document.querySelectorAll(`#bot-dialog .bag-slot[data-id="${CSS.escape(bagSel)}"]`)) x.classList.add('sel');
-  const g = (appState.gear?.items || []).find(x => x.id === bagSel);
-  if (g) $('#bag-info').innerHTML = `<b>${esc(g.name)}</b>　${esc(g.in)} → ${esc(g.out)}<span class="bag-hint">${b.dataset.kind === 'gear' || b.classList.contains('worn') ? '点一下卸下' : '点一下装上'}</span>`;
-});
-
 // 思考强度：只列这个模型真实支持的档位；不支持的隐藏下拉并说明，默认不设就照旧
 const EFFORT_TEXT = { low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高', ultra: '超强', persistent: '持续' };
 function renderEfforts(model, keep) {
   const list = appState.efforts?.[model] || [];
-  const row = $('#f-effort-row'), sel = $('#f-effort'), none = $('#f-effort-none');
+  const row = $('#f-effort-row'), sel = $('#f-effort');
   row.hidden = !list.length;
-  none.hidden = !!list.length;
   if (!list.length) { sel.innerHTML = ''; return; }
   const cur = list.includes(keep) ? keep : '';
   sel.innerHTML = '<option value="">默认（不设置）</option>' + list.map(v => `<option value="${esc(v)}">${esc(v)}${EFFORT_TEXT[v] ? ` · ${EFFORT_TEXT[v]}` : ''}</option>`).join('');
@@ -1505,16 +1457,11 @@ async function openBotDialog(bot) {
   await readState();   // 设备列表可能刚同步变过
   editing = bot;
   myPathsDraft = null;
-  $('#bot-dialog-title').textContent = bot ? '编辑 bot' : '新建 bot';
   $('#f-name').value = bot?.name ?? '';
-  $('#f-duty').value = bot ? bot.note ?? '' : '';
-  // 在岗：背包里就是岗位的那一套，改了记在岗位上，换人来也用它
-  botPost = bot?.post ? (await call(window.mass.posts())).find(p => p.id === bot.post.id) : null;
-  const wear = botPost ? { ...botPost, jobs: botPost.job ? [botPost.job] : [] } : bot;
-  $('#f-post').hidden = !botPost;
-  if (botPost) $('#f-post').textContent = `在岗：${botPost.label}。职业和装备是岗位的，换人来也用这一套`;
-  gearDraft = { jobs: new Set(wear?.jobs || []), gearAdd: new Set(wear?.gearAdd || []), gearOff: new Set(wear?.gearOff || []), limits: new Set(bot ? bot.limits || [] : ['no-system', 'no-password']), talk: new Set(bot ? bot.talk || [] : ['short', 'zh', 'conclusion']) };
-  renderGearPick();
+  $('#f-label').value = bot?.label ?? '';
+  $('#f-rules').value = bot?.rules ?? '';
+  $('#f-labels').innerHTML = [...new Set(['主程', '程序', '美术', '策划', '测试', '主笔', '编辑', '视频', '发行', ...bots.map(b => b.label)].filter(Boolean))].map(x => `<option value="${esc(x)}">`).join('');
+  $('#bd-char').src = picOf(faceOf(bot?.name || '')); $('#bd-char').hidden = !bot;   // 新来的还没编号，定不了是哪颗
   // 同名的几条只留最近报到的那条：重装过的电脑会留下一条旧编号（12-18：两个 Mass-PC）。有 bot 绑着的旧编号照留，不然改不回来
   const bound = new Set(bots.map(b => b.device));
   const newest = new Map();
@@ -1530,9 +1477,9 @@ async function openBotDialog(bot) {
   const chosen = bot?.model || appState.runnable[0] || appState.models[0];
   $('#f-lead').checked = !!bot?.lead;
   // 「AI」页里藏起来的不列；这个 bot 正在用的总留着，不然一打开设置就被换掉
-  // 免费档只坐实习生办公室：在岗的按岗位列，没上岗的都列，选了免费档就是实习生
-  const free = m => (appState.free || []).includes(engineId(m)), seat = bot?.lead ? 'other' : botPost?.room;
-  pickable = appState.models.filter(m => m === chosen || (!(appState.hiddenModels || []).includes(m) && (!seat || (seat === 'intern') === free(m)) && !(free(m) && (appState.outside || []).includes(m))));
+  // 做着正经活的不列免费档：免费的会拿内容去训练，只给实习生用
+  const free = m => (appState.free || []).includes(engineId(m));
+  pickable = appState.models.filter(m => m === chosen || (!(appState.hiddenModels || []).includes(m) && !(free(m) && (bot?.lead || (bot?.line && bot.line !== 'intern'))) && !(free(m) && (appState.outside || []).includes(m))));
   const engines = Object.keys(ENGINES).filter(e => pickable.some(m => engineId(m) === e));
   $('#f-engine').innerHTML = engines.map(e => `<option value="${e}">${ENGINES[e]}${(appState.free || []).includes(e) ? '（免费，实习生）' : ''}${appState.keys?.[e] === false ? '（没填 key）' : ''}</option>`).join('');
   $('#f-engine').value = engineId(chosen);
@@ -1570,7 +1517,7 @@ document.addEventListener('keydown', e => {
   document.addEventListener('pointerdown', e => { down = outside(e); }, true);
   document.addEventListener('input', touch, true);
   document.addEventListener('click', e => {
-    if (e.target.closest?.('.bd-pill, #bot-dialog [data-kind], #f-allow button, #f-allow-add, #f-pick')) touch(e);
+    if (e.target.closest?.('#f-allow button, #f-allow-add, #f-pick')) touch(e);
     const d = outside(e);
     if (!d || d !== down) return;
     const err = d.querySelector('.error'), save = d.querySelector('button[value="save"]');
@@ -1583,14 +1530,12 @@ document.addEventListener('keydown', e => {
 $('#bot-form').addEventListener('submit', async event => {
   if (event.submitter?.value !== 'save') return;
   event.preventDefault();
-  if (!$('#f-name').value.trim()) { botPage('gear'); $('#f-name').focus(); $('#bot-error').textContent = '先起个名字'; return; }
-  const g = gearDraft;
-  const input = { name: $('#f-name').value, note: $('#f-duty').value, ...(botPost ? { jobs: editing.jobs, gearAdd: editing.gearAdd, gearOff: editing.gearOff } : { jobs: [...g.jobs], gearAdd: [...g.gearAdd], gearOff: [...g.gearOff] }), limits: [...g.limits], talk: [...g.talk], workdir: $('#f-workdir').value, model: $('#f-model').value, effort: $('#f-effort').value, allow: allowDraft, lead: $('#f-lead').checked };
+  if (!$('#f-name').value.trim()) { $('#f-name').focus(); $('#bot-error').textContent = '先起个名字'; return; }
+  const input = { name: $('#f-name').value, label: $('#f-label').value, rules: $('#f-rules').value, workdir: $('#f-workdir').value, model: $('#f-model').value, effort: $('#f-effort').value, allow: allowDraft, lead: $('#f-lead').checked };
   const device = $('#f-device').value;
   if (!editing || device !== $('#f-device').dataset.was) input.device = device;   // 没动就不送：老 bot 保持没绑
   try {
     const bot = editing ? await call(window.mass.updateBot(editing.id, input)) : await call(window.mass.createBot(input));
-    if (botPost) await call(window.mass.savePost({ ...botPost, job: [...g.jobs][0] || '', gearAdd: [...g.gearAdd], gearOff: [...g.gearOff] }));
     $('#bot-dialog').close();
     await loadBots();
     if (view === 'hr') MassHr.load(); else selectBot(bot.id);   // 从花名册点开的，存完留在花名册

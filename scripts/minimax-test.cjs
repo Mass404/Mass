@@ -1,7 +1,7 @@
 // node scripts/minimax-test.cjs —— 不连真的 MiniMax：用假的 fetch 看发出去的对不对、回来的怎么处理
 const fs = require('fs'), os = require('os'), path = require('path');
 const minimax = require('../src/minimax.js');
-const gear = require('../src/gear.js'), seed = require('../src/gear-seed.js');
+const gear = require('../src/skills.js'), seed = require('../src/skills-seed.js');
 let bad = 0;
 const ok = (n, c) => { console.log((c ? 'ok  ' : 'FAIL') + ' ' + n); if (!c) bad++; };
 const err = async f => { try { await f(); return ''; } catch (e) { return e.message; } };

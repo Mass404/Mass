@@ -1,5 +1,5 @@
 // node scripts/interns-test.cjs
-// 实习生办公室：免费档的模型只坐这间、拿不到项目资料、不当候补；限额认得出；看网页只看公网；开会话时发出去的内容真的干净。
+// 实习生：用免费档的模型、拿不到项目资料、不当候补；限额认得出；看网页只看公网；开会话时发出去的内容真的干净。
 const fs = require('fs'), os = require('os'), path = require('path');
 const { pathToFileURL } = require('url');
 const S = f => require(path.join(__dirname, '..', 'src', f));
@@ -16,30 +16,20 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mass-interns-'));
     const a = await web({}), b = await web({}), c = await errOfA(() => web({}));
     ok('网页看够了：最后一页说一声，再要就不给，叫它写结果', !/写出来/.test(a) && /写出来/.test(b) && /写结果/.test(c) && n === 2);
     ok('每段对话各算各的', (await interns.webBudget(async () => 'y', 100)({})) === 'y'); }
-  // ---- 岗位
-  const dir = path.join(tmp, 'data'); fs.mkdirSync(dir);
+  // ---- 谁是实习生
+  const dir = path.join(tmp, 'data'), J = f => JSON.parse(fs.readFileSync(f, 'utf8')); fs.mkdirSync(dir);
   posts.ensure(dir);
-  const of = room => posts.list(dir).filter(p => p.room === room);
-  ok('新装：办公室和两张桌子都在，MiniMax 那张带着出图、配音', of('intern').map(p => p.id).join() === 'intern-gemini,intern-minimax' && of('intern')[1].gearAdd.join() === 'minimax-image,make-voice', of('intern').map(p => p.id).join());
-  const old = path.join(tmp, 'old'); fs.mkdirSync(old); posts.ensure(old);
-  const pf = path.join(old, 'projects.json'), qf = path.join(old, 'posts.json'), J = f => JSON.parse(fs.readFileSync(f, 'utf8'));
-  fs.writeFileSync(pf, JSON.stringify(J(pf).filter(p => p.name !== '实习生办公室'))); fs.writeFileSync(qf, JSON.stringify(J(qf).filter(p => !p.id.startsWith('intern-'))));
-  const n0 = J(qf).length;
-  posts.ensure(old, { internReady: false });
-  ok('别的电脑还是旧版：先不摆', J(qf).length === n0 && !J(pf).some(p => p.name === '实习生办公室'));
-  posts.ensure(old);
-  ok('都更新了：摆上，原来的岗位一个不少', J(qf).length === n0 + 2 && J(qf).find(p => p.id === 'intern-minimax').gearAdd.length === 2);
-  posts.remove(old, 'intern-gemini'); posts.ensure(old);
-  ok('删掉的桌子不冒回来', !J(qf).some(p => p.id === 'intern-gemini'));
+  { const old = path.join(tmp, 'old'), pf = path.join(old, 'projects.json'); fs.mkdirSync(old); posts.ensure(old);
+    fs.writeFileSync(pf, JSON.stringify(J(pf).map(p => (p.name === '零活' ? { ...p, name: '实习生办公室' } : p)))); posts.ensure(old);
+    ok('以前的实习生办公室改叫「零活」，还是同一个，只改一次', J(pf).filter(p => p.name === '零活').length === 1 && !J(pf).some(p => p.name === '实习生办公室')); }
 
   const it = store.create(dir, { name: '小吉', model: 'gemini/gemini-helium' }), reg = store.create(dir, { name: '老克', model: 'claude/opus' });
   ok('用免费档的就是实习生', it.intern === true && !reg.intern);
-  ok('坐哪：免费档只坐实习生办公室，别的不坐', interns.fits('gemini/x', { room: 'code' }) && interns.fits('claude/opus', { room: 'intern' }) && !interns.fits('gemini/x', { room: 'intern' }) && !interns.fits('gemini/x', null) && !interns.fits('claude/opus', { room: 'code' }));
-  posts.assign(dir, 'intern-gemini', it.id);
+  ok('做着正经活的不能换免费档，没标签的可以', interns.fits('gemini/x', { room: 'code' }) && !interns.fits('claude/opus', { room: 'intern' }) && !interns.fits('gemini/x', { room: 'intern' }) && !interns.fits('gemini/x', null) && !interns.fits('claude/opus', { room: 'code' }));
   const bot = store.get(dir, it.id), pid = name => projects.getProject(dir, name).id;
-  ok('项目的活不接，自己办公室的记得下', /实习生/.test(posts.refuse(dir, bot, pid('荒诞日常'))) && !posts.refuse(dir, bot, pid('实习生办公室')) && !posts.refuse(dir, bot, ''));
+  ok('项目的活不接，零活记得下', /实习生/.test(posts.refuse(dir, bot, pid('荒诞日常'))) && !posts.refuse(dir, bot, pid('零活')) && !posts.refuse(dir, bot, ''));
   ok('没上岗也一样不接', /实习生/.test(posts.refuse(dir, { name: 'x', model: 'gemini/x' }, pid('荒诞日常'))));
-  ok('一段话认不到实习生办公室这个「项目」', projects.match(dir, { text: '给实习生办公室做点事' })?.name !== '实习生办公室');
+  ok('一段话认不到「零活」这个项目', projects.match(dir, { text: '有点零活要做' })?.name !== '零活');
   ok('不当候补，也不配候补', /免费档/.test(standin.refuse(reg, 'gemini/gemini-helium')) && /下班/.test(standin.refuse(bot, 'claude/opus')));
   fs.writeFileSync(path.join(bot.dir, 'bot.json'), JSON.stringify({ ...J(path.join(bot.dir, 'bot.json')), fallback: 'claude/opus' }));
   const w = store.get(dir, it.id), env = { runnable: ['claude/opus', 'gemini/gemini-helium'], efforts: {}, spent: () => '用完了' };

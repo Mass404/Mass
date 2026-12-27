@@ -107,7 +107,7 @@ window.OrbCats = ui => {
   }
 
   // ---------------------------------------------------------------- 项目、代码仓库
-  const ROOMS = new Set(['code', 'art', 'plan', 'test', 'legacy', 'intern', 'publishing']);
+  const ROOMS = new Set(['intern', 'publishing']);
   // 还没派出去的待办：等你的在前，再按先后
   const PRI = { P0: 0, P1: 1 }, todosOf = p => { const ids = D.plan?.projects.find(x => x.id === p.id)?.ids || []; return (D.plan?.rows || []).filter(r => ids.includes(r.project) && (r.state === '待办' || r.state === '进行中')).sort((a, b) => !!b.need - !!a.need || (PRI[a.priority] ?? 2) - (PRI[b.priority] ?? 2) || b.updatedAt.localeCompare(a.updatedAt)); };
   const todoItem = r => ({

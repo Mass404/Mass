@@ -142,12 +142,12 @@ function make({ dataDir, store, place, canRun, active, chatting, jobQueue, syncO
     const busy = doing(), nameOf = new Map(openWorks.map(w => [w.id, w]));
     const cards = bots.map(b => ({
       id: b.id, name: b.name, duty: b.duty || '', model: b.model, lead: !!b.lead,
-      device: b.deviceName || '', here: b.here, look: looks[b.id], post: b.post?.id || '',
-      fallback: b.fallback || '', effort: b.effort || '', job: b.post?.job || b.post?.id?.split('-').pop() || (b.jobs || [])[0] || '',
+      device: b.deviceName || '', here: b.here, look: looks[b.id], label: b.label || '',
+      fallback: b.fallback || '', effort: b.effort || '', line: b.post?.id || '',
       ...(b.here ? local(b, isToday) : remote(b, all, reg)),
       doing: busy.filter(x => x.bot === b.id).map(x => ({ state: x.state, at: x.at, work: x.work, project: x.project, title: nameOf.get(x.work)?.title || x.title, ...(nameOf.get(x.work)?.s?.who === b.name ? { step: nameOf.get(x.work).s.text } : {}), projectName: nameOf.get(x.work)?.projectName || '', ...(x.off ? { off: true } : {}) })),
       ...(b.here && b.intern && offDuty(b) ? { state: 'offline', off: offDuty(b) } : {}),   // 免费额度用完：下班
-      ...(b.paused ? { state: 'paused', deny: `「${b.name}」停用了，在人事部复工了才接活` } : {}),
+      ...(b.paused ? { state: 'paused', deny: `「${b.name}」停用了，在团队页打开才接活` } : {}),
     }));
     cards.sort((a, b) => b.lead - a.lead);
     const taken = taker();

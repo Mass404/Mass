@@ -14,7 +14,7 @@ const ok = (name, cond) => { console.log((cond ? 'ok  ' : 'FAIL') + ' ' + name);
   const { judge } = await import(pathToFileURL(path.join(__dirname, '..', 'src', 'engine', 'agy.mjs')).href);
   const guard = (t, i) => { const r = O.check(t, i); return r ? { reason: r } : null; };
   ok('Antigravity 看网页也问一声', !!(await judge({ name: 'read_url_content', args: { Url: 'https://www.xiaohongshu.com/a' } }, guard)) && !(await judge({ name: 'read_url_content', args: { Url: 'https://example.com' } }, guard)));
-  const seed = require('fs').readFileSync(path.join(__dirname, '..', 'src', 'gear-seed.js'), 'utf8').split("{ id: 'publish-xiaohongshu'")[1].split("{ id: 'publish-x'")[0];
+  const seed = require('fs').readFileSync(path.join(__dirname, '..', 'src', 'skills-seed.js'), 'utf8').split("{ id: 'publish-xiaohongshu'")[1].split("{ id: 'publish-x'")[0];
   ok('出厂装备只备材料', !/打开发布页|后台的已发布列表|打开正式页，/.test(seed) && seed.includes('不打开'));
   console.log(fail ? `${fail} 项没过` : '全部通过'); process.exit(fail ? 1 : 0);
 })();

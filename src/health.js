@@ -1,5 +1,5 @@
 // 底层排查：每台电脑每 10 分钟把自己的情况写进 data/devices/<编号>.json（health 一段，main.js healthOf），
-// 跟着同步到每台。主管的「底层排查」装备用 system_check 读这里，挑出有问题的地方。只看状态，不碰任何 key、token。
+// 跟着同步到每台。主管的「底层排查」技能用 system_check 读这里，挑出有问题的地方。只看状态，不碰任何 key、token。
 const fs = require('fs');
 const path = require('path');
 
@@ -61,7 +61,7 @@ function report(dataDir, now = Date.now()) {
     ...list.map(d => `\n【${d.name}】Mass ${d.app || '?'}，上次报到 ${span(ago(d.lastSeen, now))}\n${d.problems.length ? d.problems.map(x => `- 问题：${x}`).join('\n') : '- 没发现问题'}${d.ok.length ? `\n- 正常：${d.ok.join('；')}` : ''}`)].join('\n');
 }
 
-// ---------------------------------------------------------------- 人事部：token 用量和运行健康（目标是省钱）
+// ---------------------------------------------------------------- token 用量和运行健康（目标是省钱）
 // bots：[{ name, model, runs: [运行记录], schedules: [定时] }]，main.js 从 store 里取好再给
 const fmt = n => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
 const BIG = 1e6;   // 一次运行累计读进去超过这么多 token（每一轮都重读上下文，含缓存）：这次活拖得太长或上下文太大

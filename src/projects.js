@@ -53,6 +53,9 @@ function addSeed(dataDir, p) {
   if (!raw.some(x => x.id === seedId(p.name))) writeList(projectsFile(dataDir), [...raw, { id: seedId(p.name), ...p, createdAt: new Date().toISOString() }]);
 }
 
+/** 固定项目换个名字：编号不变 */
+function retitle(dataDir, id, name) { writeList(projectsFile(dataDir), rawProjects(dataDir).map(p => (p.id === id ? { ...p, name } : p))); }
+
 /** projects.json 里原样的条目，可能有同名的两条（两台各建过）。写回时用它，读用 projects()。 */
 function rawProjects(dataDir) {
   const file = projectsFile(dataDir);
@@ -187,8 +190,8 @@ const norm = p =>String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLower
 
 /** 一段话 / 一个工作目录属于哪个项目：目录在项目目录里，或话里提到项目目录、项目名。目录只认存在的。 */
 function match(dataDir, { text = '', dir = '' } = {}) {
-  const { isPro, roomOf } = require('./posts');
-  const t = norm(text), d = norm(dir), all = projects(dataDir).filter(p => !isPro(roomOf(p).room) && roomOf(p).room !== 'intern');   // 专业办公室、实习生办公室不是项目，事不挂在它们名下
+  const { roomOf } = require('./posts');
+  const t = norm(text), d = norm(dir), all = projects(dataDir).filter(p => !roomOf(p).gone && roomOf(p).room !== 'intern');   // 以前的办公室、零活不是项目，事不挂在它们名下
   const live = p => localDirs(dataDir, p).filter(x => fs.existsSync(x)).map(norm);
   // 目录比名字准：先看所有项目的目录，再看名字（路径里碰巧带着别的项目名不算）
   const byDir = all.find(p => live(p).some(x => (d && (d === x || d.startsWith(x + '/'))) || (t && t.includes(x))));
@@ -422,7 +425,7 @@ function summary(w) {
 
 function projectList(dataDir) {
   const { roomOf } = require('./posts');
-  return projects(dataDir).map(p => ({ ...p, room: roomOf(p).room, roomTitle: roomOf(p).title, pro: !!roomOf(p).pro, places: placesOf(dataDir, p), open: works(dataDir, p.id).filter(w => w.status !== 'done').length + idsOf(dataDir, p.id).flatMap(id => todos.list(dataDir, id)).filter(w => w.status !== 'done' && w.stage !== '搁置' && !todos.started(w)).length }));
+  return projects(dataDir).filter(p => !roomOf(p).gone).map(p => ({ ...p, room: roomOf(p).room, roomTitle: roomOf(p).title, places: placesOf(dataDir, p), open: works(dataDir, p.id).filter(w => w.status !== 'done').length + idsOf(dataDir, p.id).flatMap(id => todos.list(dataDir, id)).filter(w => w.status !== 'done' && w.stage !== '搁置' && !todos.started(w)).length }));
 }
 
 /** 给主管的提示尾巴：这个需求已经替它开成事了，别再 work_start（lead:ask 和 MCP task_send 共用） */
@@ -430,4 +433,4 @@ function leadOpenedNote(workId, projectName) {
   return `（这个需求已经开成事 ${workId}，项目「${projectName}」。直接用这件事，不要再 work_start；标题不合适就 work_rename。先用 work_brief 把用户的要求一条条记下；要几个人或分几步做的，用 work_plan 列好步骤再派，发帖、长文、发版、修问题、出图有现成流程。）`;
 }
 
-module.exports = { scopes, seedId, addSeed, localDirs, leadOpenedNote, workUsage, approvalRef, pieceStatus, doubts, readyOn, sentOn, pendingSubmitText, KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, rename, autoTitle, interventions, interventionStats, summary, projectList };
+module.exports = { scopes, seedId, addSeed, retitle, localDirs, leadOpenedNote, workUsage, approvalRef, pieceStatus, doubts, readyOn, sentOn, pendingSubmitText, KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, rename, autoTitle, interventions, interventionStats, summary, projectList };

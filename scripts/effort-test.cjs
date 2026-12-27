@@ -171,10 +171,10 @@ const json = (file, v) => { fs.mkdirSync(path.dirname(file), { recursive: true }
     const updated = await ipc('bots:update', created.id, { name: '强度测试', model: 'ocgo/deepseek-v4.1-flash', effort: '' });
     ok('更新清掉 effort 后不再存', updated.effort === '' && !('effort' in JSON.parse(fs.readFileSync(path.join(mainData, 'bots', created.id, 'bot.json'), 'utf8'))));
 
-    // 界面静态：设置里模型下面有思考强度下拉，不支持的模型会说明；JS 按模型填选项
+    // 界面静态：设置里模型下面有思考强度下拉，没有档位的整行收起来；JS 按模型填选项
     const html = fs.readFileSync(path.join(SRC, 'index.html'), 'utf8');
     const app = fs.readFileSync(path.join(SRC, 'app.js'), 'utf8');
-    ok('界面：模型下面有思考强度下拉和「不支持」说明', html.includes('id="f-effort-row"') && html.includes('id="f-effort"') && html.includes('id="f-effort-none"'));
+    ok('界面：模型下面有思考强度下拉，模型没有档位就整行收起来', html.includes('id="f-effort-row" hidden') && html.includes('id="f-effort"') && /row\.hidden = !list\.length/.test(fs.readFileSync(path.join(__dirname, '..', 'src', 'app.js'), 'utf8')));
     ok('界面：选项按模型从 state.efforts 生成、默认项是「不设置」', /function renderEfforts\(/.test(app) && /appState\.efforts/.test(app) && app.includes('默认（不设置）'));
     ok('界面：保存时把 effort 送给主进程', /effort:\s*\$\('#f-effort'\)\.value/.test(app) && app.includes("addEventListener('change'") && app.includes('renderEfforts('));
   } catch (e) { fail++; console.log('FAIL 抛错', e.stack); }
