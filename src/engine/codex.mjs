@@ -1,6 +1,6 @@
 // Codex 引擎：把一个 bot 跑在 Codex（codex exec --json，一轮一个进程，用 resume 接着同一个线程）上。
 // 用这台电脑上已经登录的 Codex 账号（~/.codex/auth.json），但不读用户的 Codex 配置（--ignore-user-config）。
-// 文件边界靠 Codex 自己的沙盒：只能写 bot 的文件夹和临时目录，读不拦。Mass 的工具（大脑、同事、定时、问用户）
+// 文件边界靠 Codex 自己的沙盒（命令不经过 perm.js，所以它的 bot 不能写别处）：只能写 bot 的文件夹和临时目录，读不拦。Mass 的工具（大脑、同事、定时、问用户）
 // 经一个只听本机的 MCP 服务给它，每段会话一个随机地址。会话记录照 pi 的格式写进 bot 的 sessions/ 或 runs/，界面和收件箱照常读。
 import fs from 'node:fs';
 import os from 'node:os';

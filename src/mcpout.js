@@ -245,6 +245,8 @@ function make({ file, conns, fetch, seal, unseal, auth, away = () => null, chang
   }
   return {
     on: () => conns().length > 0, look, run, answer,
+    /** 要调的是哪家的哪个工具、会不会改东西（没标只读的都算会改）。没有、没开的返回 null，让 run 自己去报 */
+    async which(a = {}) { const c = need(a.server), t = (await toolsOf(c)).find(x => x.name === a.tool); return t && { server: c.name, tool: t.name, read: t.read === true }; },
     /** 这台登着哪几家：登记出去，别台好来问 */
     mine: () => conns().filter(c => c.login && auth.view(c).loggedIn).map(c => c.id),
     /** 名册里的样子 */

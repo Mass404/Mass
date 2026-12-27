@@ -1,4 +1,4 @@
-// bot 的文件夹边界：文件工具的路径、命令里出现的路径，超出允许的文件夹就拦。
+// 一次工具调用碰到哪些路径：文件工具的路径、命令里出现的路径。能不能碰、要不要问在 perm.js；免费档还是只能待在自己的文件夹里（check）。
 // 这是防 bot 乱跑的护栏，不是安全隔离：命令可以绕过（变量拼路径、脚本里再开文件）。真要隔离得靠系统层（单独账户 / 沙箱）。
 const fs = require('fs');
 const os = require('os');
@@ -102,48 +102,32 @@ function ownOutput(p, workdir) {
   return rel.length >= 3 && rel[0] !== '..' && rel[2] === 'tool-results' && slug(rel[0]) === slug(workdir);
 }
 
-/** 检查一次工具调用。没问题返回 null；越界返回 { path, folder }（folder = 要放行就放行哪个文件夹） */
 // 文件工具自己会先去掉开头的 @、认 file:// 和各种空格，这里照样来一遍，不然 @C:\\x 看着像文件夹里的东西
 function fileArg(raw) {
   const s = String(raw).replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, ' ').trim().replace(/^@/, '');
   try { return /^file:\/\//.test(s) ? require('url').fileURLToPath(s) : s; } catch { return s; }
 }
-function check(toolName, input, { cwd, roots, ownOutputs = false, tmp = true }) {
-  const candidates = [];
+/** 一次工具调用碰到的每个路径：[{ path, folder }]（perm.js 按它一个个看） */
+function paths(toolName, input, { cwd, ownOutputs = false }) {
+  const candidates = [], out = new Map();
   if (FILE_TOOLS[toolName]) {
     const p = input?.[FILE_TOOLS[toolName]];
     if (p) candidates.push(fileArg(p));
   } else if (toolName === 'bash' || toolName === 'powershell') {
     candidates.push(...commandPaths(input?.command));
-  } else return null;
+  } else return [];
   for (const raw of candidates) for (const base of !FILE_TOOLS[toolName] && raw.startsWith('..') ? relBases(input.command, raw, cwd) : [cwd]) {
     const p = toNative(raw, base);
-    if (allowed(p, roots, tmp)) continue;
-    if (ownOutputs && ownOutput(p, cwd)) continue;
+    if (out.has(p) || (ownOutputs && ownOutput(p, cwd))) continue;
     if (!FILE_TOOLS[toolName] && driveMissing(p)) continue;
     let isFile;
     try { isFile = fs.statSync(p).isFile(); } catch { isFile = /\.[A-Za-z0-9]{1,8}$/.test(path.basename(p)) && toolName !== 'ls' && toolName !== 'find'; }
-    return { path: p, folder: isFile ? path.dirname(p) : p };
+    out.set(p, { path: p, folder: isFile ? path.dirname(p) : p });
   }
-  return null;
+  return [...out.values()];
 }
-
-/**
- * 没人看着的活碰到边界时要不要停下来问用户。越界的一律照拦，这里只定停不停：
- *   missing 文件夹根本不存在（写错了、误认的）→ 不问，告诉 bot 改；
- *   first   有这个文件夹，头一次碰 → 先不问，让它换做法；
- *   ask     换不了、又来碰同一处 → 停下问用户。
- * 一次运行一份。同一口气里并着发的几次算一次（gapMs）：它还没看到第一次的回话
- */
-function askGate({ exists = fs.existsSync, now = Date.now, gapMs = 1000 } = {}) {
-  const first = new Map();
-  return hit => {
-    if (!exists(hit.folder)) return 'missing';
-    const key = path.resolve(hit.folder).toLowerCase(), at = first.get(key);
-    if (at === undefined) { first.set(key, now()); return 'first'; }
-    return now() - at < gapMs ? 'first' : 'ask';
-  };
-}
+/** 有没有超出允许的文件夹（免费档只能待在自己的文件夹里）。没问题返回 null */
+const check = (toolName, input, { cwd, roots, ownOutputs = false, tmp = true }) => paths(toolName, input, { cwd, ownOutputs }).find(x => !allowed(x.path, roots, tmp)) || null;
 
 /** 整个盘，或者把 holds 里哪个大文件夹整个包进去的：给了等于没有边界，不拿去问用户（12-22 编辑一天要了两次 D:\\） */
 function tooWide(folder, holds = []) {
@@ -151,4 +135,4 @@ function tooWide(folder, holds = []) {
   return path.parse(f).root === f || holds.filter(Boolean).some(h => { const r = path.relative(f, path.resolve(h)); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); });
 }
 
-module.exports = { check, toNative, commandPaths, askGate, tooWide };
+module.exports = { check, paths, toNative, commandPaths, tooWide };

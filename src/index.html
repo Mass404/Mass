@@ -128,6 +128,9 @@
         <label class="set-row"><span class="set-name">云端机器</span><span class="set-value" id="f-colab-state"></span><input type="checkbox" class="switch" id="f-colab"></label>
         <div class="set-row sub" id="f-colab-more"><label class="colab-cap" title="Colab 的点数。到了就全关，新活排着等第二天">每天最多 <input id="f-colab-cap" inputmode="decimal" autocomplete="off"> 点</label><button type="button" id="f-colab-pick" class="link-quiet">选 colab.exe</button><button type="button" id="f-colab-stop" class="link-quiet">全关</button></div>
 
+        <h2>权限</h2>
+        <div id="s-perm" class="devices"></div>
+
         <h2>设备</h2>
         <div id="s-devices" class="devices"></div>
       </div>
@@ -147,7 +150,6 @@
           <label>模型<select id="f-model"></select></label>
           <label id="f-effort-row" hidden>思考强度<select id="f-effort"></select></label>
           <label>工作目录<span class="row"><input id="f-workdir"><button type="button" id="f-pick" class="link-quiet">选</button></span></label>
-          <label>允许的文件夹<div id="f-allow" class="allow-list"></div><button type="button" id="f-allow-add" class="link-quiet">加</button></label>
           <label class="lead-row"><span>主管</span><input type="checkbox" class="switch" id="f-lead"></label>
         </div>
       </div>
@@ -180,6 +182,7 @@
   <script src="stepsui.js"></script>
   <script src="quotaui.js"></script>
   <script src="crewui.js"></script>
+  <script src="permui.js"></script>
   <script src="hr.js"></script>
   <script src="calui.js"></script>
   <script src="shipui.js"></script>

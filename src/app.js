@@ -5,7 +5,6 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 let bots = [];
 let current = null;          // 选中的 bot 编号
 let editing = null;
-let allowDraft = [];          // 对话框里正在改的允许文件夹          // 编辑对话框里的 bot（null = 新建）
 let brainGroupOpen = false;    // 收件箱里大脑待验收那一行展开了没有
 let checkAsked = false;       // 点了版本号检查更新，等结果提示
 let view = 'chat';            // chat | inbox | brain | project | settings
@@ -204,14 +203,15 @@ let past = { id: '', items: [], more: false, n: 150 }, nowTalk = [];
 const pastWho = r => { const o = runOrigin(r); return o ? `${esc(o.name)}` : ''; };
 /** 对话里的一件活：谁派的、做什么、结果；问你的直接在这里回 */
 function lineRun(r) {
+  const talk = r.id.startsWith('chat:');   // 这段对话自己停在一步上：下面就是输入框，不再摆一个
   const open = expanded.has(r.id), ask = r.status === 'ask', doing = ['running', 'waiting', 'remote'].includes(r.status), main = ask ? r.question : doing ? '' : r.text, who = pastWho(r);
   const long = String(main || '').length > 260 || String(main || '').split('\n').length > 7;
   return `<article class="run ln s-${ask ? 'ask' : doing ? 'work' : r.status === 'failed' ? 'bad' : 'done'}${open ? ' open' : ''}${long ? ' long' : ''}" data-run="${esc(r.id)}" data-bot="${esc(r.botId)}">
-    <div class="ln-head" data-act="ln-open">${who ? `<b>${who}</b>` : ''}<span class="ln-t">${esc(runTask(r, 80))}</span>${r.work?.title ? `<button class="link-quiet" data-act="to-work" data-project="${esc(r.work.project)}" data-work="${esc(r.work.id)}">${esc(r.work.projectName || '')}</button>` : ''}${stoppable(r) && r.botId ? runAct(r.id) : ''}<em>${ask ? '等你' : r.far ? '那台在做' : doing ? '在做' : r.status === 'failed' ? '没做成' : ''}</em></div>
+    <div class="ln-head" data-act="ln-open">${who ? `<b>${who}</b>` : ''}<span class="ln-t">${talk ? '' : esc(runTask(r, 80))}</span>${r.work?.title ? `<button class="link-quiet" data-act="to-work" data-project="${esc(r.work.project)}" data-work="${esc(r.work.id)}">${esc(r.work.projectName || '')}</button>` : ''}${stoppable(r) && r.botId ? runAct(r.id) : ''}<em>${ask ? '等你' : r.far ? '那台在做' : doing ? '在做' : r.status === 'failed' ? '没做成' : ''}</em></div>
     ${main ? `<div class="run-text">${md(main)}</div>` : ''}
     ${ask && (r.options || []).length ? `<div class="options">${r.options.map(o => `<button class="chip-btn" data-act="option">${esc(o)}</button>`).join('')}</div>` : ''}
-    ${ask || (open && r.botId && !doing) ? `<form class="reply"><textarea rows="1" aria-label="回它"></textarea><button class="send" type="submit" aria-label="发送">${ico('send')}</button></form>` : ''}
-    ${open && !r.id.startsWith('job:') ? `<div class="tl-box" data-tl="${esc(r.id)}">${traceCache.has(traceKey(r)) ? traceHtml(r, traceCache.get(traceKey(r))) : ''}</div><details class="run-log"><summary>完整记录</summary><div class="log"></div></details>` : ''}
+    ${(ask && !talk) || (open && r.botId && !doing) ? `<form class="reply"><textarea rows="1" aria-label="回它"></textarea><button class="send" type="submit" aria-label="发送">${ico('send')}</button></form>` : ''}
+    ${open && !/^(job|chat):/.test(r.id) ? `<div class="tl-box" data-tl="${esc(r.id)}">${traceCache.has(traceKey(r)) ? traceHtml(r, traceCache.get(traceKey(r))) : ''}</div><details class="run-log"><summary>完整记录</summary><div class="log"></div></details>` : ''}
   </article>`;
 }
 function renderLog(messages) {
@@ -1423,13 +1423,9 @@ function showBotPaths() {
   let id = $('#f-device').value;
   if (id === '*') id = appState.device.id;   // 每台电脑：路径还是每台各设各的，这里改的是本机的
   const mine = id === appState.device.id;
-  const saved = editing?.at?.[id] || { workdir: '', allow: [] };
-  const v = mine && myPathsDraft ? myPathsDraft : saved;
-  $('#f-workdir').value = v.workdir;
-  allowDraft = [...v.allow];
-  for (const el of [$('#f-workdir'), $('#f-pick'), $('#f-allow-add')]) el.disabled = !mine;
-  $('#f-pick').hidden = $('#f-allow-add').hidden = !mine;
-  renderAllow();
+  $('#f-workdir').value = (mine && myPathsDraft ? myPathsDraft : editing?.at?.[id] || { workdir: '' }).workdir;
+  for (const el of [$('#f-workdir'), $('#f-pick')]) el.disabled = !mine;
+  $('#f-pick').hidden = !mine;
 }
 
 // 思考强度：只列这个模型真实支持的档位；不支持的隐藏下拉并说明，默认不设就照旧
@@ -1517,7 +1513,7 @@ document.addEventListener('keydown', e => {
   document.addEventListener('pointerdown', e => { down = outside(e); }, true);
   document.addEventListener('input', touch, true);
   document.addEventListener('click', e => {
-    if (e.target.closest?.('#f-allow button, #f-allow-add, #f-pick')) touch(e);
+    if (e.target.closest?.('#f-pick')) touch(e);
     const d = outside(e);
     if (!d || d !== down) return;
     const err = d.querySelector('.error'), save = d.querySelector('button[value="save"]');
@@ -1531,7 +1527,7 @@ $('#bot-form').addEventListener('submit', async event => {
   if (event.submitter?.value !== 'save') return;
   event.preventDefault();
   if (!$('#f-name').value.trim()) { $('#f-name').focus(); $('#bot-error').textContent = '先起个名字'; return; }
-  const input = { name: $('#f-name').value, label: $('#f-label').value, rules: $('#f-rules').value, workdir: $('#f-workdir').value, model: $('#f-model').value, effort: $('#f-effort').value, allow: allowDraft, lead: $('#f-lead').checked };
+  const input = { name: $('#f-name').value, label: $('#f-label').value, rules: $('#f-rules').value, workdir: $('#f-workdir').value, model: $('#f-model').value, effort: $('#f-effort').value, lead: $('#f-lead').checked };
   const device = $('#f-device').value;
   if (!editing || device !== $('#f-device').dataset.was) input.device = device;   // 没动就不送：老 bot 保持没绑
   try {
@@ -1556,26 +1552,13 @@ $('#bot-del').addEventListener('click', async () => {
   } catch (error) { $('#bot-error').textContent = error.message; del.textContent = '删除'; delete del.dataset.armed; }
 });
 
-function renderAllow() {
-  const mine = ['*', appState.device.id].includes($('#f-device').value);
-  $('#f-allow').innerHTML = allowDraft.map((p, i) => `<div class="allow-row"><span>${esc(p)}</span>${mine ? `<button type="button" class="link-quiet" data-i="${i}" aria-label="去掉">×</button>` : ''}</div>`).join('');
-}
 let shownDevice = null;
 $('#f-device').addEventListener('focus', () => { shownDevice = $('#f-device').value; });
 $('#f-device').addEventListener('change', () => {
-  if (shownDevice === appState.device.id || shownDevice === '*') myPathsDraft = { workdir: $('#f-workdir').value, allow: [...allowDraft] };
+  if (shownDevice === appState.device.id || shownDevice === '*') myPathsDraft = { workdir: $('#f-workdir').value };
   shownDevice = $('#f-device').value;
   showBotPaths();
 });
-$('#f-allow').addEventListener('click', e => {
-  const b = e.target.closest('[data-i]');
-  if (b) { allowDraft.splice(+b.dataset.i, 1); renderAllow(); }
-});
-$('#f-allow-add').addEventListener('click', async () => {
-  const dir = await call(window.mass.chooseFolder());
-  if (dir && !allowDraft.includes(dir)) { allowDraft.push(dir); renderAllow(); }
-});
-
 $('#f-pick').addEventListener('click', async () => {
   const dir = await call(window.mass.chooseFolder());
   if (dir) $('#f-workdir').value = dir;
@@ -1672,6 +1655,7 @@ async function openSettings() {
   $('#s-more').open = !!state.syncRemote && !state.github.repo;
   showAccount(state);
   showFeatures(await call(window.mass.features()));
+  await MassPerm.load();
   if (view !== 'settings') beforeSettings = { view, current };
   showView('settings');
 }

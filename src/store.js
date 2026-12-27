@@ -31,6 +31,7 @@ function expand(dataDir, raw, doing) {
     dir,
     workdir,
     allow: local.allow,
+    never: require('./perm').load(dataDir, place.me()).never,   // 用户划掉的文件夹（这台的）
     roots: [...new Set([dir, workdir, ...local.allow, ...profile.dirs, path.join(dataDir, 'gear'), ...(['editorial', 'publishing'].includes(profile.post?.room) ? [path.join(dataDir, 'brand'), path.join(dataDir, 'kb')] : [])])],   // 装备文件每个 bot 都要能读；上岗的能进岗位那个项目的目录，下岗就没了
     device: at.device,
     deviceName: at.name,
@@ -115,7 +116,7 @@ function update(dataDir, id, input) {
   const moved = !!me && !!input.device && String(input.device) !== old.device;
   if (moved) place.checkTarget(dataDir, String(input.device));
   const here = moved ? [me, place.EVERYWHERE].includes(String(input.device)) : old.here;
-  const fields = clean({ label: was.label, rules: was.rules, skills: was.skills, ...input }, here);   // 没给的照旧
+  const fields = clean({ label: was.label, rules: was.rules, skills: was.skills, allow: old.allow, ...input }, here);   // 没给的照旧
   const raw = { id, ...fields, ...(was.paused ? { paused: true } : {}), ...(was.fallback ? { fallback: was.fallback } : {}), createdAt: old.createdAt };   // 停用只在团队页改，编辑框存的时候照旧
   if (raw.paused && raw.lead) throw new Error('停用的 bot 不能当主管，先复工');
   const inBotJson = here && place.inBotJson(dataDir, id);
@@ -206,6 +207,13 @@ function allowFolder(dataDir, id, folder) {
   else place.writePaths(dataDir, id, place.me(), { workdir: place.paths(dataDir, raw, place.me()).workdir, allow });
 }
 
+/** 设置页：收回以前给过的一个文件夹（本机的） */
+function dropFolder(dataDir, id, folder) {
+  const old = get(dataDir, id), file = path.join(old.dir, 'bot.json'), raw = JSON.parse(fs.readFileSync(file, 'utf8')), allow = old.allow.filter(f => f !== folder);
+  if (place.inBotJson(dataDir, id)) { raw.allow = allow; fs.writeFileSync(file, JSON.stringify(raw, null, 2)); }
+  else place.writePaths(dataDir, id, place.me(), { workdir: place.paths(dataDir, raw, place.me()).workdir, allow });
+}
+
 function memory(dataDir, id) {
   const bot = get(dataDir, id);
   return fs.existsSync(bot.memoryPath) ? fs.readFileSync(bot.memoryPath, 'utf8') : '';
@@ -227,7 +235,7 @@ function remove(dataDir, id) {
   return { id, name: bot.name, to };
 }
 
-module.exports = { list, get, create, update, patch, rule, copy, remove, allowFolder, memory, DEFAULT_MODEL };
+module.exports = { list, get, create, update, patch, rule, copy, remove, allowFolder, dropFolder, memory, DEFAULT_MODEL };
 
 // ---------------------------------------------------------------- 定时
 // bots/<编号>/schedules.json：[{ id, what, every: hour|day|weekday|week, at: "HH:MM", day: 0-6（每周几，0=周日）, createdAt, lastRun }]

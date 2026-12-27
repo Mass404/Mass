@@ -189,10 +189,6 @@ dialog select { display: block; width: 100%; margin-top: 4px; padding: 8px 10px;
 .memory-head .link-quiet { font-size: 12px; padding: 0; white-space: nowrap; flex: none; }
 #upkeep-info .link-quiet { margin-left: 6px; }
 
-.allow-list { margin-top: 4px; font-size: 13px; color: var(--ink); }
-.allow-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 1px 0; }
-.allow-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#f-allow-add { padding: 2px 0; }
 
 .note-add { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
 .note-add input { flex: 1; min-width: 0; padding: 6px 10px; font-size: 13px; margin: 0; }

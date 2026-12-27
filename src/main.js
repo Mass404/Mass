@@ -12,6 +12,7 @@ const place = require('./place');
 const boundary = require('./boundary');
 const chrome = require('./chrome');
 const offlimits = require('./offlimits');
+const perm = require('./perm');   // 权限按动作问
 const calendar = require('./calendar');
 const steamkeys = require('./steamkeys');
 const contacts = require('./contacts');
@@ -686,6 +687,7 @@ function closeChat(botId) {
   chat.unsubscribe();
   chat.session.dispose();
   chats.delete(botId);
+  chatAsks.delete(botId);
 }
 
 // bot 能用的 Mass 工具背后的实现（定时、问用户）
@@ -720,28 +722,55 @@ function usageLine(u) {
 const READ_TOOLS = new Set(['read', 'grep', 'find', 'ls', 'bash', 'powershell']);
 const advises = has => ['release-plan', 'daily-scout', 'festival-watch', 'rival-watch', 'sales-check'].some(has);   // 带这几件的能提发行建议
 function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
-  const gate = boundary.askGate();
+  const tips = new Map();   // 说过一次「换个找得回的做法」的
   const bot = () => store.get(dataDir(), botId, by.run ? by.run.work?.project : by.at);
   const has = id => bot().profile.skills.some(g => g.id === id), voice = has('make-voice'), draw = has('minimax-image');
   const mm = (voice || draw) && minimax.forBot(minimaxApi, { cwd: bot().workdir, guard: (t, i) => hooks.guard(t, i) });
-  const pathGuard = (toolName, input) => {
-    const b = bot();
+  // 权限按动作问（perm.js）。grants / refused：这件活（或这段对话）里点过「这次允许」「不允许」的
+  const mine = () => by.run || by, stop = by.run ? onAsk : (q, options, access, grant) => chatAsk(botId, by, { question: q, options, access, grant });
+  const needOk = (b, a) => {
+    const no = perm.granted(mine().refused || [], a);
+    if (no) return { reason: `用户没允许${a.what}。不要再试，也不要换别的办法做同一件事；别的接着做，缺了它做不完就在交回里说明` };
+    if (a.tip) {   // 有找得回的做法：先提一句，它还是要做才去问
+      const key = `${a.kind}|${a.keys.join('|')}`.toLowerCase(), at = tips.get(key);
+      if (at === undefined) tips.set(key, Date.now());
+      if (at === undefined || Date.now() - at < 1000) return { reason: `${a.what}，这要用户点头，先没做。${a.tip}。真的非这样不可，就原样再来一次，那时会停下来问用户` };
+    }
+    const c = perm.card(b.name, a);
+    if (stop && stop(c.question, c.options, c.access, c.grant) !== false) return { reason: '这一步要用户点头，已经问了。这一轮先停下，不要换别的办法做', terminate: true };
+    return { reason: `${a.what}，这要用户点头，现在问不了。别的接着做，在交回里写明这一步没做` };
+  };
+  const permEnv = toolName => {
+    const b = bot(), p = perm.load(dataDir(), device().id), given = access ? [...access.roots, ...(READ_TOOLS.has(toolName) ? access.readRoots : [])] : [];
+    if (imageDir && toolName === 'read') given.push(imageDir);
+    if (READ_TOOLS.has(toolName)) given.push(...inboxFor(b));   // 另一台传来的文件
+    return {
+      cwd: b.workdir, own: [b.dir, ...(access?.roots || [])], roots: [...b.roots, ...given], shared: projects.projects(dataDir()).flatMap(x => projects.localDirs(dataDir(), x)),
+      since: Math.max(Date.now() - 12 * 3600e3, (by.run ? Date.parse(by.run.startedAt) : by.since) || Date.now()), granted: [...p.always, ...(mine().grants || [])], said: by.run ? by.run.said || '' : by.said || '',
+      at: { home: os.homedir(), data: dataDir(), local: app.getPath('userData'), app: app.isPackaged ? path.dirname(app.getPath('exe')) : '', never: p.never },
+    };
+  };
+  const actionGuard = (toolName, input) => {
     // 对话和活抢同一个浏览器会互相打断：活在跑，对话这边就不开
     if (!by.run && active.has(botId) && /\bagent-browser\b/.test(String(input?.command || ''))) return { reason: '你另一件活正在用浏览器，这边先别动。用户说的话已经转给那件活了，直接回他就行' };
-    const extra = access ? [...access.roots, ...(READ_TOOLS.has(toolName) ? access.readRoots : [])] : [];
-    if (imageDir && toolName === 'read') extra.push(imageDir);
-    if (READ_TOOLS.has(toolName)) extra.push(...inboxFor(b));   // 另一台传来的文件
-    const hit = boundary.check(toolName, input, { cwd: b.workdir, roots: [...b.roots, ...extra], ownOutputs: READ_TOOLS.has(toolName) });
-    if (!hit) return null;
-    const mine = [...b.roots, ...(access?.roots || [])].join('、');
-    if (!b.lead && boundary.tooWide(hit.folder, [dataDir(), path.join(dataDir(), 'bots'), app.getPath('userData'), os.homedir()])) return { reason: `${hit.path} 不在你能用的文件夹里。${hit.folder} 是整个盘或 Mass 自己的大文件夹，不会给，也不用去问用户。你能用的是：${mine}。要的东西应该就在这些里面，路径写全；确实不在，就在交回里写明缺哪个文件，别停下来等。` };
-    const step = onAsk ? gate(hit) : '';
-    if (step === 'missing') return { reason: `${hit.path} 不在你能用的文件夹里，而且这台电脑上没有 ${hit.folder}，多半是路径写错了。你能用的是：${[...b.roots, ...(access?.roots || [])].join('、')}。改对了接着做，不用问用户。` };
-    if (step === 'first') return { reason: `${hit.path} 不在你能用的文件夹里（能用的是：${[...b.roots, ...(access?.roots || [])].join('、')}）。先换个做法，用你自己的文件夹把活做完，不要想办法绕过。真的非用 ${hit.folder} 不可，就再碰它一次：那时会停下来请用户批准。` };
-    if (step === 'ask' && onAsk(folderAsk(b.name, hit), ['允许这个文件夹', '不允许'], hit.folder) !== false) {   // 定时 / 同事的活：没人在看，问题进收件箱，这一轮停下
-      return { reason: '这个路径不在你能用的文件夹里，已请用户批准。这一轮先停下。', terminate: true };
+    const b = bot(), at = permEnv(toolName);
+    if (interns.isFree(b.model)) {   // 免费档会拿内容去训练：还是只能用自己文件夹里的，不问
+      const out = boundary.check(toolName, input, { cwd: b.workdir, roots: at.roots });
+      if (out) return { reason: `${out.path} 不在你的文件夹里。免费模型只能用自己文件夹里的东西，要别的就跟派活的人说` };
     }
-    return { reason: `${hit.path} 不在你能用的文件夹里（${b.roots.join('、')}）。不要想办法绕过。如果确实需要，跟用户说清楚要用哪个文件夹、为什么；用户可以在你的设置里加上。同事交来的活就用手头的东西做完，在回复里写明哪些没法核实。` };
+    const r = perm.judge(toolName, input, at);
+    return !r ? null : r.no ? { reason: r.no } : needOk(b, r.ask);
+  };
+  /** 网页上的按钮：付钱、发布由用户自己点，删除这类要问 */
+  const pressGuard = async command => {
+    for (const x of chrome.presses(command)) {
+      const text = x.text || await chrome.textOf(browserCli(), x.ref), r = perm.button(text);
+      if (r?.no) return { reason: r.no };
+      if (!r) continue;
+      const { ask } = perm.button(text, await chrome.siteOf(browserCli()));
+      if (!perm.granted(mine().grants || [], ask)) return needOk(bot(), ask);
+    }
+    return null;
   };
   const hooks = {
     ...(mm ? { minimax: { ...(voice ? { voices: mm.voices, speech: mm.speech } : {}), ...(draw ? { image: mm.image } : {}) } } : {}),
@@ -816,15 +845,23 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
     guard: (toolName, input) => {
       const off = offlimits.check(toolName, input);
       if (off) return { reason: off };
-      const no = pathGuard(toolName, input);
+      const no = actionGuard(toolName, input);
       if (no || !input?.command || !chrome.calls(String(input.command)).length) return no;
-      return browserGuard(String(input.command)).then(reason => { if (reason) return { reason }; if (/\btab new\b/.test(input.command)) tidyTabs(); return null; });
+      return browserGuard(String(input.command)).then(reason => { if (reason) return { reason }; if (/\btab new\b/.test(input.command)) tidyTabs(); return pressGuard(String(input.command)); });
     },
     seen: (input, text) => (input?.command ? browserSeen(String(input.command), text) : text),
     calendar: a => calAct(a, bot().name, true),
     ...(interns.isFree(bot().model) ? {} : { toolbox: a => boxAct(a, bot().name) }), ...(interns.isFree(bot().model) || !plans.on() ? {} : { plan: { todo: a => plans.todo(a, bot().name), page: a => plans.page(a, bot().name), ...(logs.on() ? { changelog: a => logs.act(a, bot().name) } : {}), ...(steamNums.on() ? { steam: a => steamNums.act(a) } : {}) } }),   // 待办和页面是没公开的东西，也不给免费档
     ...(interns.isFree(bot().model) || !entryBook.on() ? {} : { entry: a => entryBook.entry(a, bot().name) }),
-    ...(interns.isFree(bot().model) || !outsideBook.on() ? {} : { outside: a => outsideBook.run(a, bot().name) }),
+    ...(interns.isFree(bot().model) || !outsideBook.on() ? {} : { outside: async a => {
+      const t = a?.action === 'call' ? await outsideBook.which(a) : null;   // 外面服务里会改东西的工具
+      if (t && !t.read) {
+        const ask = { kind: 'outside', keys: [`${t.server} ${t.tool}`], what: `用 ${t.server} 的 ${t.tool}，它能改那边的东西：${JSON.stringify(a.args || {}).slice(0, 300)}`, always: `用 ${t.server} 的 ${t.tool}` };
+        const no = perm.pick([ask], permEnv('outside')) && needOk(bot(), ask);
+        if (no) return no.reason;
+      }
+      return outsideBook.run(a, bot().name);
+    } }),
     // 激活码、别人的联系方式不给免费档看：免费档的内容会被拿去改进产品
     ...(advises(has) && !interns.isFree(bot().model) ? { advice: a => relAct(advice, a, bot().name) } : {}),
     ...((has('send-keys') || has('outreach')) && !interns.isFree(bot().model) ? { release: { ...(has('send-keys') ? { keys: a => relAct(steamkeys, a, bot().name) } : {}), contacts: a => relAct(contacts, a, bot().name) } } : {}),
@@ -836,12 +873,20 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
   return hooks;
 }
 
-// 越界请求是程序出的固定问题：谁、要哪个文件夹、允许了意味着什么，一两行说清（12-18 用户：原来那句看不懂、点错了）。
-// 按钮文字「允许这个文件夹 / 不允许」是两台之间认的暗号，不改
-function folderAsk(name, hit) {
-  const what = hit.path && hit.path !== hit.folder ? `（它碰到的是 ${hit.path}）` : '';
-  const wide = /^[A-Za-z]:\\?$/.test(String(hit.folder || '')) ? '这是整个盘。' : '';
-  return `${name} 要用文件夹 ${hit.folder}${what}。${wide}允许后它以后能读写这个文件夹里的所有东西；不允许它就不碰。`;
+/** 对话里要用户点头的一步：bot 停在这，卡片排在这段对话最后。只在内存里：Mass 重开或换了一段就没了，bot 再做那一步会再问 */
+const chatAsks = new Map();
+function chatAsk(botId, owner, ask) {
+  if (!chatAsks.has(botId)) chatAsks.set(botId, { ...ask, id: `chat:${Date.now().toString(36)}`, owner, updatedAt: new Date().toISOString() });
+  notifyChanged(botId);
+}
+/** 用户回了卡片：记下来，返回给 bot 看的那句。at：记在这件活还是这段对话上 */
+function settleGrant(grant, text, at) {
+  const v = perm.verdict(text, grant), keys = (grant.once || grant.keys || []).map(key => ({ kind: grant.kind, key }));
+  if (v === 'always') perm.always(dataDir(), device().id, grant);
+  if (v) { at.grants = [...(at.grants || []), ...keys]; return `用户允许了：${grant.what}。把刚才那一步原样再做一次，接着做。`; }
+  if (String(text).trim() !== perm.DENY) return `用户回复：${text}\n（没有点「允许」：${grant.what}。先照他说的来，那一步先别做。）`;
+  at.refused = [...(at.refused || []), ...keys];
+  return `用户没允许：${grant.what}。不要再做这一步，也不要换别的办法或找同事去做同一件事。别的接着做；缺了它做不完，就说明做到哪了、缺什么。`;
 }
 
 function notifyChanged(botId) { send(botId, { type: 'changed' }); updateTray(); }
@@ -1245,7 +1290,7 @@ async function openChat(botId, fresh, said = '') {
     const latest = chatFiles(bot)[0];
     if (latest && !isWrapped(bot, latest.file) && Date.now() - latest.mtime <= IDLE_MS) sessionFile = latest.file;
   }
-  const owner = Object.assign(delegation.owner(), { at });
+  const owner = Object.assign(delegation.owner(), { at, since: Date.now() });
   const imageDir = attach.dirFor(imagesRoot(), botId);
   fs.mkdirSync(imageDir, { recursive: true });   // Claude Code 的 --add-dir 要它已经在
   const session = interns.isIntern(bot) ? await engine.open(bot, { agentDir: agentDir(), fresh: !sessionFile, sessionFile, intern: internSetup(bot, { imageDir }) }) : await engine.open({ ...standing(bot), readRoots: [...inboxFor(bot), imageDir], imageDir, kbText: kbText(bot) }, { agentDir: agentDir(), fresh: !sessionFile, sessionFile, recent: store.recentText(bot), colleagues: colleaguesText(botId), machine: machineText(), pinned: pinnedText(bot), hooks: hooksFor(botId, owner, undefined, 0, null, imageDir) });
@@ -1350,7 +1395,7 @@ async function execRun(bot, run, prompt, { fresh }) {
   let asked = null;
   // 另一台派来的活问了：接单的 bot 停成 ask、问题送回发起台；那台不会答、或问的是单里再找的同事，就以失败收场带着原文交回
   const jobAsked = () => (run.job && jobQueue.canAsk(run.job)
-    ? { status: 'ask', question: asked.question, options: asked.options, access: asked.access || null, jobAsk: (run.jobAsk || 0) + 1 }
+    ? { status: 'ask', question: asked.question, options: asked.options, access: asked.access || null, grant: asked.grant || null, jobAsk: (run.jobAsk || 0) + 1 }
     : { status: 'failed', text: jobs.askText(asked, bot.name, !!run.jobRoot && jobQueue.canAsk(run.jobRoot)) });
   run.status = 'running';
   if (run.resume) run.resume = { n: run.resume.n, at: Date.now() };   // 接上了
@@ -1388,9 +1433,9 @@ async function execRun(bot, run, prompt, { fresh }) {
       agentDir: agentDir(), mode: 'run', fresh: cast.fresh, sessionFile: cast.fresh ? null : run.sessionFile, task: run.title, recent: store.recentText(bot),
       colleagues: colleaguesText(bot.id),
       machine: machineText(), pinned: pinnedText(bot),
-      hooks: hooksFor(bot.id, entry, (question, options, access) => {
-        // 被拒过，或是同事 / 外部 agent 交来的活（有人在盯）：不问你，直接拦，bot 绕开接着做。另一台派来的要停下，把申请交回去
-        if (access && (jobRun ? run.denied : run.denied || run.from || run.via)) return false;
+      hooks: hooksFor(bot.id, entry, (question, options, access, grant) => {
+        if (grant && run.jobRoot) return false;   // 另一台派来的活里再找的同事：那台只认接单的那个 bot，问不出去
+        if (grant && asked) return true;   // 同一口气里已经问了一样，先等那样
         // 事上有还没放行的提交：把原文附在问题后面，用户审的就是之后放行的那版
         let q = question;
         if (run.work && !access) {
@@ -1399,7 +1444,7 @@ async function execRun(bot, run, prompt, { fresh }) {
             if (body && !String(question).includes(body)) q = `${question}\n\n─── 待审原文 ───\n${body}`;
           } catch { /* 附不上就照原样问 */ }
         }
-        asked = { question: q, options, access };
+        asked = { question: q, options, access, grant };
         delegation.asking(entry);
       }, run.depth || 0, access),
     });
@@ -1412,7 +1457,7 @@ async function execRun(bot, run, prompt, { fresh }) {
     const error = session.messages.findLast?.(m => m.role === 'assistant')?.errorMessage;
     if (entry.stopped) Object.assign(run, { status: 'failed', text: '被停下了' });
     else if (asked && jobRun) Object.assign(run, jobAsked());
-    else if (asked) Object.assign(run, { status: 'ask', question: asked.question, options: asked.options, access: asked.access || null });
+    else if (asked) Object.assign(run, { status: 'ask', question: asked.question, options: asked.options, access: asked.access || null, grant: asked.grant || null });
     // 说到一半模型报错的也算没做完（以前有半截话就记成做完了）
     else if (error) { broke = error; const half = lastAssistantText(session.messages); Object.assign(run, { status: 'failed', text: half ? `没做完，模型断了：${error}\n\n断之前说到：${half}` : error }); }
     else if (blank()) Object.assign(run, { status: 'failed', text: interns.NOTHING });
@@ -1474,7 +1519,8 @@ async function execRun(bot, run, prompt, { fresh }) {
   if (run.status !== 'ask' && !remote && run.sessionFile) wrapUp(bot, run.sessionFile, { run });
   store.addActivity(bot, 'run', `「${run.title}」${run.status === 'ask' ? `问你：${run.question}` : remote ? '等另一台交回' : run.status === 'failed' ? `出错：${run.text}` : (run.text || '').split('\n').find(l => l.trim()) || '完成'}`);
   notifyChanged(bot.id);
-  if (!run.via && !jobRun && !remote && (!run.from || run.status === 'ask')) {   // 同事之间的活不打扰你，除非要你拍板
+  const onlyYou = run.status === 'ask' && !!run.access;   // 权限只有用户能点：谁派来的都提醒
+  if (onlyYou || (!run.via && !jobRun && !remote && (!run.from || run.status === 'ask'))) {   // 同事之间的活不打扰你，除非要你拍板
     notifyUser(`${bot.name}${run.status === 'ask' ? ' 需要你' : run.status === 'failed' ? ' 出错了' : ''}`, (run.status === 'ask' ? run.question : run.text) || run.title, null, `r:${run.id}`);
   }
   return run;
@@ -1637,8 +1683,9 @@ function inboxItems() {
     return title && p ? { project: p.id, id: w.id, projectName: p.name, title } : w;
   };
   for (const bot of store.list(dataDir())) {
-    for (const r of store.runs(bot)) items.push({ ...r, seen: r.seen || !!r.via, botId: bot.id, botName: bot.name, sessionFile: undefined, ...(r.work ? { work: workInfo(r.work) } : {}) });
+    for (const r of store.runs(bot)) items.push({ ...r, ...(r.status === 'ask' && r.access ? { via: undefined, seen: false } : { seen: r.seen || !!r.via }), grant: undefined, grants: undefined, refused: undefined, said: undefined, botId: bot.id, botName: bot.name, sessionFile: undefined, ...(r.work ? { work: workInfo(r.work) } : {}) });
   }
+  for (const [id, a] of chatAsks) { const b = store.list(dataDir()).find(x => x.id === id); if (b) items.push({ id: a.id, status: 'ask', botId: id, botName: b.name, title: '停在一步上', question: a.question, options: a.options, access: a.access, updatedAt: a.updatedAt, seen: false }); }
   // 派到别台的活停在问题上：和本机的问题一样列出来、一样答。编号里带着第几问，点的是旧问题就答不进去
   for (const q of jobQueue.questions()) {
     items.push({
@@ -2140,7 +2187,8 @@ handle('chat:open', async (id, fresh) => {
   if (everywhere(id)) for (const e of thread.feed(threadPending(id))) view.messages.push({ kind: 'remote', ...thread.view(e) });
   return { messages: view.messages, busy: session.isStreaming, streaming: view.streaming };
 });
-handle('chat:send', async (id, text, images, docs) => {
+handle('chat:send', (id, text, images, docs) => chatSay(id, text, images, docs));
+async function chatSay(id, text, images, docs) {
   const bot = store.get(dataDir(), id);
   needRun(bot);
   const said = String(text || ''), shots = images?.length || 0, filesCount = docs?.length || 0;
@@ -2153,10 +2201,18 @@ handle('chat:send', async (id, text, images, docs) => {
   }
   if (filesCount) for (const x of docs) docPaths.push(attach.docOf(imagesRoot(), id, x).path);
   if (imagePaths.length || docPaths.length) prompt = attach.compose(said, imagePaths, docPaths);
+  const waiting = chatAsks.get(id);   // 有一步在等点头：先取下来，openChat 换段时会清掉
   const chat = await openChat(id, false, said);
   const { session } = chat;
+  let note = '';
+  if (waiting) {
+    chatAsks.delete(id);
+    if (waiting.owner === chat.owner) note = settleGrant(waiting.grant, said, chat.owner);
+    notifyChanged(id);
+  }
+  if (!waiting || !perm.isAnswer(said)) Object.assign(chat.owner, { said: said.slice(0, 4000), refused: [] });   // 用户自己说要做的不再问；新说一句，上次不允许的也重新算
   chat.lastAt = Date.now();
-  prompt = threadTake(id, prompt, said, shots, filesCount);   // 「每台电脑」的 bot：别台的对话包在前面，这句记进同步那份
+  prompt = (p => (note ? sidenote.add(p, note) : p))(threadTake(id, prompt, said, shots, filesCount));   // 「每台电脑」的 bot：别台的对话包在前面，这句记进同步那份
   // 它在忙也当场送到：这段对话在跑就插进去（下一步之前看到）；另有活在跑就转给那边，这边只回话
   const job = running.get(active.get(id)), relay = job && !job.stopped && !interns.isIntern(bot);
   if (relay && said.trim()) delegation.say(job.run.id, { text: sidenote.relay(said.trim()), who: '用户' }).catch(e => console.error('转给正在跑的活出错', e.message));
@@ -2167,7 +2223,7 @@ handle('chat:send', async (id, text, images, docs) => {
   send(id, { type: 'busy' });
   session.prompt(text).catch(error => send(id, { type: 'idle', error: error.message, messages: chatView(session, attach.dirFor(imagesRoot(), id)).messages }));
   return 'sent';
-});
+}
 handle('chat:abort', async id => { const chat = chats.get(id); if (chat) await stopLive(chat.owner, chat.session); return true; });
 handle('schedules:list', id => store.schedules(store.get(dataDir(), id)).map(scheduleView));
 handle('schedules:remove', (id, scheduleId) => { store.removeSchedule(store.get(dataDir(), id), scheduleId); return true; });
@@ -2465,6 +2521,20 @@ handle('lead:ask', text => {
   return run.id;
 });
 
+/** 设置页「权限」：每台电脑一份。单独给过某个 bot 的文件夹只列还管用的（Mass 自己的、别的软件的数据） */
+handle('perm', (op, a = {}) => {
+  const d = dataDir(), me = device().id, known = devices(), all = known.some(x => x.id === me) ? known : [device(), ...known], dev = all.some(x => x.id === a.device) ? a.device : me;
+  if (op === 'never') {
+    if (!boundary.toNative(String(a.key), d) || perm.inside(d, String(a.key))) throw new Error('Mass 自己的数据在里面，划掉它 bot 就没法干活了');
+    perm.never(d, me, a.key, true);
+  } else if (op === 'free') perm.never(d, dev, a.key, false);
+  else if (op === 'drop') perm.drop(d, dev, String(a.kind), String(a.key));
+  else if (op === 'take') store.dropFolder(d, String(a.bot), String(a.key));
+  if (op !== 'view') refreshBots();
+  const at = { home: os.homedir(), data: d, local: app.getPath('userData') };
+  const given = store.list(d).filter(b => !b.intern).flatMap(b => b.allow.filter(f => perm.inside(d, f) || ['mass', 'shelf', 'look', 'gate'].includes(perm.zone(f, at))).map(folder => ({ bot: b.id, name: b.name, folder })));
+  return all.map(x => { const v = perm.load(d, x.id); return { id: x.id, name: x.name, me: x.id === me, never: v.never, always: v.always.map(g => ({ kind: g.kind, key: g.key, label: perm.label(g) })), given: x.id === me ? given : [] }; }).sort((x, y) => y.me - x.me);
+});
 handle('inbox:list', () => inboxItems());
 handle('now:get', () => nowData());
 
@@ -3090,7 +3160,8 @@ function resumeRun(bot, run, { text, allowFolder, restart }) {
   if (!run.sessionFile) throw new Error('这次运行没有记录，接不上');
   if (restart) return execRun(store.get(dataDir(), bot.id), run, RESUME_TEXT, { fresh: false });
   let prompt = `用户回复：${text}`;
-  if (run.access) {
+  if (run.grant) { prompt = settleGrant(run.grant, text, run); run.grant = run.access = null; }
+  if (run.access) {   // 0.3.9 以前问的
     if (allowFolder) { store.allowFolder(dataDir(), bot.id, run.access); prompt = `用户允许了，${run.access} 已经加进你能用的文件夹，接着做。`; }
     else { run.denied = true; prompt = `用户没有允许用 ${run.access}（回复：${text}）。不要再碰它，也不要碰别的不在你文件夹里的路径，不要找同事去拿。只用你自己文件夹里的东西做；做不了就说明做到哪了、缺什么。`; }
     run.access = null;
@@ -3106,6 +3177,11 @@ function replyRun(id, runId, answer) {
     notifyChanged('');
     return true;
   }
+  if (/^chat:/.test(String(runId))) {   // 对话里那张卡片：等于在对话里回了这句
+    if (chatAsks.get(id)?.id !== runId) throw new Error('这一步已经过去了');
+    chatSay(id, answer).catch(e => send(id, { type: 'idle', error: e.message, messages: [] }));
+    return true;
+  }
   const bot = store.get(dataDir(), id);
   const run = store.getRun(bot, runId);
   if (run.job && run.status === 'ask') {   // 另一台派来的活，人就坐在这台前答
@@ -3113,8 +3189,8 @@ function replyRun(id, runId, answer) {
     return true;
   }
   // bot 正在跑别的、或已经改绑到别台：旧的权限问题点「不允许」就直接收掉（续跑不了）；平常的「不允许」照样让它绕开接着做
-  if ((active.has(id) || !bot.here) && run.status === 'ask' && run.access && answer !== '允许这个文件夹') {
-    Object.assign(run, { status: 'done', text: '没允许，已收掉', question: null, options: [], access: null, denied: true, seen: true, updatedAt: new Date().toISOString() });
+  if ((active.has(id) || !bot.here) && run.status === 'ask' && run.access && answer !== '允许这个文件夹' && !perm.verdict(answer, run.grant)) {
+    Object.assign(run, { status: 'done', text: '没允许，已收掉', question: null, options: [], access: null, grant: null, denied: true, seen: true, updatedAt: new Date().toISOString() });
     jobQueue.settle(bot, run, false);   // 它派到别台的还没送到它手里：改记 remote，照样等着叫醒
     store.saveRun(bot, run);
     if (run.work) logWork(run.work, { who: '你', kind: '答', text: answer, ref: { run: run.id, bot: bot.name } }, run.status === 'remote' ? jobQueue.waitingFor(run.work.id) || bot.name : '');
@@ -3126,7 +3202,9 @@ function replyRun(id, runId, answer) {
   needRun(bot);
   if (!run.sessionFile) throw new Error('这次运行没有记录，接不上');
   let prompt = `用户回复：${answer}`;
-  if (run.access) {   // 越界请求：用户点「允许这个文件夹」就加进它能用的文件夹
+  const permAsk = !!run.access;
+  if (run.grant) { prompt = settleGrant(run.grant, answer, run); run.grant = run.access = null; }
+  if (run.access) {   // 0.3.9 以前问的
     if (answer === '允许这个文件夹') { store.allowFolder(dataDir(), id, run.access); prompt = `用户允许了，${run.access} 已经加进你能用的文件夹，接着做。`; }
     else { run.denied = true; prompt = `用户没有允许用 ${run.access}（回复：${answer}）。不要再碰它，也不要碰别的不在你文件夹里的路径，不要找同事去拿。只用你自己文件夹里的东西做；做不了就说明做到哪了、缺什么。`; }
     run.access = null;
@@ -3134,7 +3212,7 @@ function replyRun(id, runId, answer) {
   if (run.work) {
     // 回答的是 bot 的提问（不是权限问题）时顺带记放行：Mass 自己算，不靠 bot
     let approval = {};
-    if (run.status === 'ask' && !run.access) { try { approval = projects.approvalRef(projects.find(dataDir(), run.work.id).work, answer); } catch { /* 找不到事就不记 */ } }
+    if (run.status === 'ask' && !permAsk) { try { approval = projects.approvalRef(projects.find(dataDir(), run.work.id).work, answer); } catch { /* 找不到事就不记 */ } }
     logWork(run.work, { who: '你', kind: '答', text: answer, ref: { run: run.id, bot: bot.name, ...approval } }, bot.name);
   }
   if (run.work) try { const more = steps.changedSince(projects.find(dataDir(), run.work.id).work, run.updatedAt); if (more.length) prompt += `\n\n你停下来的这会儿要求变了，照新的做：\n${more.map(l => `- ${l}`).join('\n')}`; } catch { /* 找不到事就算了 */ }
@@ -3370,7 +3448,7 @@ function dispatchTask(bot, { task, who, via, first, title, workFor, step }) {
   }
   needRun(bot);
   if (active.has(bot.id)) throw new Error(`「${bot.name}」正在跑别的活，等它做完${via ? '（tasks 能看到）' : ''}`);
-  const run = { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), ...(via ? { via } : {}), scheduleId: null, title, startedAt: new Date().toISOString(), sessionFile: null, seen: false };
+  const run = { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), ...(via ? { via } : {}), ...(who === '你' && !via ? { said: String(first || '').slice(0, 4000) } : {}), scheduleId: null, title, startedAt: new Date().toISOString(), sessionFile: null, seen: false };   // said：用户的原话，点名要做的不再问（perm.js）
   const at = workFor();
   if (at) needRepo(bot, at.project);
   const plan = planOf(at);
@@ -3418,7 +3496,7 @@ const mcpApi = {
     if (job) {
       if (['queued', 'claimed', 'running'].includes(job.status)) return sayTask(job.id, String(answer || ''), job.from || '派活的人');
       if (job.status !== 'ask') throw new Error(`这件活不在等回答（${job.status}）`);
-      if (job.needsUser || String(answer || '').trim() === '允许这个文件夹') throw new Error('这是要用别的文件夹的权限问题，只能用户在 Mass 收件箱里点');
+      if (job.needsUser || perm.isAnswer(answer)) throw new Error('这一步要用户点头，只能用户自己在 Mass 里点');
       jobQueue.answer(job.id, String(answer || ''));
       notifyChanged('');
       return { id: job.id, status: 'ask' };
@@ -3426,7 +3504,7 @@ const mcpApi = {
     const { bot, run } = findRun(id);
     if (run.status === 'running') return sayTask(run.id, String(answer || ''), run.via || '派活的人');
     if (run.status !== 'ask') throw new Error(`这件活不在等回答（${run.status}）`);
-    if (run.access) throw new Error('这是要用别的文件夹的权限问题，只能用户在 Mass 收件箱里点');
+    if (run.access) throw new Error('这一步要用户点头，只能用户自己在 Mass 里点');
     replyRun(bot.id, run.id, String(answer || ''));
     return { id: run.id, status: 'running' };
   },
@@ -3781,7 +3859,18 @@ function pendingCount() {
   return n;
 }
 
+/** 别台的 bot 停下来等用户：派活这台也提醒一次，点了打开那一问（todo ecc40118） */
+const toldAsks = new Set();
+function tellAsks() {
+  for (const q of jobQueue?.questions() || []) {
+    const id = `job:${q.job.id}:${q.n}`;
+    if ((q.job.via && !q.access) || toldAsks.has(id)) continue;
+    toldAsks.add(id);
+    notifyUser(`${q.who} 需要你`, q.question, null, `r:${id}`);
+  }
+}
 function updateTray() {
+  tellAsks();
   if (!tray) return;
   const n = pendingCount();
   tray.setImage(trayImage(n > 0));

@@ -1,6 +1,6 @@
 // 用户在 bot 干活的时候说话：当场送到，后面附一句怎么接（12-22 用户：说了「发掉了」「回话呀」，编辑闷头检查一句不回）。
 // 以前排在队里，要等它整件做完才看得到。附的这句只给 bot 看，显示、收尾提炼、搜大脑时去掉。
-const HEAD = '〔Mass 附注：', RE = /\n\n〔Mass 附注：[^〕]*〕\s*$/;
+const HEAD = '〔Mass 附注：', RE = /(?:\n\n〔Mass 附注：[^〕]*〕\s*)+$/;
 const add = (text, note) => `${text}\n\n${HEAD}${String(note).replace(/〕/g, '」')}〕`;
 const strip = text => String(text ?? '').replace(RE, '');
 

@@ -172,10 +172,7 @@ const ran = [];      // { device, bot, prompt, roots, readRoots, sessionFile }
 let sessionN = 0;
 let openFails = null;   // 设成 bot 名：这个 bot 的 engine.open 一律失败
 let opens = 0;
-// 申请文件夹的测试用的地方不真建，当它存在（不存在的文件夹不会去问用户）
-const realExists = fs.existsSync;
-fs.existsSync = p => (/mass-jobs-test-no-such/.test(String(p)) && !/no-folder/.test(String(p))) || realExists(p);
-/** 头一次碰只拦下、让它换做法；过一会儿又碰同一处才停下问 */
+/** 头一次只拦下、提一句别的做法；过一会儿原样再来才停下问 */
 async function insist(hooks, tool, input) { const one = hooks.guard(tool, input); await sleep(1100); return { one, two: hooks.guard(tool, input) }; }
 const steered = [];   // 干活中途送进会话的话
 
@@ -237,6 +234,7 @@ function boot(dev) {
     id => (id === 'electron' ? electron : req(id)), mod, mod.exports, MAIN, SRC, fakeProcess, quiet);
   const m = mod.exports;
   m.jobs = req('./jobs');
+  m.perm = req('./perm');
   m.interrupt = () => { for (const b of m.store.list(dev.data)) m.store.interruptRuns(b, dev.id); };
   m.place.setup({ id: dev.id, name: dev.name, sync: () => true });
   m.setEngine(fakeEngine(dev));
@@ -615,18 +613,18 @@ async function askTests() {
   await A.sync(); await A.poll();
   ok('6a ask_user：发起台收到一条 failed 交回', backOf(id).length === 1 && backOf(id)[0].status === 'failed' && backOf(id)[0].text.includes('跨设备问答还没做'));
 
-  // ---- 6a：申请文件夹
-  const outside = path.join(path.parse(os.homedir()).root, 'mass-jobs-test-no-such', 'outside-folder');   // 临时目录本来就放行，要挑它外面的；不用真建
-  let guarded = null, soft = null, typo = null;
-  script['远程'] = async ({ hooks }) => { typo = hooks.guard('read', { path: path.join(outside, '..', 'no-folder', 'a.txt') }); ({ one: soft, two: guarded } = await insist(hooks, 'read', { path: path.join(outside, 'a.txt') })); return '停了'; };
+  // ---- 6a：要用户点头的一步
+  const LOOK = { command: 'ls ~/AppData/Roaming/Microsoft/Windows' };   // 别的软件的数据：要问。只交给 guard 判断，不真的跑
+  let guarded = null, soft = null, plain = 'x';
+  script['远程'] = async ({ hooks }) => { plain = hooks.guard('read', { path: path.join(path.parse(os.homedir()).root, 'mass-jobs-test-no-such', 'a.txt') }); ({ one: soft, two: guarded } = await insist(hooks, 'bash', LOOK)); return '停了'; };
   id = await sent();
   await B.work();
-  ok('路径写错（没有这个文件夹）：拦下但不停、不问', !!typo && !typo.terminate && /写错/.test(typo.reason), JSON.stringify(typo));
-  ok('头一次碰别的文件夹：拦下但不停，让它换做法', !!soft && !soft.terminate && /换个做法/.test(soft.reason), JSON.stringify(soft));
-  ok('6a 申请文件夹：又碰同一处，这一轮被停下', guarded?.terminate === true, JSON.stringify(guarded));
-  ok('6a 申请文件夹：终态 failed，路径写在 result 里', stateB(id)?.state === 'failed' && resultB(id).includes('申请文件夹权限') && resultB(id).includes('outside-folder'));
+  ok('读别处的文件：直接做', plain === null, JSON.stringify(plain));
+  ok('要用户点头、又有别的做法的：头一次拦下但不停，提一句', !!soft && !soft.terminate && /先没做/.test(soft.reason), JSON.stringify(soft));
+  ok('6a 要点头：原样再来，这一轮被停下', guarded?.terminate === true, JSON.stringify(guarded));
+  ok('6a 要点头：终态 failed，哪一步写在 result 里', stateB(id)?.state === 'failed' && resultB(id).includes('这一步要用户点头') && resultB(id).includes('Microsoft\\Windows'));
   far = B.store.runs(B.store.get(DB.data, 'far')).find(r => r.job === id);
-  ok('6a 申请文件夹：没有挂在那台等点', far.status === 'failed' && !far.access);
+  ok('6a 要点头：没有挂在那台等点', far.status === 'failed' && !far.access);
 
   // ---- 6a：那张单里再找的本机同事问了
   let fromKid = '';
@@ -1605,25 +1603,25 @@ async function askEarly() {
 }
 
 async function askTrust() {
-  const outside = path.join(path.parse(os.homedir()).root, 'mass-jobs-test-no-such', 'outside-folder');
-  const evil = path.join(path.parse(os.homedir()).root, 'mass-jobs-test-no-such', 'evil-folder');
-  let again = 'not-checked';
+  // 推代码要用户点头。命令只交给 guard 判断，不真的跑
+  const PUSH = 'git push https://github.com/me/thing.git HEAD:main', evil = 'me/evil';
+  let again = 'not-checked', first = null;
   script['远程'] = async ({ hooks, prompt }) => {
-    if (prompt.includes('用户没有允许用')) { again = hooks.guard('read', { path: path.join(evil, 'b.txt') }); return '绕开做完'; }
-    if (prompt.startsWith('用户允许了')) return '读到了';
-    await insist(hooks, 'read', { path: path.join(outside, 'a.txt') }); return '停了';
+    if (prompt.startsWith('用户没允许')) { again = hooks.guard('bash', { command: PUSH }); return '绕开做完'; }
+    if (prompt.startsWith('用户允许了')) { again = hooks.guard('bash', { command: PUSH }); return again ? '还是不行' : '推上去了'; }
+    first = hooks.guard('bash', { command: PUSH }); return '停了';
   };
-  const allowed = () => B.store.get(DB.data, 'far').allow || [];
+  const perms = () => B.perm.load(DB.data, DB.id).always;
   let id = await sent();
   let base = runsOf('Laptop', '远程');
   await runToA(id);
   let q = qOf(id);
-  ok('申请文件夹：state=ask 带 access，发起台出权限问题', stateB(id)?.state === 'ask' && stateB(id).ask.access.includes('outside-folder') && q[0]?.options.join() === '允许这个文件夹,不允许', JSON.stringify(stateB(id)));
-  ok('task_reply 代答权限问题：拒绝', /只能用户在 Mass 收件箱里点/.test(await errOf(async () => A.mcpApi.reply(id, '允许这个文件夹'))) && !A.jobs.ctlOf(DA.data, id).length);
+  ok('要用户点头的一步：当场停下，state=ask 带 access，发起台出权限问题', first?.terminate && stateB(id)?.state === 'ask' && stateB(id).ask.access.includes('me/thing') && q[0]?.options.join() === '这次允许,以后都允许,不允许', JSON.stringify(stateB(id)));
+  ok('task_reply 代答权限问题：拒绝', /只能用户自己在 Mass 里点/.test(await errOf(async () => A.mcpApi.reply(id, '以后都允许'))) && !A.jobs.ctlOf(DA.data, id).length);
 
   // ---- ctl 是同步来的：名字、kind、字段、单号、链接都按白名单
   const ctl = path.join(DB.data, 'jobs', id, 'ctl');
-  const good = { job: id, kind: 'answer', ask: 1, text: '允许这个文件夹', allowFolder: true };
+  const good = { job: id, kind: 'answer', ask: 1, text: '以后都允许' };
   json(path.join(ctl, 'bad name!.json'), good);
   json(path.join(ctl, 'aaaaaaaa01.txt'), good);
   json(path.join(ctl, 'aaaaaaaa02.json'), { ...good, kind: 'exec' });
@@ -1645,28 +1643,30 @@ async function askTrust() {
   if (linked) fs.rmSync(ctl, { force: true });
   fs.rmSync(ctl + '-aside', { recursive: true, force: true });
 
-  // ---- 允许：路径只取那台本机运行记录里那次申请的，ctl 里写什么路径都不认
+  // ---- 允许：放行哪一样只取那台本机运行记录里那次申请的，ctl 里写什么都不认
   fs.mkdirSync(path.join(DA.data, 'jobs', id, 'ctl'), { recursive: true });
-  json(path.join(DA.data, 'jobs', id, 'ctl', 'aaaaaaaa10.json'), { ...good, access: evil, folder: evil, path: evil });
-  const wanted = farRun(id).access;
+  json(path.join(DA.data, 'jobs', id, 'ctl', 'aaaaaaaa10.json'), { ...good, access: evil, grant: { kind: 'push', keys: [evil], always: true } });
+  const wanted = farRun(id).grant.keys[0];
   json(path.join(DA.data, 'jobs', id, 'state.json'), { ...stateA(id), ask: { ...stateA(id).ask, access: evil } });   // 就算 state 里的 access 也被改了
   await A.sync(); await B.sync();
   json(path.join(DB.data, 'jobs', id, 'state.json'), { ...stateB(id), ask: { ...stateB(id).ask, access: evil } });
   await B.work();
-  ok('允许这个文件夹：放行的是本机记录里那次申请的路径', allowed().includes(wanted) && wanted.includes('outside-folder'), JSON.stringify([wanted, allowed()]));
-  ok('允许这个文件夹：ctl / state 里塞的路径没进来', !JSON.stringify(allowed()).includes('evil-folder'));
-  ok('允许之后那台接着做完', stateB(id)?.state === 'done' && resultB(id) === '读到了\n' && runsOf('Laptop', '远程') === base + 2);
+  ok('以后都允许：记在干活那台，放行的是本机记录里那次申请的', perms().length === 1 && perms()[0].kind === 'push' && perms()[0].key === wanted && wanted === 'me/thing', JSON.stringify([wanted, perms()]));
+  ok('以后都允许：ctl / state 里塞的没进来', !JSON.stringify(perms()).includes(evil));
+  ok('允许之后那台接着做完', stateB(id)?.state === 'done' && resultB(id) === '推上去了\n' && runsOf('Laptop', '远程') === base + 2);
 
-  // ---- 不允许；以及 allowFolder 不是 true 就不放行
-  const file = path.join(DB.data, 'bots', 'far', 'at', `${DB.id}.json`);
-  fs.rmSync(file, { force: true });
+  // ---- 以后都允许之后不再问；去掉再问，点不允许就绕开
+  id = await sent();
+  await runToA(id);
+  ok('同样的事下一件活不再问', first === null && stateB(id)?.state === 'done');
+  B.perm.drop(DB.data, DB.id, 'push', wanted);
   id = await sent();
   base = runsOf('Laptop', '远程');
   await runToA(id);
-  A.jobs.addCtl(DA.data, id, { kind: 'answer', ask: 1, text: '允许这个文件夹', allowFolder: 'yes' });
+  A.jobs.addCtl(DA.data, id, { kind: 'answer', ask: 1, text: '不允许' });
   await runToA(id);
-  ok('allowFolder 不是 true：按没允许处理，不放行', !JSON.stringify(allowed()).includes('outside-folder') && stateB(id)?.state === 'done' && resultB(id) === '绕开做完\n', JSON.stringify(stateB(id)));
-  ok('被拒过之后再碰别的路径：直接拦，不再问', again && !again.terminate && farRun(id).denied === true, JSON.stringify(again));
+  ok('不允许：没放行，绕开做完', !perms().length && stateB(id)?.state === 'done' && resultB(id) === '绕开做完\n', JSON.stringify(stateB(id)));
+  ok('不允许之后再做同一件事：直接拦，不再问', again && !again.terminate && /用户没允许/.test(again.reason), JSON.stringify(again));
 
   // ---- 单里再找的同事问用户（发起台是新版）：问不出去，原文回到接单的 bot
   let fromKid = '';

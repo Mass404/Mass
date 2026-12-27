@@ -70,21 +70,6 @@ for (const [tool, input, want] of cases) {
   if (!ok) fail++;
   console.log(ok ? 'ok  ' : 'FAIL', tool, JSON.stringify(input).slice(0, 60), '→', got);
 }
-// 没人看着的活：不存在的不问，头一次先让它换做法，再碰同一处才问
-{
-  const { askGate } = require(process.argv[2] || '../src/boundary.js');
-  let t = 0;
-  const gate = askGate({ exists: p => !/没有/.test(p), now: () => t, gapMs: 1000 });
-  const at = (ms, folder) => { t = ms; return gate({ folder }); };
-  for (const [name, got, want] of [
-    ['不存在的文件夹：不问', at(0, 'C:\\没有\\Temp'), 'missing'],
-    ['不存在的再碰也不问', at(9000, 'C:\\没有\\Temp'), 'missing'],
-    ['真有的头一次：先不问', at(10000, 'D:\\Secret'), 'first'],
-    ['同一口气里又碰：还不问', at(10200, 'D:\\Secret'), 'first'],
-    ['碰别的文件夹：各算各的', at(12000, 'D:\\Other'), 'first'],
-    ['又来碰同一处：问', at(13000, 'd:\\secret\\'), 'ask'],
-  ]) { if (got !== want) fail++; console.log(got === want ? 'ok  ' : 'FAIL', name, got); }
-}
 // Claude Code 存下来的长返回：自己的能读，别的一概照拦
 {
   const os = require('os'), path = require('path');

@@ -98,7 +98,7 @@ function make({ dataDir, store, place, canRun, active, chatting, jobQueue, syncO
     const chat = chatting(bot.id);
     let state = 'idle';
     if (active.has(bot.id) || chat || runs.some(r => r.status === 'running')) state = 'working';
-    else if (runs.some(r => r.status === 'ask' && !r.via)) state = 'waiting';
+    else if (runs.some(r => r.status === 'ask' && (!r.via || r.access))) state = 'waiting';
     else if (runs.some(r => r.status === 'remote')) state = 'working';
     else if (last?.status === 'failed' && !last.seen) state = 'error';
     const rank = r => (going(r) ? 0 : r.status === 'ask' ? 1 : 2);

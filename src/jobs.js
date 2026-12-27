@@ -219,7 +219,7 @@ function askText({ question, options, access }, botName, kid = false) {
       : `${botName} 停下来问了一个问题，跨设备问答还没做，这张单到此为止，没有做完。可能已经改过一部分东西；要接着做就把答案写进任务里重新派，或者去那台上直接跟它说。`,
     '', '问题原文：', String(question || ''),
     ...(options?.length ? ['', '选项：', ...options.map(o => `- ${o}`)] : []),
-    ...(access ? ['', `这是申请文件夹权限：${access}（要在那台的 bot 设置里加上才能用）`] : []),
+    ...(access ? ['', `这一步要用户点头：${access}（派活那台版本旧，点不了；要做就在那台的对话里跟它说）`] : []),
   ].join('\n');
 }
 

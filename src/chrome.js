@@ -140,4 +140,20 @@ async function connect(ab, { onAsk = () => {}, wait = 240000, run, now = Date.no
   }
 }
 
-module.exports = { connect, SWITCH, SESSION, exe, state, env, calls, refuse, hideTabs, listTabs, userData };
+/** 命令里要按的按钮：[{ text: 命令里写着的字, ref: 没写就去页上看 }] */
+const PRESS = /^(click|dblclick|tap)$/;
+function presses(command) {
+  const out = [];
+  for (const { args } of calls(String(command || ''))) {
+    if (PRESS.test(args[0]) && args[1]) { const m = /^(?:text=|.*:has-text\(["']?|.*:text(?:-is)?\(["']?)([^"')]+)/.exec(args[1]); out.push(m ? { text: m[1] } : { ref: args[1] }); }
+    else if (args[0] === 'find' && args.some(a => PRESS.test(a))) out.push({ text: args[1] === 'role' ? args.filter(a => a !== args[2]).slice(2).find(a => !PRESS.test(a)) || '' : args[2] || '' });
+  }
+  return out.filter(x => x.text || x.ref);
+}
+// 环境照 bot 的来（main.js 的 applyBrowser 设好了）：用户没开「用我的 Chrome」时，这里也不去碰它
+const say = (ab, args, timeout = 6000) => new Promise(done => (ab ? execFile(ab, args, { windowsHide: true, timeout }, (e, out) => done(e ? '' : String(out).trim())) : done('')));
+/** 按钮上的字；图标按钮看它的说明。看不到就当没有 */
+const textOf = async (ab, ref) => (await say(ab, ['get', 'text', ref])) || say(ab, ['get', 'attr', ref, 'aria-label']);
+const siteOf = async ab => hostOf(await say(ab, ['get', 'url']));
+
+module.exports = { presses, textOf, siteOf, connect, SWITCH, SESSION, exe, state, env, calls, refuse, hideTabs, listTabs, userData };
