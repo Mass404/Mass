@@ -14,7 +14,7 @@ const { redact, make: redactor, detector } = require('./redact');
 const { sizeText } = require('./transfer');
 
 const V = 1;      // job.json 的格式版本：比这个新的不领
-const CAP = 3;    // 登记在 devices/<id>.json 里的 jobs：1 = 会接活交回；2 = 还会读 ctl（停、问答）；3 = 还收插话
+const CAP = 4;    // 登记在 devices/<id>.json 里的 jobs：1 = 会接活交回；2 = 还会读 ctl（停、问答）；3 = 还收插话；4 = 还认分工（hands.js）
 const ABANDON_MS = 2 * 60 * 1000;   // 点了停这么久还没等到那台回话，就可以放弃等待
 const TIMES = {
   abandonMs: ABANDON_MS,
@@ -84,6 +84,7 @@ function read(dataDir, id) {
     to: { device: j.to.device, bot: j.to.bot, name: str(j.to.name) || j.to.bot },
     work: { project: w.project, id: w.id },
     task: j.task, depth: j.depth, via: str(j.via) || null, createdAt: str(j.createdAt),
+    ...(okBot(j.back) ? { back: j.back } : {}), ...(str(j.said) ? { said: str(j.said) } : {}),
   };
 }
 
@@ -192,9 +193,10 @@ function isFinal(dataDir, id) {
   return !!closedOf(dataDir, id) || FINAL.has(readState(dataDir, id)?.state);
 }
 
-function create(dataDir, { from, to, work, task, depth, via }) {
+/** back：结果带回给哪个 bot 的对话（助理派到后台的）；said：用户当时的原话 */
+function create(dataDir, { from, to, work, task, depth, via, back, said }) {
   const id = newId();
-  const job = { v: V, id, from, to, work, task, depth, via: via || null, createdAt: new Date().toISOString() };
+  const job = { v: V, id, from, to, work, task, depth, via: via || null, createdAt: new Date().toISOString(), ...(back ? { back } : {}), ...(said ? { said } : {}) };
   writeJson(path.join(jobDir(dataDir, id), 'job.json'), job);
   return job;
 }
@@ -326,18 +328,19 @@ function make(deps) {
   }
 
   // ---- 发起台
-  /** 派到别台。检查全过了才落盘；返回 { job, device }。prep() 在检查之后、写单之前给出 { work, task } */
-  function dispatch({ target, from, depth, via, prep }) {
-    const d = dir(), at = place.of(d, target.id);
+  /** 派到别台。检查全过了才落盘；返回 { job, device }。prep() 在检查之后、写单之前给出 { work, task }。goto：分工临时定的那台 */
+  function dispatch({ target, goto, from, depth, via, back, said, prep }) {
+    const d = dir(), at = goto || place.of(d, target.id);
     if (!deps.syncOn()) throw new Error(`${target.name} 在 ${at.name} 上，派到另一台要先在设置里填同步仓库`);
     if (!okDevice(at.device)) throw new Error(`${target.name} 绑在哪台读不出来，先在 bot 设置里重选「在哪台电脑上跑」`);
     const reg = place.registry(d).find(x => x.id === at.device);
     if (!(reg?.jobs >= 1)) throw new Error(`${target.name} 在 ${at.name} 上，那台的 Mass 还不会接跨设备的活：先把 ${at.name} 上的 Mass 更新到最新版、开一次，再派`);
+    if (target.hand && !(reg.jobs >= 4)) throw new Error(`${at.name} 上的 Mass 还不认分工：先把那台更新到最新版、开一次，再派`);
     const { work, task, step, first } = prep();
     if (!work) throw new Error(`${target.name} 在 ${at.name} 上，派到另一台的活要挂在一件事上，结果才有地方交回：先 work_start 开一件事，派的时候带上 work`);
     const ref = { project: work.project, id: work.id };
     if (!okRef(ref.project) || !okRef(ref.id)) throw new Error(`这件事的编号不对：${ref.id}`);
-    const job = create(d, { from: { ...from, device: deps.me() }, to: { device: at.device, bot: target.id, name: target.name }, work: ref, task, depth, via });
+    const job = create(d, { from: { ...from, device: deps.me() }, to: { device: at.device, bot: target.id, name: target.name }, work: ref, task, depth, via, back, said });
     try {
       projects.log(d, ref.project, ref.id, { who: from.name, kind: '派活', text: first || firstLineOf(task), ref: { job: job.id, bot: target.name, ...(step ? { step } : {}) } }, { waiting: waitLabel(d, job) });
     } catch (e) {   // 事里记不上（事没了）：单也不留，免得那台跑了没处交回
@@ -350,12 +353,12 @@ function make(deps) {
   }
 
   /** ask_bot 用：派出去，返回给 bot 看的一句话 */
-  function dispatchFromBot({ target, task, from, depth, by, work }) {
-    if (!by.run) throw new Error(`${target.name} 在另一台电脑上，聊天里还派不了跨设备的活。去「现在」页把这件事提给主管`);
+  function dispatchFromBot({ target, goto, task, from, depth, by, work }) {
+    if (!by.run) throw new Error(`${target.name} 在另一台电脑上，聊天里还派不了跨设备的活。跟助理说，让它派`);
     // 手上的活是别人转来的（另一台派来的 depth 是 0，所以单看层数认不出）：转给那台，不等它、它做完也不叫醒这边，结果记在事里等用户检查。
     // 层数照加，delegation 的 MAX_DEPTH 管着，转两手就到头（12-23 用户：编辑找不了美术，找主管也不行）
     const pass = !!(by.run.job || by.run.jobRoot || depth);
-    const r = dispatch({ target, from: { bot: pass ? '' : from.id, name: from.name, run: pass ? '' : by.run.id }, depth: depth + 1, prep: () => { const at = work(), plan = (at && deps.noteFor?.(at, target.name)) || {}; return { work: at, task: plan.note ? `${task}\n\n${plan.note}` : task, step: plan.step }; } });
+    const r = dispatch({ target, goto, from: { bot: pass ? '' : from.id, name: from.name, run: pass ? '' : by.run.id }, depth: depth + 1, prep: () => { const at = work(), plan = (at && deps.noteFor?.(at, target.name)) || {}; return { work: at, task: plan.note ? `${task}\n\n${plan.note}` : task, step: plan.step }; } });
     // 这次运行还没挂事（work 是明说的）：挂上，它等完、被叫醒跑完才改得回这件事的「等谁」
     if (!by.run.work) { by.run.work = { ...r.job.work }; if (by.bot) store.saveRun(by.bot, by.run); }
     if (pass) return `已转给「${r.device}」上的「${target.name}」（单号 ${r.job.id}）。那台做完，结果记在这件事里给用户检查，不会再叫你。不要等、不要重派、不要把这件事标完成；把你手上能做的做完就交回，写清还差什么在等「${target.name}」。`;
@@ -575,6 +578,16 @@ function make(deps) {
     }
     return out;
   }
+  // 助理派到后台、那台有结局了还没告诉它的。告诉过没有只记在这台
+  const toldFile = () => path.join(deps.stateDir(), 'jobs-told.json');
+  function backs() {
+    const me = deps.me(), d = dir(), told = readObj(toldFile()) || {};
+    return list(d).filter(j => !j.unknown && j.back && j.from.device === me && !told[j.id] && isFinal(d, j.id)).map(job => {
+      const s = readState(d, job.id), status = statusOf(d, job.id), files = returnedFiles(d, job.id);
+      return { job, status, text: [readResult(d, job.id).trimEnd(), ...(files ? ['', '带回来的文件：', ...files.map(f => `- ${f}`)] : [])].join('\n'), usage: s?.usage || null, at: s?.at || '' };
+    });
+  }
+  const told = id => writeJson(toldFile(), { ...(readObj(toldFile()) || {}), [id]: true });
   function seeResult(id) {
     if (!mineJob(id)) throw new Error(`没有这张这台派出去的单：${id}`);
     writeJson(readFileOf(), { ...(readObj(readFileOf()) || {}), [id]: true });
@@ -983,7 +996,7 @@ function make(deps) {
     const d = dir(), job = read(d, run.job);
     if (!job || job.unknown || job.to.device !== deps.me() || isFinal(d, job.id) || cancelled(d, job.id)) throw new Error('这张单已经结束或被停下了');
     if (inflight.has(job.id)) throw new Error('这个 bot 正在跑别的，等它跑完');
-    const r = ready(job);
+    const r = ready(job, true);
     if (!r) throw new Error('这个 bot 或它的目录正在忙，等它跑完');
     if (r.fail) throw new Error(r.fail);
     resume(job, r.bot, run, { text, allowFolder: !!run.access && text === '允许这个文件夹' });
@@ -997,15 +1010,15 @@ function make(deps) {
     await finish(job, 'stopped', STOPPED_TEXT, { runId: run.id, run });
   }
 
-  /** 这张单现在能不能开跑：{ bot } 能；{ fail } 永远跑不了；null 过会儿再看 */
-  function ready(job) {
+  /** 这张单现在能不能开跑：{ bot } 能；{ fail } 永远跑不了；null 过会儿再看。going：开过头的，停用了也让它做完 */
+  function ready(job, going) {
     let bot;
     try { bot = store.get(dir(), job.to.bot); } catch { return { fail: `${job.to.name} 这个 bot 已删，没跑` }; }
     if (!bot.here) return { fail: `${bot.name} 改绑到 ${bot.deviceName}，没跑` };
-    if (bot.paused) return { fail: `${bot.name} 停用了，没跑。换个人，或者让用户在团队页打开它` };
+    if (bot.paused && !going) return { fail: `${bot.name} 停用了，没跑。换个人，或者让用户在团队页打开它` };
     if (!deps.canRun(bot)) return { fail: `那台电脑跑不了 ${bot.name} 用的模型 ${bot.model}，没跑。在那台上登录或填 key，或者给它换个模型再派` };
     if (deps.active.has(bot.id) || deps.repoBusy?.(bot, job.work?.project)) return null;   // 同一个项目的代码，一台上一次只让一个程序动
-    for (const e of deps.running.values()) if (e.bot?.workdir && overlaps(e.bot.workdir, bot.workdir)) return null;
+    for (const e of deps.running.values()) if (e.bot?.workdir && !(bot.hand && e.bot.id === bot.id) && overlaps(e.bot.workdir, bot.workdir)) return null;
     return { bot };
   }
 
@@ -1014,7 +1027,7 @@ function make(deps) {
     try { projects.find(dir(), job.work.id); work = { ...job.work }; } catch { /* 事在这台找不到：照跑，结果走 result.md */ }
     const run = {
       id: runId, job: job.id, ...(job.via ? { via: job.via } : { from: job.from.name }), depth: job.depth,
-      ...(work ? { work } : {}), scheduleId: null,
+      ...(work ? { work } : {}), ...(job.said ? { said: job.said } : {}), scheduleId: null,
       title: `来自${job.from.name}：${redact(job.task).split('\n')[0].slice(0, 30)}`,
       startedAt: new Date().toISOString(), sessionFile: null, seen: true,
     };
@@ -1078,10 +1091,10 @@ function make(deps) {
     const runId = mine?.runId || s?.runId;
     const run = runId ? runOf(job, runId) : null;
     if (run && (run.status === 'done' || run.status === 'failed') && !run.interrupted) return finishRun(job, run);
-    if (run?.status === 'running' && deps.active.get(job.to.bot) === runId) return;
+    if (run?.status === 'running' && (deps.active.is ? deps.active.is(job.to.bot, runId) : deps.active.get(job.to.bot) === runId)) return;
     // 重启打断的、能接着做的：bot 空出来就从断的地方接上。刚开机时模型可能还没认出来，先等几分钟再当跑不了
     if (run?.status === 'running' && run.resume?.pending) {
-      const r = ready(job);
+      const r = ready(job, true);
       if (!r || (r.fail && Date.now() - run.resume.at < RESUME_WAIT_MS)) return;
       if (r.fail) { closeRun(job, run, r.fail); return finish(job, 'failed', `Mass 重启打断了，没能接着做：${r.fail}`, { runId, run }); }
       return resume(job, r.bot, run, { restart: true });
@@ -1091,7 +1104,7 @@ function make(deps) {
       if (s?.state !== 'ask' || s.ask?.n !== run.jobAsk) return publishAsk(job, run);
       const ans = answerFor(d, job.id, run.jobAsk);
       if (!ans) return;
-      const r = ready(job);
+      const r = ready(job, true);
       if (!r) return;
       if (r.fail) { closeRun(job, run, r.fail); return finish(job, 'failed', `问过用户、答案也到了，但没能接着做：${r.fail}`, { runId, run }); }
       return resume(job, r.bot, run, ans);
@@ -1170,7 +1183,7 @@ function make(deps) {
   return {
     dispatch, dispatchFromBot, view, poll, hasOpen,
     pump, settle, withReply, recover, holdInterrupted, stopWaiting, runAccess,
-    owes, stopJob, abandon, actionOf, openJobs, questions, userResults, seeResult, answer, say, stopOwed, answerHere, stopHere, canAsk, trace, times,
+    owes, stopJob, abandon, actionOf, openJobs, questions, userResults, backs, told, seeResult, answer, say, stopOwed, answerHere, stopHere, canAsk, trace, times,
     waitingFor: workId => waitingFor(dir(), deps.me(), workId),
     idle: () => !inflight.size,
   };

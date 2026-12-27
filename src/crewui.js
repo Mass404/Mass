@@ -17,8 +17,8 @@
     return here.length ? `<h3>正在做</h3>${here.map(b => `<button type="button" class="crew-row" data-bot="${esc(b.id)}"><img src="${facePic(b)}" alt="" draggable="false"><span>${esc(b.name)}</span><em class="hr-state s-${b.state}">${STATE[b.state] || ''}</em></button>${doingHtml(b, projectId)}`).join('')}` : '';
   }
   /** 能派给谁：实习生不接项目的活，别的都行 */
-  const canDo = () => bots.filter(b => !b.paused && !b.intern);
-  const tagOf = b => (b.label && b.label !== b.name ? b.label : b.lead && b.name !== '主管' ? '主管' : '');
+  const canDo = () => bots.filter(b => !b.paused && !b.intern && !b.hand);
+  const tagOf = b => (b.label && b.label !== b.name ? b.label : b.lead && b.name !== '助理' ? '助理' : '');
   $('#project').addEventListener('click', e => { const b = e.target.closest('.crew-row'); if (b) selectBot(b.dataset.bot); });
   window.MassCrew = { load, html, crew: () => canDo().map(b => ({ id: b.id, name: b.name, post: tagOf(b) })) };
 })();

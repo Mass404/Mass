@@ -81,7 +81,7 @@ function page(over = {}) {
   const reply = { release: (op, a) => (op === 'view' ? data.view : op === 'give' && a.to === '老王' && !a.again ? new Error('老王 在 2026-12-01 已经拿过 1 个《甲游》正式版了。确定要再发，就说明再发一次') : op === 'codes' ? ['AAAAA'] : 'g1'), work: () => ({ v: { now: { id: 's1', who: '小桔', state: 'check', out: '改好了' } }, events: [] }), runTrace: () => ({ steps: [{ text: '看文件 a' }, { text: '改文件 b' }] }) };
   const mass = new Proxy({}, { get: (_t, k) => async (...a) => { calls.push([k, ...a]); const v = reply[k] ? reply[k](...a) : data[k]; return v instanceof Error ? { ok: false, error: v.message } : { ok: true, value: v ?? true }; } }), clip = [];
   const box = { window: { mass }, navigator: { clipboard: { writeText: async x => { clip.push(x); } } }, console, Date, Math, JSON, Map, Set, Promise, Object, String, Number, Error };
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/orb/cats.js'), 'utf8'), box);
+  for (const f of ['talk', 'cats']) vm.runInNewContext(fs.readFileSync(path.join(__dirname, `../src/orb/${f}.js`), 'utf8'), box);
   return { o: box.window.OrbCats({ refresh() {}, show() {}, big() {}, toast: x => said.push(x), open: x => opened.push(x), swap: x => opened.push(x) }), calls, said, opened, clip, data };
 }
 async function cats() {
@@ -115,9 +115,56 @@ async function cats() {
   const lv = box[1].level(); o.stale('toolbox'); ok('插件：报进度时列表不变空', lv.source().length === 2); await lv.load(); ok('插件：读到新的再换，显示在装', lv.source().length === 1 && lv.source()[0].state === '在装' && lv.source()[0].acts.length === 0);
   await x.opened.at(-1).submit({ to: '老王', note: '' }); ok('再点才给', x.clip.length === 2); ok('记忆：通过、不要', of('brain').n() === 1 && of('brain').items()[0].acts.length === 2);
 }
+/** 一个 bot 一整段对话：以前的、活、问题、这次的按时间排；三种状态 */
+async function talk() {
+  const x = page(), { o } = x, day = 864e5, now = Date.now(); await o.team(); await o.full(); const T = o.T, [b1, b2] = ['b1', 'b2'].map(id => o.D.team.bots.find(b => b.id === id));
+  ok('三种状态：等你、在做、没事', T.stateOf(b2).k === 'ask' && ['work', 'new'].includes(T.stateOf(b1).k) && T.stateOf({ id: 'zz', name: '没人' }).k === '', JSON.stringify([T.stateOf(b1), T.stateOf(b2)]));
+  x.data.past = { more: true, items: [{ at: now - day, m: { kind: 'user', text: '昨天说的' } }, { at: now - 6e4, run: { id: 'r9', botId: 'b1', status: 'done', title: '来自 Claude Code：查一下', from: 'Claude Code', text: '查完了 <b>', seen: false } }, { at: now - 5e4, run: { id: 'r8', botId: 'b1', status: 'ask', title: '改', question: '用哪个？\n1. 甲\n2. 乙', options: ['甲', { label: '乙' }] } }] };
+  x.data.open = { busy: false, messages: [{ kind: 'user', text: '刚说的', at: now - 1e4 }, { kind: 'tool', name: 'bash', text: '' }, { kind: 'assistant', text: '好', at: now }] };
+  const L = T.page(b1); await L.load(); ok('按时间排成一条，工具那些不列', L.rows.map(r => r.k).join() === 'day,me,day,run,run,me,it', L.rows.map(r => r.k).join());
+  const h = T.html(L); ok('活和问题是一张卡片，问题有按钮，选项不念两遍', /data-run="r9"/.test(h) && (h.match(/data-opt/g) || []).length === 2 && !/1\. 甲/.test(h) && /用哪个？/.test(h) && /data-more/.test(h)); ok('内容里的标签不当真', /&lt;b&gt;/.test(h) && !/查完了 <b>/.test(h));
+  ok('摆出来就算看过', x.calls.some(c => c[0] === 'seen' && c[1] === 'b1' && c[2] === 'r9') && x.calls.some(c => c[0] === 'seen' && c[2] === 'talk:b1') && !x.calls.some(c => c[0] === 'seen' && c[2] === 'r8'));
+  await L.press('r8', 1); ok('点按钮：答的是那一问', x.calls.some(c => c[0] === 'reply' && c[1] === 'b1' && c[2] === 'r8' && c[3] === '乙')); ok('有一问在等：打字就是回答', L.hint() === '回答'); await L.send('都要'); ok('打字回答也送到那一问', x.calls.at(-1)[0] === 'reply' && x.calls.at(-1)[3] === '都要');
+  x.data.past = { more: false, items: [] }; await L.load(); await L.send('接着'); ok('没有问题在等：就是说话', x.calls.some(c => c[0] === 'send' && c[1] === 'b1' && c[2] === '接着') && L.busy && /接着/.test(T.tail(L)));
+  const G = T.page(b2); await G.give('整理一下'); ok('主页上说的：直接是跟它说话，不会当成回答它手上那件的问题', x.calls.some(c => c[0] === 'send' && c[1] === 'b2' && c[2] === '整理一下') && G.busy);
+  const F = T.page({ ...b1, here: false, device: '那台' }); x.data.far = { busy: true, streaming: '写到一半', messages: [{ kind: 'user', text: '在吗', at: now }], items: [], more: false }; await F.load(); ok('住在另一台的：都问那台', F.sub === '在 那台' && F.live === '写到一半' && x.calls.some(c => c[0] === 'far' && c[1] === 'b1' && c[2] === 'past') && F.rows.some(r => r.t === '在吗'));
+  await F.send('发吧'); ok('住在另一台的：话送去那台', x.calls.some(c => c[0] === 'far' && c[2] === 'say' && c[3].text === '发吧')); x.data.far = new Error('现在连不上 那台'); await F.load(); ok('那台断了：说一声，看过的还在', /连不上/.test(F.fail) && F.rows.some(r => r.t === '在吗') && !/还没说过话/.test(T.tail(F)));
+}
+/** 分工：球上只留助理，活写着哪种、哪个 AI；点开一种能换 AI（12-27 用户） */
+async function split() {
+  const t = Date.now(), iso = m => new Date(t - m * 60e3).toISOString(), hand = (id, name, ico, model, more = {}) => ({ id, name, ico, model, look: 3, here: true, hand: true, duty: `${name}的活`, ...more });
+  const run = (id, botId, kind, status, more = {}) => ({ id, botId, botName: kind, kind, ai: 'gpt-6', status, title: `来自助理：${id}`, startedAt: iso(9), updatedAt: iso(5), seen: true, text: '好了', ...more });
+  const x = page({
+    team: { bots: [{ id: 'b2', name: '助理', model: 'ocgo/ds', look: 3, here: true, lead: true }, hand('do-draw', '画图', 0xE790, 'codex/gpt-6', { fallback: 'ocgo/ds' }), hand('do-code', '难的程序', 0xE943, 'claude/opus', { effort: 'medium', device: '那台' }), hand('do-text', '写文字', 0xE70F, 'cmdcode/google/gemini-h', { line: 'editorial-writer' }), { id: 'b1', name: '老甲', model: 'ocgo/ds', look: 0, here: true, paused: true }], quota: {}, modelIds: { far: { 'claude/opus': 'claude-opus-5-6' } } },
+    now: { open: [{ projectId: 'p1', projectName: 'Mass', id: 'w1', title: '春节封面', waiting: '', lastEventAt: iso(4), s: { state: 'doing', who: '画图', key: 'r1', text: '画', n: 1, of: 1 } }], loose: [{ id: 'r2', botId: 'do-draw', botName: '画图', kind: '画图', ai: 'gpt-6', title: '来一张', startedAt: iso(1), queued: true }], stops: [{ id: 'r1', botId: 'do-draw', botName: '画图', kind: '画图', ai: 'gpt-6', work: 'w1', startedAt: iso(4) }], away: [{ id: 'j1', bot: '难的程序', state: 'running', at: iso(2), title: '修崩溃', device: '那台' }], busy: { 'do-draw': '春节封面' } },
+    inbox: [run('r1', 'do-draw', '画图', 'running'), run('q1', 'do-code', '难的程序', 'ask', { question: '能删吗？', options: ['行', '不行'], seen: false })],
+    state: { models: ['codex/gpt-6', 'codex/gpt-7', 'ocgo/ds', 'claude/opus', 'gemini/free', 'cmdcode/google/gemini-h'], runnable: ['codex/gpt-6', 'codex/gpt-7', 'ocgo/ds', 'cmdcode/google/gemini-h'], hiddenModels: [], free: ['gemini'], efforts: { 'claude/opus': ['low', 'medium', 'high'] }, engines: {}, devices: [{ id: 'far', name: '那台', models: ['claude/opus'] }] },
+    ais: { items: [{ id: 'codex', name: 'Codex', bots: [], spare: [], can: [], elsewhere: [], tone: 'ok' }] }, patchBots: { done: 1, failed: [], notes: [] },
+  });
+  const { o } = x; await o.team(); await o.full(); const T = o.T, c = o.CATS.find(k => k.key === 'team'), items = c.items(), lead = o.D.team.bots[0], draw = items[1];
+  ok('有了分工：这一类叫「分工」，停用的不列，权限在最后', c.name === '分工' && items.map(i => i.text).join() === '助理,画图,难的程序,写文字,权限', items.map(i => i.text).join());
+  ok('每种活写着用哪个 AI、在做几件', draw.top[0] === 'gpt-6' && draw.state === '在做 2 件' && draw.ring === 'work' && draw.face === `i${0xE790}` && items[2].top[0] === 'claude-opus-5.6' && items[3].more === '写文字的活', JSON.stringify(draw));
+  ok('固定在一台的写着在哪台，自动的不写', items[2].top.includes('在 那台') && !draw.top.some(x => String(x).startsWith('在 ')), JSON.stringify([items[2].top, draw.top]));
+  ok('球边上转的：干活的是图标', o.working().join() === `i${0xE790},i${0xE943}`, o.working().join());
+  ok('助理手上的活：这台的、那台的、排着的', o.jobs().map(j => [j.kind, j.title, !!j.queued].join()).join(' ') === '画图,春节封面,false 画图,来一张,true 难的程序,修崩溃,false', JSON.stringify(o.jobs()));
+  ok('点一件：看得到哪个 AI、做到哪', /^画图 gpt-6 做了 4 分钟$/.test(o.live('r1').sub) && o.live('r2').sub.includes('在排队') && !o.live('没有'), o.live('r1').sub);
+  const lv = draw.level(); await lv.load(); let l = lv.source(); ok('点开一种：现在用的、候补、按哪一家分', l.map(i => i.id).join() === 'p:on,p:back,p:codex,p:ocgo,p:claude,p:cmdcode' && l[0].text === 'gpt-6' && l[0].top[0] === 'Codex' && l[1].text === 'ds', l.map(i => i.id).join());
+  const gpt = l[2].level().source(); await gpt[1].acts[0].fn(); ok('点「用它」就换', gpt[0].state === '在用' && gpt[1].acts.map(a => a.t).join() === '用它' && x.calls.some(a => a[0] === 'patchBots' && a[1][0] === 'do-draw' && a[2].model === 'codex/gpt-7') && /画图换成 gpt-7/.test(x.said.at(-1)));
+  const claude = l[4].level().source()[0]; await claude.acts[1].fn(); ok('别的电脑才有的写着在哪；别家的能当候补', claude.top[1] === '在 那台' && x.calls.some(a => a[0] === 'patchBots' && a[2].fallback === 'claude/opus'));
+  const code = items[2].level(); await code.load(); await code.source()[1].level().source()[3].acts[0].fn(); ok('强度也能换', x.calls.some(a => a[0] === 'patchBots' && a[1][0] === 'do-code' && a[2].effort === 'high'));
+  const text = items[3].level(); await text.load(); ok('写文字的只列 Gemini', text.source().slice(2).map(i => i.id).join() === 'p:cmdcode', text.source().map(i => i.id).join());
+  x.data.patchBots = { done: 0, failed: ['换不了'], notes: [] }; let err = ''; try { await gpt[1].acts[0].fn(); } catch (e) { err = e.message; } ok('换不了：说为什么', err === '换不了');
+  ok('助理的状态：手上有活在问你', T.stateOf(lead).k === 'ask' && T.stateOf(lead).text === '能删吗？');
+  x.data.open = { busy: false, messages: [{ kind: 'user', text: '画个封面', at: t - 20 * 60e3 }] }; x.data.past = { more: false, items: [{ at: t - 8 * 60e3, run: run('q1', 'do-code', '难的程序', 'ask', { question: '能删吗？', options: ['行', '不行'] }) }, { at: t - 5 * 60e3, run: run('r0', 'do-draw', '画图', 'done') }, { at: t - 4 * 60e3, run: run('r8', 'do-draw', '画图', 'waiting') }] };
+  const L = T.page(lead); await L.load(); const h = T.html(L);
+  ok('对话里的活：哪种、哪个 AI、用了多久', /画图：r0/.test(h) && /gpt-6，用了 4 分钟/.test(h) && /在排队/.test(h), h);
+  await L.send('顺便再画一张'); ok('底下还有别的：打字是说话，不会变成替那件答', L.hint() === '说一句' && x.calls.some(a => a[0] === 'send' && a[1] === 'b2' && a[2] === '顺便再画一张') && !x.calls.some(a => a[0] === 'reply'));
+  await L.press('q1', 0); ok('按钮还是答那一件', x.calls.some(a => a[0] === 'reply' && a[1] === 'do-code' && a[2] === 'q1' && a[3] === '行'));
+  const it = o.CATS[0].items().find(i => i.id === 'r:q1'), p = await it.go(); ok('从「现在」点进去：是和助理的对话，停在那一件', p.bot === 'b2' && p.at === 'q1' && it.face === `i${0xE943}`);
+}
 /** 12-25 出过的两个：鼠标一放上去球就跑偏（scale 会把 transform 里的位移一起放大）；点球刚张开又被「点外面」收掉 */
 function pageSide() {
   const read = f => fs.readFileSync(path.join(__dirname, '..', 'src', 'orb', f), 'utf8'), rules = [...read('page.css').matchAll(/(?:^|\n|\} )#ball \{([^}]*)\}/g)].map(m => m[1]).join(';');
   ok('球的位置用 translate，放大不会跑偏', /translate: calc/.test(rules) && !/transform:/.test(rules)); ok('点球、点那句话不算点外面', /closest\('#globe, #ball, #said'\)/.test(read('page.js')));
 }
-(async () => { pageSide(); await windowSide(); await cats(); console.log(fail ? `${fail} 个没过` : '全过'); process.exit(fail ? 1 : 0); })();
+(async () => { pageSide(); await windowSide(); await cats(); await talk(); await split(); console.log(fail ? `${fail} 个没过` : '全过'); process.exit(fail ? 1 : 0); })();

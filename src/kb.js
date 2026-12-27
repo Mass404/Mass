@@ -130,10 +130,10 @@ function note(d, { text, where = '', section = '坑', by = '', said = '' }, gear
   const line = section === '规矩' ? `- ${text}（${today()} 用户原话：「${said.slice(0, 120)}」）` : `- ${text}（${today()}${by_}）`;
   if (!target) {
     fs.mkdirSync(root(d), { recursive: true });
-    const f = inboxFile(d), old = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : `# ${INBOX}\n\n分不进哪个家的先放这里，主管每周分拣。\n\n## 待分拣\n`;
+    const f = inboxFile(d), old = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : `# ${INBOX}\n\n分不进哪个家的先放这里，助理每周分拣。\n\n## 待分拣\n`;
     if (allLines(old).some(l => alike(l, text) >= 0.6)) return '收件箱里已经有这条了，没再加';
     fs.writeFileSync(f, addLine(old, '待分拣', line));
-    return '没找到它该进哪一页，先放进收件箱，主管会分拣';
+    return '没找到它该进哪一页，先放进收件箱，助理会分拣';
   }
   const old = fs.readFileSync(target.file, 'utf8');
   const same = allLines(old).find(l => alike(l, text) >= 0.6);

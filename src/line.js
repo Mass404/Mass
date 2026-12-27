@@ -24,12 +24,13 @@ function build({ talks = [], runs = [], activity = [], n = 150 }) {
 }
 const clip = t => { t = String(t || ''); return t.length > TEXT ? t.slice(0, TEXT) + '…' : t; };
 
+const { face } = require('./hands');
 /** 派到别台做的单，换成收件箱里的样子（那台的运行记录这里没有，只有同步来的单）。had：已经以问题或结果列着的单号 */
 function jobRuns({ list, statusOf, stateOf, resultOf, had = new Set(), workOf = w => w }) {
   return list.filter(j => !had.has(j.id)).map(j => {
     const s = statusOf(j.id), done = ['done', 'failed', 'stopped', 'lost', 'withdrawn', 'abandoned', 'unreadable'].includes(s);
     return { id: `job:${j.id}:end`, forBot: j.to.bot, botId: '', botName: j.to.name, title: String(j.task || '').split('\n').find(l => l.trim()) || '', status: done ? (s === 'done' ? 'done' : 'failed') : 'running', far: !done, seen: true,
-      ...(j.via ? { via: j.via } : j.from?.name && j.from.name !== '你' ? { from: j.from.name } : {}), text: done ? resultOf(j.id) || (s === 'withdrawn' ? '撤回了' : s === 'stopped' ? '停了' : '') : '', startedAt: j.createdAt, updatedAt: stateOf(j.id)?.at || j.createdAt, work: workOf(j.work) };
+      ...(j.via ? { via: j.via } : j.from?.name && j.from.name !== '你' ? { from: j.from.name } : {}), text: done ? resultOf(j.id) || (s === 'withdrawn' ? '撤回了' : s === 'stopped' ? '停了' : '') : '', startedAt: j.createdAt, updatedAt: stateOf(j.id)?.at || j.createdAt, work: workOf(j.work), ...face(j.to.bot, j.to.name, String(stateOf(j.id)?.usage?.model || '').split('/').slice(1).join('/')) };
   });
 }
 

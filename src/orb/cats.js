@@ -10,12 +10,17 @@ window.OrbCats = ui => {
 
   // ---------------------------------------------------------------- 数据
   const D = { now: { open: [], loose: [], stops: [], away: [], busy: {} }, inbox: [], cal: null, projects: [], team: { bots: [], quota: {} }, rel: null, box: null, repos: null, ais: null, plan: null };
-  const face = name => { const b = D.team.bots.find(x => x.name === name || x.id === name); return b ? b.look ?? 0 : null; };
+  // 脸：bot 是一颗星球（数字），分工是一个图标（i 加编号）
+  const lookOf = b => (b.hand ? `i${b.ico}` : b.look ?? 0), isHand = id => /^do-/.test(id || '');
+  const face = name => { const b = D.team.bots.find(x => x.name === name || x.id === name); return b ? lookOf(b) : null; };
   const needsMe = r => (r.status === 'ask' && !r.via) || (r.status !== 'running' && !r.seen);
   const asks = () => D.inbox.filter(r => r.type !== 'brain' && needsMe(r) && !['waiting', 'remote'].includes(r.status));
   const mine = () => { const a = asks(); return D.now.open.filter(w => w.waiting === '你' && !w.idle && w.s?.state !== 'doing' && !a.some(r => r.work?.id === w.id)); };
   const count = () => asks().length + mine().length;
-  const working = () => [...new Set([...Object.keys(D.now.busy), ...D.now.away.filter(j => j.state === 'running').map(j => j.bot)])].map(face).filter(f => f !== null);
+  const working = () => [...new Set([...Object.keys(D.now.busy), ...D.now.away.filter(j => j.state === 'running').map(j => j.bot)].map(face))].filter(f => f !== null);
+  /** 助理派到后台、还没做完的活 */
+  const jobs = () => [...[...D.now.stops, ...D.now.loose].filter(r => r.kind).map(r => ({ id: r.id, kind: r.kind, title: first(D.now.open.find(w => w.id === r.work)?.title || r.title), at: r.startedAt, queued: r.queued })),
+    ...D.now.away.filter(j => D.team.bots.some(b => b.hand && b.name === j.bot)).map(j => ({ id: j.id, kind: j.bot, title: first(D.now.open.find(w => w.id === j.work?.id)?.title || j.title), at: j.at, queued: j.state === 'queued' }))];
   /** 收着的时候只读这两样，够写数字、摆头像 */
   async function light() { const [now, inbox] = await Promise.all([call(api.now()), call(api.inbox())]); Object.assign(D, { now, inbox }); }
   async function full() {
@@ -37,12 +42,12 @@ window.OrbCats = ui => {
     const here = [...D.now.stops, ...D.now.loose].find(r => r.id === key), away = D.now.away.find(j => j.id === key);
     if (!here && !away) return null;
     const read = async () => { const r = here ? (await call(api.runTrace(here.botId, here.id))).steps : await call(api.jobTrace(away.id)); return (r || []).map(s => ({ text: s.text, who: s.who, sub: (s.child?.steps || []).map(k => k.text) })); };
-    return { id: key, bot: here?.botName || away.bot, at: here?.startedAt || away.at, queued: away?.state === 'queued', read, stop: () => call(here ? api.stopTask(here.id) : api.jobAct(away.id, 'stop')), say: t => call(api.sayTask(key, t)) };
+    return { id: key, bot: here?.botName || away.bot, at: here?.startedAt || away.at, queued: here ? !!here.queued : away.state === 'queued', ai: here?.ai || '', read, stop: () => call(here ? api.stopTask(here.id) : api.jobAct(away.id, 'stop')), say: t => call(api.sayTask(key, t)) };
   }
   const usual = u => { const m = x => Math.max(1, Math.round(x / 60e3)); return u.hi < 90 * 60e3 ? (m(u.lo) === m(u.hi) ? `平常 ${m(u.lo)} 分钟` : `平常 ${m(u.lo)}～${m(u.hi)} 分钟`) : `平常 ${Math.max(1, Math.round(u.lo / 36e5))}～${Math.round(u.hi / 36e5)} 小时`; };
   const lastStep = async run => { const s = (await run.read()).at(-1); return s ? first(s.text) : ''; };
   /** after：这次跑完了，这一页换成什么 */
-  const livePage = (title, run, big, after) => ({ live: () => !!runOf(run.id), after, title, sub: `${run.bot} ${run.queued ? '在排队' : did(run.at)}`, steps: run.read, big, ask: '插一句', send: async t => { await run.say(t); toast('送过去了'); }, stay: true, acts: [act('停', async () => { await run.stop(); toast('停了'); })] });
+  const livePage = (title, run, big, after) => ({ live: () => !!runOf(run.id), after, title, sub: [run.bot, run.ai, run.queued ? '在排队' : did(run.at)].filter(Boolean).join(' '), steps: run.read, big, ask: '插一句', send: async t => { await run.say(t); toast('送过去了'); }, stay: true, acts: [act('停', async () => { await run.stop(); toast('停了'); })] });
 
   // ---------------------------------------------------------------- 一件事
   const STATE = { check: '待检查', broke: '断了', ask: '问你', you: '轮到你', redo: '要重做', doing: '在做', todo: '没开始' };
@@ -69,12 +74,12 @@ window.OrbCats = ui => {
   const runItem = r => {
     const label = o => (typeof o === 'string' ? o : o.label), ask = r.status === 'ask';
     return {
-      id: `r:${r.id}`, face: face(r.botName), top: [r.botName, r.work?.projectName, ago(r.updatedAt)], state: ask ? '问你' : r.status === 'failed' ? '出错了' : '交回了', call: true, text: first(ask ? r.question : r.work?.title || r.title || r.text), more: ask ? '' : first(r.text),
+      id: `r:${r.id}`, face: face(r.botName), top: [r.botName, r.work?.projectName, ago(r.updatedAt)], state: ask ? '问你' : r.status === 'failed' ? '出错了' : r.type === 'talk' ? '回你了' : '交回了', call: true, text: first(ask ? r.question : r.type === 'talk' ? r.text : r.work?.title || r.title || r.text), more: ask || r.type === 'talk' ? '' : first(r.text),
       acts: ask ? (r.options || []).slice(0, 3).map((o, i) => act(label(o), () => call(api.reply(r.botId, r.id, label(o))), !i)) : [act('知道了', () => call(api.seen(r.botId, r.id)), true)],
-      go: async () => ({ title: first(r.work?.title || r.title || (ask ? r.question : r.text)), sub: r.botName, text: ask ? r.question : r.text, ...(ask ? { ask: '回答', send: t => call(api.reply(r.botId, r.id, t)) } : {}) }),
+      go: async () => T.page(botOf(r) || { id: r.botId, name: r.botName, model: '', here: true }, r.id),   // 就是那个 bot 的对话，停在这一条
     };
   };
-  const doingItem = r => { const run = runOf(r.id); return { id: `d:${r.id}`, face: face(r.botName), ring: 'work', top: [r.botName, did(r.startedAt)], text: r.title || '在做', more: '', fresh: true, load: async it => { it.more = await lastStep(run); }, acts: [act('停', run.stop)], go: async () => livePage(r.title || '在做', run, null, () => { const x = D.inbox.find(y => y.id === r.id); return x && x.type !== 'brain' && runItem(x).go(); }) }; };
+  const doingItem = r => { const run = runOf(r.id); return { id: `d:${r.id}`, face: face(r.botName), ring: r.queued ? '' : 'work', top: [r.botName, r.queued ? '在排队' : did(r.startedAt)], text: r.title || '在做', more: '', fresh: true, load: async it => { it.more = await lastStep(run); }, acts: [act('停', run.stop)], go: async () => livePage(r.title || '在做', run, null, () => { const x = D.inbox.find(y => y.id === r.id); return x && x.type !== 'brain' && runItem(x).go(); }) }; };
 
   // ---------------------------------------------------------------- 日历
   const today = () => D.cal?.date || '', days = d => Math.round((Date.parse(d) - Date.parse(today())) / 864e5), gap = d => { const n = days(d); return n < 0 ? `过了 ${-n} 天` : n === 0 ? '今天' : n === 1 ? '明天' : `${n} 天后`; };
@@ -145,10 +150,39 @@ window.OrbCats = ui => {
   };
   const aiLevel = () => ({ name: 'AI', load: () => fresh('ais'), source: () => [...(D.ais?.items || []).map(aiItem), { id: 'ai:+', top: [], ico: 0xE710, text: '加一家', go: async () => ui.big({ page: 'ai' }) }] });
   const brains = () => D.inbox.filter(r => r.type === 'brain');
-  async function talk(b) {
-    const read = async () => { const v = await call(api.open(b.id)); return v.messages.filter(m => ['user', 'assistant', 'remote'].includes(m.kind) && m.text).slice(-12).map(m => (m.kind === 'user' || m.role === 'user' ? { me: m.text } : { it: m.text })); };
-    return { title: b.name, sub: b.here ? b.model.split('/').pop() : `在 ${b.device} 上`, talk: await read(), again: read, bot: b.id, busy: !!D.now.busy[b.id], ask: '说一句', send: t => call(api.send(b.id, t, [], [])), stay: true };
+  const T = window.OrbTalk({ api, call, D, first, live: r => { const run = runOf(r.id); return run ? livePage(first(r.work?.title || r.title) || '在做', run, null, () => null) : null; } });
+  const lead = () => D.team.bots.find(b => b.lead);
+  const botOf = r => (isHand(r.botId || r.forBot) && lead()) || D.team.bots.find(b => b.id === (r.botId || r.forBot)) || D.team.bots.find(b => b.name === r.botName);
+  // 权限：每台电脑哪些文件夹不能碰、哪些事不再问（设置里那一块的同一份）
+  const perm = async (op, a) => { D.perm = await call(api.perm(op, a)); };
+  const permLevel = () => ({ name: '权限', load: () => perm('view'), source: () => [
+    ...(D.perm || []).flatMap(d => [...d.never.map(f => ({ id: `pn:${d.id}:${f}`, ico: 0xE72E, top: [d.name], state: '不能碰', text: f, acts: [act('放开', () => perm('free', { device: d.id, key: f }))] })), ...d.always.map(g => ({ id: `pa:${d.id}:${g.kind}:${g.key}`, ico: 0xE73E, top: [d.name], state: '不再问', text: g.label, acts: [act('以后再问', () => perm('drop', { device: d.id, kind: g.kind, key: g.key }))] }))]),
+    { id: 'pn:+', ico: 0xE710, top: [], text: '加一个不能碰的文件夹', acts: [act('选文件夹', async () => { const f = await call(api.chooseFolder()); if (f) await perm('never', { key: f }); await ui.show(); })] }] });
+
+  // ---------------------------------------------------------------- 分工：每种活用哪个 AI，点开换
+  const EFFORT = { low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高', ultra: '超强', persistent: '持续' };
+  const engine = m => String(m || '').split('/')[0], short = m => { const id = Object.values(D.team.modelIds || {}).find(x => x?.[m])?.[m]; return id ? id.replace(/-\d{8}$/, '').replace(/-(\d+)-(\d+)$/, '-$1.$2') : String(m || '').split('/').pop(); };
+  const maker = e => D.ais?.items.find(x => x.id === e)?.name || D.state?.engines?.[e] || e;
+  /** 在哪台跑得了：这台能就不写 */
+  const where = m => (D.state?.runnable.includes(m) ? '' : (d => (d ? `在 ${d.name}` : '现在用不了'))((D.state?.devices || []).find(d => d.models?.includes(m))));
+  const change = async (b, x, said) => { const r = await call(api.patchBots([b.id], x)); if (r.failed[0]) throw new Error(r.failed[0]); toast(r.notes?.[0] || said); await team(); };
+  function pickLevel(id) {
+    const me = () => D.team.bots.find(b => b.id === id), can = () => { const s = D.state || { models: [] }; return s.models.filter(m => !s.free.includes(engine(m)) && (!s.hiddenModels.includes(m) || m === me().model) && !(me().line === 'editorial-writer' && !/gemini/i.test(m))); };
+    const model = m => { const b = me(), on = m === b.model, back = m === b.fallback; return { id: `m:${m}`, face: null, top: [maker(engine(m)), where(m)], state: on ? '在用' : back ? '候补' : '', text: short(m), acts: [...(on ? [] : [act('用它', () => change(b, { model: m }, `${b.name}换成 ${short(m)}`), true)]), ...(on || back || engine(m) === engine(b.model) ? [] : [act('当候补', () => change(b, { fallback: m }, `候补是 ${short(m)}`))])] }; };
+    const effort = v => { const b = me(); return { id: `e:${v}`, top: ['思考强度'], state: (b.effort || '') === v ? '在用' : '', text: v ? EFFORT[v] || v : '默认', acts: (b.effort || '') === v ? [] : [act('用它', () => change(b, { effort: v }, '换好了'), true)] }; };
+    return { name: me().name, load: async () => { const [s] = await Promise.all([call(api.state()), fresh('ais').catch(() => {})]); D.state = s; }, source: () => {
+      const b = me(), l = can(), levels = D.state?.efforts?.[b.model] || [];
+      return [{ id: 'p:on', face: lookOf(b), top: [maker(engine(b.model)), where(b.model)], state: '在用', text: short(b.model), more: b.duty }, ...(levels.length ? [{ id: 'p:effort', top: ['思考强度'], text: b.effort ? EFFORT[b.effort] || b.effort : '默认', more: '点开换一档', level: () => ({ name: '强度', source: () => ['', ...levels].map(effort) }) }] : []),
+        { id: 'p:back', top: ['候补'], text: b.fallback ? short(b.fallback) : '没有候补', more: '用不了的时候换它', acts: b.fallback ? [act('去掉', () => change(b, { fallback: '' }, '去掉了'))] : [] },
+        ...[...new Set(l.map(engine))].map(e => ({ e, of: l.filter(m => engine(m) === e) })).map(({ e, of }) => ({ id: `p:${e}`, tail: of.length, top: [`${of.length} 个`], text: maker(e), more: of.slice(0, 3).map(short).join('、'), level: () => ({ name: maker(e), source: () => can().filter(m => engine(m) === e).map(model) }) }))];
+    } };
   }
+  const botItem = b => {
+    const q = D.team.quota[b.id], left = q?.tight ? `${q.tight.label.replace('每', '')}还剩 ${q.tight.left}%` : '', s = T.stateOf(b), going = b.hand ? jobs().filter(j => j.kind === b.name) : [], doing = b.hand ? going.length : s.k === 'work';
+    return { id: `b:${b.id}`, face: lookOf(b), ...(doing ? { ring: 'work' } : q?.tight ? { ring: q.tight.left < 15 ? 'low' : 'left', left: q.tight.left } : {}), top: [short(b.model), b.hand && b.device ? `在 ${b.device}` : '', left], text: b.name,
+      ...(b.hand ? { state: going.length ? `在做 ${going.length} 件` : '', more: going[0]?.title || b.duty, level: () => pickLevel(b.id) } : { state: T.WORD[s.k] || '', call: s.k === 'ask', more: s.text || (b.here ? '空闲' : `在 ${b.device}`), go: () => T.page(b) }) };
+  };
+  const split = () => D.team.bots.some(b => b.hand);
 
   const CATS = [
     { key: 'now', ico: 0xE945, name: '现在', n: count, call: true, none: '没有要你处理的', items: () => {
@@ -157,15 +191,13 @@ window.OrbCats = ui => {
     } },
     { key: 'cal', ico: 0xE787, badge: () => (D.cal && wait().length ? gap(wait()[0].date).replace(' 天后', '天') : ''), name: '日历', n: () => (D.cal && wait().length ? gap(wait()[0].date) : ''), items: () => [...wait().map(calItem), { id: 'c:+', top: [], text: '记一条', ico: 0xE710, acts: [act('写', () => { ui.open(calForm()); return 'stay'; })] }] },
     { key: 'proj', ico: 0xE8B7, name: '项目', n: () => '', items: () => [...D.projects.filter(p => !ROOMS.has(p.room)).map(projItem), { id: 'repos', top: [], ico: 0xE943, text: '代码仓库', more: '', level: reposLevel }] },
-    { key: 'team', ico: 0xE716, badge: () => working().length, name: '团队', n: () => { const k = working().length; return k ? `${k} 个在做` : ''; }, none: '还没有 bot', items: () => D.team.bots.map(b => {
-      const q = D.team.quota[b.id], left = q?.tight ? `${q.tight.label.replace('每', '')}还剩 ${q.tight.left}%` : '', doing = D.now.busy[b.id];
-      return { id: `b:${b.id}`, face: b.look ?? 0, ...(doing ? { ring: 'work' } : q?.tight ? { ring: q.tight.left < 15 ? 'low' : 'left', left: q.tight.left } : {}), top: [b.model.split('/').pop(), left], text: b.name, more: doing ? `在做：${doing}` : b.here ? '空闲' : `在 ${b.device} 上`, go: () => talk(b) };
-    }) },
+    { key: 'team', ico: 0xE716, badge: () => working().length, get name() { return split() ? '分工' : '团队'; }, n: () => { const k = working().length; return k ? `${k} 个在做` : ''; }, none: '还没有 bot', items: () => [...D.team.bots.filter(b => !b.paused).map(botItem),
+      { id: 'perm', ico: 0xE72E, top: [], text: '权限', more: '不能碰的文件夹、不再问的事', level: permLevel }] },
     { key: 'say', ico: 0xE8BD, name: '说', n: () => '' },
     { key: 'box', ico: 0xE90F, name: '工具', n: () => '', none: '工具箱是空的', load: () => Promise.all([fresh('toolbox'), fresh('ais').catch(() => {})]), items: () => [...(D.ais ? [(n => ({ id: 'k:ais', tail: n, big: { n, a: '家能用', b: '' }, top: [], text: 'AI', more: D.ais.items.filter(e => e.tone === 'ok').slice(0, 3).map(e => e.name).join('、'), level: aiLevel }))(D.ais.items.filter(e => e.tone === 'ok').length)] : []), ...(D.box?.plugins?.length ? [{ id: 'k:plugins', tail: D.box.plugins.length, big: { n: D.box.plugins.length, a: '个', b: '' }, top: [], text: '我们的插件', more: D.box.plugins.slice(0, 3).map(x => x.name).join('、'), level: () => ({ name: '插件', source: () => (D.box?.plugins || []).map(plugItem), load: () => fresh('toolbox') }) }] : []), ...(D.box?.kinds || []).map(k => ({ k, l: D.box.items.filter(x => x.kind === k) })).filter(x => x.l.length).map(({ k, l }) => ({ id: `k:${k}`, tail: l.length, big: { n: l.length, a: '样', b: '' }, top: [], text: k, more: l.slice(0, 3).map(x => x.name).join('、'), level: () => ({ name: k, items: l.map(toolItem) }) }))] },
     { key: 'rel', ico: 0xE789, name: '发行', n: () => (D.rel?.advice || []).filter(x => x.status === '等你定').length || '', call: true, items: relItems },
     { key: 'brain', ico: 0xE82D, name: '记忆', n: () => brains().length || '', none: '没有待验收的', items: () => brains().map(r => ({
       id: `m:${r.id}`, top: [r.title, ago(r.updatedAt)], text: r.question, more: first(String(r.text).split('\n\n')[1]), acts: [act('通过', () => call(api.brainAccept(r.id)), true), act('不要', () => call(api.brainReject(r.id)))], go: async () => ({ title: r.question, sub: r.title, text: String(r.text).split('\n\n').slice(1).join('\n\n') }) })) },
   ];
-  return { D, CATS, call, first, face, count, working, light, full, team, stale, when };
+  return { D, CATS, T, call, first, face, lookOf, jobs, did, count, working, light, full, team, stale, when, live: id => { const run = runOf(id); return run && livePage(jobs().find(j => j.id === id)?.title || '在做', run, null, () => null); } };
 };

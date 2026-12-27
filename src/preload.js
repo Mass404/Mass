@@ -91,6 +91,7 @@ contextBridge.exposeInMainWorld('mass', {
   fileAdd: (id, name, bytes) => ipcRenderer.invoke('file:add', id, name, bytes),
   fileDrop: (id, fileId) => ipcRenderer.invoke('file:drop', id, fileId),
   abort: id => ipcRenderer.invoke('chat:abort', id),
+  far: (id, op, a) => ipcRenderer.invoke('chat:far', id, op, a),   // bot 住在另一台：看、说、点卡片都交给那台
   schedules: id => ipcRenderer.invoke('schedules:list', id),
   removeSchedule: (id, scheduleId) => ipcRenderer.invoke('schedules:remove', id, scheduleId),
   runNow: (id, scheduleId) => ipcRenderer.invoke('schedules:runNow', id, scheduleId),
@@ -146,7 +147,6 @@ contextBridge.exposeInMainWorld('mass', {
   tellWork: (botId, workId, text) => ipcRenderer.invoke('task:tell', botId, workId, text),
   sayTask: (id, text) => ipcRenderer.invoke('task:say', id, text),
   stopTask: id => ipcRenderer.invoke('task:stop', id),
-  askLead: text => ipcRenderer.invoke('lead:ask', text),
   runLog: (id, runId) => ipcRenderer.invoke('inbox:log', id, runId),
   runTrace: (id, runId) => ipcRenderer.invoke('inbox:trace', id, runId),
   seen: (id, runId) => ipcRenderer.invoke('inbox:seen', id, runId),

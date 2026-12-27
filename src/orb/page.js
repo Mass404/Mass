@@ -5,8 +5,8 @@
   const STEP = 187, C = 310, W = 620, FACE = '../../assets/team/planet/';
   const make = (tag, cls = '', text = '') => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== '') e.textContent = text; return e; };
   const orb = (op, a) => api.orb(op, a);
-  const img = f => { const i = make('img'); i.alt = ''; i.src = `${FACE}${f}.png`; return i; }, ico = g => make('i', 'ico', String.fromCharCode(g));
-  const { D, CATS, call, first, face, count, working, light, full, team, stale } = window.OrbCats({ show: () => show(), refresh: () => refresh(), toast: t => toast(t), open: p => into(p), swap: p => { stack.pop(); into(p); }, big: to => { orb('big', to); hide(); } });
+  const img = f => { const i = make('img'); i.alt = ''; i.src = `${FACE}${f}.png`; return i; }, ico = g => make('i', 'ico', String.fromCharCode(g)), pic = f => (typeof f === 'string' ? ico(+f.slice(1)) : img(f));
+  const { D, CATS, T, call, first, face, lookOf, jobs, did, live, count, working, light, full, team, stale } = window.OrbCats({ show: () => show(), refresh: () => refresh(), toast: t => toast(t), open: p => into(p), swap: p => { stack.pop(); into(p); }, big: to => { orb('big', to); hide(); } });
 
   // ---------------------------------------------------------------- 球
   const at = { x: C, y: C }, hole = window.Hole($('#hole'));
@@ -30,7 +30,7 @@
     const n = count(); $('#count').textContent = n || '';
     $('#ball').setAttribute('aria-label', n ? `打开 Mass，${n} 件等你` : '打开 Mass');
     const names = working().slice(0, 8), key = names.join();
-    if ($('#crew').dataset.key !== key) { $('#crew').dataset.key = key; $('#crew').replaceChildren(...names.map((f, k) => { const s = make('span'), a = (k * 44 - 180) * Math.PI / 180; s.append(img(f)); s.style.translate = `${(Math.cos(a) * 47).toFixed(1)}px ${(Math.sin(a) * 47).toFixed(1)}px`; return s; })); }
+    if ($('#crew').dataset.key !== key) { $('#crew').dataset.key = key; $('#crew').replaceChildren(...names.map((f, k) => { const s = make('span'), a = (k * 44 - 180) * Math.PI / 180; s.append(pic(f)); s.style.translate = `${(Math.cos(a) * 47).toFixed(1)}px ${(Math.sin(a) * 47).toFixed(1)}px`; return s; })); }
     body.classList.toggle('calm', !n); glow(); fit();
   }
   const glow = () => hole.state(working().length, count(), CATS.map(c => !!c.call && c.n() > 0));
@@ -46,7 +46,8 @@
   async function show(at) {
     if (isOpen) return; isOpen = true; hush();
     await orb('open'); body.classList.add('open'); hole.open(true); dot();
-    if (!stack.length || at) await turn(0, '', at); else draw();
+    const who = /^b:/.test(at || '') && D.team.bots.find(b => `b:${b.id}` === at); if (who) at = undefined;   // 从「回你了」那句点进来：直接是和它的对话
+    if (who) { await turn(CATS.findIndex(c => c.key === 'say'), ''); into(T.page(who), ''); } else if (!stack.length || at) await turn(0, '', at); else draw();
     setTimeout(() => { orb('opened'); if (isOpen) sky.nap(true); }, 560);
     try { await again(); refresh(at); } catch (e) { toast(e.message); }
   }
@@ -61,7 +62,7 @@
   function speak(e) {
     if (isOpen) { toast([e.title, first(e.text)].filter(Boolean).join('：')); return later(300); }
     said = e; const b = $('#said'), left = at.x > C;
-    const who = face(e.title.split(' ')[0]), box = make('div'); box.append(make('b', '', e.title)); if (e.text) box.append(make('span', '', first(e.text))); b.replaceChildren(...(who === null ? [] : [img(who)]), box); b.hidden = false;
+    const who = face(e.title.split(' ')[0]), box = make('div'); box.append(make('b', '', e.title)); if (e.text) box.append(make('span', '', first(e.text))); b.replaceChildren(...(who === null ? [] : [pic(who)]), box); b.hidden = false;
     b.style.left = left ? '' : `${at.x + 64}px`; b.style.right = left ? `${W - at.x + 64}px` : ''; b.classList.toggle('left', left);
     b.style.top = `${Math.max(12, Math.min(W - 14 - b.offsetHeight, at.y - b.offsetHeight / 2))}px`;
     const r = b.getBoundingClientRect(); orb('bubble', { x: r.left - 14, y: r.top - 12, width: r.width + 28, height: r.height + 32 });
@@ -79,7 +80,7 @@
     b.addEventListener('click', e => { e.stopPropagation(); pick(i); }); $('#rim').append(b);
   });
   function rim() {
-    [...$('#rim').children].forEach((b, i) => { const c = CATS[i], n = c.call ? c.n() : 0; b.classList.toggle('on', i === cat); b.classList.toggle('hot', i === hot); b.setAttribute('aria-label', n ? `${c.name}，${n} 件等你` : c.name); });
+    [...$('#rim').children].forEach((b, i) => { const c = CATS[i], n = c.call ? c.n() : 0; if (b.firstChild.textContent !== c.name) b.firstChild.textContent = c.name; b.classList.toggle('on', i === cat); b.classList.toggle('hot', i === hot); b.setAttribute('aria-label', n ? `${c.name}，${n} 件等你` : c.name); });
     $('#globe').classList.toggle('inner', stack.length > 1); hole.beam(angle(hot < 0 ? cat : hot), hot < 0 ? .46 : .56); glow();
     $('#up').hidden = stack.length < 2; if (stack.length > 1) $('#up').replaceChildren(ico(0xE76B), stack.at(-2).name);
   }
@@ -136,7 +137,7 @@
       L.items = list; L.sig = sig; L.to = Math.max(0, k >= 0 ? k : Math.min(was, list.length - 1)); L.item = list[L.to]?.id;
       L.pos = item ? L.to : Math.max(0, Math.min(list.length - 1, L.to + (off || 0)));
     }
-    if (top()?.items && !same) draw(); else rim();
+    top()?.mark?.(); if (top()?.items && !same) draw(); else rim();
     ended();
   }
   /** 正看着的那次跑完了：这一页换成结果 */
@@ -147,7 +148,7 @@
   /** 全读一遍，连开着的这几层自己的 */
   async function again() { await full(); for (const L of [...stack]) await L.load?.(); }
   /** 往里开一页：全文、说话、填表 */
-  function into(p, way = 'in') { stack.push({ name: p.title, page: true, ...p }); draw(way); }
+  function into(p, way = 'in') { stack.push(Object.assign(p, { name: p.name ?? p.title, page: true })); draw(way); }
   function back() { if (stack.length > 1) { stack.pop(); draw('out'); } else hide(); }
   $('#up').addEventListener('click', back);
 
@@ -171,7 +172,7 @@
     if (it.lead) line.append(make('i', '', it.lead)); line.append(make('span', '', it.text)); if (it.tail) line.append(make('i', '', String(it.tail)));
     line.addEventListener('click', e => { e.stopPropagation(); go(i); });
     if (it.big) { const b = make('div', 'big'), s = make('span'); s.append(it.big.a, make('b', it.big.call ? 'call' : '', it.big.b || '')); b.append(make('b', '', String(it.big.n)), s); card.append(b); }
-    else if (has) { const h = make('div', it.ring === 'work' ? 'hero run' : 'hero'); h.append(img(it.face)); card.append(h); }
+    else if (has) { const h = make('div', it.ring === 'work' ? 'hero run' : 'hero'); h.append(pic(it.face)); card.append(h); }
     const t = make('div', 'top'), about = it.top.filter(Boolean); for (const x of has && it.state ? about.slice(0, it.ring === 'work' ? 2 : 1) : about) t.append(make('span', '', x)); if (it.state && !it.big) t.append(make('span', `tag${it.call ? ' call' : ''}`, it.state));
     const h = make('h2', '', it.text), p = make('p', '', dash(it.more)), acts = make('div', 'acts');
     buttons(acts, it.acts, async () => { await again(); refresh(); });
@@ -223,34 +224,63 @@
   }
 
   // ---------------------------------------------------------------- 点进去：全文、说话
-  const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-  const rich = t => esc(t).replace(/```[^\n]*\n?/g, '').replace(/^#+\s*(.+)$/gm, '<b>$1</b>').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`\n]+)`/g, '<code>$1</code>');
-  const talkHtml = L => {
-    const l = L.talk.map(m => (m.me ? `<div class="me">${rich(m.me)}</div>` : `<div>${rich(m.it)}</div>`));
-    if (L.busy) l.push(`<div>${L.live ? rich(L.live) : ''}<span class="busy">${esc(L.tool || (L.live ? '' : '在想'))}</span></div>`);
-    if (L.fail) l.push(`<div class="fail">${esc(L.fail)}</div>`);
-    return l.join('') || '<div class="mute">还没说过话</div>';
-  };
+  const { esc, rich } = T;
   const stepsHtml = l => (l.length ? l.slice(-40).map((s, i, a) => `<div class="step${i === a.length - 1 ? ' now' : ''}">${esc(s.text)}${s.sub.length ? `<small>${esc(s.sub.at(-1))}</small>` : ''}</div>`).join('') : '<div class="mute">还没动手</div>');
   /** 重画字；本来就在最底下的，画完还停在最底下 */
   function paint(L, html, down) { const e = L.el; if (L.html === html) return; const end = down || e.scrollTop + e.clientHeight > e.scrollHeight - 24; L.html = e.innerHTML = html; if (end) e.scrollTop = 1e6; }
-  const say = (L, down) => { if (L.el && top() === L) paint(L, talkHtml(L), down); };
+  /** 画对话：以前的那一截不常变，正在出的字单独一截，免得每来几个字就把整段重画。down：画完停到最底下 */
+  function say(L, down) {
+    if (!L.el || top() !== L) return;
+    const e = L.el, [old, now] = e.children, end = down || e.scrollTop + e.clientHeight > e.scrollHeight - 24, a = T.html(L), b = T.tail(L);
+    if (L.html !== a) old.innerHTML = L.html = a; if (L.end !== b) now.innerHTML = L.end = b;
+    if (L.box) L.box.placeholder = L.hint(); if (end) e.scrollTop = 1e6;
+  }
+  async function read(L, what, down) { if (!isOpen || top() !== L) return; try { await L.load(what); } catch (e) { L.fail = e.message; L.ready = true; } say(L, down); }
+  /** 刚点开：全读一遍，停在最底下，或者停在点进来的那件上 */
+  async function start(L) {
+    say(L, true); await read(L, '', true); const hit = L.at && L.el.querySelector(`[data-run="${CSS.escape(L.at)}"]`); if (hit) { L.opened.add(L.at); say(L); L.el.querySelector(`[data-run="${CSS.escape(L.at)}"]`)?.scrollIntoView({ block: 'center' }); } L.at = '';
+    light().then(dot).catch(() => {});
+  }
+  async function tapTalk(L, e) {
+    const b = e.target.closest('button'), job = e.target.closest('.job');
+    if (!b) { if (job && getSelection().isCollapsed) { const id = job.dataset.run, p = L.job(id); if (p) return into(p); L.opened.has(id) ? L.opened.delete(id) : L.opened.add(id); say(L); } return; }
+    e.stopPropagation(); const box = [...(b.parentNode.querySelectorAll?.('button') || [])]; for (const x of box) x.disabled = true;
+    try {
+      if (b.dataset.more !== undefined) { L.n += 80; const was = L.el.scrollHeight - L.el.scrollTop; await L.load(); say(L); L.el.scrollTop = L.el.scrollHeight - was; return; }
+      if (b.dataset.stop !== undefined) await L.stop(); else if (b.dataset.opt !== undefined) await L.press(job.dataset.run, +b.dataset.opt);
+      await read(L, '', true); setTimeout(() => read(L, '', true), 700); later(300);
+    } catch (err) { toast(err.message); for (const x of box) x.disabled = false; }
+  }
   function pageNode(L) {
     const n = make('div', 'page'), acts = make('div', 'acts'); n.append(make('h2', '', L.title)); if (L.sub) n.append(make('span', 'sub', L.sub));
     if (L.form) return formNode(L, n);
-    const text = make('div', L.talk ? 'text talk' : 'text'); L.el = text; L.html = ''; text.innerHTML = L.talk ? talkHtml(L) : L.steps ? '' : rich(L.text || '没写内容');
+    const text = make('div', L.talk ? 'text talk' : 'text'); L.el = text; L.html = L.end = ''; if (L.talk) { text.append(make('div'), make('div')); text.addEventListener('click', e => tapTalk(L, e)); start(L); } else text.innerHTML = L.steps ? '' : rich(L.text || '没写内容');
     buttons(acts, [...(L.acts || []), ...(L.big ? [{ t: '在大窗口里看', fn: () => { orb('big', L.big); hide(); return 'stay'; } }] : [])], async () => { if (!L.steps) return; await full(); if (top() === L) { stack.pop(); draw('out'); } refresh(); });
     n.append(text, acts);
+    if (L.talk) return talkBox(L, n);
     if (L.send) {
       const f = make('form', 'ask'), i = make('input'), go = make('button'); go.setAttribute('aria-label', '发'); go.append(ico(0xE74A)); i.placeholder = L.ask; i.autocomplete = 'off'; f.append(i, go); n.append(f);
       f.addEventListener('submit', async e => {
         e.preventDefault(); const t = i.value.trim(); if (!t) return; i.disabled = true;
-        try { if (L.talk) { L.talk.push({ me: t }); L.fail = ''; say(L, true); } await L.send(t); i.value = ''; if (!L.stay) { toast('说了'); if (top() === L) back(); later(300); } }
-        catch (err) { if (L.talk) { L.talk.pop(); say(L); } toast(err.message); }
+        try { await L.send(t); i.value = ''; if (!L.stay) { toast('说了'); if (top() === L) back(); later(300); } }
+        catch (err) { toast(err.message); }
         i.disabled = false; i.focus();
       });
     }
-    if (L.talk) requestAnimationFrame(() => { text.scrollTop = 1e6; }); return n;
+    return n;
+  }
+  /** 对话最底下那一条：能写好几行，回车发 */
+  function talkBox(L, n) {
+    const f = make('form', 'ask talkbox'), i = make('textarea'), go = make('button'); i.rows = 1; go.setAttribute('aria-label', '发'); go.append(ico(0xE74A)); i.placeholder = L.hint(); L.box = i; f.append(i, go); n.append(f);
+    const grow = () => { i.style.height = '42px'; i.style.height = `${Math.min(96, i.scrollHeight)}px`; L.draft = i.value; }; i.addEventListener('input', grow); if (L.draft) { i.value = L.draft; requestAnimationFrame(grow); }   // 打了一半收起来，回来还在
+    i.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); f.requestSubmit(); } });
+    f.addEventListener('submit', async e => {
+      e.preventDefault(); const t = i.value.trim(); if (!t) return; i.value = ''; grow();
+      try { const p = L.send(t); say(L, true); await p; say(L, true); setTimeout(() => read(L, '', true), 400); later(500); } catch (err) { say(L); i.value = t; grow(); toast(err.message); }
+      i.focus();
+    });
+    if (L.first) { const t = L.first; L.first = ''; setTimeout(async () => { try { const p = L.give(t); say(L, true); await p; await read(L, '', true); later(300); } catch (err) { say(L); i.value = t; toast(err.message); } }, 0); }
+    return n;
   }
   function formNode(L, n) {
     const f = make('form', 'fields'), acts = make('div', 'acts'), ok = make('button', 'main', L.done);
@@ -264,16 +294,24 @@
   function watch() {
     clearInterval(watching); const L = top(); if (!isOpen || !L) return;
     if (L.steps) { const look = async () => { try { const l = await L.steps(); if (top() === L) paint(L, stepsHtml(l)); } catch { /* 刚好做完了 */ } }; look(); watching = setInterval(look, 3000); }
+    else if (L.talk && L.far) { let k = 0, on = false; watching = setInterval(async () => { if (on) return; on = true; await read(L, ++k % 5 ? 'now' : ''); on = false; }, 1500); }   // 那台的字没有推过来，隔一会儿看一眼
     else if (L.items) watching = setInterval(() => { const it = L.items[Math.round(L.pos)]; if (it?.fresh && !rolling) { it.loaded = false; arrive(L); } }, 5000);
   }
-  let whom = '';
+  /** 说：跟助理说，下面是它手上正在做的，点哪件看哪件；另外还有别的 bot 就也摆着 */
+  const talkTo = (b, first = '') => into(Object.assign(T.page(b), { first }));
   function sayNode(L) {
-    const n = make('div', 'say'), t = make('textarea'), who = make('div', 'who'), big = make('div', 'hero lead'), bots = D.team.bots, lead = bots.find(b => b.lead); whom ||= lead?.id || '';
-    t.value = L.text || ''; t.addEventListener('input', () => { L.text = t.value; });
-    const name = () => { const b = bots.find(x => x.id === whom); t.placeholder = b ? `要${b.name}做什么` : '要做什么'; big.replaceChildren(...(b ? [img(b.look ?? 0)] : [])); [...who.children].forEach((x, i) => x.classList.toggle('on', bots[i].id === whom)); };
-    for (const b of bots) { const x = make('button'); x.type = 'button'; x.title = b.name; x.setAttribute('aria-label', b.name); x.append(img(b.look ?? 0)); x.addEventListener('click', () => { whom = b.id; name(); t.focus(); }); who.append(x); }
-    t.addEventListener('keydown', async e => { if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return; e.preventDefault(); const v = t.value.trim(); if (!v) return; t.disabled = true; try { await call(whom === lead?.id ? api.askLead(v) : api.send(whom, v, [], [])); t.value = L.text = ''; toast('交出去了'); later(300); } catch (err) { toast(err.message); } t.disabled = false; t.focus(); });
-    n.append(big, t, who); name(); return n;
+    const n = make('div', 'say'), t = make('textarea'), who = make('div', 'who'), bots = D.team.bots, lead = bots.find(b => b.lead) || bots[0], big = make('button', 'hero lead'); big.type = 'button';
+    if (lead) { big.append(pic(lookOf(lead))); big.setAttribute('aria-label', lead.name); big.addEventListener('click', () => talkTo(lead)); }
+    t.value = L.text || ''; t.placeholder = lead ? `要${lead.name}做什么` : '要做什么'; t.addEventListener('input', () => { L.text = t.value; });
+    const rows = bots.filter(b => b !== lead && !b.hand && !b.paused).slice(0, 12).map(b => { const x = make('button'), s = make('span'); x.type = 'button'; s.append(pic(lookOf(b))); x.append(s, make('em', '', b.name)); x.addEventListener('click', () => talkTo(b)); who.append(x); return [b, x]; });
+    const going = make('div', 'going'); let was = null;
+    const doing = () => {
+      const l = jobs(), key = JSON.stringify(l.map(j => [j.id, j.title, j.queued ? 0 : did(j.at)])); if (key === was) return; was = key;
+      going.replaceChildren(...l.slice(0, 4).map(j => { const x = make('button'); x.type = 'button'; x.append(pic(face(j.kind) ?? 0), make('span', '', j.title || j.kind), make('em', '', j.queued ? '在排队' : did(j.at).replace(/^做了 /, ''))); x.setAttribute('aria-label', `${j.kind}：${j.title}`); x.addEventListener('click', () => { const p = live(j.id); if (p) into(p); else toast('刚做完'); }); return x; }), ...(l.length > 4 ? [make('small', '', `还有 ${l.length - 4} 件`)] : []));
+    };
+    L.mark = () => { for (const [b, x] of [...rows, ...(lead ? [[lead, big]] : [])]) { const s = T.stateOf(b); x.dataset.s = s.k; x.title = [T.WORD[s.k], s.text].filter(Boolean).join('：'); x.setAttribute('aria-label', [b.name, T.WORD[s.k]].filter(Boolean).join('，')); } doing(); }; L.mark();
+    t.addEventListener('keydown', e => { if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return; e.preventDefault(); const v = t.value.trim(); if (!v || !lead) return; L.text = ''; talkTo(lead, v); });
+    n.append(big, t, going, who); return n;
   }
   let toastTimer = 0;
   function toast(t) { $('#toast').textContent = t; $('#toast').classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast').classList.remove('on'), 2600); }
@@ -296,15 +334,15 @@
   });
   let soon = 0;
   const later = ms => { clearTimeout(soon); soon = setTimeout(async () => { try { await (isOpen ? again() : light()); dot(); if (isOpen) refresh(); } catch { /* 下次再读 */ } }, ms); };
-  const TOOL = { bash: '跑命令', read: '看文件', edit: '改文件', write: '写文件', grep: '找东西', websearch: '搜网页', webfetch: '看网页', ask_bot: '找同事' };
   api.onEvent(async e => {
     if (!e) return; if (['changed', 'synced', 'release', 'toolbox', 'repos', 'ais', 'features', 'plan'].includes(e.type)) { stale(e.type); later(800); }
     if (e.type === 'synced') team().then(dot).catch(() => {}); if (['busy', 'idle'].includes(e.type)) later(300);
-    const L = stack.find(x => x.talk && x.bot === e.botId); if (!L) return;
+    const L = stack.find(x => x.talk && !x.far && (x.bot === e.botId || (x.lead && e.type === 'changed' && /^do-/.test(e.botId || '')))); if (!L) return;
     if (e.type === 'busy') Object.assign(L, { busy: true, live: '', tool: '', fail: '' });
     else if (e.type === 'delta') { if (L.tool) L.live = L.tool = ''; L.live = (L.live || '') + e.text; }
-    else if (e.type === 'tool') L.tool = TOOL[String(e.name).toLowerCase()] || e.name;
-    else if (e.type === 'idle') { L.talk = await L.again().catch(() => L.talk); Object.assign(L, { busy: false, live: '', tool: '', fail: e.error || '' }); }
+    else if (e.type === 'tool') L.tool = T.toolName(e.name);
+    else if (e.type === 'idle') { Object.assign(L, { live: '', tool: '' }); await read(L); Object.assign(L, { busy: false, fail: e.error || '' }); }
+    else if (e.type === 'changed') { clearTimeout(L.soon); L.soon = setTimeout(() => read(L), 350); return; }   // 一件活会连着报好几次，攒一下再读
     else return; say(L);
   });
   setInterval(() => later(0), 60e3);

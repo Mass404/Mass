@@ -25,7 +25,7 @@
   team.append($('#new-bot'));
   $('#projects').previousElementSibling.before(team, $('#bots'));   // bot 排在项目上面：平常找的就是它们
   $('#open-settings').innerHTML = '设置';
-  $('#lead-input').placeholder = '交给主管做的事';
+  $('#lead-input').placeholder = '跟助理说';
 
   // ---------------------------------------------------------------- 谁是哪颗星球
   const faces = new Map();

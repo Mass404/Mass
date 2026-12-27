@@ -58,12 +58,12 @@ function of(dataDir, raw) {
   return { id: line.id, room: line.room, scope: line.scope, name: raw.label || '实习生', project: home?.id || '', projectName: home?.name || '', bot: raw.id };
 }
 
-/** 认得出做哪一行的 bot，先来的在前。停用的不算，流程不会派给它 */
+/** 认得出做哪一行的：分工（hands.js）在前，再是 bot，先来的在前。停用的不算，流程不会派给它 */
 const list = dataDir => fs.memo(`posts|${dataDir}`, () => {
   const root = path.join(dataDir, 'bots');
   if (!fs.existsSync(root)) return [];
   return fs.readdirSync(root).flatMap(id => { try { return [JSON.parse(fs.readFileSync(path.join(root, id, 'bot.json'), 'utf8'))]; } catch { return []; } })
-    .filter(b => !b.paused).sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || '')).map(b => of(dataDir, b)).filter(Boolean);
+    .filter(b => !b.paused).sort((a, b) => !!b.hand - !!a.hand || (a.createdAt || '').localeCompare(b.createdAt || '')).map(b => of(dataDir, b)).filter(Boolean);
 }).map(p => ({ ...p }));
 
 /** 这个 bot 为什么不接这个项目的活；能接就是空串。只有实习生挑：免费模型会拿内容去训练 */

@@ -84,7 +84,7 @@ async function main() {
   const past = new Date(Date.now() - 3 * 864e5).toISOString();
   json(file('ke', 'schedules.json'), [{ id: 's1', every: 'day', at: '00:00', task: '每天看一眼', createdAt: past, lastRun: past }]);
   r = await ipc('bots:patch', ['lead', 'ke', 'far'], { paused: true });
-  ok('主管不能停用，别人照停', r.done === 2 && r.failed.length === 1 && /主管/.test(r.failed[0]) && bot('ke').paused && bot('far').paused && !bot('lead').paused);
+  ok('助理不能停用，别人照停', r.done === 2 && r.failed.length === 1 && /助理/.test(r.failed[0]) && bot('ke').paused && bot('far').paused && !bot('lead').paused);
   ok('花名册和工位上是「停用」', (await seat('ke')).state === 'paused' && (await seat('far')).state === 'paused');
   ok('跟他说话：拦住，说清楚', /停用/.test(await errOf(() => ipc('chat:send', 'ke', '在吗'))));
   ok('把事拖给他：拦住', /停用/.test(await errOf(() => ipc('team:assign', 'ke', 'x'))) || /停用/.test((await seat('ke')).deny));

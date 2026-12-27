@@ -15,8 +15,8 @@
   const isFree = m => (appState.free || []).includes(engineId(m));
   const fitModel = (b, m) => !isFree(m) || (!b.lead && (!b.line || b.line === 'intern'));
   const WORDS = ['主程', '程序', '美术', '策划', '测试', '主笔', '编辑', '视频', '发行'];
-  const rows = () => [...bots].sort((a, b) => b.lead - a.lead || a.paused - b.paused);
-  const labelOf = b => (b.label ? esc(b.label) : b.lead ? '主管' : '<span class="hr-miss">没写</span>');
+  const rows = () => [...bots].sort((a, b) => b.lead - a.lead || !!b.hand - !!a.hand || a.paused - b.paused);
+  const labelOf = b => (b.label ? esc(b.label) : b.lead ? '助理' : '<span class="hr-miss">没写</span>');
   function stateOf(b) {
     const s = b.paused ? 'paused' : seats.get(b.id)?.state || 'idle';
     const doing = s === 'working' && nowInfo.busy[b.id] ? runTask({ title: nowInfo.busy[b.id] }, 12) : '';
@@ -41,7 +41,7 @@
     const opt = (v, text, on) => `<button type="button" data-pick="${esc(v)}"${on ? ' class="on"' : ''}>${esc(text)}</button>`;
     let html = '';
     if (pop.kind === 'effort') html = opt('', '默认', !b.effort) + appState.efforts[b.model].map(v => opt(v, EFFORT_TEXT[v] || v, v === b.effort)).join('');
-    if (pop.kind === 'device') { const devs = [{ id: '*', name: '每台电脑' }, ...appState.devices]; html = devs.map(d => opt(d.id, deviceLabel(d, devs), d.id === b.device)).join(''); }
+    if (pop.kind === 'device') { const devs = [{ id: '*', name: b.hand ? '自动' : '每台电脑' }, ...appState.devices]; html = devs.map(d => opt(d.id, deviceLabel(d, devs), d.id === b.device)).join(''); }
     if (pop.kind === 'label') html = `<input class="hr-word" maxlength="12" aria-label="标签" value="${esc(b.label || '')}">` + [...new Set([...WORDS, ...bots.map(x => x.label)])].filter(Boolean).map(w => opt(w, w, w === b.label)).join('');
     if (pop.kind === 'model' || pop.kind === 'fallback') {
       const back = pop.kind === 'fallback', cur = back ? b.fallback : b.model;
@@ -73,9 +73,9 @@
     all.setAttribute('aria-pressed', String(!!bots.length && picked.size === bots.length));
     const html = rows().map(b => `<div class="hr-row${picked.has(b.id) ? ' on' : ''}${b.paused ? ' paused' : ''}" data-id="${esc(b.id)}">
       <button type="button" class="hr-check" aria-pressed="${picked.has(b.id)}" aria-label="选 ${esc(b.name)}"></button>
-      <img class="hr-face" src="${facePic(seats.get(b.id))}" alt="" draggable="false">
+      ${b.hand ? '<span></span>' : `<img class="hr-face" src="${facePic(seats.get(b.id))}" alt="" draggable="false">`}
       <span><button type="button" class="hr-name" title="打开设置">${esc(b.name)}</button></span>
-      ${cell('label', labelOf(b), '改标签')}<span class="hr-mod">${cell('model', esc(modelLabel(b.model, b.device)), `换模型（${esc(b.model)}）`)}${effortCell(b)}${fallbackCell(b)}</span>${b.intern ? '<span class="q-none" title="免费档没有查剩余的接口，用完了会显示「下班了」">免费，查不到剩多少</span>' : MassQuota.row(quota[b.id])}${cell('device', esc(b.deviceName || ''), '换电脑')}${stateOf(b)}</div>`).join('');
+      ${b.hand ? '<span class="q-none">按种类自动派</span>' : cell('label', labelOf(b), '改标签')}<span class="hr-mod">${cell('model', esc(modelLabel(b.model, b.device)), `换模型（${esc(b.model)}）`)}${effortCell(b)}${fallbackCell(b)}</span>${b.intern ? '<span class="q-none" title="免费档没有查剩余的接口，用完了会显示「下班了」">免费，查不到剩多少</span>' : MassQuota.row(quota[b.id])}${cell('device', b.hand && b.device === '*' ? '自动' : esc(b.deviceName || ''), '换电脑')}${stateOf(b)}</div>`).join('');
     if (list.dataset.html !== html) { list.dataset.html = html; list.innerHTML = html; MassQuota.paint(list); }
     drawPop();
     drawFoot();

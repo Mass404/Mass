@@ -11,7 +11,7 @@ import {
   getShellConfig,
 } from '@earendil-works/pi-coding-agent';
 import { execFile } from 'node:child_process';
-import { workTools, calendarTools, toolboxTools, planTools, entryTools, outsideTools, releaseTools, checkupTools, minimaxTools, socialTools, videoTools, adviceTools, sendTools } from './tools.mjs';
+import { workTools, handTools, HAND_ARGS, calendarTools, toolboxTools, planTools, entryTools, outsideTools, releaseTools, checkupTools, minimaxTools, socialTools, videoTools, adviceTools, sendTools } from './tools.mjs';
 import secretenv from '../secretenv.js';
 import interns from '../interns.js';
 import * as providers from './providers.mjs';
@@ -177,6 +177,7 @@ function massTools(hooks, mode) {
         every: Type.Union([Type.Literal('hour'), Type.Literal('day'), Type.Literal('weekday'), Type.Literal('week')], { description: 'hour 每小时 / day 每天 / weekday 工作日 / week 每周一次' }),
         at: Type.String({ description: '时间 HH:MM（本机时间）；every=hour 时只看分钟' }),
         day: Type.Optional(Type.Number({ description: 'every=week 时周几，0=周日 … 6=周六' })),
+        ...(hooks.hands ? { kind: Type.Optional(Type.String({ description: '到点交给哪种活去做（能派的活里的名字）；不填就你自己做' })) } : {}),
       }),
       async execute(_id, params) {
         const s = hooks.scheduleAdd(params);
@@ -240,18 +241,19 @@ function massTools(hooks, mode) {
   tools.push(defineTool({
     name: 'ask_bot',
     label: '找同事',
-    description: '把一件事交给另一个 bot 同事去做，等它做完把结果交回来（会等它做完）。只在这件事明显属于对方职责、或者需要对方把关时用；自己能做的自己做。',
+    description: hooks.hands ? '把一件活交给对口的那种去做。在对话里派的放到后台，马上回来；定时里派的等它做完。' : '把一件事交给另一个 bot 同事去做，等它做完把结果交回来（会等它做完）。只在这件事明显属于对方职责、或者需要对方把关时用；自己能做的自己做。',
     parameters: Type.Object({
       bot: Type.String({ description: '同事的名字' }),
       task: Type.String({ description: '要它做的事，写完整：背景、要什么、交回什么。对方看不到你和用户的对话' }),
       work: Type.Optional(Type.String({ description: '挂在哪件事上（work_start 返回的 id）；不填就沿用你这次运行挂的事' })),
+      ...(hooks.hands ? Object.fromEntries(Object.entries(HAND_ARGS).map(([k, v]) => [k, Type.Optional(Type.String({ description: v.description }))])) : {}),
     }),
     async execute(_id, params) {
-      return text(await hooks.askBot(params.bot, params.task, params.work));
+      return text(await hooks.askBot(params.bot, params.task, params.work, { project: params.project, title: params.title }));
     },
   }));
   // 管事的工具和 MCP 那边共用一份定义
-  for (const t of [...workTools(hooks.work), ...calendarTools(hooks.calendar), ...toolboxTools(hooks.toolbox), ...planTools(hooks.plan), ...entryTools(hooks.entry), ...outsideTools(hooks.outside), ...releaseTools(hooks.release), ...checkupTools(hooks.checkup, hooks.maint), ...minimaxTools(hooks.minimax), ...socialTools(hooks.social), ...videoTools(hooks.video), ...adviceTools(hooks.advice), ...sendTools(hooks.sendFile)]) tools.push(defineTool({
+  for (const t of [...handTools(hooks.hands), ...workTools(hooks.work), ...calendarTools(hooks.calendar), ...toolboxTools(hooks.toolbox), ...planTools(hooks.plan), ...entryTools(hooks.entry), ...outsideTools(hooks.outside), ...releaseTools(hooks.release), ...checkupTools(hooks.checkup, hooks.maint), ...minimaxTools(hooks.minimax), ...socialTools(hooks.social), ...videoTools(hooks.video), ...adviceTools(hooks.advice), ...sendTools(hooks.sendFile)]) tools.push(defineTool({
     name: t.def.name, label: t.def.name, description: t.def.description, parameters: Type.Unsafe(t.def.inputSchema),
     async execute(_id, params) { return text(await t.call(params)); },
   }));

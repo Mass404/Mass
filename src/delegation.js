@@ -5,7 +5,7 @@ const { redact } = require('./redact');
 
 const MAX_DEPTH = 2;   // 层数有限，免得互相转来转去
 
-function make({ store, dataDir, active, needWorking = () => {}, needPost = () => {}, needRun, execRun, workRef, logWork, firstLineOf, usageLine, dispatchRemote, offDuty = () => '', noteFor = () => ({}) }) {
+function make({ store, dataDir, active, needWorking = () => {}, needPost = () => {}, needRun, execRun, workRef, logWork, firstLineOf, usageLine, dispatchRemote, offDuty = () => '', noteFor = () => ({}), whereTo = () => null }) {
   const place = require('./place'), interns = require('./interns');
   const running = new Map();  // 运行编号 → { bot, run, kids, stopped }，run 是 execRun 手里那份记录
   const live = new Map();     // 运行编号 → 正在跑的会话
@@ -78,7 +78,7 @@ function make({ store, dataDir, active, needWorking = () => {}, needPost = () =>
     // 父活已被停（或已经收工）之后才到的调用不再派
     if (by.stopped || (by.run && running.get(by.run.id) !== by)) throw new Error('这次已经被停下了，不再派活');
     if (depth >= MAX_DEPTH) throw new Error('已经是转交来的活了，不能再往下转，自己做完');
-    const target = store.list(dataDir()).find(b => b.name === String(name).trim());
+    const target = require('./hands').find(store.list(dataDir()), name);
     if (!target) throw new Error(`没有叫「${name}」的同事`);
     if (target.id === from.id) throw new Error('不能找自己');
     needWorking(target);
@@ -87,8 +87,9 @@ function make({ store, dataDir, active, needWorking = () => {}, needPost = () =>
       const no = interns.refuseTask(task) || (!place.of(dataDir(), target.id).here ? `「${target.name}」是实习生，只在它自己那台电脑上派` : '') || offDuty(target);
       if (no) throw new Error(no);
     } else needPost(target, (workId ? workRef(workId) : by.run?.work)?.project);
-    // 绑在别台的：不在这里跑，写进队列就返回，不等
-    if (dispatchRemote && !place.of(dataDir(), target.id).here) return dispatchRemote({ target, task, from, depth, by, work: () => (workId ? workRef(workId) : by.run?.work) });
+    // 绑在别台的、分工挑在别台做的：不在这里跑，写进队列就返回，不等
+    const goto = target.hand ? whereTo(target, workId ? workRef(workId) : by.run?.work) : null;
+    if (dispatchRemote && !(goto || place.of(dataDir(), target.id)).here) return dispatchRemote({ target, goto, task, from, depth, by, work: () => (workId ? workRef(workId) : by.run?.work) });
     place.needDispatchable(dataDir(), target);   // 在建运行、往事里记派活之前
     needRun(target);
     if (active.has(target.id)) throw new Error(`「${target.name}」正在忙别的，过会儿再找或者自己做`);

@@ -153,10 +153,16 @@ export const videoTools = run => (run ? [{ def: { name: 'video_cut', description
     min: { type: 'number', description: 'scenes：镜头最短几秒，默认 0.5；trim：安静多久才算空段，默认 0.5' }, noise: { type: 'number', description: 'trim：低于多少分贝算没声音，默认 -30' }, margin: { type: 'number', description: 'trim：有声音的段前后各多留几秒，默认 0.3' }, motion: { type: 'boolean' }, render: { type: 'boolean' },
     ranges: { type: 'array', items: { type: 'array', items: { type: 'number' } }, description: 'cut：[[开始秒, 结束秒], …]，按这个顺序接' }, lufs: { type: 'number' }, tp: { type: 'number', description: 'loud：最高峰，默认 -1.5' } }, ['action', 'file']) }, call: a => run(a || {}) }] : []);
 
+// 助理派活（src/hands.js）：对话里派的放到后台，这几样只有它有
+export const HAND_ARGS = { project: str('哪个项目的活；写了 work 就不用'), title: str('这件活叫什么，20 字内，用户在列表里看到的就是它') };
+export const handTools = h => (h ? [{ def: { name: 'job', description: '你派到后台的活。list 看谁在做什么；say 给正在做的那件补一句要求；stop 停掉一件。做完会自己带着结果叫你，不要拿它等结果。',
+  inputSchema: obj({ action: { type: 'string', enum: ['list', 'say', 'stop'] }, id: str('活的编号；list 不用'), text: str('say：补的那句话') }, ['action']) },
+  call: async a => json(await (a?.action === 'say' ? h.say(a.id, a.text) : a?.action === 'stop' ? h.stop(a.id) : h.list())) }] : []);
+
 export function massTools(hooks, mode, onAsk) {
   const tools = [
     { def: { name: 'schedule_add', description: '给自己加一个定时任务：到点时你会在没人看着的情况下执行 what。用户说「每天/每周…帮我…」时用。',
-      inputSchema: obj({ name: str('短名字，2-8 个字'), what: str('到点要做的事，写成给你自己的完整指令'), every: { type: 'string', enum: ['hour', 'day', 'weekday', 'week'] }, at: str('时间 HH:MM（本机时间）；every=hour 时只看分钟'), day: { type: 'number', description: 'every=week 时周几，0=周日' } }, ['name', 'what', 'every', 'at']) },
+      inputSchema: obj({ name: str('短名字，2-8 个字'), what: str('到点要做的事，写成给你自己的完整指令'), every: { type: 'string', enum: ['hour', 'day', 'weekday', 'week'] }, at: str('时间 HH:MM（本机时间）；every=hour 时只看分钟'), day: { type: 'number', description: 'every=week 时周几，0=周日' }, ...(hooks.hands ? { kind: str('到点交给哪种活去做（能派的活里的名字）；不填就你自己做') } : {}) }, ['name', 'what', 'every', 'at']) },
       call: a => { const s = hooks.scheduleAdd(a); return `已加：${s.id}，${s.when}，下次 ${s.next}`; } },
     { def: { name: 'schedule_list', description: '列出自己的定时任务。', inputSchema: obj({}) },
       call: () => { const l = hooks.scheduleList(); return l.length ? l.map(s => `${s.id}  ${s.name || ''}  ${s.when}  下次 ${s.next}\n  ${s.what}`).join('\n') : '没有定时任务'; } },
@@ -174,9 +180,10 @@ export function massTools(hooks, mode, onAsk) {
       call: a => hooks.rule(a || {}) }] : []),
     { def: { name: 'device_note', description: '记一条关于这台电脑的事实，这台电脑上所有 bot 以后都会看到。只记对谁都成立的：装了什么、没装什么、某个命令在这里怎么用才行。', inputSchema: obj({ text: str('一句话') }, ['text']) },
       call: a => `记下了：${hooks.deviceNote(a.text)}` },
-    { def: { name: 'ask_bot', description: '把一件事交给另一个 bot 同事去做，等它做完把结果交回来。只在这件事明显属于对方职责、或者需要对方把关时用。', inputSchema: obj({ bot: str('同事的名字'), task: str('要它做的事，写完整：背景、要什么、交回什么'), work: str('挂在哪件事上（work_start 返回的 id）；不填就沿用你这次运行挂的事') }, ['bot', 'task']) },
+    { def: { name: 'ask_bot', description: hooks.hands ? '把一件活交给对口的那种去做。在对话里派的放到后台，马上回来；定时里派的等它做完。' : '把一件事交给另一个 bot 同事去做，等它做完把结果交回来。只在这件事明显属于对方职责、或者需要对方把关时用。', inputSchema: obj({ bot: str('同事的名字'), task: str('要它做的事，写完整：背景、要什么、交回什么'), work: str('挂在哪件事上（work_start 返回的 id）；不填就沿用你这次运行挂的事'), ...(hooks.hands ? HAND_ARGS : {}) }, ['bot', 'task']) },
       // 模型偶尔把正文写在 message / prompt 里（MCP 不按 schema 拦），没有 task 时认这两个；都没有由 delegate 报「task 不能空」
-      call: a => hooks.askBot(a.bot, a.task === undefined ? a.message ?? a.prompt : a.task, a.work) },
+      call: a => hooks.askBot(a.bot, a.task === undefined ? a.message ?? a.prompt : a.task, a.work, { project: a.project, title: a.title }) },
+    ...handTools(hooks.hands),
     ...workTools(hooks.work),
     ...calendarTools(hooks.calendar),
     ...toolboxTools(hooks.toolbox),

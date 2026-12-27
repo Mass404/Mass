@@ -428,9 +428,9 @@ function projectList(dataDir) {
   return projects(dataDir).filter(p => !roomOf(p).gone).map(p => ({ ...p, room: roomOf(p).room, roomTitle: roomOf(p).title, places: placesOf(dataDir, p), open: works(dataDir, p.id).filter(w => w.status !== 'done').length + idsOf(dataDir, p.id).flatMap(id => todos.list(dataDir, id)).filter(w => w.status !== 'done' && w.stage !== '搁置' && !todos.started(w)).length }));
 }
 
-/** 给主管的提示尾巴：这个需求已经替它开成事了，别再 work_start（lead:ask 和 MCP task_send 共用） */
+/** 给助理的提示尾巴：这个需求已经替它开成事了，别再 work_start（MCP task_send 派给它时） */
 function leadOpenedNote(workId, projectName) {
   return `（这个需求已经开成事 ${workId}，项目「${projectName}」。直接用这件事，不要再 work_start；标题不合适就 work_rename。先用 work_brief 把用户的要求一条条记下；要几个人或分几步做的，用 work_plan 列好步骤再派，发帖、长文、发版、修问题、出图有现成流程。）`;
 }
 
-module.exports = { scopes, seedId, addSeed, retitle, localDirs, leadOpenedNote, workUsage, approvalRef, pieceStatus, doubts, readyOn, sentOn, pendingSubmitText, KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, rename, autoTitle, interventions, interventionStats, summary, projectList };
+module.exports = { scopes, seedId, addSeed, retitle, localDirs, dirsOn, leadOpenedNote, workUsage, approvalRef, pieceStatus, doubts, readyOn, sentOn, pendingSubmitText, KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, rename, autoTitle, interventions, interventionStats, summary, projectList };

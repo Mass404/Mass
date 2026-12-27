@@ -104,7 +104,8 @@ const runTask = (r, max = 120) => {
 const arrowIco = () => `<span class="route-arrow">${ico('arrow')}</span>`;
 
 /** 这个 bot 现在怎样：等你 / 在干活 / 有新结果，三种里最要紧的那个 */
-const itsRuns = b => inbox.filter(r => r.type !== 'brain' && (r.botId === b.id || r.forBot === b.id));
+const isHand = id => /^do-/.test(id || '');   // 分工（hands.js）：助理派到后台的活都算在和助理的对话里
+const itsRuns = b => inbox.filter(r => r.type !== 'brain' && [r.botId, r.forBot].some(id => id && (id === b.id || (b.lead && isHand(id)))));
 function botState(b) {
   const mine = itsRuns(b), ask = mine.find(r => r.status === 'ask' && !r.via);
   if (ask) return { k: 'ask', text: firstLine(ask.question) };
@@ -114,7 +115,7 @@ function botState(b) {
 }
 const STATE_RANK = { ask: 0, new: 1, work: 2 };
 function renderBots() {
-  const rows = bots.filter(b => !b.paused || b.id === current).map((b, i) => ({ b, i, s: botState(b) })).sort((x, y) => y.b.lead - x.b.lead || (STATE_RANK[x.s.k] ?? 3) - (STATE_RANK[y.s.k] ?? 3) || x.i - y.i);
+  const rows = bots.filter(b => !b.hand && (!b.paused || b.id === current)).map((b, i) => ({ b, i, s: botState(b) })).sort((x, y) => y.b.lead - x.b.lead || (STATE_RANK[x.s.k] ?? 3) - (STATE_RANK[y.s.k] ?? 3) || x.i - y.i);
   $('#bots').innerHTML = rows.map(({ b, s }) => `
     <button class="bot-item ${b.id === current && view === 'chat' ? 'active' : ''}" data-id="${esc(b.id)}" data-s="${s.k}"${s.text ? ` title="${esc(s.text)}"` : ''}>
       ${avatar(b.name)}<span class="bot-name"><span class="bot-nm">${esc(b.name)}</span>${s.text ? `<span class="bot-doing">${esc(s.text)}</span>` : ''}</span><i class="bot-dot"></i>
@@ -126,21 +127,22 @@ function renderBots() {
 
 async function loadBots() {
   bots = await call(window.mass.bots());
-  $('#lead-form').hidden = !bots.some(b => b.lead);   // 没有主管就不显示提需求的输入框
+  $('#lead-form').hidden = !bots.some(b => b.lead);   // 没有助理就不显示提需求的输入框
   renderBots();
 }
 
-// 「现在」页提需求：回车发给主管，发出后清空；主管忙就把拒绝的话显示在下面
+// 「现在」页提需求：回车就是跟助理说一句，转到和它的对话
 async function sendLead() {
   const input = $('#lead-input'), text = input.value.trim();
   if (!text) return;
   $('#lead-error').textContent = '';
-  try { await call(window.mass.askLead(text)); }
+  const lead = bots.find(b => b.lead);
+  try { await call(window.mass.send(lead.id, text, [], [])); }
   catch (error) { $('#lead-error').textContent = error.message; return; }
   input.value = '';
   $('#lead-form').classList.remove('has-text');
   input.style.height = 'auto';
-  loadInbox();
+  selectBot(lead.id);
 }
 $('#lead-form').addEventListener('submit', e => { e.preventDefault(); sendLead(); });
 $('#lead-input').addEventListener('keydown', e => {
@@ -200,7 +202,7 @@ function itemHtml(m) {
 
 // 一个 bot 一段对话：以前聊的、派来的活和结果（past）和现在这次的（now）按时间排在一起
 let past = { id: '', items: [], more: false, n: 150 }, nowTalk = [];
-const pastWho = r => { const o = runOrigin(r); return o ? `${esc(o.name)}` : ''; };
+const pastWho = r => { if (r.kind) return `${esc(r.kind)}${r.ai ? ` <span class="ln-ai">${esc(r.ai)}</span>` : ''}`; const o = runOrigin(r); return o ? `${esc(o.name)}` : ''; };
 /** 对话里的一件活：谁派的、做什么、结果；问你的直接在这里回 */
 function lineRun(r) {
   const talk = r.id.startsWith('chat:');   // 这段对话自己停在一步上：下面就是输入框，不再摆一个
@@ -1204,6 +1206,7 @@ window.mass.onEvent(e => {
     live.delete(e.botId);
     if (e.botId === current) {
       renderLog(e.messages || []);
+      if (view === 'chat' && document.hasFocus()) call(window.mass.seen(e.botId, `talk:${e.botId}`)).catch(() => {});
       if (e.error) $('#log').insertAdjacentHTML('beforeend', `<div class="msg error">${esc(e.error)}</div>`);
       loadPanel();
     }
@@ -1465,7 +1468,7 @@ async function openBotDialog(bot) {
   const devs = appState.devices.filter(d => newest.get(d.name) === d || bound.has(d.id) || d.id === appState.device.id).map(d => ({ id: d.id, name: d.name }));
   if (!devs.some(d => d.id === appState.device.id)) devs.push({ id: appState.device.id, name: appState.device.name });
   const at = bot ? bot.device : appState.device.id;
-  devs.unshift({ id: '*', name: '每台电脑' });   // 哪台开着 Mass 就在哪台跑，对话各台连着（主管照 Grok Bot 做）
+  devs.unshift({ id: '*', name: '每台电脑' });   // 哪台开着 Mass 就在哪台跑，对话各台连着（助理照 Grok Bot 做）
   if (!devs.some(d => d.id === at)) devs.push({ id: at, name: bot.deviceName });   // 每台电脑那项上面已经有了   // 绑的那台已经不在登记表里：留着这一项，才改得回来
   $('#f-device').innerHTML = devs.map(d => `<option value="${esc(d.id)}" ${d.id === at ? 'selected' : ''}>${esc(deviceLabel(d, devs))}</option>`).join('');
   $('#f-device').dataset.was = at;
@@ -1482,8 +1485,8 @@ async function openBotDialog(bot) {
   renderModelPick(chosen);
   renderEfforts(chosen, bot?.effort || '');
   $('#bot-error').textContent = '';
-  const del = $('#bot-del');   // 删除：只有编辑已有的、不是主管的才有；点两次才删
-  del.hidden = !bot || !!bot.lead;
+  const del = $('#bot-del');   // 删除：只有编辑已有的、不是助理和分工的才有；点两次才删
+  del.hidden = !bot || !!bot.lead || !!bot.hand;
   del.textContent = '删除';
   delete del.dataset.armed;
   const dlg = $('#bot-dialog');

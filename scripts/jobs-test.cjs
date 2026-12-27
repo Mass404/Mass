@@ -17,7 +17,7 @@ const json = (file, v) => { fs.mkdirSync(path.dirname(file), { recursive: true }
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const git = (dir, ...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-async function until(cond, what, ms = 120000) {
+async function until(cond, what, ms = +process.env.UNTIL || 120000) {
   const t0 = Date.now();
   while (!cond()) { if (Date.now() - t0 > ms) throw new Error(`等不到：${what}`); await sleep(50); }
 }
@@ -178,7 +178,7 @@ const steered = [];   // 干活中途送进会话的话
 
 function fakeEngine(dev) {
   return {
-    runnableModels: () => ['ocgo/x'],
+    runnableModels: () => dev.models || ['ocgo/x'],
     readMessages: () => [],
     ask: async () => '{}',
     open: async (bot, opts) => {
@@ -227,7 +227,7 @@ function boot(dev) {
   const req = Module.createRequire(MAIN);
   const mod = { exports: {} };
   const src = fs.readFileSync(MAIN, 'utf8') + `
-;module.exports = { setEngine: e => { engine = e; }, setWin: w => { win = w; }, store, place, projects, mcpApi, startRun, active, running, jobQueue, pollJobs, pumpJobs, recoverRuns, pumpResume, stopTask, quit: () => { leaving = true; }, abortAll: () => { for (const x of live.values()) x.abort(); }, replyRun, sweepChats, runSync, registerDevice, inSyncChain, chain: () => syncChain, syncState, dataDir, inboxItems, pendingCount, nowData };`;
+;module.exports = { setEngine: e => { engine = e; }, setWin: w => { win = w; }, store, place, projects, mcpApi, startRun, active, running, jobQueue, pollJobs, pumpJobs, recoverRuns, pumpResume, stopTask, quit: () => { leaving = true; }, abortAll: () => { for (const x of live.values()) x.abort(); }, replyRun, sweepChats, runSync, registerDevice, inSyncChain, pumpBack, pumpLine, dueOf, chain: () => syncChain, syncState, dataDir, inboxItems, pendingCount, nowData };`;
   const fakeProcess = { env: { MASS_DEV_SYNC: '1', ...dev.env }, argv: [], platform: process.platform, pid: process.pid };
   const quiet = { log() {}, error() {} };
   vm.compileFunction(src, ['require', 'module', 'exports', '__filename', '__dirname', 'process', 'console'], { filename: MAIN })(
@@ -320,7 +320,7 @@ async function makeTemplate() {
 
 async function dispatchTests() {
   // ---- 6e：一张单都没有时照旧
-  ok('登记表里有 jobs: 3', read(path.join(DA.data, 'devices', 'bbbb2222.json')).jobs === 3);
+  ok('登记表里有 jobs: 4', read(path.join(DA.data, 'devices', 'bbbb2222.json')).jobs === 4);
   const at0 = B.syncState.at;
   await sleep(30);
   await B.poll();
@@ -372,10 +372,10 @@ async function dispatchTests() {
   // ---- 三种主管运行都派得出去
   leadDoes('现在页提的');
   script['近处'] = null;
-  const leadRun = await A.ipc('lead:ask', '游戏里查一件事');
-  await until(() => !A.active.size && asked, 'lead:ask');
+  const leadRun = (await A.mcpApi.send({ bot: '主管', task: '游戏里查一件事', from: 'Claude Code', project: '游戏' })).id;
+  await until(() => !A.active.size && asked, '新开一件');
   const j1 = idIn(asked?.text);
-  ok('现在页 lead:ask 的主管运行能派到别台', !!j1, JSON.stringify(asked));
+  ok('替它新开了一件事的主管运行能派到别台', !!j1, JSON.stringify(asked));
   ok('派出去的 job.json：发起运行、目标、depth', j1 && (() => { const j = A.jobs.read(DA.data, j1); return j.from.run === leadRun && j.from.device === DA.id && j.to.device === DB.id && j.to.bot === 'far' && j.depth === 1; })());
   const leadWork = j1 && A.jobs.read(DA.data, j1).work.id;
   const lw = () => A.projects.find(DA.data, leadWork).work;
@@ -400,7 +400,7 @@ async function dispatchTests() {
   await A.sync(); await A.poll();
   const leadRuns = () => A.store.runs(A.store.get(DA.data, 'lead'));
   await until(() => !A.active.size && !leadRuns().some(r => ['remote', 'running'].includes(r.status)), '三个主管运行都被叫醒跑完');
-  ok('lead:ask 那件事收到交回，叫醒跑完后 waiting 变回你', lw().events.filter(e => e.id === `job-${j1}`).length === 1 && lw().waiting === '你', lw().waiting);
+  ok('新开的那件事收到交回，叫醒跑完后等派活的那个来检查', lw().events.filter(e => e.id === `job-${j1}`).length === 1 && lw().waiting === 'Claude Code', lw().waiting);
   ok('另外两张各一条交回', backOf(j2).length === 1 && backOf(j3).length === 1);
   ok('三种主管运行各被叫醒一次', [j1, j2, j3].every(j => ran.filter(r => r.bot === '主管' && r.prompt.includes(`单号 ${j}`) && r.prompt.includes('另一台的活交回了')).length === 1));
 
@@ -1503,6 +1503,7 @@ async function askFlow() {
   ok('那台问了：state=ask，带 n、问题、选项', stateB(id)?.state === 'ask' && stateB(id).ask.n === 1 && stateB(id).ask.question === '存档要删 A 还是 B？' && stateB(id).ask.options.join() === '删 A,删 B', JSON.stringify(stateB(id)));
   ok('那台问了：那台收件箱里也挂着这一条', farRun(id).status === 'ask' && B.inboxItems().some(x => x.id === farRun(id).id && x.status === 'ask'));
   ok('ask 期间不占住那台的 bot 和目录', !B.active.size && !B.running.size);
+  B.store.patch(DB.data, 'far', { paused: true });   // 问着的时候停用了：开过头的照样做完
   ok('ask 期间文件还没拷', !fs.existsSync(path.join(DB.data, 'jobs', id, 'files')));
   await B.sync(); await A.sync(); await A.poll(); await idle();
   let q = qOf(id);
@@ -2409,6 +2410,95 @@ async function standInTests() {
   ok('主笔的候补只收 Gemini', !!S.refuse({ model: 'cmdcode/g', post: { id: 'editorial-writer' } }, 'ocgo/deepseek') && !S.refuse({ model: 'cmdcode/g', post: { id: 'editorial-writer' } }, 'ocgo/gemini-4-argon'));
 }
 
+// ---------------------------------------------------------------- 分工（src/hands.js）：用户只跟助理说，活在后台做，做完带着结果叫它
+const hold = () => { let go; const p = new Promise(r => { go = r; }); return { p, go }; };
+/** 建好分工，写稿的只有 B 跑得了。助理收到用户的话就照 plan 派，被叫醒就记下来 */
+async function hands(plan) {
+  DA.models = ['ocgo/x']; DB.models = ['ocgo/x', 'claude/opus'];
+  B.registerDevice();
+  B.place && json(path.join(DB.data, 'bots', 'lead', 'place.json'), { device: '*', name: '每台电脑' });
+  await B.sync(); await A.sync();
+  const H = require(path.join(SRC, 'hands.js'));
+  H.adopt(DA.data, { move: false });
+  A.store.patch(DA.data, 'do-code', { model: 'claude/opus' });
+  await A.sync(); await B.sync();
+  const got = { replies: [], woke: [] };
+  script['主管'] = async ({ hooks, prompt }) => {
+    if (prompt.includes('后台的活有结果了')) { got.woke.push(prompt); return '看过了'; }
+    for (const [kind, title, more = {}] of plan.splice(0)) got.replies.push(await hooks.askBot(kind, more.task || `把「${title}」做出来`, more.work, { project: '游戏', title, ...more }).catch(e => `错：${e.message}`));
+    return '派好了';
+  };
+  got.say = async text => { await A.ipc('chat:send', 'lead', text, [], []); };
+  got.runs = id => A.store.runs(A.store.get(DA.data, id));
+  return got;
+}
+async function handsHere() {
+  const draw = hold(), text = hold(), g = await hands([['画图', '春节封面'], ['写文字', '春节短帖', { task: '写一条短帖。标题里带 $& 也照抄' }], ['唱歌', '不存在的']]);
+  script['画图'] = async () => { await draw.p; return '画好了：D:/封面.png'; };
+  script['写文字'] = async () => { await text.p; return '新年好'; };
+  await g.say('做春节的封面和短帖');
+  await until(() => g.replies.length === 3 && A.active.size === 2, '两件都开了工');
+  ok('派完马上回来，两件同时在后台做', /^开工了：春节封面（画图，用 x/.test(g.replies[0]) && /写文字/.test(g.replies[1]) && !g.woke.length, JSON.stringify(g.replies));
+  ok('没有这种活：说清楚', /没有叫「唱歌」/.test(g.replies[2]), g.replies[2]);
+  const [r] = g.runs('do-draw'), w = A.projects.find(DA.data, r.work.id).work;
+  ok('没给事就替它开一件，标题是这件活叫什么', w.title === '春节封面' && w.events.some(e => e.kind === '派活'), w.title);
+  const now = await A.ipc('now:get');
+  ok('「现在」里看得到哪种活、哪个 AI', now.stops.some(x => x.kind === '画图' && x.ai === 'x') && now.busy['do-text'], JSON.stringify(now.stops));
+  draw.go(); await until(() => g.woke.length === 1, '第一件回来');
+  ok('做完一件就带着结果叫它：用户的原话、结果都在', /画好了：D:\/封面\.png/.test(g.woke[0]) && /做春节的封面和短帖/.test(g.woke[0]) && !/新年好/.test(g.woke[0]) && A.active.size === 1, g.woke[0]);
+  text.go(); await until(() => g.woke.length === 2, '第二件回来');
+  await A.pumpBack(); await sleep(50);
+  ok('一件只说一次，也不算没看过的', g.woke.length === 2 && [...g.runs('do-draw'), ...g.runs('do-text')].every(x => x.told && x.seen));
+  const past = await A.ipc('chat:past', 'lead', 50);
+  ok('这些活都在和助理的对话里，写着哪种活、哪个 AI', ['画图', '写文字'].every(k => past.items.some(x => x.run?.kind === k && x.run.ai === 'x')), JSON.stringify(past.items.map(x => x.run?.kind)));
+}
+async function handsQueue() {
+  const all = hold(), g = await hands([['画图', '一'], ['画图', '二'], ['画图', '三'], ['画图', '四'], ['画图', '五'], ['简单的程序', '改甲'], ['简单的程序', '改乙']]);
+  let doing = 0, most = 0;
+  script['画图'] = async ({ prompt }) => { most = Math.max(most, ++doing); await all.p; doing--; return `好了 ${/「(.)」做出来/.exec(prompt)[1]}${/后来又补了一句：要红的/.test(prompt) ? ' 红的' : ''}`; };
+  script['简单的程序'] = async () => { await all.p; return '改好了'; };
+  await g.say('都做了'); await until(() => g.replies.length === 7 && doing === 3, '派完');
+  const wait = id => g.runs(id).filter(r => r.status === 'waiting'), of = t => g.runs('do-draw').find(r => r.title === t);
+  ok('同一种最多三件，多的排着', g.replies.filter(x => /^排上了/.test(x)).length === 3 && wait('do-draw').length === 2, JSON.stringify(g.replies));
+  ok('同一个项目的代码一次只动一件', wait('do-fix').length === 1 && g.runs('do-fix').filter(r => r.status === 'running').length === 1);
+  const now = await A.ipc('now:get'); ok('排着的「现在」里也看得到', now.stops.filter(x => x.queued).length === 3, JSON.stringify(now.stops));
+  ok('排着的不算断了', now.open.every(w => w.s?.state !== 'broke'), JSON.stringify(now.open.map(w => w.s)));
+  await A.ipc('task:say', of('四').id, '要红的'); await A.ipc('task:stop', of('五').id);
+  ok('排着的能停，停了的不再叫助理', of('五').status === 'failed' && of('五').text === '被停下了');
+  all.go(); await until(() => !A.active.size && !wait('do-draw').length && !wait('do-fix').length && g.woke.join('').includes('改乙'), '全做完');
+  await until(() => g.runs('do-draw').every(r => r.told), '都说过了');
+  ok('空出来就接着开，补的话也带上', most === 3 && of('四').text === '好了 四 红的' && !g.woke.join('').includes('### 五'), JSON.stringify([most, of('四')]));
+  // 排着的时候重启：下次打开接着排
+  const again = hold(); script['画图'] = async () => { await again.p; return '补做的'; };
+  const g2 = await hands([['画图', '六'], ['画图', '七'], ['画图', '八'], ['画图', '九']]);
+  await g2.say('再来'); await until(() => g2.replies.length === 4, '又派完'); A.quit(); A.abortAll?.(); again.go(); await sleep(60);
+  A = boot(DA); A.interrupt(); A.recoverRuns?.(); script['画图'] = async () => '补做的'; A.pumpLine();
+  await until(() => A.store.runs(A.store.get(DA.data, 'do-draw')).find(r => r.title === '九')?.status === 'done', '重启后开了');
+  ok('重启以后排着的还会开', true);
+}
+async function handsAway() {
+  const plan = [['难的程序', '修崩溃'], ['画图', '图标']], g = await hands(plan);
+  script['难的程序'] = async ({ prompt }) => `修好了${/后台|派给你的活/.test(prompt) ? '' : '！'}`; script['画图'] = async () => '图标好了';
+  await g.say('修一下崩溃，再画个图标'); await until(() => g.replies.length === 2 && g.woke.length === 1, '本机那件先回来');
+  ok('只有那台跑得了的派到那台，别的在这台', /在 Laptop/.test(g.replies[0]) && !/Laptop/.test(g.replies[1]) && !runsOf('Mass-PC', '难的程序'), JSON.stringify(g.replies));
+  const id = jobIds(DA.data)[0], j = A.jobs.read(DA.data, id);
+  ok('单子上写着带回给谁、用户的原话，第一行是这件活叫什么', j.to.device === DB.id && j.back === 'lead' && /修一下崩溃/.test(j.said) && j.task.startsWith('修崩溃\n'), JSON.stringify(j));
+  const doing = (await A.ipc('now:get')).away; ok('「现在」里看得到在那台', doing.some(x => x.bot === '难的程序' && x.device === 'Laptop'), JSON.stringify(doing));
+  await A.sync(); await B.sync(); await B.work(); await A.sync(); await A.poll();
+  await until(() => g.woke.length === 2, '那台的结果回来');
+  ok('那台做完，结果回到这台的对话里', /修好了/.test(g.woke[1]) && /修崩溃/.test(g.woke[1]) && runsOf('Laptop', '难的程序') === 1 && !B.jobQueue.backs().length, g.woke[1]);
+  await A.poll(); await sleep(50); ok('只说一次', g.woke.length === 2);
+  // 定时：指定哪种活、哪台
+  const lead = () => A.store.get(DA.data, 'lead'), s = A.store.addSchedule(lead(), { name: '每天画', what: '画一张', every: 'day', at: '10:00', do: 'do-draw' });
+  A.startRun(lead(), s); await until(() => !A.active.size && g.runs('do-draw').some(r => r.scheduleId === s.id && r.status === 'done'), '定时');
+  ok('定时写了哪种活就由它做，不去叫助理', g.runs('lead').every(r => r.scheduleId !== s.id) && g.woke.length === 2);
+  // 固定在一台的：这台也跑得了，照样派过去；定时也只由那台跑
+  A.store.patch(DA.data, 'do-video', { model: 'ocgo/x', device: DB.id }); script['做视频'] = async () => '剪好了'; plan.push(['做视频', '开场']);
+  await g.say('剪个开场'); await until(() => g.replies.length === 3, '派视频'); ok('固定在那台的派到那台', /在 Laptop/.test(g.replies[2]) && !g.runs('do-video').length, g.replies[2]);
+  const v = A.store.addSchedule(lead(), { name: '每天剪', what: '剪一条', every: 'day', at: '10:00', do: 'do-video' }), later = new Date(Date.now() + 3 * 864e5); A.store.removeSchedule(lead(), s.id);
+  await A.sync(); await B.sync(); ok('定时：固定在那台的那种活，这台不跑、那台跑', !A.dueOf(lead(), later) && B.dueOf(B.store.get(DB.data, 'lead'), later)?.id === v.id);
+}
+
 // 顺序就是输出的顺序。几组之间不共享任何状态
 const PARTS = {
   dispatchTests, doneTests, pushTests, crashTests, claimTests, rollbackTests, askTests, badJobTests,
@@ -2418,6 +2508,7 @@ const PARTS = {
   askFlow, askEarly, askTrust, askStops, askRestart, sayFlow,
   resumeFar, resumeNear, standInTests,
   waitRemind, progressBeat, beatClaimed, silentTests, jobRunRules,
+  handsHere, handsQueue, handsAway,
 };
 
 if (PART) {

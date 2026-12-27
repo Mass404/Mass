@@ -22,7 +22,7 @@ function expand(dataDir, raw, doing) {
   return {
     ...raw,
     label: profile.label,
-    duty: profile.line,
+    duty: raw.hand ? require('./hands').kindOf(raw.id)?.what || profile.line : profile.line,
     profile,
     post: profile.post,   // 标签对上了哪一行（posts.js），对不上是 null
     dutyText: skills.promptText(profile),
@@ -113,12 +113,12 @@ function update(dataDir, id, input) {
   const file = path.join(old.dir, 'bot.json');
   const was = JSON.parse(fs.readFileSync(file, 'utf8'));
   const me = place.me();
-  const moved = !!me && !!input.device && String(input.device) !== old.device;
+  const moved = !!me && !old.hand && !!input.device && String(input.device) !== old.device;   // 分工在哪台只在团队页定
   if (moved) place.checkTarget(dataDir, String(input.device));
   const here = moved ? [me, place.EVERYWHERE].includes(String(input.device)) : old.here;
   const fields = clean({ label: was.label, rules: was.rules, skills: was.skills, allow: old.allow, ...input }, here);   // 没给的照旧
-  const raw = { id, ...fields, ...(was.paused ? { paused: true } : {}), ...(was.fallback ? { fallback: was.fallback } : {}), createdAt: old.createdAt };   // 停用只在团队页改，编辑框存的时候照旧
-  if (raw.paused && raw.lead) throw new Error('停用的 bot 不能当主管，先复工');
+  const raw = { id, ...fields, ...(was.hand ? { hand: true } : {}), ...(was.paused ? { paused: true } : {}), ...(was.fallback ? { fallback: was.fallback } : {}), createdAt: old.createdAt };   // 停用只在团队页改，编辑框存的时候照旧
+  if (raw.paused && raw.lead) throw new Error('停用的 bot 不能当助理，先启用');
   const inBotJson = here && place.inBotJson(dataDir, id);
   if (!inBotJson) Object.assign(raw, { workdir: was.workdir || '', allow: was.allow || [] });
   // 换模型等于换了脑子：记进它自己的记忆，它下次就知道
@@ -138,7 +138,7 @@ function patch(dataDir, id, { model, effort, device, paused, fallback, label } =
   const before = JSON.stringify(raw);
   const target = String(device || '');
   if (target) place.checkTarget(dataDir, target);
-  if (paused && old.lead) throw new Error('主管不能停用：先把别的 bot 设成主管');
+  if (paused && old.lead) throw new Error('助理不能停用：先把别的 bot 设成助理');
   if (model !== undefined) {
     const next = String(model || '').trim();
     if (!next) throw new Error('bot 要选一个模型');
@@ -223,7 +223,8 @@ function memory(dataDir, id) {
 // 随同步从每台电脑上消失，要找回把文件夹挪回 bots/ 就行。主管不能删（「现在」页的需求没人接）。
 function remove(dataDir, id) {
   const bot = get(dataDir, id);
-  if (bot.lead) throw new Error('主管不能删：先把别的 bot 设成主管');
+  if (bot.lead) throw new Error('助理不能删：先把别的 bot 设成助理');
+  if (bot.hand) throw new Error('分工不能删，不想用就换个 AI');
   const bin = path.join(dataDir, '回收站', 'bots');
   fs.mkdirSync(bin, { recursive: true });
   const to = path.join(bin, `${id}-${new Date().toISOString().replace(/[:.]/g, '-')}`);
@@ -262,7 +263,7 @@ function cleanSchedule(input) {
   const day = every === 'week' ? Number(input.day ?? 1) : undefined;
   if (every === 'week' && !(day >= 0 && day <= 6)) throw new Error('day 是 0-6，0 是周日');
   const name = String(input.name || '').trim().slice(0, 20);
-  return { ...(name ? { name } : {}), what, every, at: `${m[1].padStart(2, '0')}:${m[2]}`, ...(day !== undefined ? { day } : {}) };
+  return { ...(name ? { name } : {}), ...(/^do-[a-z]+$/.test(input.do || '') ? { do: input.do } : {}), what, every, at: `${m[1].padStart(2, '0')}:${m[2]}`, ...(day !== undefined ? { day } : {}) };
 }
 
 function schedules(bot) { return readList(schedulesFile(bot)); }
@@ -384,9 +385,11 @@ function addActivity(bot, kind, text, at = new Date()) {
   writeList(activityFile(bot), list.slice(-100));
 }
 
-function recentText(bot, n = 15) {
+/** hands：助理派出去的活也算它做过的，按时间排在一起，前面写是哪种活 */
+function recentText(bot, n = 15, hands = []) {
   const p = x => String(x).padStart(2, '0');
-  return activity(bot).slice(-n).map(a => {
+  const all = hands.length ? [...activity(bot), ...hands.flatMap(h => activity(h).map(a => ({ ...a, text: `${h.name} ${a.text}` })))].sort((a, b) => String(a.at).localeCompare(String(b.at))) : activity(bot);
+  return all.slice(-n).map(a => {
     const d = new Date(a.at);
     return `- ${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())} ${a.kind === 'run' ? '定时' : '对话'}：${a.text}`;
   }).join('\n');
