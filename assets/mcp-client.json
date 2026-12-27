@@ -1,0 +1,9 @@
+{
+  "client_id": "https://cdn.jsdelivr.net/gh/Mass404/Mass@main/assets/mcp-client.json",
+  "client_name": "Mass",
+  "client_uri": "https://github.com/Mass404/Mass",
+  "redirect_uris": ["http://127.0.0.1:47829/callback", "http://127.0.0.1/callback"],
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "token_endpoint_auth_method": "none"
+}

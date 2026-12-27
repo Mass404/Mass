@@ -1,10 +1,12 @@
 // 外面的 MCP 用网页登录（12-27 用户：能网页登录的都网页登录）。照 MCP 的授权规矩走：
-//   服务回 401 → 找到它认哪家登录 → 自己登记一个客户端 → 开浏览器让用户点允许 → 本机收授权码（PKCE）→ 换凭证，快到期自己续。
+//   服务回 401 → 找到它认哪家登录 → 自己登记一个客户端（不让登记的，报 Mass 放在网上的身份说明，比如 Leonardo）→ 开浏览器让用户点允许 → 本机收授权码（PKCE）→ 换凭证，快到期自己续。
 // 凭证只留在这台、不跟着同步：续一次旧的就作废，两台共用会互相顶掉。登录一台就够，别台请它代查（mcpout.js 的 away / answer）。
 // 不依赖 electron：fetch、开网页、加密、存哪都由调用方传。
 const http = require('http');
 const crypto = require('crypto');
 
+/** 身份说明：仓库里的 assets/mcp-client.json，登录的服务自己来取。里面的 client_id 要和这个地址一字不差；收授权码的口子也写在里面，有的服务只认写明的那个 */
+const CARD = 'https://cdn.jsdelivr.net/gh/Mass404/Mass@main/assets/mcp-client.json', PORT = 47829;
 const MAX = 1048576, WAIT = 10 * 60e3, EARLY = 60e3;
 const rand = () => crypto.randomBytes(32).toString('base64url');
 const LOCAL = /^(127\.0\.0\.1|localhost|\[::1\])$/;
@@ -50,8 +52,9 @@ async function find({ url, says = {}, fetch }) {
   if (!as || String(as.issuer || '').replace(/\/+$/, '') !== issuer.replace(/\/+$/, '')) return null;
   if (!as.code_challenge_methods_supported?.includes('S256')) return null;
   const [authorize, token, register] = [as.authorization_endpoint, as.token_endpoint, as.registration_endpoint].map(safe);
-  if (!authorize || !token || !register) return null;
-  return { issuer: as.issuer, authorize, token, register, revoke: safe(as.revocation_endpoint), iss: as.authorization_response_iss_parameter_supported === true, resource,
+  const card = !register && as.client_id_metadata_document_supported === true;
+  if (!authorize || !token || !(register || card)) return null;
+  return { issuer: as.issuer, authorize, token, register, card, revoke: safe(as.revocation_endpoint), iss: as.authorization_response_iss_parameter_supported === true, resource,
     scopes: scopeList(says.scope || about?.scopes_supported), knows: scopeList(as.scopes_supported) };
 }
 /** 一上来要哪些权限：服务说要的 + 我们常用的几个只读的（它有才要）+ 能自己续期的 */
@@ -107,12 +110,13 @@ function make({ fetch, openUrl, load, save, changed = () => {}, now = Date.now, 
       finish.ok(q.get('code'));
       done.then(() => say(200, `${d.name} 登录好了`, '可以关掉这一页，回到 Mass'), e => say(200, '没登录成', e.message));
     });
-    await new Promise((ok, no) => { server.once('error', () => no(new Error('这台电脑上开不了收授权码的口子'))); server.listen(0, '127.0.0.1', ok); });
+    const open = port => new Promise((ok, no) => { server.once('error', no); server.listen(port, '127.0.0.1', () => { server.off('error', no); ok(); }); });
+    await (how.card ? open(PORT).catch(() => open(0)) : open(0)).catch(() => { throw new Error('这台电脑上开不了收授权码的口子'); });
     const close = () => { server.close(); server.closeIdleConnections?.(); };
     const back = `http://127.0.0.1:${server.address().port}/callback`, scope = scopeList([...wants(how, scopes), ...(old?.scope || []), ...(more.get(d.id) || [])]);
     let client, page;
     try {
-      const r = await ask(fetch, how.register, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_name: 'Mass', redirect_uris: [back], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none', ...(scope.length ? { scope: scope.join(' ') } : {}) }) });
+      const r = how.card ? { ok: true, body: { client_id: CARD } } : await ask(fetch, how.register, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_name: 'Mass', redirect_uris: [back], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none', ...(scope.length ? { scope: scope.join(' ') } : {}) }) });
       if (!r.ok || !r.body?.client_id) throw new Error(`它不让 Mass 登记（回了 ${r.status}）`);
       client = { id: String(r.body.client_id), secret: String(r.body.client_secret || ''), auth: String(r.body.token_endpoint_auth_method || '') };
       page = new URL(how.authorize);
@@ -176,4 +180,4 @@ function make({ fetch, openUrl, load, save, changed = () => {}, now = Date.now, 
   };
 }
 
-module.exports = { challenge, find, wants, make };
+module.exports = { CARD, PORT, challenge, find, wants, make };

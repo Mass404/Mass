@@ -85,6 +85,20 @@ const LOCK = { seal: s => `锁${Buffer.from(s).toString('base64')}`, unseal: s =
   ok('记权限的文件里没有 key 和地址', !/key|127\.0\.0\.1/i.test(fs.readFileSync(file, 'utf8')) && marks > 0, fs.readFileSync(file, 'utf8').slice(0, 200));
   conns = []; ok('一家都没接：不出现', !book.on() && /还没接/.test(await why(() => book.run({ action: 'call', tool: 'look' }))));
 
+  // ---- Buffer 只许存草稿
+  const post = { name: 'create_post', read: false, schema: { properties: { channelId: {}, mode: {}, dueAt: {}, saveToDraft: {} } } }, B = 'https://mcp.buffer.com/mcp', give = (a, t = post, u = B) => M.draftOnly(u, t, a);
+  ok('Buffer：没写也存成草稿', JSON.stringify(give({ channelId: '1' })) === '{"channelId":"1","saveToDraft":true}');
+  ok('Buffer：想直接发、排时间、不存草稿的都拦下', (await Promise.all([{ mode: 'shareNow' }, { mode: 'addToQueue', saveToDraft: true }, { dueAt: '2027-01-01T00:00:00Z' }, { saveToDraft: false }, { saveToDraft: 'false' }, { draftId: '1' }].map(a => why(() => give(a))))).every(t => /只存草稿/.test(t)));
+  ok('Buffer：哪天没有草稿这一格了就不让用；看的、记点子的照常', /不让用/.test(await why(() => give({}, { name: 'create_post', schema: {} }))) && /不让用/.test(await why(() => give({}, { name: 'boost', schema: { properties: { mode: {} } } }))) && !('saveToDraft' in give({}, { name: 'create_idea', schema: {} })) && !('saveToDraft' in give({}, { ...post, read: true })));
+  ok('别家不受影响', give({ mode: 'x' }, post, 'https://mcp.example.com/mcp').mode === 'x' && give({ mode: 'x' }, post, 'https://notbuffer.com/mcp').mode === 'x');
+  // 真的从 run 走一遍：假网络，看送出去的是什么
+  const sent = [], fake = async (u, o) => { const m = JSON.parse(o.body); if (m.id === undefined) return new Response(null, { status: 202 }); if (m.method === 'tools/call') sent.push(m.params.arguments);
+    return new Response(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: m.method === 'tools/list' ? { tools: [{ name: 'create_post', inputSchema: post.schema }] } : m.method === 'tools/call' ? { content: [{ type: 'text', text: '好' }] } : { protocolVersion: '2025-06-18' } }), { headers: { 'Content-Type': 'application/json' } }); };
+  const bf = { id: 'm-buffer', name: 'Buffer', url: B, key: KEY }, bb = M.make({ file: () => path.join(root, 'buffer.json'), conns: () => [bf], fetch: fake, ...LOCK });
+  await bb.look(bf); bb.set('m-buffer', 'create_post', true);
+  await bb.run({ action: 'call', tool: 'create_post', args: { channelId: '1' } }); const stop = await why(() => bb.run({ action: 'call', tool: 'create_post', args: { channelId: '1', mode: 'shareNow' } }));
+  ok('Buffer：送出去的带着「存草稿」，要直接发的没送出去', sent.length === 1 && sent[0].saveToDraft === true && /只存草稿/.test(stop), { sent, stop });
+
   // ---- 引擎和对外的 MCP
   const T = await import(pathToFileURL(path.join(SRC, 'engine', 'tools.mjs')).href);
   ok('bot 的工具里：接了才有', T.outsideTools(null).length === 0 && T.outsideTools(() => '').map(t => t.def.name).join() === 'outside');

@@ -14,7 +14,25 @@ const OWN = /^m-[a-z0-9-]{1,40}$/;
 const KNOWN = [
   { id: 'cloudflare', name: 'Cloudflare', url: 'https://mcp.cloudflare.com/mcp', scopes: ['page.read', 'workers-scripts.read', 'zone.read', 'dns.read'] },
   { id: 'github', name: 'GitHub', url: 'https://api.githubcopilot.com/mcp/', headers: { 'X-MCP-Toolsets': 'context,repos,issues,pull_requests,users,actions' } },
+  { id: 'buffer', name: 'Buffer', url: 'https://mcp.buffer.com/mcp' },
+  { id: 'tally', name: 'Tally', url: 'https://api.tally.so/mcp' },
+  { id: 'meshy', name: 'Meshy', url: 'https://mcp.meshy.ai/mcp' },
+  { id: 'leonardo', name: 'Leonardo', url: 'https://mcp.leonardo.ai/v2/mcp' },
+  { id: 'krea', name: 'Krea', url: 'https://api.krea.ai/mcp' },
 ];
+/** Buffer 只许存草稿，发由用户自己在 Buffer 里点（12-27 用户）。它没说草稿和「现在就发」一起填听谁的，所以带了发布方式的不送出去 */
+const DRAFT = 'Mass 里的 Buffer 只存草稿，由用户自己去发。不要填 mode、dueAt';
+const isBuffer = url => { try { return /(^|\.)buffer\.com$/.test(new URL(url).hostname); } catch { return false; } };
+function draftOnly(url, t, args) {
+  if (!isBuffer(url) || t.read) return args;
+  const has = k => Object.hasOwn(t.schema?.properties || {}, k);
+  if (!has('saveToDraft')) {
+    if (has('mode') || has('dueAt') || has('schedulingType') || /^(create|edit|update|publish|share|schedule|send)_posts?$/.test(t.name)) throw new Error(`「${t.name}」不能只存草稿，Mass 不让用`);
+    return args;
+  }
+  if (['mode', 'dueAt', 'draftId'].some(k => args[k] !== undefined && args[k] !== null) || (args.saveToDraft !== undefined && args.saveToDraft !== true)) throw new Error(DRAFT);
+  return { ...args, saveToDraft: true };
+}
 /** GitHub 不让别的程序自己登记登录，用 Mass 已经登着的 GitHub。只认它自己的地址，凭证不给别处 */
 const isGitHub = url => { try { return new URL(url).origin === 'https://api.githubcopilot.com'; } catch { return false; } };
 const VERSION = '2025-06-18', MAX = 4 * 1048576, SHOW = 60000;
@@ -214,7 +232,7 @@ function make({ file, conns, fetch, seal, unseal, auth, away = () => null, chang
       return out.length ? JSON.stringify(out, null, 2) : '还没接外面的服务';
     }
     const c = need(a.server), tools = await look(c), rec = read()[c.id], on = tools.filter(t => isOn(c.id, rec, t) && (!a.tool || t.name === a.tool));
-    return JSON.stringify({ server: c.name, tools: on.map(t => ({ name: t.name, readOnly: t.read, description: t.what, args: t.schema })), off: tools.filter(t => !isOn(c.id, rec, t)).map(t => t.name) }, null, 2);
+    return JSON.stringify({ server: c.name, ...(isBuffer(c.url) ? { note: DRAFT } : {}), tools: on.map(t => ({ name: t.name, readOnly: t.read, description: t.what, args: t.schema })), off: tools.filter(t => !isOn(c.id, rec, t)).map(t => t.name) }, null, 2);
   }
   async function run(a = {}, who = '') {
     if (a.action === 'list') return list(a);
@@ -227,6 +245,7 @@ function make({ file, conns, fetch, seal, unseal, auth, away = () => null, chang
     const tools = await toolsOf(c), t = tools.find(x => x.name === a.tool);
     if (!t) throw new Error(`${c.name} 没有「${a.tool || ''}」这个工具：${tools.slice(0, 40).map(x => x.name).join('、')}`);
     if (!isOn(c.id, read()[c.id], t)) throw new Error(`「${t.name}」用户没开。要用就请用户在 Mass 的「AI」页选 ${c.name}，把它点亮`);
+    args = draftOnly(c.url, t, args);
     let fine = false;
     try {
       const r = await link(c).call(t.name, args), text = (c.login ? auth.secrets(c) : [c.key]).filter(Boolean).reduce((t, k) => t.split(k).join('***'), words(r));
@@ -270,4 +289,4 @@ function make({ file, conns, fetch, seal, unseal, auth, away = () => null, chang
 /** 存之前试一下：通了返回工具单 */
 const probe = ({ url, key, fetch }) => connect({ url, key, fetch }).tools();
 
-module.exports = { OWN, KNOWN, TOOL, isGitHub, address, pack, unpack, newId, probe, make };
+module.exports = { OWN, KNOWN, TOOL, isGitHub, draftOnly, address, pack, unpack, newId, probe, make };

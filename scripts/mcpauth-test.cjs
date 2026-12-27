@@ -72,6 +72,21 @@ async function browser(link) {
   S.prm = { resource: 'https://other.example/mcp' }; ok('找：说明写的是别的服务，不去', await find() === null); S.prm = { resource: `${ORIGIN}/mc` }; ok('找：名字只像一半的也不算', await find() === null); S.prm = {};
   S.prm = { authorization_servers: ['http://login.example'] }; ok('找：登录的地方不是 https，不去', await find() === null); S.prm = {};
   for (const [name, as] of [['发证的名字对不上', { issuer: 'https://evil.example' }], ['不支持 PKCE', { code_challenge_methods_supported: undefined }], ['不让自己登记', { registration_endpoint: undefined }], ['换凭证的地址不是 https', { token_endpoint: 'http://a.example/t' }]]) { S.as = as; ok(`找：${name}，当没有网页登录`, await find() === null); } S.as = {};
+  // 不让登记、但认身份说明的（Leonardo）
+  S.as = { registration_endpoint: undefined, client_id_metadata_document_supported: true };
+  const card = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'assets', 'mcp-client.json'), 'utf8')), carded = await find();
+  ok('身份说明：编号就是它自己的地址，口子对得上', card.client_id === A.CARD && card.redirect_uris.includes(`http://127.0.0.1:${A.PORT}/callback`) && card.token_endpoint_auth_method === 'none', card);
+  ok('找：不让登记但认身份说明的，也能登录；两样都行的还是登记', carded?.card === true && !carded.register && (S.as = { client_id_metadata_document_supported: true }, (await find()).card === false));
+  S.as = { registration_endpoint: undefined, client_id_metadata_document_supported: true };
+  { const free = await new Promise(r => { const t = http.createServer(() => {}); t.once('error', () => r(false)); t.listen(A.PORT, '127.0.0.1', () => t.close(() => r(true))); });   // 这台正好有别的程序占着就不查这一条
+    const kept = {}, regs = S.regs, X = A.make({ fetch, openUrl: browser, load: id => kept[id] || null, save: (id, v) => { kept[id] = v; } });
+    await (await X.start(d, {})).done; const port = new URL(seen.q.redirect_uri).port;
+    ok('身份说明：不登记，报地址，登得上', S.regs === regs && seen.q.client_id === A.CARD && !!(await X.token(d)) && X.view(d).loggedIn, seen.q);
+    ok('身份说明：用写明的那个口子', !free || port === String(A.PORT), port);
+    kept['m-a'].expiresAt = 1; const first = kept['m-a'].token; ok('身份说明：到期了照样能续', (await X.token(d)) !== first && kept['m-a'].client.id === A.CARD);
+    const busy = http.createServer(() => {}); await new Promise(r => { busy.once('error', r); busy.listen(A.PORT, '127.0.0.1', r); });
+    await (await X.start(d, {})).done; ok('身份说明：那个口子被占了，换一个也登得上', new URL(seen.q.redirect_uri).port !== String(A.PORT) && X.view(d).loggedIn, seen.q.redirect_uri); busy.close(); }
+  S.as = {}; S.regs = 0; S.renews = 0;
   ok('权限：常用的只要它有的，能续期就要续期', A.wants(how, ['page.read', '没有的']).join() === 'user:read,account:read,page.read,offline_access');
 
   // ---- 登录
