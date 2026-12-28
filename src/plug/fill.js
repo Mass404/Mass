@@ -4,8 +4,9 @@
   if (window.__mass) { window.__mass.toggle(); return; }
   const wait = ms => new Promise(r => setTimeout(r, ms)), norm = s => String(s || '').replace(/[\s\u200b\ufeff]+/g, ''), qa = (q, e = document) => [...e.querySelectorAll(q)];
   const seen = e => { const r = e.getBoundingClientRect(); return r.width > 4 && r.height > 4; };
-  const until = async (fn, sec) => { for (const end = Date.now() + sec * 1000; ;) { const v = fn(); if (v) return v; if (Date.now() > end || stopped) return null; await wait(150); } };
-  let stopped = false; const halt = () => { if (stopped) throw new Error('停了'); };
+  const until = async (fn, sec) => { for (const end = Date.now() + sec * 1000; ;) { const v = fn(); if (v) return v; if (Date.now() > end || (stopped && !mid)) return null; await wait(150); } };
+  let stopped = false, mid = false;   // mid：一张图正放到一半，点了停也先放完，不把弹窗、半张图留在页面上
+  const halt = () => { if (stopped) throw new Error('停了'); };
   const call = async (op, a) => { const r = await chrome.runtime.sendMessage(op === 'hook' ? { op, on: a } : { op, a }).catch(() => null); if (!r) throw new Error('插件刚更新过：刷新这一页，再点一次'); if (!r.ok) throw new Error(r.error); return r.value; };
 
   // ---------------------------------------------------------------- 两个平台
@@ -36,7 +37,8 @@
       async write(e, html, text) { all(e); await wait(300); if (html) paste(e, html, text); else document.execCommand('insertText', false, text); },
       async put(f, say) {
         const tool = await until(() => qa('[data-name="插入图片"]').find(b => !b.disabled && !/disabled/.test(b.className)), 4); if (!tool) throw new Error('「插入图片」点不动，页面可能改版了');
-        const gone = () => !qa(BOX).some(seen); await call('hook', true);
+        const gone = () => !qa(BOX).some(seen); if (!gone()) { mid = false; say('先关掉插图的弹窗', true); if (!await until(gone, 600)) { halt(); throw new Error('弹窗还开着'); } mid = true; }
+        await call('hook', true);
         try {
           tool.click(); const box = await until(() => qa(BOX).find(seen), 6); if (!box) throw new Error('点了「插入图片」，弹窗没出来');
           const had = qa('img', box).length; (box.querySelector('.editor-image-wrapper__box.upload') || box).click();
@@ -47,7 +49,7 @@
         if (gone()) return;   // 用户手快，已经点了「确认」
         const ok = () => qa(`${BOX} .hb-color__btn--confirm`).find(seen);
         if (!byHand && ok()) { tap(ok()); if (await until(gone, 2)) return; byHand = true; }
-        say('点弹窗里的「确认」', true); if (!await until(gone, 600)) throw new Error('弹窗还开着');
+        mid = false; say('点弹窗里的「确认」', true); if (!await until(gone, 600)) { halt(); throw new Error('弹窗还开着'); }
       },
       check: () => {
         const t = e => (e?.innerText || '').replace(/\s+/g, ' ').trim(), form = n => qa('.creator-editor__form-item').find(e => t(e.querySelector('.creator-editor__form-label')) === n), has = (q, v) => { const l = qa(q).map(t); return v.length > 0 && v.every(x => l.includes(x)); };
@@ -74,7 +76,16 @@
     return { t, out };
   }
   /** 光标放到第 at 个字后面；0 = 最前面 */
-  function caret(at) {
+  async function caret(at) {
+    S.body().focus({ preventScroll: true }); await wait(80);   // 刚拿到焦点时，编辑器会把光标放回它记得的地方：等它放完再放
+    for (let k = 0; k < 4; k++) {
+      point(at); await wait(150); if (S.skip) return;
+      const s = getSelection(), r = document.createRange(); if (!s.rangeCount || !S.body().contains(s.anchorNode)) continue;
+      r.setStart(S.body(), 0); r.setEnd(s.anchorNode, s.anchorOffset); if (norm(r.toString()).length === at) return;
+    }
+    throw new Error('光标放不到放图的位置，先别动这一页，再点「接着填」');
+  }
+  function point(at) {
     const body = S.body(), w = document.createTreeWalker(body, NodeFilter.SHOW_TEXT); let n = 0;
     while (w.nextNode()) {
       const x = w.currentNode, off = S.skip && x.parentElement.closest('[contenteditable=false]'); if (off && !off.contains(body)) continue;
@@ -87,15 +98,18 @@
   }
   /** 放图以后等页面定下来：位置对了、稳了半秒就认；不对的先别急着判，等它一秒多不再变（有的平台先放占位的，传完再换） */
   const settle = (was, at) => { let last = '', since = 0; const t0 = Date.now(); return until(() => { const n = state(), k = `${n.t.length} ${n.out.map(o => o.at + o.src).join()}`; if (n.out.length <= was.out.length || (Date.now() - t0 < 20e3 && !n.out.every(o => o.ok))) return null; if (k !== last) { last = k; since = Date.now(); } return Date.now() - since > (right(n, was, at) ? 450 : 1400) && n; }, 60); };
-  const right = (n, was, at) => n.out.length === was.out.length + 1 && n.out[0].at === at && n.t === was.t;
+  /** 平台会在图旁边自己加几个字（12-28 公众号真页面：每张多 4 个）：多出来的紧挨着这张图、别处一个字没动，就算放对 */
+  const right = (n, was, at) => { const more = n.t.length - was.t.length; return n.out.length === was.out.length + 1 && more >= 0 && more <= 40 && n.t.slice(0, at) === was.t.slice(0, at) && n.t.slice(at + more) === was.t.slice(at) && n.out[0].at >= at && n.out[0].at <= at + more; };
+  /** 加的字是能看见、会跟着发出去的那种才要提醒 */
+  const loose = x => { const w = document.createTreeWalker(S.body(), NodeFilter.SHOW_TEXT); while (x && w.nextNode()) { const n = w.currentNode, e = n.parentElement; if (norm(n.data) === x && !e.closest('[contenteditable=false]')?.closest('.ProseMirror') && seen(e)) return true; } return false; };
   const undo = async was => { for (let k = 0; k < 8; k++) { const n = state(); if (n.t === was.t && n.out.length === was.out.length) return true; key(S.body(), 'z', 90); await wait(250); } return false; };
   /** 传是传上去了，放错了地方：撤掉，把传好的那张贴到该在的位置 */
   async function move(now, was, at) {
     const old = new Set(was.out.map(o => o.src)), mine = now.out.filter(o => !old.has(o.src)), g = mine.find(o => o.up) || (mine.length && await until(() => state().out.find(o => !old.has(o.src) && o.up), 30));
-    const where = `该在第 ${at} 个字后面，落在 ${mine.map(o => o.at).join('、') || '别处'}${now.t === was.t ? '' : `，字数从 ${was.t.length} 变成 ${now.t.length}`}`, img = g && `<p><img src="${g.src.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></p>`;
+    const where = `该在第 ${at} 个字后面，落在 ${mine.map(o => o.at).join('、') || '别处'}${now.t === was.t ? '' : `，字数从 ${was.t.length} 变成 ${now.t.length}${now.t.length > was.t.length && now.t.length - was.t.length <= 40 && now.t.startsWith(was.t.slice(0, at)) ? `，多了「${now.t.slice(at, at + now.t.length - was.t.length)}」` : ''}`}`, img = g && `<p><img src="${g.src.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></p>`;
     const no = more => { const e = new Error('图没落在该在的位置'); e.note = where + more; return e; };
     if (!await undo(was)) throw no('，撤不回去'); if (!img || site !== 'wechat') throw no('');
-    caret(at); await wait(250); if (at) { key2(S.body(), 'Enter', 13); await wait(150); } paste(S.body(), img, '');
+    await caret(at); await wait(150); if (at) { key2(S.body(), 'Enter', 13); await wait(150); } paste(S.body(), img, '');
     const n = await settle(was, at); halt(); guard(); if (n && right(n, was, at)) return n;
     const again = n ? n.out.map(o => o.at).slice(0, 3).join('、') : '没贴上'; await undo(was); throw no(`；挪过去又落在 ${again}`);
   }
@@ -123,13 +137,13 @@
       const pic = await call('pic', { id, site, n: i }), f = new File([Uint8Array.from(atob(pic.url.slice(pic.url.indexOf(',') + 1)), c => c.charCodeAt(0))], pic.name, { type: pic.url.slice(5, pic.url.indexOf(';')) });
       await until(() => state().out.length === p.images.length - 1 - i, 6);   // 上一张的占位图撤得慢，别把它数进来
       const was = state(); if (was.t.slice(0, g.at) !== want.slice(0, g.at)) throw new Error('放图的时候正文变了，先别动这一页');
-      caret(g.at); await wait(250);
-      await S.put(f, (t, you) => say(you ? t : `放图 ${p.images.length - i} / ${p.images.length}`, you));
-      const now = await settle(was, g.at); halt(); guard();
+      await caret(g.at); await wait(150);
+      mid = true; let now; try { await S.put(f, (t, you) => say(you ? t : `放图 ${p.images.length - i} / ${p.images.length}`, you));
+      mid = true; now = await settle(was, g.at); } finally { mid = false; } guard();
       if (!now) throw new Error(`第 ${i + 1} 张图一分钟没传上去`);
       if (!right(now, was, g.at)) await move(now, was, g.at).catch(e => { if (e.note) e.message = `第 ${i + 1} 张${e.message}`; throw e; });
-      if (!await until(() => { const o = state().out[0]; return o?.up && o.ok; }, 15)) warn.push(`第 ${i + 1} 张图可能还没传完，存草稿前看一眼`);
-      s = state();
+      halt(); if (!await until(() => { const o = state().out[0]; return o?.up && o.ok; }, 15)) warn.push(`第 ${i + 1} 张图可能还没传完，存草稿前看一眼`);
+      s = state(); const more = s.t.slice(g.at, g.at + s.t.length - was.t.length); if (more && !warn.some(w => w.includes(`「${more}」`)) && loose(more)) warn.push(`平台在图旁边加了「${more}」，看一眼要不要删`);
     }
     if (!same(p, state())) throw new Error('填完核对没过：图或者字的位置不对');
     if (site === 'wechat') for (const b of p.blocks) if (b.lv) { const e = qa('*', S.body()).filter(e => norm(e.textContent) === b.t).pop(); if (!e || Math.round(parseFloat(getComputedStyle(e).fontSize)) !== (b.lv === 2 ? 20 : 17)) { warn.push('有的小标题样子不对，看一眼'); break; } }
