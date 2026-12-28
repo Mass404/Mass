@@ -31,6 +31,17 @@ function pieceOf(w) {
   return { text: last?.text || '', by: last?.who || '', writer, hash: last?.ref.hash || '', version: subs.length, at: last?.at || '', approved: st.approved, stage, links, unsure: st.unsure, cleaned };
 }
 
+/** 这件事现在等谁。记着的 waiting 只在派活、交回时改：助理派的活交回来记的是等助理，可是下一步轮到用户、稿子没审完，都是等用户
+ * （12-28：黑话 #03 的结果看过一眼，整件就从「现在」里没了）。step：现在这一步的状态。返回 { waiting, piece }，piece 是要用户动的稿子到哪一步了 */
+function waitsFor(w, step) {
+  if (w.status === 'done' || w.stage === '搁置') return { waiting: '', piece: '' };
+  if (['doing', 'ask'].includes(step)) return { waiting: w.waiting || '', piece: '' };
+  const ev = w.events || [], stage = isPiece(w) ? pieceOf(w).stage : '';
+  const mine = ev.findLastIndex(e => e.who === '你' && e.ref && 'approved' in e.ref), sent = ev.slice(mine + 1).some(e => e.kind === '派活');
+  const piece = stage === '待你审' || (['已通过', '打回了'].includes(stage) && !sent) ? stage : '';
+  return { waiting: piece || step === 'you' ? '你' : w.waiting || '', piece };
+}
+
 // ---------------------------------------------------------------- 审稿桌（12-21 用户定）：换标题、按大纲改稿
 // 改稿时没动到的小节由这里原样拼回去，不经过 AI；AI 交回来的也只收允许它动的那几节。
 const HEAD = /^#{2,4}\s+(.+?)\s*$/;
@@ -229,4 +240,4 @@ async function archive({ dir, transport, works, device = '' }) {
   throw new Error('推不上去：另一台一直在推，过会儿再试');
 }
 
-module.exports = { REPO, isPiece, pieceOf, fileOf, render, mediaDir, unsent, finished, sweep, archive, safe, split, join, outlineOf, withTitle, plan, rewritePrompt, parseSections, applyPlan, titlesPrompt, parseTitles, outlinePrompt, parseOutline, versionsOf, draftOutline };
+module.exports = { REPO, isPiece, pieceOf, waitsFor, fileOf, render, mediaDir, unsent, finished, sweep, archive, safe, split, join, outlineOf, withTitle, plan, rewritePrompt, parseSections, applyPlan, titlesPrompt, parseTitles, outlinePrompt, parseOutline, versionsOf, draftOutline };

@@ -93,7 +93,7 @@ function view(w) {
       }
     }
     if (e.kind === '返工' && !key) { const s = steps.findLast(x => x.state === 'check' || x.state === 'done'); if (s) s.state = 'redo'; }
-    if (e.kind === '答' && r.approved) for (const s of steps) if (s.kind === 'review' && s.who === ME && !ENDED.has(s.state)) s.state = 'done';
+    if (e.kind === '答' && r.approved) for (const s of steps) if (s.who === ME && !ENDED.has(s.state) && (s.kind === 'review' || (!s.kind && s === steps.find(x => !ENDED.has(x.state))))) s.state = 'done';   // 助理自己列的步骤没写是哪种：轮到用户的那一步就是审稿
     if (e.kind === '动手' && r.platform && (r.url || r.sent)) for (const s of steps) if (s.kind === 'publish' && s.platform === r.platform) s.state = 'done';
     if (e.kind === '完成') for (const s of steps) if (!ENDED.has(s.state)) s.state = s.rounds || s.state === 'you' ? 'done' : 'skip'; else if (s.state === 'check') s.state = 'done';
   }

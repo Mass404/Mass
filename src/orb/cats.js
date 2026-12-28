@@ -59,11 +59,14 @@ window.OrbCats = ui => {
       ...base, top: [run.bot, run.queued ? '在排队' : did(run.at), !run.queued && s.usual ? (Date.now() - new Date(run.at) > s.usual.late ? '比平常久' : usual(s.usual)) : ''], state: s.of > 1 ? `${s.n} / ${s.of}` : '', more: s.text === w.title ? '' : s.text, fresh: true,
       load: async it => { it.more = await lastStep(run) || it.more; }, acts: [act('停', run.stop)], go: async () => livePage(w.title, run, big, () => { const x = D.now.open.find(y => y.id === w.id); return x && workItem(x).go(); }),
     };
+    const look = act('看稿子', async () => { await call(api.reader('open', { work: w.id })); ui.shut(); return 'stay'; }, w.piece !== '已通过');
+    // 稿子等你审、等你说去配图：看过几遍都还在，点了才走
+    const draft = w.waiting === '你' && ['待你审', '已通过'].includes(w.piece) && [...(w.piece === '已通过' ? [act('去配图', async () => { toast(`交给${await call(api.pieceToEditor(w.projectId, w.id))}了`); }, true)] : []), look, shut(w)];
     const over = !s || state === 'done';   // 每一步都过了，就差整件收掉
     return {
-      ...base, top: [s?.who || w.projectName, s?.who && w.projectName, w.lastEventAt && ago(w.lastEventAt)], state: STATE[state] || (over && w.waiting === '你' ? '都做完了' : ''),
+      ...base, top: [s?.who || w.projectName, s?.who && w.projectName, w.lastEventAt && ago(w.lastEventAt)], state: draft ? w.piece : STATE[state] || (over && w.waiting === '你' ? '都做完了' : ''),
       load: async it => { it.more = first((await detail(w)).v.now?.out); },
-      acts: [...(w.waiting !== '你' ? [] : state === 'check' ? [act('没问题', step(x => call(api.stepPlan(w.id, { op: 'ok', ids: [x.id] }))), true), act('重做', step(x => call(api.stepGo(w.id, x.id))))] : state === 'you' ? [act('做好了', step(x => call(api.stepPlan(w.id, { op: 'ok', ids: [x.id] }))), true)] : ['broke', 'redo'].includes(state) ? [act('重派', step(x => call(api.stepGo(w.id, x.id))), true)] : !over ? [] : D.projects.find(p => p.id === w.projectId)?.room === 'editorial' ? [act('看稿子', async () => { await call(api.reader('open', { work: w.id })); ui.shut(); return 'stay'; }, true)] : [shut(w, true)]), ...(over && w.waiting === '你' || ['doing', 'ask'].includes(state) ? [] : [shut(w)])],
+      acts: draft || [...(w.waiting !== '你' ? [] : state === 'check' ? [act('没问题', step(x => call(api.stepPlan(w.id, { op: 'ok', ids: [x.id] }))), true), act('重做', step(x => call(api.stepGo(w.id, x.id))))] : state === 'you' ? [act('做好了', step(x => call(api.stepPlan(w.id, { op: 'ok', ids: [x.id] }))), true)] : ['broke', 'redo'].includes(state) ? [act('重派', step(x => call(api.stepGo(w.id, x.id))), true)] : !over ? [] : D.projects.find(p => p.id === w.projectId)?.room === 'editorial' ? [look] : [shut(w, true)]), ...(over && w.waiting === '你' || ['doing', 'ask'].includes(state) ? [] : [shut(w)])],
       go: async () => {
         const x = await detail(w), n = x.v.now, piece = D.projects.find(p => p.id === w.projectId)?.room === 'editorial' ? await call(api.piece(w.projectId, w.id)).catch(() => null) : null;
         const page = { title: w.title, sub: [w.projectName, n && `${n.who || '没定人'} ${STATE[n.state] || ''}`].filter(Boolean).join('，'), text: n?.out || n?.text || first(x.events[0]?.text) || '还没有内容', big, ask: '说一句，或者改要求', send: t => call(api.roomSay(w.projectId, w.id, t)) };

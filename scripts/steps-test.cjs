@@ -17,6 +17,9 @@ try {
   w.events.push(ev('交回', '编辑', { job: 'j1' }, { status: 'failed' })); ok(S.view(w).state === 'you' || S.view(w).steps[2].state === 'broke', '断了就是断了');
   w.events.push(ev('派活', '主管', { job: 'j2', bot: '编辑' }), ev('交回', '编辑', { job: 'j2' }, { status: 'done' })); ok(S.view(w).steps[2].rounds === 2 && S.view(w).now.id === 'd', '重派还是这一步，第二轮');
   w.events.push(ev('动手', '编辑', { platform: 'X', url: 'u' })); ok(S.view(w).steps[3].state === 'done', '有链接，点发布自己好');
+  // 助理自己列的步骤没写是哪种：轮到用户的那一步就是审稿，后面的不动
+  const own = { status: 'open', events: [ev('步骤', '助理', { op: 'set', steps: [{ id: 'a', text: '写', who: '主笔' }, { id: 'b', text: '用户审稿', who: '你' }, { id: 'c', text: '配图', who: '编辑' }, { id: 'd', text: '发', who: '你' }] }), ev('步骤', '助理', { op: 'ok', ids: ['a'] })] };
+  ok(S.view(own).state === 'you', '轮到你审'); own.events.push(ev('答', '你', { approved: 'h' })); ok(st(own) === '写:done 用户审稿:done 配图:todo 发:todo', '没写是哪种的审稿步骤，通过了也自己好');
   // 旧的事：没列步骤也看得出来
   const old = { status: 'open', events: [ev('提出', '你'), ev('派活', '你', { run: '1', bot: '老克' }, { text: '用户原话：「修登录」。先查' }), ev('交回', '老克', { run: '1' }), ev('派活', '你', { run: '2', bot: '老克' }), ev('交回', '老克', { run: '2' }), ev('派活', '你', { run: '3', bot: '编辑' })] };
   v = S.view(old); ok(v.steps.length === 2 && v.steps[0].rounds === 2 && v.steps[0].text === '修登录' && v.now.who === '编辑', '同一个人返工算一步');

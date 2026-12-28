@@ -82,7 +82,7 @@ function page(over = {}) {
   const mass = new Proxy({}, { get: (_t, k) => async (...a) => { calls.push([k, ...a]); const v = reply[k] ? reply[k](...a) : data[k]; return v instanceof Error ? { ok: false, error: v.message } : { ok: true, value: v ?? true }; } }), clip = [];
   const box = { window: { mass }, navigator: { clipboard: { writeText: async x => { clip.push(x); } } }, console, Date, Math, JSON, Map, Set, Promise, Object, String, Number, Error };
   for (const f of ['talk', 'cats']) vm.runInNewContext(fs.readFileSync(path.join(__dirname, `../src/orb/${f}.js`), 'utf8'), box);
-  return { o: box.window.OrbCats({ refresh() {}, show() {}, big() {}, toast: x => said.push(x), open: x => opened.push(x), swap: x => opened.push(x) }), calls, said, opened, clip, data };
+  return { o: box.window.OrbCats({ refresh() {}, show() {}, shut() {}, big() {}, toast: x => said.push(x), open: x => opened.push(x), swap: x => opened.push(x) }), calls, said, opened, clip, data };
 }
 async function cats() {
   const x = page(), { o } = x; await o.team(); await o.full(); const of = k => o.CATS.find(c => c.key === k), items = of('now').items();
@@ -126,6 +126,9 @@ async function cats() {
   const st = (state, waiting = '你') => { x.data.now = { ...x.data.now, open: [{ projectId: 'p1', projectName: 'Mass', id: 'wx', title: '断了的活', waiting, lastEventAt: new Date().toISOString(), idle: false, s: { state, who: '小桔', n: 1, of: 1 } }] }; }, acts = async (...a) => { st(...a); await o.full(); return of('now').items().find(i => i.id === 'w:wx')?.acts; };
   ok('只有「现在」会亮起来叫人', o.CATS.filter(c => c.call).map(c => c.key).join() === 'now');
   const broke = await acts('broke'); ok('断了的：重派、收掉', broke.map(a => a.t).join() === '重派,收掉'); const c0 = x.calls.filter(c => c[0] === 'doneWork').length; await broke[1].fn(); ok('收掉的是那一件', x.calls.filter(c => c[0] === 'doneWork').length === c0 + 1 && x.calls.some(c => c[0] === 'doneWork' && c[2] === 'wx'));
+  const paper = async piece => { st('you'); x.data.now.open[0].piece = piece; await o.full(); return of('now').items().find(i => i.id === 'w:wx'); };
+  const p1 = await paper('待你审'); await p1.acts[0].fn(); ok('稿子等你审：看稿子、收掉，不给「做好了」', p1.state === '待你审' && p1.acts.map(a => a.t).join() === '看稿子,收掉' && x.calls.some(c => c[0] === 'reader' && c[1] === 'open' && c[2].work === 'wx'));
+  const p2 = await paper('已通过'); await p2.acts[0].fn(); ok('通过了还没配图：一点就去配图', p2.acts.map(a => a.t).join() === '去配图,看稿子,收掉' && x.calls.some(c => c[0] === 'pieceToEditor' && c[2] === 'wx'));
   ok('待检查的也能收掉', (await acts('check')).at(-1).t === '收掉');
   ok('不等你、也没人在做的（停着、搁置、等外面 agent）不摆在现在里', !(await acts('broke', 'Claude Code')) && !(await acts('broke', '')) && !(await acts('todo', '')) && o.count() === 1);
   ok('在做的、在问的不给收', !(await acts('doing')).some(a => a.t === '收掉') && !(await acts('ask')).some(a => a.t === '收掉'));

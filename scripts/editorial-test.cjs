@@ -147,6 +147,17 @@ ok('起大纲的回答：带图、不带图、表头线', JSON.stringify(ed.pars
     ok('只清用户点了做完、过了十分钟、没人在做的', gone.join() === 'mine' && left === 'again,agent,botdone,busy,fresh,nobody', gone + ' | ' + left);
     ok('没有素材目录也不报错', ed.sweep(path.join(tmp, '没有'), { works }).length === 0);
   }
+  // 现在等谁（12-28：#03 的结果看过一眼，整件就从「现在」里没了）
+  {
+    const who = (events, step, more = {}) => { const v = ed.waitsFor({ status: 'open', waiting: '助理', events, ...more }, step); return `${v.waiting},${v.piece}`; };
+    const sub = { kind: '提交', who: '助理', text: '# 甲', ref: { hash: 'h1' } }, ok1 = { kind: '答', who: '你', ref: { approved: 'h1' } }, back = { kind: '返工', who: '你', text: '改', ref: { approved: '' } }, go = { kind: '派活', who: '你', ref: { run: 'r' } };
+    ok('助理派的活交回了、稿子没审：等你', who([go, sub], 'you') === '你,待你审' && who([go, sub], 'check') === '你,待你审' && who([sub], undefined) === '你,待你审', who([go, sub], 'you'));
+    ok('通过了还没去配图：等你；派出去了就不等', who([go, sub, ok1], 'todo') === '你,已通过' && who([sub, ok1, go], 'check') === '助理,', who([sub, ok1, go], 'check'));
+    ok('打回了没派出去：等你；派了就不等', who([go, sub, back], 'redo') === '你,打回了' && who([sub, back, go], 'broke') === '助理,');
+    ok('有人在做、在问：照原来的', who([go, sub], 'doing') === '助理,' && who([go, sub], 'ask') === '助理,');
+    ok('不是稿子：轮到你的等你，别的照原来的', who([go], 'you') === '你,' && who([go], 'check') === '助理,');
+    ok('搁置的、做完的：谁也不等', who([sub], 'you', { stage: '搁置' }) === ',' && who([sub], 'you', { status: 'done' }) === ',');
+  }
   // 还有哪几处没发
   {
     const post = p => ({ kind: '动手', who: '编辑', text: p + ' 已发布', ref: { platform: p, url: 'https://x/' + p } });
