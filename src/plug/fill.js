@@ -14,6 +14,7 @@
   const give = (input, f) => { input.files = files(f).files; input.dispatchEvent(new Event('change', { bubbles: true })); };
   const paste = (e, html, text, f) => { const d = f ? files(f) : new DataTransfer(); if (html) d.setData('text/html', html); if (text) d.setData('text/plain', text); e.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); };
   const key = (e, k, code) => !e.dispatchEvent(new KeyboardEvent('keydown', { key: k, code: `Key${k.toUpperCase()}`, keyCode: code, ctrlKey: true, bubbles: true, cancelable: true }));
+  const key2 = (e, k, code) => e.dispatchEvent(new KeyboardEvent('keydown', { key: k, code: k, keyCode: code, bubbles: true, cancelable: true }));
   /** 选中整块。落在第一段里面会冲掉开头几个字，要从第一段前面选到最后一段后面 */
   const all = e => { e.focus(); const r = document.createRange(); if (e.firstElementChild) { r.setStartBefore(e.firstElementChild); r.setEndAfter(e.lastElementChild); } else r.selectNodeContents(e); const s = getSelection(); s.removeAllRanges(); s.addRange(r); };
   const tap = e => { const r = e.getBoundingClientRect(), o = { bubbles: true, cancelable: true, view: window, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, button: 0 }; for (const [T, t] of [[PointerEvent, 'pointerdown'], [MouseEvent, 'mousedown'], [PointerEvent, 'pointerup'], [MouseEvent, 'mouseup']]) e.dispatchEvent(new T(t, o)); e.click(); };
@@ -69,7 +70,7 @@
     const body = S.body(); if (!body) throw new Error('这一页没有正文框：先打开写文章的页');
     const pic = i => !i.closest(CARD) && !i.classList.contains('ProseMirror-separator') && i.getBoundingClientRect().width > 40, off = e => { const x = S.skip && e?.closest('[contenteditable=false]'); return x && !x.contains(body); };
     const w = document.createTreeWalker(body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT), out = []; let t = '';
-    while (w.nextNode()) { const n = w.currentNode; if (n.nodeType === 3) { if (!off(n.parentElement)) t += norm(n.data); } else if (n.tagName === 'IMG' && pic(n)) out.push({ at: t.length, ok: n.complete && n.naturalWidth > 0, up: !/^(blob|data):/.test(n.src) }); }
+    while (w.nextNode()) { const n = w.currentNode; if (n.nodeType === 3) { if (!off(n.parentElement)) t += norm(n.data); } else if (n.tagName === 'IMG' && pic(n) && !(out.at(-1)?.at === t.length && out.at(-1).src === n.src)) out.push({ at: t.length, src: n.src, e: n, ok: n.complete && n.naturalWidth > 0, up: !/^(blob|data):/.test(n.src) }); }
     return { t, out };
   }
   /** 光标放到第 at 个字后面；0 = 最前面 */
@@ -83,6 +84,20 @@
       const r = document.createRange(); r.setStart(x, i); r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r); return;
     }
     throw new Error('找不到放图的位置');
+  }
+  /** 放图以后等页面定下来：位置对了、稳了半秒就认；不对的先别急着判，等它一秒多不再变（有的平台先放占位的，传完再换） */
+  const settle = (was, at) => { let last = '', since = 0; const t0 = Date.now(); return until(() => { const n = state(), k = `${n.t.length} ${n.out.map(o => o.at + o.src).join()}`; if (n.out.length <= was.out.length || (Date.now() - t0 < 20e3 && !n.out.every(o => o.ok))) return null; if (k !== last) { last = k; since = Date.now(); } return Date.now() - since > (right(n, was, at) ? 450 : 1400) && n; }, 60); };
+  const right = (n, was, at) => n.out.length === was.out.length + 1 && n.out[0].at === at && n.t === was.t;
+  const undo = async was => { for (let k = 0; k < 8; k++) { const n = state(); if (n.t === was.t && n.out.length === was.out.length) return true; key(S.body(), 'z', 90); await wait(250); } return false; };
+  /** 传是传上去了，放错了地方：撤掉，把传好的那张贴到该在的位置 */
+  async function move(now, was, at) {
+    const old = new Set(was.out.map(o => o.src)), mine = now.out.filter(o => !old.has(o.src)), g = mine.find(o => o.up) || (mine.length && await until(() => state().out.find(o => !old.has(o.src) && o.up), 30));
+    const where = `该在第 ${at} 个字后面，落在 ${mine.map(o => o.at).join('、') || '别处'}${now.t === was.t ? '' : `，字数从 ${was.t.length} 变成 ${now.t.length}`}`, img = g && `<p><img src="${g.src.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></p>`;
+    const no = more => { const e = new Error('图没落在该在的位置'); e.note = where + more; return e; };
+    if (!await undo(was)) throw no('，撤不回去'); if (!img || site !== 'wechat') throw no('');
+    caret(at); await wait(250); if (at) { key2(S.body(), 'Enter', 13); await wait(150); } paste(S.body(), img, '');
+    const n = await settle(was, at); halt(); guard(); if (n && right(n, was, at)) return n;
+    const again = n ? n.out.map(o => o.at).slice(0, 3).join('、') : '没贴上'; await undo(was); throw no(`；挪过去又落在 ${again}`);
   }
   const diff = (a, b) => { let k = 0; while (k < a.length && a[k] === b[k]) k++; return `稿子「${a.slice(Math.max(0, k - 6), k + 14)}」，网页「${b.slice(Math.max(0, k - 6), k + 14)}」`; };
   /** 网页上放好的图各是稿子里第几张：位置一样的按顺序对。平台给图加的说明最多 40 个字，算进去也认 */
@@ -106,13 +121,14 @@
     for (let i = p.images.length - 1 - s.out.length; i >= 0; i--) {
       halt(); guard(); const g = p.images[i]; say(`放图 ${p.images.length - i} / ${p.images.length}`);
       const pic = await call('pic', { id, site, n: i }), f = new File([Uint8Array.from(atob(pic.url.slice(pic.url.indexOf(',') + 1)), c => c.charCodeAt(0))], pic.name, { type: pic.url.slice(5, pic.url.indexOf(';')) });
+      await until(() => state().out.length === p.images.length - 1 - i, 6);   // 上一张的占位图撤得慢，别把它数进来
       const was = state(); if (was.t.slice(0, g.at) !== want.slice(0, g.at)) throw new Error('放图的时候正文变了，先别动这一页');
       caret(g.at); await wait(250);
       await S.put(f, (t, you) => say(you ? t : `放图 ${p.images.length - i} / ${p.images.length}`, you));
-      const now = await until(() => { const n = state(); return n.out.length > was.out.length && n.out.every(o => o.ok) && n; }, 60); halt(); guard();
+      const now = await settle(was, g.at); halt(); guard();
       if (!now) throw new Error(`第 ${i + 1} 张图一分钟没传上去`);
-      if (now.out.length !== was.out.length + 1 || now.out[0].at !== g.at) { key(S.body(), 'z', 90); throw new Error(`第 ${i + 1} 张图没落在该在的位置`); }
-      if (!await until(() => state().out[0]?.up, 30)) warn.push(`第 ${i + 1} 张图可能还没传完，存草稿前看一眼`);
+      if (!right(now, was, g.at)) await move(now, was, g.at).catch(e => { if (e.note) e.message = `第 ${i + 1} 张${e.message}`; throw e; });
+      if (!await until(() => { const o = state().out[0]; return o?.up && o.ok; }, 15)) warn.push(`第 ${i + 1} 张图可能还没传完，存草稿前看一眼`);
       s = state();
     }
     if (!same(p, state())) throw new Error('填完核对没过：图或者字的位置不对');
@@ -149,7 +165,7 @@ main{overflow:auto;scrollbar-width:none}main::-webkit-scrollbar{display:none}
   let busy = false, tick = 0;
   const show = (you, ...kids) => { clearInterval(tick); panel.classList.toggle('you', !!you); const l = kids.filter(Boolean), b = l.at(-1)?.foot ? l.pop().foot : []; main.replaceChildren(...l); foot.replaceChildren(...b); };
   const row = (...b) => ({ foot: b.filter(Boolean) });   // 按钮留在底下，不跟着滚
-  const oops = (e, again) => show(true, el('div', 'big', e.message), row(again && btn('接着填', again, 'm'), btn('换一篇', list)));
+  const oops = (e, again) => show(true, el('div', 'big', e.message), e.note && el('div', 'mute', e.note), row(again && btn('接着填', again, 'm'), btn('换一篇', list)));
   head.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; const r = panel.getBoundingClientRect(), dx = e.clientX - r.x, dy = e.clientY - r.y; head.setPointerCapture(e.pointerId); const move = m => Object.assign(panel.style, { left: `${Math.min(innerWidth - 80, Math.max(80 - r.width, m.clientX - dx))}px`, top: `${Math.min(innerHeight - 50, Math.max(0, m.clientY - dy))}px`, right: 'auto', bottom: 'auto' }); head.addEventListener('pointermove', move); head.addEventListener('pointerup', () => head.removeEventListener('pointermove', move), { once: true }); });
 
   async function list() {
