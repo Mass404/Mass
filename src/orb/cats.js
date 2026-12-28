@@ -195,8 +195,10 @@ window.OrbCats = ui => {
 
   const CATS = [
     { key: 'now', ico: 0xE945, name: '现在', n: count, call: true, none: '没有要你处理的', items: () => {
-      const m = mine(), busy = D.now.open.filter(w => w.s?.state === 'doing' && !m.includes(w)), asked = new Set(asks().map(r => r.work?.id)), rest = D.now.open.filter(w => !w.idle && !m.includes(w) && !busy.includes(w) && !asked.has(w.id)), on = new Set(busy.map(w => w.s.key));
-      return [...asks().map(runItem), ...m.map(workItem), ...busy.map(workItem), ...D.now.loose.filter(r => !on.has(r.id)).map(doingItem), ...rest.map(workItem)];
+      // 只有等你的和真在做的。停着的、搁置的、等外面 agent 的不摆（12-27 用户：「怎么还有这么多东西要我确认的」），在各自项目里看得到
+      const m = mine(), has = new Set([...asks(), ...m].map(x => x.work?.id || x.id)), runs = new Set([...D.now.stops.map(r => r.work), ...D.now.away.map(j => j.work?.id)]);
+      const busy = D.now.open.filter(w => !has.has(w.id) && (w.s?.state === 'doing' || runs.has(w.id))), on = new Set(busy.map(w => w.s?.key));
+      return [...asks().map(runItem), ...m.map(workItem), ...busy.map(workItem), ...D.now.loose.filter(r => !on.has(r.id)).map(doingItem)];
     } },
     { key: 'cal', ico: 0xE787, badge: () => (D.cal && wait().length ? gap(wait()[0].date).replace(' 天后', '天') : ''), name: '日历', n: () => (D.cal && wait().length ? gap(wait()[0].date) : ''), items: () => [...wait().map(calItem), { id: 'c:+', top: [], text: '记一条', ico: 0xE710, acts: [act('写', () => { ui.open(calForm()); return 'stay'; })] }] },
     { key: 'proj', ico: 0xE8B7, name: '项目', n: () => '', items: () => [...D.projects.filter(p => !ROOMS.has(p.room)).map(projItem), { id: 'repos', top: [], ico: 0xE943, text: '代码仓库', more: '', level: reposLevel }] },
@@ -204,8 +206,8 @@ window.OrbCats = ui => {
       { id: 'perm', ico: 0xE72E, top: [], text: '权限', more: '不能碰的文件夹、不再问的事', level: permLevel }] },
     { key: 'say', ico: 0xE8BD, name: '说', n: () => '' },
     { key: 'box', ico: 0xE90F, name: '工具', n: () => '', none: '工具箱是空的', load: () => Promise.all([fresh('toolbox'), fresh('ais').catch(() => {})]), items: () => [...(D.ais ? [(n => ({ id: 'k:ais', tail: n, big: { n, a: '家能用', b: '' }, top: [], text: 'AI', more: D.ais.items.filter(e => e.tone === 'ok').slice(0, 3).map(e => e.name).join('、'), level: aiLevel }))(D.ais.items.filter(e => e.tone === 'ok').length)] : []), ...(D.box?.plugins?.length ? [{ id: 'k:plugins', tail: D.box.plugins.length, big: { n: D.box.plugins.length, a: '个', b: '' }, top: [], text: '我们的插件', more: D.box.plugins.slice(0, 3).map(x => x.name).join('、'), level: () => ({ name: '插件', source: () => (D.box?.plugins || []).map(plugItem), load: () => fresh('toolbox') }) }] : []), ...(D.box?.kinds || []).map(k => ({ k, l: D.box.items.filter(x => x.kind === k) })).filter(x => x.l.length).map(({ k, l }) => ({ id: `k:${k}`, tail: l.length, big: { n: l.length, a: '样', b: '' }, top: [], text: k, more: l.slice(0, 3).map(x => x.name).join('、'), level: () => ({ name: k, items: l.map(toolItem) }) }))] },
-    { key: 'rel', ico: 0xE789, name: '发行', n: () => (D.rel?.advice || []).filter(x => x.status === '等你定').length || '', call: true, items: relItems },
-    { key: 'brain', ico: 0xE82D, name: '记忆', n: () => D.cards.length || '', call: true, items: () => [...D.cards.map(cardItem), { id: 'k:made', top: [], ico: 0xE82D, text: '最近记下的', more: '', level: madeLevel }] },
+    { key: 'rel', ico: 0xE789, name: '发行', n: () => (D.rel?.advice || []).filter(x => x.status === '等你定').length || '', items: relItems },
+    { key: 'brain', ico: 0xE82D, name: '记忆', n: () => D.cards.length || '', items: () => [...D.cards.map(cardItem), { id: 'k:made', top: [], ico: 0xE82D, text: '最近记下的', more: '', level: madeLevel }] },
   ];
   return { D, CATS, T, call, first, face, lookOf, jobs, did, count, working, light, full, team, stale, when, live: id => { const run = runOf(id); return run && livePage(jobs().find(j => j.id === id)?.title || '在做', run, null, () => null); } };
 };

@@ -2593,7 +2593,7 @@ function nowData() {
     for (const w of projects.works(d, p.id)) {
       const events = w.events || [];
       const base = { projectId: p.id, projectName: p.name, id: w.id, title: w.title };
-      if (w.status !== 'done') { open.push({ ...base, waiting: w.waiting || '', lastEventAt: events[events.length - 1]?.at || w.updatedAt, idle: steps.idle(w), s: nowStep(w, alive) }); continue; }
+      if (w.status !== 'done') { open.push({ ...base, waiting: w.stage === '搁置' ? '' : w.waiting || '', lastEventAt: events[events.length - 1]?.at || w.updatedAt, idle: steps.idle(w), s: nowStep(w, alive) }); continue; }
       const fin = events.findLast(e => e.kind === '完成');
       if (!isToday(fin?.at)) continue;
       const back = events.filter(e => e.kind === '交回');

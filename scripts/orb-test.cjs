@@ -123,9 +123,11 @@ async function cats() {
   x.data.brainBrowse = { items: [{ ...E1, kind: '经验', createdAt: '2026-12-01T00:00:00Z' }, { ...E2, kind: '经验', createdAt: '2026-12-20T00:00:00Z' }] }; const made = mem.at(-1).level(); await made.load(); const list = made.source();
   ok('最近记下的：新的在前，不想要能去掉', list.map(i => i.id).join() === 'e:e2,e:e1'); await list[0].acts[0].fn(); ok('去掉的是那一条', x.calls.some(c => c[0] === 'brainReject' && c[1] === 'e2'));
   // 断了的活：能重派也能收掉；在等外面 agent 的也能收掉，在做的、在问的不给
-  const st = (state, waiting = '你') => { x.data.now = { ...x.data.now, open: [{ projectId: 'p1', projectName: 'Mass', id: 'wx', title: '断了的活', waiting, lastEventAt: new Date().toISOString(), idle: false, s: { state, who: '小桔', n: 1, of: 1 } }] }; }, acts = async (...a) => { st(...a); await o.full(); return of('now').items().find(i => i.id === 'w:wx').acts; };
+  const st = (state, waiting = '你') => { x.data.now = { ...x.data.now, open: [{ projectId: 'p1', projectName: 'Mass', id: 'wx', title: '断了的活', waiting, lastEventAt: new Date().toISOString(), idle: false, s: { state, who: '小桔', n: 1, of: 1 } }] }; }, acts = async (...a) => { st(...a); await o.full(); return of('now').items().find(i => i.id === 'w:wx')?.acts; };
+  ok('只有「现在」会亮起来叫人', o.CATS.filter(c => c.call).map(c => c.key).join() === 'now');
   const broke = await acts('broke'); ok('断了的：重派、收掉', broke.map(a => a.t).join() === '重派,收掉'); const c0 = x.calls.filter(c => c[0] === 'doneWork').length; await broke[1].fn(); ok('收掉的是那一件', x.calls.filter(c => c[0] === 'doneWork').length === c0 + 1 && x.calls.some(c => c[0] === 'doneWork' && c[2] === 'wx'));
-  ok('待检查的、等外面 agent 的也能收掉', (await acts('check')).at(-1).t === '收掉' && (await acts('broke', 'Claude Code')).map(a => a.t).join() === '收掉');
+  ok('待检查的也能收掉', (await acts('check')).at(-1).t === '收掉');
+  ok('不等你、也没人在做的（停着、搁置、等外面 agent）不摆在现在里', !(await acts('broke', 'Claude Code')) && !(await acts('broke', '')) && !(await acts('todo', '')) && o.count() === 1);
   ok('在做的、在问的不给收', !(await acts('doing')).some(a => a.t === '收掉') && !(await acts('ask')).some(a => a.t === '收掉'));
 }
 /** 一个 bot 一整段对话：以前的、活、问题、这次的按时间排；三种状态 */
