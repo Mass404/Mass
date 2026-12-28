@@ -281,12 +281,13 @@ const submits = w => (w.events || []).filter(e => e.kind === '提交' && e.ref?.
 /**
  * 用户回答一个问题时顺带记的放行：只有在这件事上有提交、且回答是「通过 / 全通过」才放行。
  * approved = 当时最新一条提交的指纹；approvedAll = 当时所有提交的指纹（一批互动一次放行）。
- * 其他回答记 approved 为空串，把更早的放行作废。
+ * 其他回答记 approved 为空串，把更早的放行作废；但答的是没交过稿的帮手（helper：画图、排版……）就和稿子无关，不碰放行。
  */
-function approvalRef(work, answer) {
+function approvalRef(work, answer, helper = '') {
   const subs = submits(work);
   if (!subs.length) return {};
   const ok = /^(全)?通过$/.test(String(answer || '').trim());
+  if (!ok && helper && !subs.some(e => e.who === helper)) return {};
   return ok ? { approved: subs[subs.length - 1].ref.hash, approvedAll: [...new Set(subs.map(e => e.ref.hash))] } : { approved: '' };
 }
 

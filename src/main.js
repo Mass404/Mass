@@ -3343,7 +3343,8 @@ function resumeRun(bot, run, { text, allowFolder, restart }) {
   return execRun(store.get(dataDir(), bot.id), run, prompt, { fresh: false });
 }
 
-function replyRun(id, runId, answer, dev = '') {
+// by：替用户回答的外面的 AI。它的话记它自己的名字，不算用户的，更不能放行稿件
+function replyRun(id, runId, answer, dev = '', by = '') {
   const remote = /^job:([a-z0-9]+):(\d+)$/.exec(String(runId));   // 另一台上的 bot 问的：答案写进那张单，那台接着做
   if (remote) {
     jobQueue.answer(remote[1], answer, Number(remote[2]));
@@ -3376,7 +3377,7 @@ function replyRun(id, runId, answer, dev = '') {
   if (active.has(id)) throw new Error('这个 bot 正在跑别的，等它跑完');
   needRun(bot, true);
   if (!run.sessionFile) throw new Error('这次运行没有记录，接不上');
-  let prompt = `用户回复：${answer}`;
+  let prompt = `${by || '用户'}回复：${answer}`;
   const permAsk = !!run.access;
   if (run.grant) { prompt = settleGrant(run.grant, answer, run); run.grant = run.access = null; }
   if (run.access) {   // 0.3.9 以前问的
@@ -3387,8 +3388,8 @@ function replyRun(id, runId, answer, dev = '') {
   if (run.work) {
     // 回答的是 bot 的提问（不是权限问题）时顺带记放行：Mass 自己算，不靠 bot
     let approval = {};
-    if (run.status === 'ask' && !permAsk) { try { approval = projects.approvalRef(projects.find(dataDir(), run.work.id).work, answer); } catch { /* 找不到事就不记 */ } }
-    logWork(run.work, { who: '你', kind: '答', text: answer, ref: { run: run.id, bot: bot.name, ...approval } }, bot.name);
+    if (run.status === 'ask' && !permAsk && !by) { try { approval = projects.approvalRef(projects.find(dataDir(), run.work.id).work, answer, /^do-(?!text)/.test(bot.id) ? bot.name : ''); } catch { /* 找不到事就不记 */ } }
+    logWork(run.work, { who: by || '你', kind: '答', text: answer, ref: { run: run.id, bot: bot.name, ...approval } }, bot.name);
   }
   if (run.work) try { const more = steps.changedSince(projects.find(dataDir(), run.work.id).work, run.updatedAt); if (more.length) prompt += `\n\n你停下来的这会儿要求变了，照新的做：\n${more.map(l => `- ${l}`).join('\n')}`; } catch { /* 找不到事就算了 */ }
   prompt = jobQueue.withReply(bot, run, prompt);   // 派到别台、已经交回的结果随回复一起送
@@ -3590,6 +3591,7 @@ async function stopTask(id) {
 handle('task:stop', id => stopTask(String(id)));
 
 /** 给正在跑的活补一句话（运行编号或单号）。界面上的「插话」和 MCP 的 task_reply 都走这里；who 空着 = 用户自己 */
+const outsider = who => (who && who !== '你' ? String(who) : '外面的 AI');   // 从 MCP 进来的回答：名字不能是「你」
 async function sayTask(id, text, who) {
   if (jobQueue.view(id)) {
     jobQueue.say(String(id), text, who);
@@ -3798,7 +3800,7 @@ const mcpApi = {
       if (['queued', 'claimed', 'running'].includes(job.status)) return sayTask(job.id, String(answer || ''), job.from || '派活的人');
       if (job.status !== 'ask') throw new Error(`这件活不在等回答（${job.status}）`);
       if (job.needsUser || perm.isAnswer(answer)) throw new Error('这一步要用户点头，只能用户自己在 Mass 里点');
-      jobQueue.answer(job.id, String(answer || ''));
+      jobQueue.answer(job.id, String(answer || ''), undefined, outsider(job.from));
       notifyChanged('');
       return { id: job.id, status: 'ask' };
     }
@@ -3806,7 +3808,7 @@ const mcpApi = {
     if (run.status === 'running') return sayTask(run.id, String(answer || ''), run.via || '派活的人');
     if (run.status !== 'ask') throw new Error(`这件活不在等回答（${run.status}）`);
     if (run.access) throw new Error('这一步要用户点头，只能用户自己在 Mass 里点');
-    replyRun(bot.id, run.id, String(answer || ''));
+    replyRun(bot.id, run.id, String(answer || ''), '', outsider(run.via));
     return { id: run.id, status: 'running' };
   },
   stop: stopTask,

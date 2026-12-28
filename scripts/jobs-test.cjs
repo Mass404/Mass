@@ -803,7 +803,10 @@ async function wakeAsk() {
 
   // ---- ask 答复时那张还没交回：这一轮结束变 remote，交回后再叫
   ({ rid, ids } = await leadRound(['报 戊'], { after: ctx => { ctx.hooks.ask('先问一句', ['好']); return '问了'; } }));
-  A.replyRun('lead', rid, '好');
+  // 外面的 AI 替用户回一句「通过」：活照样接着做，稿子不算用户通过
+  A.projects.log(DA.data, 'p1', W.id, { who: '主管', kind: '提交', text: '# 一篇稿', ref: { hash: 'h-forge' } });
+  A.mcpApi.reply(rid, '通过');
+  { const e = events().filter(x => x.kind === '答').at(-1); ok('外面的 AI 回「通过」：记它的名字，不放行稿子', e.text === '通过' && e.who !== '你' && !('approved' in e.ref) && !A.projects.pieceStatus(A.projects.find(DA.data, W.id).work).approved, JSON.stringify(e)); }
   await idle();
   ok('答复时还没交回：续跑完记 remote', runA(rid).status === 'remote' && !wakesFor(ids[0]).length && waiting() === '远程@Laptop', runA(rid).status + waiting());
   await finishOnB(ids);
@@ -1557,6 +1560,7 @@ async function askFlow() {
 
   // ---- 第二问用 task_reply 答，做完交回带文件
   await A.mcpApi.reply(id, '留');
+  { const e = events().filter(x => x.kind === '答').at(-1); ok('task_reply 的回答记它自己的名字，不算「你」', e.text === '留' && e.who !== '你' && !('approved' in e.ref), JSON.stringify(e)); }
   A.jobs.addCtl(DA.data, id, { kind: 'answer', ask: 2, text: '留' });   // 同一问两份答案同步过来
   await runToA(id);
   ok('task_reply 答第二问：续跑到 done，只续一次', stateB(id)?.state === 'done' && runsOf('Laptop', '远程') === base + 3, JSON.stringify(stateB(id)));

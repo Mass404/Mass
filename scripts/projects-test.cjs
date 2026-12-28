@@ -225,6 +225,12 @@ ok('窗口有焦点不装', !shouldAutoInstall({ ...base0, focused: true }));
   ok('通过新版又放行', ops.pieceStatus({ work: w.id }).approved === true);
   approve('搁置');
   ok('通过后又说搁置，放行作废', ops.pieceStatus({ work: w.id }).approved === false);
+  approve('通过');
+  const helped = (answer, name) => projects.log(dir, brand.id, w.id, { who: '你', kind: '答', text: answer, ref: projects.approvalRef(projects.find(dir, w.id).work, answer, name) });
+  helped('放在稿件目录就行', '画图');
+  ok('答画图的问题，不碰稿子的放行', ops.pieceStatus({ work: w.id }).approved === true);
+  helped('再改改', projects.find(dir, w.id).work.events.filter(e => e.kind === '提交').at(-1).who);
+  ok('答交稿的那个，照样作废', ops.pieceStatus({ work: w.id }).approved === false);
   // bot 和外部 agent 都不能伪造放行
   const w2 = projects.start(dir, brand.id, { title: '伪造', by: '主管' });
   bot.log({ work: w2.id, kind: '提交', text: '稿' });

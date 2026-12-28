@@ -594,7 +594,7 @@ function make(deps) {
   }
 
   /** 答那台问的第 n 问。n 不传 = 现在这一问 */
-  function answer(id, text, n) {
+  function answer(id, text, n, by = '') {
     const job = mineJob(id), d = dir();
     if (!job) throw new Error(`没有这张这台派出去的单：${id}`);
     if (isFinal(d, job.id)) throw new Error(`这件活不在等回答（${statusOf(d, job.id)}）`);
@@ -608,7 +608,7 @@ function make(deps) {
     if (t.length > ANSWER_MAX) throw new Error('回答太长了');
     addCtl(d, job.id, { kind: 'answer', ask: ask.n, text: t, ...(ask.access && t === '允许这个文件夹' ? { allowFolder: true } : {}) });
     logAsk(job, ask);
-    try { projects.log(d, job.work.project, job.work.id, { who: '你', kind: '答', text: t, ref: { job: job.id, bot: job.to.name } }, { waiting: waitLabel(d, job) }); }
+    try { projects.log(d, job.work.project, job.work.id, { who: by || '你', kind: '答', text: t, ref: { job: job.id, bot: job.to.name } }, { waiting: waitLabel(d, job) }); }
     catch (e) { console.error('记事件失败', e.message); }
     kick();
   }
