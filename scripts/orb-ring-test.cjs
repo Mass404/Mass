@@ -46,14 +46,14 @@ function run() {
     await from(1); await press(at(206, 0), at(120, 60)); ok('按下去再滑开：也算', (await now())[0] === '项目', await now());
     await from(1); await mouse('mouseMoved', at(0, 20)); await mouse('mouseMoved', at(228, 40)); const lit = await js(`return [document.querySelector('#rim .hot')?.textContent,document.body.style.cursor]`); ok('手到边上：朝着的那个词亮，变成小手', lit[0] === '项目' && lit[1] === 'pointer', lit);
     await mouse('mouseMoved', at(0, 20)); ok('手回中间：不亮了', await js(`return !document.querySelector('#rim .hot')&&!document.body.style.cursor`));
-    await js(`Orb.go(1);await wait(700)`); await press(at(...dir(1).map(v => v * 206))); await wait(700); ok('再点当前这一类：回到第一件', await js(`return Orb.top().to===0`));
+    await js(`Orb.go(2);await wait(700)`); await press(at(...dir(1).map(v => v * 206))); await wait(700); ok('再点当前这一类：回到最近一件', await js(`return Orb.top().items[Orb.top().to].id==='c:c1'`));
     // 点「说」要能接着打字
     await from(1); await press(at(0, 206)); await wait(300); ok('点「说」：光标在框里', await js(`return document.activeElement?.matches('textarea, input')`), await js(`return document.activeElement?.outerHTML.slice(0,80)`));
     // 中间的还是中间的
-    await from(1); await wait(500); const mid = async q => js(`const r=document.querySelector(${JSON.stringify(q)}).getBoundingClientRect();return [r.left+4,r.top+r.height/2,r.right-4]`);
+    await from(1); await wait(500); const mid = async q => js(`const r=[...document.querySelectorAll(${JSON.stringify(q)})].find(e=>e.textContent.startsWith('一件写得')).getBoundingClientRect();return [r.left+4,r.top+r.height/2,r.right-4]`);
     const h = await mid('.card h2'); await press([h[2], h[1]]); await wait(200); ok('点标题最边上那个字：看的是这一件，没换类', (await now())[0] === '日历' && (await now())[2], await now());
     await from(6); await wait(500); const last = await js(`const b=[...document.querySelectorAll('.acts button')].at(-1),r=b.getBoundingClientRect();window.hit=0;b.addEventListener('click',e=>{e.stopImmediatePropagation();window.hit++},true);return [r.left+r.width/2,r.top+r.height/2]`); await press(last); ok('点最靠边的按钮：按到的是按钮', await js(`return window.hit`) === 1 && (await now())[0] === '发行', await now());
-    await from(1); await wait(300); await js(`Orb.enter(0);await wait(500)`); await press(at(206, 0)); ok('看全文的时候：边上不换类', (await now())[0] === '日历', await now());
+    await from(1); await wait(300); await js(`Orb.enter(1);await wait(500)`); await press(at(206, 0)); ok('看全文的时候：边上不换类', (await now())[0] === '日历', await now());
     ok('没有报错', !errs.length, errs); console.log(fail ? `${fail} 项没过` : '全过'); app.exit(fail ? 1 : 0);
   }).catch(e => { console.log('FAIL', e.stack); app.exit(1); });
 }

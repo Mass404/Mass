@@ -11,7 +11,7 @@ import {
   getShellConfig,
 } from '@earendil-works/pi-coding-agent';
 import { execFile } from 'node:child_process';
-import { workTools, handTools, HAND_ARGS, calendarTools, toolboxTools, planTools, entryTools, outsideTools, releaseTools, checkupTools, minimaxTools, socialTools, videoTools, adviceTools, sendTools } from './tools.mjs';
+import { memoTools, scheduleTools, skillTools, workTools, handTools, HAND_ARGS, calendarTools, toolboxTools, planTools, entryTools, outsideTools, releaseTools, checkupTools, minimaxTools, socialTools, videoTools, adviceTools, sendTools } from './tools.mjs';
 import secretenv from '../secretenv.js';
 import interns from '../interns.js';
 import * as providers from './providers.mjs';
@@ -166,45 +166,7 @@ const internTools = intern => [defineTool({
 
 // bot 自己能用的 Mass 工具。hooks 由主进程给：真正读写定时和收件箱的是主进程。
 function massTools(hooks, mode) {
-  const tools = [
-    defineTool({
-      name: 'schedule_add',
-      label: '加定时',
-      description: '给自己加一个定时任务：到点时你会在没人看着的情况下执行 what。用户说「每天/每周…帮我…」时用。',
-      parameters: Type.Object({
-        name: Type.String({ description: '短名字，2-8 个字，比如「早间笔记检查」' }),
-        what: Type.String({ description: '到点要做的事，写成给你自己的完整指令' }),
-        every: Type.Union([Type.Literal('hour'), Type.Literal('day'), Type.Literal('weekday'), Type.Literal('week')], { description: 'hour 每小时 / day 每天 / weekday 工作日 / week 每周一次' }),
-        at: Type.String({ description: '时间 HH:MM（本机时间）；every=hour 时只看分钟' }),
-        day: Type.Optional(Type.Number({ description: 'every=week 时周几，0=周日 … 6=周六' })),
-        ...(hooks.hands ? { kind: Type.Optional(Type.String({ description: '到点交给哪种活去做（能派的活里的名字）；不填就你自己做' })) } : {}),
-      }),
-      async execute(_id, params) {
-        const s = hooks.scheduleAdd(params);
-        return text(`已加：${s.id}，${s.when}，下次 ${s.next}`);
-      },
-    }),
-    defineTool({
-      name: 'schedule_list',
-      label: '看定时',
-      description: '列出自己的定时任务。',
-      parameters: Type.Object({}),
-      async execute() {
-        const list = hooks.scheduleList();
-        return text(list.length ? list.map(s => `${s.id}  ${s.name || ''}  ${s.when}  下次 ${s.next}\n  ${s.what}`).join('\n') : '没有定时任务');
-      },
-    }),
-    defineTool({
-      name: 'schedule_remove',
-      label: '删定时',
-      description: '删掉自己的一个定时任务。',
-      parameters: Type.Object({ id: Type.String() }),
-      async execute(_id, params) {
-        hooks.scheduleRemove(params.id);
-        return text('已删');
-      },
-    }),
-  ];
+  const tools = [];
   tools.push(defineTool({
     name: 'recall',
     label: '查大脑',
@@ -214,7 +176,7 @@ function massTools(hooks, mode) {
       return text(await hooks.recall(params.query, params.all === true) || '没搜到相关的');
     },
   }));
-  tools.push(defineTool({
+  if (!hooks.note) tools.push(defineTool({
     name: 'brain_propose',
     label: '交给大脑',
     description: '把一条对谁都有用的经验交给大脑，审过后所有 bot 和 agent 都能用上。只交过几个月还成立的：用户的规则和偏好、定下的决定、踩过的坑、某件事的正确做法。只和你自己怎么干活有关的写你自己的记忆，不交这里。',
@@ -253,7 +215,7 @@ function massTools(hooks, mode) {
     },
   }));
   // 管事的工具和 MCP 那边共用一份定义
-  for (const t of [...handTools(hooks.hands), ...workTools(hooks.work), ...calendarTools(hooks.calendar), ...toolboxTools(hooks.toolbox), ...planTools(hooks.plan), ...entryTools(hooks.entry), ...outsideTools(hooks.outside), ...releaseTools(hooks.release), ...checkupTools(hooks.checkup, hooks.maint), ...minimaxTools(hooks.minimax), ...socialTools(hooks.social), ...videoTools(hooks.video), ...adviceTools(hooks.advice), ...sendTools(hooks.sendFile)]) tools.push(defineTool({
+  for (const t of [...memoTools(hooks), ...scheduleTools(hooks), ...skillTools(hooks.skill), ...handTools(hooks.hands), ...workTools(hooks.work), ...calendarTools(hooks.calendar), ...toolboxTools(hooks.toolbox), ...planTools(hooks.plan), ...entryTools(hooks.entry), ...outsideTools(hooks.outside), ...releaseTools(hooks.release), ...checkupTools(hooks.checkup, hooks.maint), ...minimaxTools(hooks.minimax), ...socialTools(hooks.social), ...videoTools(hooks.video), ...adviceTools(hooks.advice), ...sendTools(hooks.sendFile)]) tools.push(defineTool({
     name: t.def.name, label: t.def.name, description: t.def.description, parameters: Type.Unsafe(t.def.inputSchema),
     async execute(_id, params) { return text(await t.call(params)); },
   }));

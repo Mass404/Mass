@@ -107,6 +107,7 @@ const envKeys = require('./secretenv').take(process.env);
 if (!app.requestSingleInstanceLock()) app.exit(0);
 
 let win = null;
+let reader = null;   // 桌面上读长文的那一块（reader/）
 let orb = null, bigTo = null;   // 桌面上的球；大窗口开出来要直接去哪
 let engine = null;
 const chats = new Map();   // bot 编号 → { session, unsubscribe }
@@ -678,7 +679,7 @@ function chatView(session, imageDir = '') {
 /** 告诉页面：大窗口和桌面上的球各一份 */
 function toPages(body) {
   if (win && !win.isDestroyed()) win.webContents.send('chat:event', body);
-  orb?.tell(body);
+  orb?.tell(body); if (reader && !['delta', 'tool', 'text', 'thinking'].includes(body?.type)) reader.changed();
 }
 function send(botId, event) {
   toPages({ botId, ...event });
@@ -694,14 +695,19 @@ function closeChat(botId) {
 }
 
 // bot 能用的 Mass 工具背后的实现（定时、问用户）
+const triggers = require('./triggers');
 function scheduleView(s) {
-  return { ...s, when: store.describe(s), next: fmtTime(store.nextRun(s, new Date(s.lastRun || s.createdAt))) };
+  return { ...s, when: store.describe(s), next: s.off ? '' : clock(store.nextRun(s, new Date(s.lastRun || s.createdAt))) };
 }
-
-function fmtTime(d) {
-  const p = n => String(n).padStart(2, '0');
-  return `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+/** 一条定时或盯着的，给界面和 bot 看的样子 */
+function routineView(bot, s) {
+  const doer = doerOf(bot, s), seen = s.on ? { when: triggers.describe(s), next: '', ...(s.device === device().id ? watching.of(s.id) : {}) } : scheduleView(s);
+  const last = store.runs(doer).filter(r => r.scheduleId === s.id && r.status !== 'waiting').at(-1), ends = last && ['done', 'failed'].includes(last.status);
+  return { id: s.id, botId: bot.id, name: s.name || firstLineOf(s.what).slice(0, 30), what: s.what, watch: s.on?.kind || '', src: s.on?.url || (s.on?.repo ? `https://github.com/${s.on.repo}` : s.on?.path || ''), off: !!s.off, who: doer.name, ...seen,
+    device: s.device && s.device !== device().id ? deviceText(s.device) : '', lastAt: s.lastRun || '', last: ends ? { run: last.id, status: last.status, text: firstLineOf(last.text) } : null, doing: !!last && !ends };
 }
+const routinesOf = bot => [...store.schedules(bot), ...triggers.list(bot)];
+function routineOf(bot, id) { const s = routinesOf(bot).find(x => x.id === id); if (!s) throw new Error(`没有这一条：${id}`); return s; }
 
 // 助理派活要知道什么活找谁（没有分工、用户自己排人的时候）
 function vacancies(botId) {
@@ -881,9 +887,11 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
     // 激活码、别人的联系方式不给免费档看：免费档的内容会被拿去改进产品
     ...(advises(has) && !interns.isFree(bot().model) ? { advice: a => relAct(advice, a, bot().name) } : {}),
     ...((has('send-keys') || has('outreach')) && !interns.isFree(bot().model) ? { release: { ...(has('send-keys') ? { keys: a => relAct(steamkeys, a, bot().name) } : {}), contacts: a => relAct(contacts, a, bot().name) } } : {}),
-    scheduleAdd: input => { const to = input?.kind && hands.find(store.list(dataDir()), input.kind); if (input?.kind && !to?.hand) throw new Error(`没有「${input.kind}」这种活`); const s = store.addSchedule(bot(), { ...input, do: to?.id }); notifyChanged(botId); return scheduleView(s); },
-    scheduleList: () => store.schedules(bot()).map(scheduleView),
-    scheduleRemove: id => { store.removeSchedule(bot(), id); notifyChanged(botId); },
+    ...(!by.run && !interns.isIntern(bot()) ? { skill: Object.assign(a => saveSkill(bot(), a), { kinds: !!bot().lead && handBots().length > 0 }) } : {}),   // 存技能也只在和用户的对话里
+    scheduleAdd: input => addRoutine(bot(), input || {}),
+    scheduleList: () => routinesOf(bot()).map(s => { const v = routineView(bot(), s); return { ...v, who: v.who === bot().name ? '' : v.who }; }),
+    scheduleChange: (id, a) => routineAct(bot(), a.op, id, a),
+    scheduleRemove: id => { routineAct(bot(), 'remove', id); },
     ask: onAsk || (() => { throw new Error('聊天里直接问用户就行'); }),
   };
   return hooks;
@@ -1250,7 +1258,8 @@ function dutyHit(model, error) {
 }
 const offDuty = bot => { const t = duty.off(bot.model); return t ? `「${bot.name}」下班了（免费额度用完），大约 ${clock(t)} 回来` : ''; };
 let webRead = null;
-const readWeb = a => (webRead ||= require('./webread').make({ get: require('./webread').electronGet({ net: require('electron').net, session: require('electron').session }) }))(a);
+const webReader = () => (webRead ||= require('./webread').make({ get: require('./webread').electronGet({ net: require('electron').net, session: require('electron').session }) }));
+const readWeb = a => webReader()(a);
 /** 实习生开会话要的：自己的文件夹、开头的话、只认那几样工具 */
 function internSetup(bot, { run = null, imageDir = '' } = {}) {
   const root = path.join(app.getPath('userData'), 'interns', bot.id), folder = path.join(root, run ? run.id : 'chat');
@@ -1534,7 +1543,7 @@ async function execRun(bot, run, prompt, { fresh }) {
   run.updatedAt = new Date().toISOString();
   store.saveRun(bot, run);
   setImmediate(pumpJobs);   // bot 空出来了，或者等的那张在这一轮里就交回了
-  setImmediate(pumpLine); setImmediate(pumpBack);
+  setImmediate(pumpLine); setImmediate(pumpBack); setImmediate(pumpTries);
   if (unsent) { notifyChanged(bot.id); return run; }   // 没跑成、过会儿再试：不记事件、不留流水、不打扰
   reportWork(bot, run, usageBefore);
   if (run.status !== 'ask' && !remote && run.sessionFile) wrapUp(bot, run.sessionFile, { run });
@@ -1553,6 +1562,88 @@ function startRun(bot, schedule, waiting) {
   const run = waiting || { id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), scheduleId: schedule?.id || null, title: schedule?.name || schedule?.what || '', startedAt: new Date().toISOString(), sessionFile: null, seen: false };
   delete run.need;
   return execRun(bot, run, schedule.what, { fresh: true });
+}
+
+// ---------------------------------------------------------------- 有动静就做、试一次、停和接着跑（12-28，bot 模式第 5 步）
+const lookable = p => { const { always: _, ...mine } = perm.load(dataDir(), device().id), z = perm.zone(p, { home: os.homedir(), data: dataDir(), local: app.getPath('userData'), app: app.isPackaged ? path.dirname(app.getPath('exe')) : '', never: mine.never }); if (z && z !== 'shelf') throw new Error(`${p} 不能盯：是划掉的、Mass 自己的，或者别的软件的文件夹`); return p; };
+const watching = triggers.make({
+  stateFile: () => path.join(app.getPath('userData'), 'triggers.json'), device: () => device().id, bots: () => store.list(dataDir()).filter(b => !b.paused),
+  deps: {
+    read: url => webReader().whole(url),
+    github: async url => {
+      const token = await ghFresh().catch(() => ''), ask = t => gh.fetch(gh.apiBase + url, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Mass', ...(t ? { Authorization: `Bearer ${t}` } : {}) }, signal: AbortSignal.timeout(30e3) });
+      let r = await ask(token);
+      if (r.status === 401 && token) r = await ask(await ghFresh(token).catch(() => ''));
+      if (!r.ok) throw new Error(r.status === 404 ? '没有这个仓库，或者没登录 GitHub 看不到' : r.status === 403 || r.status === 429 ? 'GitHub 说看得太勤了，过会儿再看' : `GitHub 回了 ${r.status}`);
+      return r.json();
+    },
+    files: async dir => {
+      lookable(dir);
+      const l = (await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => { throw new Error('这台电脑上没有这个文件夹'); })).filter(e => e.isFile());
+      if (l.length > 5000) throw new Error('这个文件夹里文件太多了（超过 5000 个）');
+      return (await Promise.all(l.map(async e => ({ name: e.name, mtime: (await fs.promises.stat(path.join(dir, e.name)).catch(() => null))?.mtimeMs })))).filter(f => f.mtime);
+    },
+  },
+  free: (bot, t) => { const b = doerOf(bot, t); return !leaving && b.here && !b.paused && canRun(b) && !active.has(b.id) && !store.runs(b).some(r => r.scheduleId === t.id && ['running', 'remote', 'ask'].includes(r.status)); },
+  start: (bot, t, what) => { triggers.mark(bot, t.id, new Date().toISOString()); startRun(bot, { ...t, what }, newRun(t, { event: true })); },
+  changed: () => notifyChanged(''),
+});
+const newRun = (s, more) => ({ id: Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), scheduleId: s.id, title: s.name || firstLineOf(s.what), startedAt: new Date().toISOString(), sessionFile: null, seen: false, ...more });
+async function addRoutine(bot, input) {
+  const to = input.kind && hands.find(store.list(dataDir()), input.kind);
+  if (input.kind && !to?.hand) throw new Error(`没有「${input.kind}」这种活`);
+  let s;
+  if (input.watch) {
+    const t = triggers.clean({ ...input, do: to?.id });
+    if (t.on.url) await require('./webread').check(t.on.url);
+    needRun(doerOf(bot, t));
+    try { await triggers.look(t, watchDeps()); } catch (e) { throw new Error(`现在就看不到，没加：${e.message}`); }
+    s = triggers.add(bot, { ...input, do: to?.id }, device().id);
+    watching.tick().catch(() => {});
+  } else s = store.addSchedule(bot, { ...input, do: to?.id });
+  notifyChanged(bot.id);
+  return routineView(bot, s);
+}
+const watchDeps = () => watching.deps;
+// 要试的：接活的那个忙着就等它空出来
+const tries = [];
+async function routineAct(bot, op, id, a = {}) {
+  const s = routineOf(bot, id), name = s.name || firstLineOf(s.what).slice(0, 20);
+  if (op === 'try') {
+    const doer = doerOf(bot, s);
+    if (s.device && s.device !== device().id) throw new Error(`这一条在 ${deviceText(s.device)} 上做，到那台试`);
+    needRun(doer);
+    if (tries.some(t => t.id === s.id) || store.runs(doer).some(r => r.scheduleId === s.id && r.status === 'running')) throw new Error('正在做这一条');
+    tries.push({ bot: bot.id, id: s.id, what: s.on ? await watching.trial(s) : s.what });
+    setImmediate(pumpTries);
+    return `「${name}」${active.has(doer.id) ? '排上了，前面的做完就开始' : '开始做了'}。结果会直接出现在和用户的对话里，不用等。`;
+  }
+  if (op === 'remove') { if (!triggers.remove(bot, id)) store.removeSchedule(bot, id); }
+  else {
+    const x = op === 'off' ? { off: true } : op === 'on' ? { off: false } : op === 'edit' ? { name: a.name, what: a.what } : null;
+    if (!x) throw new Error('op 只能是 try / off / on / edit');
+    if (s.on) triggers.change(bot, id, x); else store.changeSchedule(bot, id, x);
+  }
+  notifyChanged(bot.id); calChanged();
+  return `「${name}」${{ off: '停了', on: '接着跑了', edit: '改好了', remove: '删了' }[op]}`;
+}
+function pumpTries() {
+  for (const t of [...tries]) {
+    let bot, s;
+    try { bot = store.get(dataDir(), t.bot); s = routineOf(bot, t.id); } catch { tries.splice(tries.indexOf(t), 1); continue; }
+    if (leaving || active.has(doerOf(bot, s).id)) continue;
+    tries.splice(tries.indexOf(t), 1);
+    startRun(bot, { ...s, what: t.what }, newRun(s, { trial: true })).catch(e => console.error('试一次没开成', e.message));
+  }
+}
+/** 对话里说「存下来」：写成技能，要的话记成某种活常用的 */
+function saveSkill(bot, a) {
+  const to = a.kind ? hands.find(store.list(dataDir()), a.kind) : null;
+  if (a.kind && !to?.hand) throw new Error(`没有「${a.kind}」这种活`);
+  const r = skills.save(dataDir(), a, bot.name);
+  if (to) { const f = path.join(to.dir, 'bot.json'), raw = readJson(f, {}); if (raw.id && !(raw.skills || []).includes(r.id)) fs.writeFileSync(f, JSON.stringify({ ...raw, skills: [...(raw.skills || []), r.id] }, null, 2)); }
+  setTimeout(refreshBots, 1000);
+  return `技能「${r.name}」${r.made ? '存好了' : '改好了'}（编号 ${r.id}，${r.path}）${to ? `，「${to.name}」以后常用它` : ''}。派活时写「照技能「${r.name}」做」。`;
 }
 
 // 一次运行挂在某件事上（run.work = { project, id }）：派出去、交回来、问你都记进那件事。记不上也不能拖垮运行。
@@ -1646,7 +1737,7 @@ async function claimAndRun(botId, scheduleId, waiting) {
     let online = true;
     try { await runSync(); } catch { online = false; }       // 断网就本机自己跑
     let { b, s } = find();
-    if (!s || !b.here) return;                               // 拉下来发现改绑到别台了
+    if (!s || s.off || !b.here) return;                      // 拉下来发现改绑到别台了
     const slot = store.nextRun(s, new Date(s.lastRun || s.createdAt));
     if (b.paused || slot > now) return;                                  // 别的设备已经跑过这一档
     const me = device().id;
@@ -1662,7 +1753,7 @@ async function claimAndRun(botId, scheduleId, waiting) {
   }
 }
 /** 到点了、该这台跑的那条定时：写死在哪台的、那种活固定在别台的，都不归这台 */
-const dueOf = (bot, now) => store.schedules(bot).find(s => (!s.device || s.device === device().id) && (!s.do || doerOf(bot, s).here) && store.nextRun(s, new Date(s.lastRun || s.createdAt)) <= now);
+const dueOf = (bot, now) => store.schedules(bot).find(s => !s.off && (!s.device || s.device === device().id) && (!s.do || doerOf(bot, s).here) && store.nextRun(s, new Date(s.lastRun || s.createdAt)) <= now);
 function tick() {
   const now = new Date();
   freshClaude();
@@ -1671,7 +1762,8 @@ function tick() {
   sweepUpkeep(+now);
   if (Date.now() - lastSync > 60 * 1000) runSync().then(() => { rooms.pump(); return pollJobs(); }, () => {});   // 刚拉下来的可能就有派给这台的
   pollJobs();   // 一张单都没有时什么也不做
-  pumpResume(); pumpLine(); pumpBack();
+  pumpResume(); pumpLine(); pumpBack(); pumpTries();
+  watching.tick().catch(e => console.error('盯着的没看成', e.message));
   tidyNew(+now).catch(e => console.error('整理新记忆失败', e.message));
   for (const bot of store.list(dataDir())) {
     if (bot.paused || active.has(bot.id)) continue;
@@ -2187,6 +2279,8 @@ function settle() {
 }
 const refreshBots = () => { for (const [id, c] of chats) if (!c.session.isStreaming) closeChat(id); notifyChanged(''); };   // 标签和规矩写在会话开头：没在干活的关掉，下次说话按新的来
 handle('skills:read', id => skills.read(dataDir(), String(id)));
+handle('skills:list', () => skills.all(dataDir()).map(({ path: _, ...g }) => ({ ...g, own: skills.own(g.id) })));
+handle('skills:remove', id => { skills.remove(dataDir(), String(id)); refreshBots(); return true; });
 /** 技能页：谁常用它，点一下加上或去掉 */
 handle('skills:use', (id, botId, on) => {
   const bot = store.get(dataDir(), String(botId)), raw = readJson(path.join(bot.dir, 'bot.json'), {}), had = new Set(raw.skills || []);
@@ -2284,15 +2378,10 @@ const chatNews = require('./chatnews').make({
 });
 handle('schedules:list', id => store.schedules(store.get(dataDir(), id)).map(scheduleView));
 handle('schedules:remove', (id, scheduleId) => { store.removeSchedule(store.get(dataDir(), id), scheduleId); return true; });
-handle('schedules:runNow', (id, scheduleId) => {
-  const bot = store.get(dataDir(), id);
-  if (active.has(id)) throw new Error('这个 bot 正在跑别的');
-  const s = store.schedules(bot).find(x => x.id === scheduleId);
-  if (!s) throw new Error('没有这个定时');
-  needRun(doerOf(bot, s));
-  startRun(bot, s);
-  return true;
-});
+handle('schedules:runNow', (id, scheduleId) => routineAct(store.get(dataDir(), id), 'try', scheduleId));
+/** 球里：全部定时和盯着的 */
+handle('routines:list', () => store.list(dataDir()).filter(b => !b.paused).flatMap(b => routinesOf(b).map(s => routineView(b, s))));
+handle('routines:act', (op, id, routineId) => routineAct(store.get(dataDir(), String(id)), op, String(routineId)));
 handle('projects:list', () => projects.projectList(dataDir()).map(p => ({ ...p, lastSaid: lastSaid(p.id) })));
 handle('projects:save', p => projects.saveProject(dataDir(), p));
 handle('projects:remove', id => { projects.removeProject(dataDir(), id); return true; });
@@ -2372,13 +2461,14 @@ handle('pieces:get', (projectId, workId) => {
   const now = editorial.pieceOf(w);
   return { ...now, ...extra, title: editorial.split(now.text).title, outline: editorial.outlineOf(now.text), versions: editorial.versionsOf(w), media: edMedia(w.id), hasMedia: hasFiles(edMedia(w.id)), editor: editor?.bot ? store.list(dataDir()).find(b => b.id === editor.bot)?.name || '' : '', archive: edArchive.view() };
 });
-handle('pieces:approve', (projectId, workId) => {
+const approvePiece = (projectId, workId) => {
   const w = edWork(projectId, workId);
   projects.log(dataDir(), projectId, w.id, { who: '你', kind: '答', text: '通过（稿件页）', ref: projects.approvalRef(w, '通过') });
   edArchive.soon();
   return true;
-});
-handle('pieces:reject', (projectId, workId, note) => {
+};
+handle('pieces:approve', approvePiece);
+const rejectPiece = (projectId, workId, note) => {
   const w = edWork(projectId, workId), text = String(note || '').trim();
   if (!text) throw new Error('写一句要怎么改');
   projects.log(dataDir(), projectId, w.id, { who: '你', kind: '返工', text, ref: { approved: '' } });
@@ -2388,7 +2478,8 @@ handle('pieces:reject', (projectId, workId, note) => {
     dispatchTask(bot, { task: `「${w.title}」用户打回了，按这句改一版：${text}\n\n只改用户说的地方，别的保持原样。改好用 work_log 记 kind=提交，正文是整篇新稿。`, who: '你', first: `按意见改稿：${text.slice(0, 30)}`, title: `改稿：${w.title}`.slice(0, 40), workFor: () => ({ project: projectId, id: w.id }) });
     return { sent: bot.name };
   } catch (e) { return { sent: '', why: e.message }; }
-});
+};
+handle('pieces:reject', rejectPiece);
 // ---- 审稿桌：换标题、改大纲。当场问一次模型，不占用 bot；在写的时候别处点进来也看得到
 const edBusy = new Map();   // 事 → 正在做什么
 /** 文字都归主笔、都用 Gemini（12-22 用户：它文案水平最好）。这台跑不了主笔那个模型就换别家的 Gemini，不拿别的模型顶 */
@@ -2485,20 +2576,60 @@ handle('pieces:write', (projectId, workId, cards) => {
   projects.log(dataDir(), projectId, f.work.id, { who: '你', kind: '备注', text: '大纲定了，开始写', ref: { outline } });
   return who;
 });
-handle('pieces:toEditor', (projectId, workId) => {
+const pieceToEditor = (projectId, workId) => {
   const w = edWork(projectId, workId), piece = editorial.pieceOf(w);
   if (!piece.approved) throw new Error('稿子还没通过');
   fs.mkdirSync(edMedia(w.id), { recursive: true });
   return edSend('editorial-editor', projectId, w.id, [
-    `加工「${w.title}」并填好各平台的发布页。`,
+    `加工「${w.title}」，备好各平台要用的素材。`,
     `正文以这件事里最新一版提交为准，用户已经通过，一个字都不改；要改字就写给主笔。`,
-    `先调 brand 看 writing 里「加工和发布」那一节和 rules，再照「加工一篇文章」配图、加链接和平台组件，个人号长文结尾放作者卡片。`,
+    `先调 brand 看 writing 里「加工和发布」那一节和 rules，再照「加工一篇文章」配图，个人号长文结尾放作者卡片。图单.json 写好，用户在文章窗口里照它看图。`,
     `图片、视频放在这个本机目录：${edMedia(w.id)}（不进仓库，用户点了做完就自动清掉，要留的写进交回）。`,
-    `每个平台在用户的 Chrome 里只填好内容、选好标签和封面，停在发布按钮前，告诉用户去点。发布按钮只由用户点。`,
-    `先看每个平台是不是已经发了：正式页打得开、内容对得上，就自己标已发布（work_log 记 kind=动手，ref 带 platform 和 url），不再填第二份，也不用等用户吩咐。`,
+    `不打开任何平台的发布页和后台，不填写、不存草稿（用户 12-24 定：都由用户自己发）。每个平台的标题、正文、标签、按顺序编号的图、要勾的设置，备齐放进上面那个目录。`,
+    `用户说发了，才照他给的链接标已发布（work_log 记 kind=动手，ref 带 platform 和 url）。`,
     piece.unsure.length ? `这几处上次没法确认发没发：${piece.unsure.join('、')}。先别碰，找得到正式页就标已发布，找不到就等用户说。` : '',
-  ].filter(Boolean).join('\n'), `加工并填好发布页：${w.title}`.slice(0, 40));
-});
+  ].filter(Boolean).join('\n'), `配图、备素材：${w.title}`.slice(0, 40));
+};
+handle('pieces:toEditor', pieceToEditor);
+// ---- 桌面上读长文的那一块（reader/）：稿子、长的回话都在那里看，图插在正文里
+const readerDoc = require('./reader/doc');
+/** ask：{ work } 看那件稿子；{ title, sub, text, work } 看一段字，它就是那件稿子的正文时直接看稿子 */
+function readerView(ask) {
+  const f = ask.work ? (() => { try { return projects.find(dataDir(), String(ask.work)); } catch { return null; } })() : null, w = f?.work, text = String(ask.text || '');
+  if (w && editorial.isPiece(w)) {
+    const p = editorial.pieceOf(w), title = editorial.split(p.text).title;
+    if (!text || (title && text.includes(title) && text.length > 2000)) {
+      const pics = readerDoc.picsIn(edMedia(w.id)), you = p.stage === '待你审', busy = edBusy.get(w.id) || '';
+      return { id: `w:${w.id}`, project: f.project.id, work: w.id, hash: p.hash, title: title || w.title, stage: p.stage, sub: `第 ${p.version} 版`, you, ask: ['待你审', '已通过'].includes(p.stage) && !busy ? '哪里要改' : '',
+        acts: busy ? [] : you ? [{ op: 'ok', t: '通过' }] : p.stage === '已通过' && !pics.at.size ? [{ op: 'dress', t: '去配图' }] : [], tabs: readerDoc.pieceTexts(w, p.text).map(t => ({ name: t.name, ...readerDoc.build(t.text, { pics: { ...pics, card: ['作者卡片.png', ...(t.name === 'English' ? ['作者卡片_英文.png'] : [])].map(n => path.join(dataDir(), 'brand', 'assets', n)).reverse().find(f => fs.existsSync(f)) } }) })) };
+    }
+  }
+  if (!text.trim()) throw new Error('这里没有字');
+  return { id: `t:${crypto.createHash('sha1').update(text).digest('hex').slice(0, 12)}`, title: String(ask.title || ''), sub: String(ask.sub || ''), tabs: [{ name: '', ...readerDoc.build(text) }] };
+}
+async function readerPic(p) {
+  if (p.file) return readerDoc.readPic(p.file);
+  const web = require('./webread'), get = web.electronGet({ net: require('electron').net, session: require('electron').session });
+  for (let u = p.url, hop = 0; hop < 5; hop++) {
+    const r = await get((await web.check(u)).href, readerDoc.MOST);
+    if (r.location) { u = new URL(r.location, u).href; continue; }
+    if (r.status >= 400) throw new Error(`网站回了 ${r.status}`);
+    return readerDoc.dataUrl(r.body);
+  }
+  throw new Error('这个网址一直在转跳');
+}
+/** 稿子上的几个钮。只认刚才看的那一版：看的时候换了新的一版，先看过再点 */
+function readerDo({ op, hash, text }) {
+  const v = readerView(reader.asked());
+  if (!v.work) throw new Error('这不是稿子');
+  if (v.hash !== hash) { reader.changed(); throw new Error('刚换了新的一版，看过再点'); }
+  if (op === 'ok') { approvePiece(v.project, v.work); send('', { type: 'projects' }); return '通过了'; }
+  if (op === 'dress') return `交给${pieceToEditor(v.project, v.work)}了`;
+  if (op === 'back') { const r = rejectPiece(v.project, v.work, text); send('', { type: 'projects' }); return r.sent ? `交给${r.sent}改了` : `记下了${r.why ? `，还没派出去：${r.why}` : ''}`; }
+  throw new Error('没有这个操作');
+}
+reader = require('./reader/window').make({ preload: path.join(__dirname, 'preload.js'), file: path.join(app.getPath('userData'), 'reader.json'), circle: () => orb?.circle() || null, read: readerView, picture: readerPic });
+handle('reader', (op, a) => (op === 'open' ? (reader.open(a || {}), true) : op === 'do' ? readerDo(a || {}) : reader.act(op, a)));
 /** 没法确认发没发的那处，用户看过以后说一声 */
 handle('pieces:sure', (projectId, workId, platform, sent) => {
   const f = projects.find(dataDir(), String(workId)), w = f.work, p = String(platform || '');
@@ -2762,13 +2893,12 @@ async function askZone() {
 /** 只告诉日历页：发 changed 会让收件箱、项目、团队全重取一遍，要等两秒 */
 const calChanged = () => send('', { type: 'calendar' });
 /** 从没取到过所在地的时区：先等一下，不然钟点会按电脑的时区存错 */
+store.setZone(() => { try { return placeOffset(); } catch { return null; } });   // 定时的几点按用户所在地
 const zoneReady = async () => { if (zoneOn() && savedZone() === null) await askZone().catch(() => null); };
 const calAct = async (a, who, isBot) => { await zoneReady(); const r = calendar.act(dataDir(), a || {}, { who, offset: placeOffset(), bot: isBot }); if ((a?.action || 'list') !== 'list') calChanged(); return r; };
 handle('calendar:get', async (from, to) => {
   await zoneReady();
-  const mine = -new Date().getTimezoneOffset() * 60, tzOf = id => { const t = readJson(path.join(dataDir(), 'devices', `${id}.json`), {}).tz; return Number.isFinite(t) ? t : mine; };
-  const bots = store.list(dataDir()).filter(b => !b.paused).map(b => ({ name: b.name, tz: b.device && b.device !== '*' ? tzOf(b.device) : mine, schedules: store.schedules(b) }));
-  const offset = placeOffset();
+  const offset = placeOffset(), bots = store.list(dataDir()).filter(b => !b.paused).map(b => ({ name: b.name, tz: offset, schedules: store.schedules(b).filter(s => !s.off) }));
   return { ...calendar.view(dataDir(), { from, to, offset, bots }), zone: calendar.zone(offset), kinds: calendar.KINDS };
 });
 handle('calendar:save', async input => {
@@ -3322,7 +3452,9 @@ function stepText(name, a = {}) {
   if (n === 'webfetch') return `上网看了 ${clip(a.url, 70)}`;
   if (n === 'brain_propose') return `交给大脑：${clip(a.title)}`;
   if (n === 'device_note') return `记了电脑的事：${clip(a.text)}`;
-  if (n === 'schedule_add') return `加了定时：${clip(a.name)}`;
+  if (n === 'schedule_add') return `${a.watch ? '开始盯' : '加了定时'}：${clip(a.name)}`;
+  if (n === 'schedule_change') return { try: '试一次定时的活', off: '停了一条定时', on: '接着跑一条定时' }[a.op] || '改了一条定时';
+  if (n === 'skill_save') return `存技能：${clip(a.name)}`;
   if (n === 'schedule_remove') return '删了一个定时';
   if (n === 'schedule_list') return '看了定时列表';
   if (n === 'calendar') return a.action === 'add' ? `排进日历：${clip(a.title)}` : a.action === 'edit' ? '改了日历' : a.action === 'remove' ? '删了日历上一条' : '看了日历';
@@ -3542,6 +3674,10 @@ const handDesk = lead => ({
     const out = handBots().flatMap(b => store.runs(b).filter(r => ['running', 'waiting', 'ask', 'remote'].includes(r.status) && !r.job).map(r => ({ id: r.id, kind: b.name, title: r.title, state: r.status === 'waiting' ? '排着' : r.status === 'ask' ? `在等用户回答：${firstLineOf(r.question)}` : '在做', ai: modelName(r.model || b.model), since: r.startedAt, work: r.work?.id })));
     for (const j of jobQueue.openJobs()) out.push({ id: j.id, kind: j.bot, title: j.title, state: { queued: '那台还没接', ask: '在等用户回答' }[j.state] || '在做', on: j.device, since: j.at, work: j.work?.id });
     return out.length ? out : '后台没有活';
+  },
+  steps: id => {
+    for (const b of handBots()) { const r = store.runs(b).find(x => x.id === String(id)); if (r) return { title: r.title, state: r.status, steps: traceRun(b, r).steps.slice(0, 120).map(s => s.text), result: String(r.text || '').slice(0, 4000) }; }
+    throw new Error('这台没有这件活的步骤：在另一台做的要到那台看');
   },
   say: (id, text) => sayTask(String(id), String(text || ''), lead.name),
   stop: id => stopTask(String(id)),

@@ -6,6 +6,8 @@ const path = require('path');
 const seed = require('./skills-seed');
 const posts = require('./posts');
 const projects = require('./projects');
+const crypto = require('crypto');
+const { redact } = require('./redact');
 
 const gearDir = dataDir => path.join(dataDir, 'gear');
 const fileOf = (dataDir, id) => path.join(gearDir(dataDir), id, 'GEAR.md');
@@ -204,4 +206,45 @@ function read(dataDir, id) {
   try { return fs.readFileSync(fileOf(dataDir, id), 'utf8').replace(/^---[\s\S]*?---\s*/, '').replace(/^# .*\n+/, ''); } catch { throw new Error('没有这个技能'); }
 }
 
-module.exports = { ensure, all, jobs, describe, promptText, rulesOf, read };
+// ---------------------------------------------------------------- 在对话里存（12-28：做成一次，用户说「存下来」）
+const own = id => /^my-[a-z0-9]+$/.test(String(id));   // 用户让存的；自带的不能去掉（下次启动又会补上）
+/**
+ * 新存一个，或者改已有的（给 id，或者名字一样）。改的时候没给的项照旧；步骤给了就整段换，后面的「坑」「通用清单」这些节不动
+ * a：{ id, name, in, out, done, steps: [], tools: [], group }；返回 { id, name, made: 是不是新的 }
+ */
+function save(dataDir, a = {}, by = '') {
+  const flat = (v, n) => redact(String(v ?? '')).replace(/\s+/g, ' ').trim().slice(0, n), list = all(dataDir), name = flat(a.name, 24);
+  const was = a.id ? list.find(g => g.id === a.id || g.name === a.id) : list.find(g => g.name === name);
+  if (a.id && !was) throw new Error(`没有「${a.id}」这个技能`);
+  const steps = (Array.isArray(a.steps) ? a.steps : String(a.steps || '').split('\n')).map(s => flat(String(s).replace(/^\s*\d+[.、)）]\s*/, ''), 600)).filter(Boolean).slice(0, 30);
+  const pick = (k, n) => flat(a[k], n) || was?.[k] || '', g = { id: was?.id || '', name: name || was?.name || '', group: flat(a.group, 8) || was?.group || '自己存的', in: pick('in', 200), out: pick('out', 200), done: pick('done', 200), tools: Array.isArray(a.tools) ? a.tools.map(t => flat(t, 40)).filter(Boolean) : was?.tools || [], steps };
+  for (const [k, say] of [['name', 'name 给它起个名字'], ['in', 'in 写拿到什么才能开始'], ['out', 'out 写交出什么'], ['done', 'done 写怎么算做完']]) if (!g[k]) throw new Error(say);
+  if (!was && steps.length < 2) throw new Error('steps 要把实际做法一步步写出来，至少两步');
+  g.id ||= `my-${crypto.randomBytes(3).toString('hex')}`;
+  const f = fileOf(dataDir, g.id), old = was ? fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n') : '';
+  let text = gearMd(g);
+  if (was) {
+    const at = old.indexOf('\n## 步骤'), next = at < 0 ? -1 : old.indexOf('\n## ', at + 4), rest = next < 0 ? '' : old.slice(next).trim();
+    if (!steps.length && at >= 0) text = text.slice(0, text.indexOf('\n## 步骤')) + old.slice(at, next < 0 ? undefined : next).trimEnd() + '\n';
+    if (rest) text = `${text.trimEnd()}\n\n${rest}\n`;
+    if (/^group: /m.test(old) && !a.group) text = text.replace(/^group: .*$/m, () => /^group: .*$/m.exec(old)[0]);   // 文件里写的是以前的职业名，照旧
+  }
+  if (by && !was) text = text.replace(/^---\n/, () => `---\nby: ${flat(by, 20)} ${new Date().toISOString().slice(0, 10)}\n`);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, text);
+  return { id: g.id, name: g.name, made: !was, path: f };
+}
+/** 去掉自己存的：挪进回收站，常用它的也不再列 */
+function remove(dataDir, id) {
+  if (!own(id) || !fs.existsSync(fileOf(dataDir, id))) throw new Error('自带的技能不能去掉');
+  const bin = path.join(dataDir, '回收站', 'gear'), to = path.join(bin, `${id}-${new Date().toISOString().replace(/[:.]/g, '-')}`), bots = path.join(dataDir, 'bots');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.renameSync(path.join(gearDir(dataDir), id), to);
+  for (const b of fs.existsSync(bots) ? fs.readdirSync(bots) : []) {
+    const f = path.join(bots, b, 'bot.json');
+    try { const raw = JSON.parse(fs.readFileSync(f, 'utf8')); if (raw.skills?.includes(id)) fs.writeFileSync(f, JSON.stringify({ ...raw, skills: raw.skills.filter(x => x !== id) }, null, 2)); } catch { /* 读不了的不动 */ }
+  }
+  return true;
+}
+
+module.exports = { ensure, all, jobs, describe, promptText, rulesOf, read, own, save, remove };

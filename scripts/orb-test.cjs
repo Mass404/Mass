@@ -94,8 +94,8 @@ async function cats() {
   ok('在做的：做了多久、平常多久、第几步', doing.top.includes('做了 4 分钟') && doing.top.includes('平常 5～9 分钟') && doing.state === '2 / 3', JSON.stringify(doing.top)); await doing.load(doing); ok('在做的：现读最近一步', doing.more === '改文件 b');
   const live = await doing.go(); await live.send('字再大点'); ok('在做的：插话送到那次运行', x.calls.some(c => c[0] === 'sayTask' && c[1] === 'r2' && c[2] === '字再大点') && live.live()); x.data.now = { ...x.data.now, stops: [] }; await o.full(); ok('跑完了：认得出来', !live.live());
   const y = page(); y.data.now.stops[0].startedAt = new Date(Date.now() - 30 * 60e3).toISOString(); await y.o.team(); await y.o.full(); ok('在做的：比平常久了会说', y.o.CATS[0].items().find(i => i.id === 'w:w2').top.includes('比平常久'));
-  const cal = of('cal').items(); ok('日历：早的在前，办完的不列，最后能记一条', cal.map(i => i.id).join() === 'c:c1,c:c2,c:+' && of('cal').n() === '明天');
-  await cal[0].acts[0].fn(); ok('办完了：记到那一条', x.calls.some(c => c[0] === 'saveCalendar' && c[1].id === 'c1' && c[1].done === true));
+  const cal = of('cal').items(); ok('日历：早的在前，办完的不列，最后能记一条', cal.map(i => i.id).join() === 'c:rt,c:c1,c:c2,c:+' && cal.find(i => i.start).id === 'c:c1' && of('cal').n() === '明天');
+  await cal[1].acts[0].fn(); ok('办完了：记到那一条', x.calls.some(c => c[0] === 'saveCalendar' && c[1].id === 'c1' && c[1].done === true));
   ok('日子的写法', o.when('1-8') === '2027-01-08' && o.when('12月26日') === '2026-12-26' && o.when('明天') === '2026-12-26' && o.when('2027/3/5') === '2027-03-05' && (() => { try { o.when('下周'); } catch (e) { return /日子/.test(e.message); } })());
   ok('项目：零活不列，代码仓库在最后', of('proj').items().map(i => i.id).join() === 'p:p1,repos'); ok('发行：只列等你定的，数对', of('rel').items().map(i => i.id).join() === 'a:a1,keys' && of('rel').n() === 1);
   const keys = of('rel').items()[1].level().source(); ok('激活码：红的不能给', keys[0].acts.length === 1 && keys[1].acts.length === 0); keys[0].acts[0].fn(); const f = x.opened.at(-1); ok('黄码写明不能卖', /不能卖/.test(f.sub));
@@ -129,6 +129,19 @@ async function cats() {
   ok('待检查的也能收掉', (await acts('check')).at(-1).t === '收掉');
   ok('不等你、也没人在做的（停着、搁置、等外面 agent）不摆在现在里', !(await acts('broke', 'Claude Code')) && !(await acts('broke', '')) && !(await acts('todo', '')) && o.count() === 1);
   ok('在做的、在问的不给收', !(await acts('doing')).some(a => a.t === '收掉') && !(await acts('ask')).some(a => a.t === '收掉'));
+}
+/** 例行（定时的、盯着的）和技能 */
+async function routines() {
+  const R = (id, more) => ({ id, botId: 'b2', name: `活${id}`, what: '做点什么', when: '每天 10:00', watch: '', src: '', off: false, who: '主管', device: '', next: '12-29 10:00', lastAt: '', last: null, doing: false, ...more });
+  const x = page({ toolbox: { kinds: [], items: [], plugins: [] }, ais: { items: [] }, routines: [R('1', { off: true, next: '' }), R('2', { last: { status: 'done', text: '找到两个' } }), R('3', { watch: 'page', when: 'a.com 变了', next: '', src: 'https://a.com/', error: '网站回了 500' }), R('4', { device: '那台' }), R('5', { doing: true })], skillList: [{ id: 'devlog', name: '写日志', group: '写字', in: '改动', out: '一篇' }, { id: 'my-abc', name: '压图', group: '自己存的', in: '图', out: '小图', own: true }], readSkill: '1. 看\n2. 压' }), { o } = x;
+  await o.team(); await o.full(); const cal = o.CATS.find(c => c.key === 'cal'); await cal.load(); const it = cal.items().find(i => i.id === 'c:rt'), lv = it.level(); await lv.load(); const l = lv.source(), by = id => l.find(i => i.id === `rt:${id}`), t = i => i.acts.map(a => a.t).join();
+  ok('日历里有例行，数得对，停着的排最后', it.tail === 5 && l.map(i => i.id).join() === 'rt:2,rt:3,rt:4,rt:5,rt:1,rt:+', l.map(i => i.id).join());
+  ok('例行：能试、能停；停着的能接着跑；在做的、在另一台的不给试', t(by(2)) === '试一次,停' && t(by(1)) === '接着跑' && t(by(4)) === '停' && t(by(5)) === '停');
+  ok('例行：上次怎样、看不到为什么', by(2).more === '上次：找到两个' && by(3).state === '看不到了' && by(3).more === '网站回了 500' && by(2).state === '12-29 10:00' && !l.some(i => i.call));
+  await by(2).acts[0].fn(); ok('试的是那一条', x.calls.some(c => c[0] === 'routineAct' && c[1] === 'try' && c[2] === 'b2' && c[3] === '2'));
+  const p = await by(3).go(); ok('点开看全文，能改能删', /做点什么/.test(p.text) && /a\.com/.test(p.text) && p.acts.map(a => a.t).join() === '改,删掉'); await p.acts[0].fn(); ok('改就是跟助理说，话起了头', x.opened.at(-1).lead && x.opened.at(-1).draft === '把「活3」改成'); await p.acts[1].fn(); ok('删的是那一条', x.calls.some(c => c[0] === 'routineAct' && c[1] === 'remove' && c[3] === '3'));
+  const box = o.CATS.find(c => c.key === 'box'); await box.load().catch(() => {}); const sk = o.D.skills && box.items().find(i => i.id === 'k:skills').level(); await sk.load(); const s = sk.source();
+  ok('技能：自己存的在前，只有它能去掉', s.map(i => i.id).join() === 'sk:my-abc,sk:devlog' && t(s[0]) === '去掉' && !s[1].acts.length); const q = await s[1].go(); ok('点开看怎么做', /看/.test(q.text) && !!q.ask); await q.send('压这三张'); ok('打一句：交给助理照着做', x.opened.at(-1).lead && x.opened.at(-1).first === '照技能「写日志」（devlog）做：压这三张');
 }
 /** 一个 bot 一整段对话：以前的、活、问题、这次的按时间排；三种状态 */
 async function talk() {
@@ -182,4 +195,4 @@ function pageSide() {
   const read = f => fs.readFileSync(path.join(__dirname, '..', 'src', 'orb', f), 'utf8'), rules = [...read('page.css').matchAll(/(?:^|\n|\} )#ball \{([^}]*)\}/g)].map(m => m[1]).join(';');
   ok('球的位置用 translate，放大不会跑偏', /translate: calc/.test(rules) && !/transform:/.test(rules)); ok('点球、点那句话不算点外面', /closest\('#globe, #ball, #said'\)/.test(read('page.js')));
 }
-(async () => { pageSide(); await windowSide(); await cats(); await talk(); await split(); console.log(fail ? `${fail} 个没过` : '全过'); process.exit(fail ? 1 : 0); })();
+(async () => { pageSide(); await windowSide(); await cats(); await routines(); await talk(); await split(); console.log(fail ? `${fail} 个没过` : '全过'); process.exit(fail ? 1 : 0); })();

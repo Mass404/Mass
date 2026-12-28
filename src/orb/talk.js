@@ -34,13 +34,15 @@ window.OrbTalk = ({ api, call, D, first, live }) => {
   const label = o => (typeof o === 'string' ? o : o.label);
   /** 问题后面抄了一遍选项的，去掉：下面有按钮 */
   const bare = r => { const l = String(r.question || '').trimEnd().split('\n'), has = new Set((r.options || []).map(label)); while (l.length > 1 && (!l.at(-1).trim() || has.has(l.at(-1).replace(/^\s*(?:\d+[.、)）]|[-*])\s*/, '').trim()))) l.pop(); return l.join('\n'); };
-  function runHtml(r, open) {
-    const ask = r.status === 'ask', live = doing(r), own = r.id.startsWith('chat:'), who = r.kind || r.via || r.from || (r.scheduleId ? '定时' : ''), body = ask ? bare(r) : live ? '' : r.text;
-    const name = own ? '' : first(r.work?.title || String(r.title || '').replace(/^来自[^：:\n]{1,40}[：:]\s*/, '')), took = Date.parse(r.updatedAt) - Date.parse(r.startedAt), used = r.ai ? [r.ai, r.scheduleId ? '定时' : '', !ask && !live && took > 0 ? `用了${took < 6e4 ? '不到 1 分钟' : took < 54e5 ? ` ${Math.round(took / 6e4)} 分钟` : ` ${Math.round(took / 36e5)} 小时`}` : ''].filter(Boolean).join('，') : '', tag = ask ? '等你' : r.status === 'waiting' ? '在排队' : live ? '在做' : r.status === 'failed' ? '出错了' : '做完了';
-    return `<div class="job${ask ? ' yours' : live ? ' live' : ''}${open || ask ? ' open' : ''}" data-run="${esc(r.id)}"><div class="job-top"><span>${esc([who, name].filter(Boolean).join('：'))}</span><em>${tag}</em></div>${used ? `<small class="job-ai">${esc(used)}</small>` : ''}`
-      + `${body ? `<div class="job-text">${rich(body)}</div>` : ''}${ask && r.options?.length ? `<div class="job-acts">${r.options.slice(0, 4).map((o, i) => `<button type="button" data-opt="${i}"${i ? '' : ' class="main"'}>${esc(label(o))}</button>`).join('')}</div>` : ''}</div>`;
+  const LONG = 600;   // 比这长的在圆里只露开头，点开到桌面上那一块看
+  const more = i => `<button type="button" class="unroll" data-read="${i}">打开看</button>`;
+  function runHtml(r, open, i) {
+    const ask = r.status === 'ask', live = doing(r), own = r.id.startsWith('chat:'), from = r.trial ? '试一次' : r.event ? '有动静' : r.scheduleId ? '定时' : '', who = r.kind || r.via || r.from || from, body = ask ? bare(r) : live ? '' : r.text;
+    const long = String(body || '').length > LONG, name = own ? '' : first(r.work?.title || String(r.title || '').replace(/^来自[^：:\n]{1,40}[：:]\s*/, '')), took = Date.parse(r.updatedAt) - Date.parse(r.startedAt), used = r.ai ? [r.ai, from, !ask && !live && took > 0 ? `用了${took < 6e4 ? '不到 1 分钟' : took < 54e5 ? ` ${Math.round(took / 6e4)} 分钟` : ` ${Math.round(took / 36e5)} 小时`}` : ''].filter(Boolean).join('，') : '', tag = ask ? '等你' : r.status === 'waiting' ? '在排队' : live ? '在做' : r.status === 'failed' ? '出错了' : '做完了';
+    return `<div class="job${ask ? ' yours' : live ? ' live' : ''}${open || ask ? ' open' : ''}${long ? ' long' : ''}" data-run="${esc(r.id)}"${long && !ask ? ` data-read="${i}"` : ''}><div class="job-top"><span>${esc([who, name].filter(Boolean).join('：'))}</span><em>${tag}</em></div>${used ? `<small class="job-ai">${esc(used)}</small>` : ''}`
+      + `${body ? `<div class="job-text">${rich(long ? body.slice(0, 700) : body)}</div>${long ? more(i) : ''}` : ''}${ask && r.options?.length ? `<div class="job-acts">${r.options.slice(0, 4).map((o, i) => `<button type="button" data-opt="${i}"${i ? '' : ' class="main"'}>${esc(label(o))}</button>`).join('')}</div>` : ''}</div>`;
   }
-  const html = L => (L.past?.more ? '<button type="button" class="mute" data-more>更早的</button>' : '') + L.rows.map(x => (x.k === 'run' ? runHtml(x.r, L.opened.has(x.r.id)) : x.k === 'day' || x.k === 'note' ? `<div class="mute">${esc(x.t)}</div>` : `<div class="b ${x.k === 'it' ? '' : x.k}">${rich(x.t)}</div>`)).join('');
+  const html = L => (L.past?.more ? '<button type="button" class="mute" data-more>更早的</button>' : '') + L.rows.map((x, i) => (x.k === 'run' ? runHtml(x.r, L.opened.has(x.r.id), i) : x.k === 'it' && x.t.length > LONG ? `<div class="b long" data-read="${i}"><div class="job-text">${rich(x.t.slice(0, 700))}</div>${more(i)}</div>` : x.k === 'day' || x.k === 'note' ? `<div class="mute">${esc(x.t)}</div>` : `<div class="b ${x.k === 'it' ? '' : x.k}">${rich(x.t)}</div>`)).join('');
   /** 会一直变的那一截：刚说出去还没记上的、正在出的字、在用什么工具 */
   const tail = L => L.sent.map(t => `<div class="b me">${rich(t)}</div>`).join('')
     + (L.busy ? `<div class="b">${L.live ? rich(L.live) : ''}<span class="busy">${esc(L.tool || (L.live ? '' : '在想'))}</span><button type="button" data-stop>停</button></div>` : '')
@@ -76,8 +78,10 @@ window.OrbTalk = ({ api, call, D, first, live }) => {
     };
     /** 正在做的那件：点开看做到哪一步 */
     L.job = id => { const r = L.rows.find(x => x.r?.id === id)?.r; return r && doing(r) ? live(r) : null; };
+    /** 第几行要拿出去看：活的结果带着是哪件事，是稿子的就直接看稿子 */
+    L.reading = i => { const x = L.rows[i], r = x?.r; if (!x) throw new Error('这一条已经变了，再点一次'); return r ? { title: first(r.work?.title || r.title), sub: r.kind || r.via || r.from || '', text: r.status === 'ask' ? bare(r) : r.text, work: r.work?.id } : { title: '', sub: b.name, text: x.t }; };
     L.stop = () => (far ? ask('stop') : call(api.abort(b.id)));
     return L;
   }
-  return { page, stateOf, runsOf, WORD, html, tail, rowsOf, rich, esc, toolName };
+  return { LONG, page, stateOf, runsOf, WORD, html, tail, rowsOf, rich, esc, toolName };
 };

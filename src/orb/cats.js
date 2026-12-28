@@ -32,9 +32,9 @@ window.OrbCats = ui => {
   const details = new Map();
   const detail = w => { if (!details.has(w.id)) details.set(w.id, call(api.work(w.projectId, w.id))); return details.get(w.id); };
   // 工具、仓库点到才读。作废了先接着显示旧的，读到新的再换：装插件时一直在报进度，清空了列表就一闪一闪地没
-  const LAZY = { toolbox: ['box', () => api.toolbox('view', {})], repos: ['repos', () => api.repos('list', {})], ais: ['ais', () => api.ais('view')], plan: ['plan', () => api.plan('view')], brain: ['brain', () => api.brainBrowse({ status: '现行' })] }, old = new Set(Object.keys(LAZY));
+  const LAZY = { skills: ['skills', () => api.skillList()], routines: ['routines', () => api.routines()], toolbox: ['box', () => api.toolbox('view', {})], repos: ['repos', () => api.repos('list', {})], ais: ['ais', () => api.ais('view')], plan: ['plan', () => api.plan('view')], brain: ['brain', () => api.brainBrowse({ status: '现行' })] }, old = new Set(Object.keys(LAZY));
   const fresh = async type => { if (!old.has(type)) return; old.delete(type); const [key, read] = LAZY[type]; try { D[key] = await call(read()); } catch (e) { old.add(type); throw e; } };
-  const stale = type => { details.clear(); if (LAZY[type]) old.add(type); if (['changed', 'synced'].includes(type)) { old.add('plan'); old.add('brain'); } if (['features', 'synced', 'toolbox'].includes(type)) old.add('ais'); };
+  const stale = type => { details.clear(); if (LAZY[type]) old.add(type); if (['changed', 'synced', 'calendar'].includes(type)) for (const k of ['plan', 'brain', 'skills', 'routines']) old.add(k); if (['features', 'synced', 'toolbox'].includes(type)) old.add('ais'); };
 
   // ---------------------------------------------------------------- 在做的：现在做到哪、多久了、插一句、停
   /** 正在跑的那一次：在这台的是运行，在另一台的是单子 */
@@ -63,20 +63,22 @@ window.OrbCats = ui => {
     return {
       ...base, top: [s?.who || w.projectName, s?.who && w.projectName, w.lastEventAt && ago(w.lastEventAt)], state: STATE[state] || (over && w.waiting === '你' ? '都做完了' : ''),
       load: async it => { it.more = first((await detail(w)).v.now?.out); },
-      acts: [...(w.waiting !== '你' ? [] : state === 'check' ? [act('没问题', step(x => call(api.stepPlan(w.id, { op: 'ok', ids: [x.id] }))), true), act('重做', step(x => call(api.stepGo(w.id, x.id))))] : state === 'you' ? [act('做好了', step(x => call(api.stepPlan(w.id, { op: 'ok', ids: [x.id] }))), true)] : ['broke', 'redo'].includes(state) ? [act('重派', step(x => call(api.stepGo(w.id, x.id))), true)] : !over ? [] : D.projects.find(p => p.id === w.projectId)?.room === 'editorial' ? [act('去看稿子', () => { ui.big(big); return 'stay'; }, true)] : [shut(w, true)]), ...(over && w.waiting === '你' || ['doing', 'ask'].includes(state) ? [] : [shut(w)])],
+      acts: [...(w.waiting !== '你' ? [] : state === 'check' ? [act('没问题', step(x => call(api.stepPlan(w.id, { op: 'ok', ids: [x.id] }))), true), act('重做', step(x => call(api.stepGo(w.id, x.id))))] : state === 'you' ? [act('做好了', step(x => call(api.stepPlan(w.id, { op: 'ok', ids: [x.id] }))), true)] : ['broke', 'redo'].includes(state) ? [act('重派', step(x => call(api.stepGo(w.id, x.id))), true)] : !over ? [] : D.projects.find(p => p.id === w.projectId)?.room === 'editorial' ? [act('看稿子', async () => { await call(api.reader('open', { work: w.id })); ui.shut(); return 'stay'; }, true)] : [shut(w, true)]), ...(over && w.waiting === '你' || ['doing', 'ask'].includes(state) ? [] : [shut(w)])],
       go: async () => {
         const x = await detail(w), n = x.v.now, piece = D.projects.find(p => p.id === w.projectId)?.room === 'editorial' ? await call(api.piece(w.projectId, w.id)).catch(() => null) : null;
         const page = { title: w.title, sub: [w.projectName, n && `${n.who || '没定人'} ${STATE[n.state] || ''}`].filter(Boolean).join('，'), text: n?.out || n?.text || first(x.events[0]?.text) || '还没有内容', big, ask: '说一句，或者改要求', send: t => call(api.roomSay(w.projectId, w.id, t)) };
         if (!piece?.piece || !piece.text) return page;
-        return { ...page, title: piece.title || w.title, text: piece.text, acts: [act('复制正文', async () => { await navigator.clipboard.writeText(piece.text); toast('复制了'); }, true), ...(piece.hasMedia ? [act('素材文件夹', () => call(api.showPath(piece.media)))] : [])] };
+        return { ...page, title: piece.title || w.title, text: piece.text, read: { work: w.id }, acts: [act('复制正文', async () => { await navigator.clipboard.writeText(piece.text); toast('复制了'); }), ...(piece.hasMedia ? [act('素材文件夹', () => call(api.showPath(piece.media)))] : [])] };
       },
     };
   }
   const runItem = r => {
-    const label = o => (typeof o === 'string' ? o : o.label), ask = r.status === 'ask';
+    const label = o => (typeof o === 'string' ? o : o.label), ask = r.status === 'ask', piece = !ask && r.work && D.projects.find(p => p.id === r.work.project)?.room === 'editorial', seen = () => call(api.seen(r.botId, r.id));
+    // 稿子、长的回话：拿到桌面上那一块看，看了就算知道了
+    const read = async () => { await call(api.reader('open', { title: first(r.work?.title || r.title), sub: r.botName, text: r.text, work: r.work?.id })); await seen(); ui.shut(); return 'stay'; };
     return {
       id: `r:${r.id}`, face: face(r.botName), top: [r.botName, r.work?.projectName, ago(r.updatedAt)], state: ask ? '问你' : r.status === 'failed' ? '出错了' : r.type === 'talk' ? '回你了' : '交回了', call: true, text: first(ask ? r.question : r.type === 'talk' ? r.text : r.work?.title || r.title || r.text), more: ask || r.type === 'talk' ? '' : first(r.text),
-      acts: ask ? (r.options || []).slice(0, 3).map((o, i) => act(label(o), () => call(api.reply(r.botId, r.id, label(o))), !i)) : [act('知道了', () => call(api.seen(r.botId, r.id)), true)],
+      acts: ask ? (r.options || []).slice(0, 3).map((o, i) => act(label(o), () => call(api.reply(r.botId, r.id, label(o))), !i)) : piece || String(r.text || '').length > T.LONG ? [act(piece ? '看稿子' : '打开看', read, true), act('知道了', seen)] : [act('知道了', seen, true)],
       go: async () => T.page(botOf(r) || { id: r.botId, name: r.botName, model: '', here: true }, r.id),   // 就是那个 bot 的对话，停在这一条
     };
   };
@@ -96,6 +98,17 @@ window.OrbCats = ui => {
     id: `c:${i.id}`, lead: day(i.date), big: { n: +i.date.slice(8), a: `${+i.date.slice(5, 7)}月 周${'日一二三四五六'[new Date(`${i.date}T00:00Z`).getUTCDay()]}${i.time ? ` ${i.time}` : ''}`, b: gap(i.date), call: days(i.date) <= 3 }, top: [], state: gap(i.date), text: i.title, more: first(i.note),
     acts: [act('办完了', () => call(api.saveCalendar({ id: i.id, done: true })), true)], go: async () => ({ title: i.title, sub: [i.projectName, `${day(i.date)}${i.time ? ` ${i.time}` : ''}`, gap(i.date)].filter(Boolean).join('，'), text: i.note || '没有备注', acts: [act('改', () => { ui.open(calForm(i)); return 'stay'; })] }),
   });
+
+  // ---------------------------------------------------------------- 例行：到点做的、有动静就做的
+  const WATCH = { page: 0xE774, github: 0xE943, folder: 0xE8B7 }, talkLead = say => { const b = lead(); if (!b) throw new Error('还没有助理'); const L = T.page(b); if (say) L.draft = say; return L; };
+  const routineItem = r => {
+    const op = (name, said) => async () => { const t = await call(api.routineAct(name, r.botId, r.id)); stale('routines'); await fresh('routines'); toast(said || String(t).split('。')[0]); };
+    const state = r.off ? '停着' : r.doing ? '在做' : r.error ? '看不到了' : r.full ? '今天够多了' : r.next || '在盯';
+    return { id: `rt:${r.id}`, ico: r.watch ? WATCH[r.watch] : 0xE823, top: [r.when, r.device && `在 ${r.device}`], state, text: r.name, more: r.error || (r.last ? `${r.last.status === 'done' ? '上次' : '上次没做成'}：${r.last.text}` : r.lastAt ? `上次 ${ago(r.lastAt)}` : '还没做过'),
+      acts: [...(r.off ? [act('接着跑', op('on'), true)] : [...(r.doing || r.device ? [] : [act('试一次', op('try', '开始做了，结果在和助理的对话里'), true)]), act('停', op('off'))])],
+      go: async () => ({ title: r.name, sub: [r.when, r.who, state].filter(Boolean).join('，'), text: [r.what, r.src && `**盯着** ${r.src}`, r.error && `**看不到** ${r.error}`, r.last && `**上次** ${r.last.text}`].filter(Boolean).join('\n\n'), acts: [act('改', () => { ui.open(talkLead(`把「${r.name}」改成`)); return 'stay'; }), act('删掉', op('remove'))] }) };
+  };
+  const routineLevel = () => ({ name: '例行', load: () => fresh('routines'), source: () => [...(D.routines || []).slice().sort((a, b) => a.off - b.off).map(routineItem), { id: 'rt:+', top: [], ico: 0xE710, text: '加一条', more: '跟助理说', go: async () => talkLead() }] });
 
   // ---------------------------------------------------------------- 发行：等你定的、要跟进的、激活码
   function keyForm(k, v = {}) {
@@ -141,6 +154,11 @@ window.OrbCats = ui => {
       acts: [...(!busy && !ok && o?.setup ? [act(o.state === '要升级' ? '升级' : '安装', op('install', { id: p.id }), true)] : []), ...(p.here ? [act('打开文件夹', () => call(api.toolbox('open', { plugin: p.id })))] : [])],
       go: async () => ({ title: p.name, sub: ok ? '这台电脑能用' : busy ? o.job.step : o?.state || '这台电脑没装', text: [p.what, p.how && `**怎么用** ${p.how}`, p.path && `**文件夹** ${p.path}`].filter(Boolean).join('\n\n'), big: { page: 'box', tab: 'plugins' } }) };
   };
+  // 技能：点开看怎么做，打一句就照它做一次
+  const skillItem = s => ({ id: `sk:${s.id}`, ico: 0xE8FD, top: [s.own ? '自己存的' : s.group], text: s.name, more: s.out || s.in,
+    acts: s.own ? [act('去掉', async () => { await call(api.removeSkill(s.id)); stale('skills'); await fresh('skills'); toast('去掉了，回收站里还在'); })] : [],
+    go: async () => ({ title: s.name, sub: s.own ? '自己存的' : s.group, text: await call(api.readSkill(s.id)), ask: '这次做什么', send: async t => { const L = talkLead(); L.first = `照技能「${s.name}」（${s.id}）做：${t}`; ui.open(L); }, stay: true }) });
+  const skillLevel = () => ({ name: '技能', none: '还没有技能', load: () => fresh('skills'), source: () => [...(D.skills || [])].sort((a, b) => !!b.own - !!a.own).map(skillItem) });
   // 手上的 AI：能干什么、还剩多少、谁在用；登录、填 key、加一家去大窗口
   const BY = { codex: api.loginCodex, claude: api.loginClaude, agy: api.loginAgy };
   const aiItem = e => {
@@ -200,12 +218,12 @@ window.OrbCats = ui => {
       const busy = D.now.open.filter(w => !has.has(w.id) && (w.s?.state === 'doing' || runs.has(w.id))), on = new Set(busy.map(w => w.s?.key));
       return [...asks().map(runItem), ...m.map(workItem), ...busy.map(workItem), ...D.now.loose.filter(r => !on.has(r.id)).map(doingItem)];
     } },
-    { key: 'cal', ico: 0xE787, badge: () => (D.cal && wait().length ? gap(wait()[0].date).replace(' 天后', '天') : ''), name: '日历', n: () => (D.cal && wait().length ? gap(wait()[0].date) : ''), items: () => [...wait().map(calItem), { id: 'c:+', top: [], text: '记一条', ico: 0xE710, acts: [act('写', () => { ui.open(calForm()); return 'stay'; })] }] },
+    { key: 'cal', ico: 0xE787, badge: () => (D.cal && wait().length ? gap(wait()[0].date).replace(' 天后', '天') : ''), name: '日历', n: () => (D.cal && wait().length ? gap(wait()[0].date) : ''), load: () => fresh('routines').catch(() => {}), items: () => [{ id: 'c:rt', tail: D.routines?.length || '', top: [], ico: 0xE823, text: '例行', more: (D.routines || []).filter(r => !r.off).slice(0, 3).map(r => r.name).join('、'), level: routineLevel }, ...wait().map((e, i) => ({ ...calItem(e), start: !i })), { id: 'c:+', top: [], text: '记一条', ico: 0xE710, acts: [act('写', () => { ui.open(calForm()); return 'stay'; })] }] },
     { key: 'proj', ico: 0xE8B7, name: '项目', n: () => '', items: () => [...D.projects.filter(p => !ROOMS.has(p.room)).map(projItem), { id: 'repos', top: [], ico: 0xE943, text: '代码仓库', more: '', level: reposLevel }] },
     { key: 'team', ico: 0xE716, badge: () => working().length, get name() { return split() ? '分工' : '团队'; }, n: () => { const k = working().length; return k ? `${k} 个在做` : ''; }, none: '还没有 bot', items: () => [...D.team.bots.filter(b => !b.paused).map(botItem),
       { id: 'perm', ico: 0xE72E, top: [], text: '权限', more: '不能碰的文件夹、不再问的事', level: permLevel }] },
     { key: 'say', ico: 0xE8BD, name: '说', n: () => '' },
-    { key: 'box', ico: 0xE90F, name: '工具', n: () => '', none: '工具箱是空的', load: () => Promise.all([fresh('toolbox'), fresh('ais').catch(() => {})]), items: () => [...(D.ais ? [(n => ({ id: 'k:ais', tail: n, big: { n, a: '家能用', b: '' }, top: [], text: 'AI', more: D.ais.items.filter(e => e.tone === 'ok').slice(0, 3).map(e => e.name).join('、'), level: aiLevel }))(D.ais.items.filter(e => e.tone === 'ok').length)] : []), ...(D.box?.plugins?.length ? [{ id: 'k:plugins', tail: D.box.plugins.length, big: { n: D.box.plugins.length, a: '个', b: '' }, top: [], text: '我们的插件', more: D.box.plugins.slice(0, 3).map(x => x.name).join('、'), level: () => ({ name: '插件', source: () => (D.box?.plugins || []).map(plugItem), load: () => fresh('toolbox') }) }] : []), ...(D.box?.kinds || []).map(k => ({ k, l: D.box.items.filter(x => x.kind === k) })).filter(x => x.l.length).map(({ k, l }) => ({ id: `k:${k}`, tail: l.length, big: { n: l.length, a: '样', b: '' }, top: [], text: k, more: l.slice(0, 3).map(x => x.name).join('、'), level: () => ({ name: k, items: l.map(toolItem) }) }))] },
+    { key: 'box', ico: 0xE90F, name: '工具', n: () => '', none: '工具箱是空的', load: () => Promise.all([fresh('toolbox'), fresh('ais').catch(() => {}), fresh('skills').catch(() => {})]), items: () => [...(D.skills?.length ? [{ id: 'k:skills', tail: D.skills.length, big: { n: D.skills.length, a: '个', b: '' }, top: [], text: '技能', more: D.skills.filter(s => s.own).concat(D.skills).slice(0, 3).map(s => s.name).join('、'), level: skillLevel }] : []), ...(D.ais ? [(n => ({ id: 'k:ais', tail: n, big: { n, a: '家能用', b: '' }, top: [], text: 'AI', more: D.ais.items.filter(e => e.tone === 'ok').slice(0, 3).map(e => e.name).join('、'), level: aiLevel }))(D.ais.items.filter(e => e.tone === 'ok').length)] : []), ...(D.box?.plugins?.length ? [{ id: 'k:plugins', tail: D.box.plugins.length, big: { n: D.box.plugins.length, a: '个', b: '' }, top: [], text: '我们的插件', more: D.box.plugins.slice(0, 3).map(x => x.name).join('、'), level: () => ({ name: '插件', source: () => (D.box?.plugins || []).map(plugItem), load: () => fresh('toolbox') }) }] : []), ...(D.box?.kinds || []).map(k => ({ k, l: D.box.items.filter(x => x.kind === k) })).filter(x => x.l.length).map(({ k, l }) => ({ id: `k:${k}`, tail: l.length, big: { n: l.length, a: '样', b: '' }, top: [], text: k, more: l.slice(0, 3).map(x => x.name).join('、'), level: () => ({ name: k, items: l.map(toolItem) }) }))] },
     { key: 'rel', ico: 0xE789, name: '发行', n: () => (D.rel?.advice || []).filter(x => x.status === '等你定').length || '', items: relItems },
     { key: 'brain', ico: 0xE82D, name: '记忆', n: () => D.cards.length || '', items: () => [...D.cards.map(cardItem), { id: 'k:made', top: [], ico: 0xE82D, text: '最近记下的', more: '', level: madeLevel }] },
   ];

@@ -283,6 +283,18 @@ function removeSchedule(bot, id) {
   writeList(schedulesFile(bot), left);
 }
 
+/** 停、接着跑、改名、改要做的事。停过的从现在算起，不补跑 */
+function changeSchedule(bot, id, { off, name, what } = {}) {
+  const list = schedules(bot), s = list.find(x => x.id === id);
+  if (!s) return null;
+  if (off === true) s.off = true;
+  if (off === false && s.off) { delete s.off; s.lastRun = new Date().toISOString(); }
+  if (name !== undefined && String(name).trim()) s.name = String(name).trim().slice(0, 20);
+  if (what !== undefined && String(what).trim()) s.what = String(what).trim();
+  writeList(schedulesFile(bot), list);
+  return s;
+}
+
 function markScheduleRun(bot, id, when) {
   const list = schedules(bot);
   const s = list.find(x => x.id === id);
@@ -296,8 +308,21 @@ function claimSchedule(bot, id, claim) {
   if (s) { s.claim = claim; s.lastRun = claim.at; writeList(schedulesFile(bot), list); }
 }
 
+/** 定时的几点按用户所在地算（比 UTC 快几秒）。以前按各台自己的时区：两台时区不同，「周一 9:00」会各跑一次（12-28） */
+let zone = () => null;
+const setZone = fn => { zone = fn; };
 /** after 之后的下一次时间 */
 function nextRun(s, after) {
+  const off = zone();
+  if (Number.isFinite(off)) {   // 把那边的钟面当 UTC 来算，算完再换回来
+    const [h, m] = s.at.split(':').map(Number), t = new Date(+after + off * 1000), was = +t;
+    t.setUTCSeconds(0, 0);
+    if (s.every === 'hour') { t.setUTCMinutes(m); if (+t <= was) t.setUTCHours(t.getUTCHours() + 1); return new Date(+t - off * 1000); }
+    t.setUTCHours(h, m);
+    if (+t <= was) t.setUTCDate(t.getUTCDate() + 1);
+    for (let i = 0; i < 8 && !(s.every === 'day' || (s.every === 'weekday' && t.getUTCDay() % 6) || (s.every === 'week' && t.getUTCDay() === s.day)); i++) t.setUTCDate(t.getUTCDate() + 1);
+    return new Date(+t - off * 1000);
+  }
   const [h, m] = s.at.split(':').map(Number);
   const t = new Date(after.getTime());
   t.setSeconds(0, 0);
@@ -368,7 +393,7 @@ function interruptRuns(bot, deviceId, canResume = () => false) {
   return hit;
 }
 
-module.exports = Object.assign(module.exports, { schedules, addSchedule, removeSchedule, markScheduleRun, claimSchedule, nextRun, describe, runs, saveRun, getRun, interruptRuns });
+module.exports = Object.assign(module.exports, { schedules, addSchedule, removeSchedule, changeSchedule, markScheduleRun, claimSchedule, setZone, nextRun, describe, runs, saveRun, getRun, interruptRuns });
 
 // ---------------------------------------------------------------- 最近做过的事
 // bots/<编号>/activity.json：一次对话或一次定时一行，进每段会话开头。完整记录只在本机留几天，这里是长期留的。

@@ -131,6 +131,8 @@ function make({ preload, file, onBig, onOpen = () => {}, menu, electron = requir
   };
   return {
     start, stop, say, hush, isOpen: () => open,
+    /** 现在在屏幕上的那个圆：开着是大圆，收着是小球 */
+    circle: () => { if (!alive() || hidden || !ball) return null; if (!open) return { x: ball.x, y: ball.y, r: BALL * z }; const b = win.getBounds(); return { x: b.x + b.width / 2, y: b.y + b.height / 2, r: DISC * z }; },
     tell: body => { if (alive()) win.webContents.send('chat:event', body); },
     act: (op, a) => { if (!Object.hasOwn(ops, op) || !alive()) throw new Error('没有这个操作'); return ops[op](a || {}); },
     hide: () => { hidden = true; hush(); if (alive()) win.hide(); },

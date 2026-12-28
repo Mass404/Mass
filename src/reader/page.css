@@ -1,0 +1,64 @@
+/* 读长文的那一块：和球是同一个东西摊开了。黑底，边上一圈冷白的光，右上亮、左下暗；颜色只有一种橙，只给等你点头的。
+   字的颜色、按钮、弹的手感都和 orb/page.css 一样，那边改了这边跟着改。 */
+:root {
+  color-scheme: dark;
+  --body: #000; --hair: rgb(255 255 255 / .11); --ink: #fff; --text: rgb(255 255 255 / .86); --soft: rgb(255 255 255 / .56); --fill: rgb(255 255 255 / .11); --fill-hot: rgb(255 255 255 / .18); --you: #ff7a47;
+  --spring: linear(0, 0.038, 0.132, 0.254, 0.387, 0.515, 0.633, 0.735, 0.819, 0.886, 0.938, 0.975, 1.001, 1.017, 1.027, 1.031, 1.031, 1.029, 1.026, 1.022, 1.018, 1.014, 1.01, 1.007, 1.005, 1.003, 1.001, 1, 1);
+  --out: cubic-bezier(.22, 1, .36, 1);
+  --pad: 26px; --r: 58px;
+  font: 15px/1.6 "Segoe UI Variable Text", "Noto Sans SC", "Segoe UI", "Microsoft YaHei UI", sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased;
+}
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; overflow: hidden; background: transparent; cursor: default; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+:focus-visible { outline: 2px solid rgb(255 255 255 / .7); outline-offset: 3px; border-radius: 10px; }
+.ico { font: 14px/1 "Segoe Fluent Icons", "Segoe MDL2 Assets"; font-style: normal; }
+[hidden] { display: none !important; }
+
+#slab { position: fixed; inset: var(--pad); border-radius: var(--r); background: var(--body); box-shadow: 0 10px 26px rgb(0 0 0 / .34); visibility: hidden; } .shown #slab { visibility: visible; }
+/* 光：里面一条细的亮线，两边慢慢化开。外面还留一道黑，和球一样 */
+#light, #light i { position: absolute; inset: 0; pointer-events: none; } #light { border-radius: var(--r); overflow: hidden; }   /* 先描出一圈再化开：模糊得放在外面那层，不然会被切出硬边 */
+#light b { position: absolute; inset: 11px; border-radius: calc(var(--r) - 11px); padding: 2px; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  background: conic-gradient(from 0deg at 50% 50%, rgb(214 226 250 / .62), rgb(240 245 255 / .98) 12%, rgb(232 240 255 / .92) 27%, rgb(170 186 216 / .42) 38%, rgb(120 136 168 / .16) 50%, rgb(96 112 144 / .08) 64%, rgb(110 126 158 / .14) 77%, rgb(190 204 232 / .5) 92%, rgb(214 226 250 / .62)); }
+#light i:nth-child(1) { filter: blur(9px); opacity: .55; } #light i:nth-child(1) b { padding: 9px; } #light i:nth-child(2) { filter: blur(2px); opacity: .7; } #light i:nth-child(2) b { padding: 4px; }
+/* 等你点头：底下那一段是橙的 */
+.you #slab::after { content: ""; position: absolute; left: 50%; bottom: 6px; width: 260px; height: 14px; translate: -50% 0; border-radius: 50%; background: radial-gradient(closest-side, #ffe3c4, rgb(255 122 71 / .85) 42%, transparent); mask: linear-gradient(transparent 12%, #000 40% 60%, transparent 88%); pointer-events: none; }
+
+#in { position: absolute; inset: 22px; border-radius: calc(var(--r) - 22px); overflow: hidden; opacity: 0; transform: scale(.97); filter: blur(10px); transition: opacity .1s, transform .12s, filter .12s; } .open #in { opacity: 1; transform: none; filter: none; transition: opacity .28s, transform .5s var(--spring), filter .34s var(--out); }
+header { position: absolute; inset: 0 0 auto; height: 58px; padding: 8px 12px 0 22px; display: grid; grid-template-columns: 1fr minmax(0, auto) 1fr; gap: 16px; align-items: center; z-index: 2; -webkit-app-region: drag; } header button { -webkit-app-region: no-drag; }
+#tabs { display: flex; gap: 4px; white-space: nowrap; } #tabs button { height: 32px; padding: 0 14px; border-radius: 16px; font-size: 14px; color: var(--soft); transition: color .15s, background .15s; } #tabs button:hover { color: var(--ink); } #tabs .on { color: var(--ink); background: var(--fill); }
+#name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 14px; font-weight: 600; color: var(--text); opacity: 0; transform: translateY(8px); transition: opacity .2s, transform .4s var(--spring); } .down #name { opacity: 1; transform: none; }
+#close { justify-self: end; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: var(--soft); transition: color .15s, background .15s, scale .4s var(--spring); } #close:hover { color: var(--ink); background: var(--fill); } #close:active { scale: .9; } #close .ico { font-size: 12px; }
+
+/* 正文：一行三十六七个字，行距放松；白字不用纯白，长时间看不刺眼 */
+#text { position: absolute; inset: 0; overflow: auto; scrollbar-width: none; outline: none; user-select: text; cursor: text; mask: linear-gradient(transparent 56px, #000 92px calc(100% - 40px), transparent); } .has-foot #text { mask: linear-gradient(transparent 56px, #000 92px calc(100% - 132px), transparent calc(100% - 82px)); }
+article { width: min(640px, 100% - 88px); margin: 0 auto; padding: 88px 0 96px; font-size: 17px; line-height: 1.9; color: rgb(255 255 255 / .82); overflow-wrap: anywhere; } .has-foot article { padding-bottom: 176px; }
+article h1, article h2 { font-family: "Segoe UI Variable Display", "Noto Sans SC", "Segoe UI", "Microsoft YaHei UI", sans-serif; color: var(--ink); font-weight: 600; text-wrap: balance; }
+article h1 { font-size: 34px; line-height: 1.36; letter-spacing: -.005em; } article .sub { margin: 14px 0 38px; font-size: 14px; line-height: 1.6; color: var(--soft); } article .sub em { font-style: normal; color: var(--you); } article h1:empty { display: none; }
+article h2 { margin: 2.1em 0 .7em; font-size: 23px; line-height: 1.45; } article p { margin: 0 0 1.15em; text-wrap: pretty; } article :is(b, strong) { font-weight: 600; color: var(--ink); }
+article :is(ul, ol) { margin: 0 0 1.15em; padding-left: 1.4em; } article li { margin: .35em 0; } article li::marker { color: var(--soft); } article blockquote { margin: 0 0 1.15em; padding: 14px 22px; border-radius: 20px; background: var(--fill); } article blockquote p:last-child { margin: 0; }
+article code { font: 14.5px/1.6 "Cascadia Mono", Consolas, monospace; background: var(--fill); padding: 1px 6px; border-radius: 6px; } article pre { margin: 0 0 1.3em; padding: 16px 20px; border-radius: 20px; background: var(--fill); font: 14px/1.7 "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; } article hr { width: 40px; height: 2px; margin: 2.4em auto; border: 0; background: var(--fill-hot); }
+article table { width: 100%; margin: 0 0 1.3em; border-collapse: collapse; font-size: 15px; line-height: 1.6; } article :is(th, td) { padding: 9px 12px 9px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--hair); } article th { color: var(--soft); font-weight: 500; }
+article a { color: var(--ink); text-decoration: underline; text-decoration-color: rgb(255 255 255 / .36); text-underline-offset: 4px; cursor: pointer; } article a:hover { text-decoration-color: #fff; } ::selection { background: rgb(180 200 240 / .34); }
+/* 图比字宽一点，圆角和这一块是一家的；没配上的留一条说要什么 */
+figure { margin: 1.9em -34px 2em; } figure .pic { min-height: 200px; border-radius: 22px; overflow: hidden; background: rgb(255 255 255 / .05); display: grid; place-items: center; font-size: 14px; color: var(--soft); transition: min-height .3s; } figure img { display: block; max-width: 100%; max-height: 78vh; border-radius: 22px; cursor: zoom-in; animation: seen .4s; } @keyframes seen { from { opacity: 0; } } figure .pic:has(img) { min-height: 0; background: none; }
+figure .pic button { height: 36px; padding: 0 18px; border-radius: 18px; background: var(--fill); color: var(--ink); } figure .pic button:hover { background: var(--fill-hot); }
+figcaption { margin-top: 10px; padding: 0 34px; font-size: 13.5px; line-height: 1.6; color: var(--soft); text-align: center; } figcaption a { margin-left: 10px; color: var(--soft) !important; }
+figure.want { margin-inline: 0; padding: 18px 22px; display: flex; gap: 14px; align-items: baseline; border-radius: 22px; background: rgb(255 255 255 / .06); font-size: 14.5px; line-height: 1.65; color: var(--soft); } figure.want .ico { flex: none; font-size: 16px; translate: 0 2px; }
+
+/* 左边的小标题：平时淡，看到哪节哪节亮。窄了就收起来 */
+#heads { position: absolute; left: 24px; top: 50%; translate: 0 -50%; width: calc(50% - 320px - 24px - 52px); max-width: 190px; display: grid; gap: 12px; z-index: 1; } #heads button { text-align: left; font-size: 13px; line-height: 1.5; text-wrap: balance; color: var(--soft); opacity: .6; transition: color .2s, opacity .3s; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; } #heads:hover button { opacity: 1; } #heads button:is(:hover, .on) { color: var(--ink); opacity: 1; } #heads .on { font-weight: 600; }
+@media (max-width: 989px) { #heads { display: none; } }
+#dial { position: absolute; right: 12px; top: 50%; width: 8px; height: 124px; translate: 0 -50%; opacity: .34; transition: opacity .5s .2s; pointer-events: none; } .rolling #dial { opacity: 1; transition: opacity .12s; } #dial path { fill: none; stroke: rgb(255 255 255 / .2); stroke-width: 3.5; stroke-linecap: round; } #dial #thumb { stroke: #fff; } .short #dial { display: none; }
+
+#foot { position: absolute; left: 50%; bottom: 22px; translate: -50% 0; display: flex; gap: 10px; align-items: flex-end; z-index: 2; }
+#foot > button { flex: none; height: 44px; padding: 0 24px; border-radius: 22px; font-weight: 600; color: #000; background: #fff; transition: background .15s, scale .4s var(--spring), opacity .15s; } #foot > button:hover { background: rgb(255 255 255 / .88); } #foot button:active { scale: .94; } #foot :disabled { opacity: .5; pointer-events: none; }
+.ask { position: relative; width: min(400px, 46vw); border-radius: 22px; background: #1c1c1c; transition: background .15s; } .ask:focus-within { background: #2e2e2e; } .ask q { display: block; margin: 0 20px; padding-top: 11px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13.5px; line-height: 20px; color: var(--soft); quotes: "「" "」"; }
+.ask textarea { display: block; width: 100%; height: 44px; max-height: 140px; resize: none; border: 0; outline: 0; background: none; padding: 10px 48px 10px 20px; font: inherit; line-height: 24px; color: var(--ink); scrollbar-width: none; } ::placeholder { color: var(--soft); opacity: 1; }
+.ask button { position: absolute; right: 6px; bottom: 6px; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; color: #000; background: #fff; transition: opacity .15s, scale .4s var(--spring); } .ask textarea:placeholder-shown ~ button { opacity: 0; scale: .4; pointer-events: none; }
+#toast { position: absolute; left: 50%; top: 62px; translate: -50% 0; max-width: 60%; padding: 0 20px; border-radius: 19px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 14px; line-height: 38px; color: #000; background: #fff; opacity: 0; transform: translateY(-14px) scale(.8); filter: blur(6px); transition: opacity .16s, transform .5s var(--spring), filter .2s; pointer-events: none; z-index: 3; } #toast.on { opacity: 1; transform: none; filter: none; }
+
+.grip { position: absolute; } .grip[data-way=x] { right: -6px; top: 70px; bottom: 70px; width: 16px; cursor: ew-resize; } .grip[data-way=y] { bottom: -6px; left: 70px; right: 70px; height: 16px; cursor: ns-resize; } .grip[data-way=xy] { right: -4px; bottom: -4px; width: 58px; height: 58px; cursor: nwse-resize; clip-path: polygon(100% 0, 100% 100%, 0 100%); }
+/* 点图放大：还在这一块里 */
+#big { position: fixed; inset: calc(var(--pad) + 14px); border-radius: calc(var(--r) - 14px); overflow: hidden; display: grid; place-items: center; background: #000; cursor: zoom-out; z-index: 9; animation: seen .16s; } #big img { max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; object-fit: contain; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: .01s !important; transition-delay: 0s !important; animation: none !important; } }

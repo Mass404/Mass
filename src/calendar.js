@@ -86,7 +86,7 @@ function remove(dir, id, { bot = false } = {}) {
   return e;
 }
 
-/** 一个定时在 [from, to] 这些日子里的几次。每小时的不展开。tz = 跑它的那台电脑比 UTC 快几秒 */
+/** 一个定时在 [from, to] 这些日子里的几次。每小时的不展开。tz = 定时的几点是哪儿的钟，比 UTC 快几秒 */
 function occurrences(s, from, to, { offset, tz }) {
   if (s.every === 'hour') return [];
   const out = [];

@@ -6,7 +6,7 @@
   const make = (tag, cls = '', text = '') => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== '') e.textContent = text; return e; };
   const orb = (op, a) => api.orb(op, a);
   const img = f => { const i = make('img'); i.alt = ''; i.src = `${FACE}${f}.png`; return i; }, ico = g => make('i', 'ico', String.fromCharCode(g)), pic = f => (typeof f === 'string' ? ico(+f.slice(1)) : img(f));
-  const { D, CATS, T, call, first, face, lookOf, jobs, did, live, count, working, light, full, team, stale } = window.OrbCats({ show: () => show(), refresh: () => refresh(), toast: t => toast(t), open: p => into(p), swap: p => { stack.pop(); into(p); }, big: to => { orb('big', to); hide(); } });
+  const { D, CATS, T, call, first, face, lookOf, jobs, did, live, count, working, light, full, team, stale } = window.OrbCats({ shut: () => hide(), show: () => show(), refresh: () => refresh(), toast: t => toast(t), open: p => into(p), swap: p => { stack.pop(); into(p); }, big: to => { orb('big', to); hide(); } });
 
   // ---------------------------------------------------------------- 球
   const at = { x: C, y: C }, hole = window.Hole($('#hole'));
@@ -111,7 +111,7 @@
   addEventListener('mousedown', e => { if (took) e.preventDefault(); }, true);   // 不然点「说」以后光标被这一按抢走，打不了字
   addEventListener('click', e => { if (!took || !e.detail) return; took = false; e.stopImmediatePropagation(); e.preventDefault(); }, true);
   addEventListener('click', e => { if (isOpen && e.detail && !e.target.closest('#globe, #ball, #said')) hide(); });   // 点在影子上也算点外面；点球、点那句话是张开
-  function pick(i) { if (i === cat) { if (stack.length > 1) { stack.length = 1; draw('out'); } else if (top()?.items?.length) go(0); return; } const d = ((i - cat + 12) % 8) - 4; turn(i, d >= 0 ? 'r' : 'l'); }
+  function pick(i) { if (i === cat) { if (stack.length > 1) { stack.length = 1; draw('out'); } else if (top()?.items?.length) go(home(top())); return; } const d = ((i - cat + 12) % 8) - 4; turn(i, d >= 0 ? 'r' : 'l'); }
 
   // ---------------------------------------------------------------- 一层一层：stack[0] 是这一类，往里点一层加一层
   const saved = new Map();   // 每一类转到哪了
@@ -124,7 +124,8 @@
     stack = [level({ name: c.name, none: c.none, source: c.items, load: c.load }, item || saved.get(i))]; draw(way);
     if (c.load) try { await c.load(); if (cat === i) refresh(); } catch (e) { toast(e.message); }
   }
-  function level(L, item) { if (L.source) { L.items = L.source(); L.sig = JSON.stringify(L.items); } L.pos = L.to = Math.max(0, L.items.findIndex(x => x.id === item)); L.item = L.items[L.pos]?.id; return L; }
+  const home = L => Math.max(0, L.items.findIndex(x => x.start));   // 一打开停在哪件：标了 start 的，没标就第一件
+  function level(L, item) { if (L.source) { L.items = L.source(); L.sig = JSON.stringify(L.items); } const at = L.items.findIndex(x => x.id === item); L.pos = L.to = at < 0 ? home(L) : at; L.item = L.items[L.pos]?.id; return L; }
   /** 数据变了：停在原来那件上；那件没了就停在原位的下一件。item：改停到这一件 */
   function refresh(item) {
     if (!isOpen) return;
@@ -243,6 +244,7 @@
   }
   async function tapTalk(L, e) {
     const b = e.target.closest('button'), job = e.target.closest('.job');
+    const far = e.target.closest('[data-read]'); if (far && !(b && b.dataset.read === undefined) && getSelection().isCollapsed) { e.stopPropagation(); return unroll(L.reading(+far.dataset.read)).catch(x => toast(x.message)); }
     if (!b) { if (job && getSelection().isCollapsed) { const id = job.dataset.run, p = L.job(id); if (p) return into(p); L.opened.has(id) ? L.opened.delete(id) : L.opened.add(id); say(L); } return; }
     e.stopPropagation(); const box = [...(b.parentNode.querySelectorAll?.('button') || [])]; for (const x of box) x.disabled = true;
     try {
@@ -251,11 +253,14 @@
       await read(L, '', true); setTimeout(() => read(L, '', true), 700); later(300);
     } catch (err) { toast(err.message); for (const x of box) x.disabled = false; }
   }
+  /** 长的拿到桌面上那一块去看，圆收起来 */
+  async function unroll(a) { await call(window.mass.reader('open', a)); hide(); return 'stay'; }
   function pageNode(L) {
     const n = make('div', 'page'), acts = make('div', 'acts'); n.append(make('h2', '', L.title)); if (L.sub) n.append(make('span', 'sub', L.sub));
     if (L.form) return formNode(L, n);
     const text = make('div', L.talk ? 'text talk' : 'text'); L.el = text; L.html = L.end = ''; if (L.talk) { text.append(make('div'), make('div')); text.addEventListener('click', e => tapTalk(L, e)); start(L); } else text.innerHTML = L.steps ? '' : rich(L.text || '没写内容');
-    buttons(acts, [...(L.acts || []), ...(L.big ? [{ t: '在大窗口里看', fn: () => { orb('big', L.big); hide(); return 'stay'; } }] : [])], async () => { if (!L.steps) return; await full(); if (top() === L) { stack.pop(); draw('out'); } refresh(); });
+    const long = !L.talk && !L.steps && (L.read || String(L.text || '').length > T.LONG);
+    buttons(acts, [...(long ? [{ t: '打开看', main: true, fn: () => unroll(L.read || { title: L.title, sub: L.sub, text: L.text }) }] : []), ...(L.acts || []).map(a => (long ? { ...a, main: false } : a)), ...(L.big ? [{ t: '在大窗口里看', fn: () => { orb('big', L.big); hide(); return 'stay'; } }] : [])], async () => { if (!L.steps) return; await full(); if (top() === L) { stack.pop(); draw('out'); } refresh(); });
     n.append(text, acts);
     if (L.talk) return talkBox(L, n);
     if (L.send) {

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:">
+  <title>Mass</title>
+  <link rel="stylesheet" href="page.css">
+</head>
+<body>
+  <div id="slab">
+    <div id="light" aria-hidden="true"><i><b></b></i><i><b></b></i><b></b></div>
+    <div id="in">
+      <header><nav id="tabs"></nav><b id="name"></b><button type="button" id="close" aria-label="收起"><i class="ico">&#xE711;</i></button></header>
+      <nav id="heads" aria-label="小标题"></nav>
+      <main id="text" tabindex="-1"><article></article></main>
+      <svg id="dial" viewBox="0 0 8 124" aria-hidden="true"><path d="M2 4 Q6 62 2 120"></path><path id="thumb" d="M2 4 Q6 62 2 120" pathLength="100"></path></svg>
+      <form id="foot" hidden></form>
+      <p id="toast" role="status"></p>
+    </div>
+    <i class="grip" data-way="x"></i><i class="grip" data-way="y"></i><i class="grip" data-way="xy"></i>
+  </div>
+  <div id="big" hidden><img alt=""></div>
+  <script src="page.js"></script>
+</body>
+</html>

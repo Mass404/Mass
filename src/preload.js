@@ -92,6 +92,10 @@ contextBridge.exposeInMainWorld('mass', {
   fileDrop: (id, fileId) => ipcRenderer.invoke('file:drop', id, fileId),
   abort: id => ipcRenderer.invoke('chat:abort', id),
   far: (id, op, a) => ipcRenderer.invoke('chat:far', id, op, a),   // bot 住在另一台：看、说、点卡片都交给那台
+  routines: () => ipcRenderer.invoke('routines:list'),
+  routineAct: (op, bot, id) => ipcRenderer.invoke('routines:act', op, bot, id),
+  skillList: () => ipcRenderer.invoke('skills:list'),
+  removeSkill: id => ipcRenderer.invoke('skills:remove', id),
   schedules: id => ipcRenderer.invoke('schedules:list', id),
   removeSchedule: (id, scheduleId) => ipcRenderer.invoke('schedules:remove', id, scheduleId),
   runNow: (id, scheduleId) => ipcRenderer.invoke('schedules:runNow', id, scheduleId),
@@ -152,6 +156,8 @@ contextBridge.exposeInMainWorld('mass', {
   seen: (id, runId) => ipcRenderer.invoke('inbox:seen', id, runId),
   reply: (id, runId, answer) => ipcRenderer.invoke('inbox:reply', id, runId, answer),
   orb: (op, a) => ipcRenderer.invoke('orb', op, a),   // 桌面上的球（orb/window.js）
+  reader: (op, a) => ipcRenderer.invoke('reader', op, a),   // 桌面上读长文的那一块（reader/window.js）
+  onReader: fn => ipcRenderer.on('reader', (_e, data) => fn(data)),
   onOrb: fn => ipcRenderer.on('orb', (_e, data) => fn(data)),
   onEvent: fn => ipcRenderer.on('chat:event', (_e, data) => fn(data)),
 });
