@@ -24,9 +24,9 @@ function picsIn(dir) {
   if (!f) return none;
   let list; try { list = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')); } catch { return none; }
   const full = x => (typeof x === 'string' && x ? path.resolve(path.dirname(f), x) : ''), ok = x => /^[A-Za-z]:[\\/]/.test(x) && PIC.test(x);
-  const at = new Map((Array.isArray(list?.images) ? list.images : []).map(g => [Number(g?.mark), { file: full(g?.file), what: String(g?.what || ''), source: /^https?:\/\//.test(g?.source || '') ? g.source : '' }]).filter(([n, g]) => n > 0 && ok(g.file)));
+  const at = new Map((Array.isArray(list?.images) ? list.images : []).map(g => [Number(g?.mark), { file: full(g?.file), what: g?.source === 'own' ? '' : String(g?.what || '') }]).filter(([n, g]) => n > 0 && ok(g.file)));
   const top = full(list?.top?.heybox || list?.top?.wechat), tops = Object.fromEntries(Object.entries(list?.top || {}).map(([k, x]) => [k, full(x)]).filter(([, x]) => ok(x)));   // 每个平台的横版封面
-  return { at, tops, top: ok(top) ? { file: top, what: '封面', source: '' } : null };
+  return { at, tops, top: ok(top) ? { file: top, what: '封面' } : null };
 }
 
 /** 一篇字 → { title, html, heads, pics, chars }。pics 是 { file | url } 一张张，html 里只写第几张 */
@@ -34,7 +34,7 @@ function build(text, { pics = { at: new Map(), top: null } } = {}) {
   let body = String(text || '').replace(/\r\n?/g, '\n').trim(), title = '';
   const h = /^#\s+(.+)\n?/.exec(body); if (h) { title = h[1].replace(/\*\*|`/g, '').trim(); body = body.slice(h[0].length); }
   const list = [], heads = [], out = []; let mark = 0, own = 0, code = false, buf = [];
-  const figure = (p, what, source) => { list.push(p); const src = source && `<a data-url="${esc(source)}">来源</a>`; return `<figure data-pic="${list.length - 1}"${p.url ? ' class="far"' : ''}><div class="pic"></div>${what || src ? `<figcaption>${esc(what || '')}${src || ''}</figcaption>` : ''}</figure>`; };
+  const figure = (p, what) => { list.push(p); return `<figure data-pic="${list.length - 1}"${p.url ? ' class="far"' : ''}><div class="pic"></div>${what ? `<figcaption>${esc(what)}</figcaption>` : ''}</figure>`; };
   const flush = () => {
     const t = buf.join('\n'); buf = []; if (!t.trim()) return;
     const got = [], seen = new Set(), add = (raw, alt) => { const p = picOf(raw), k = p && (p.file || p.url).toLowerCase(); if (!p || seen.has(k)) return !!p; seen.add(k); got.push([p, alt]); return true; };
@@ -48,7 +48,7 @@ function build(text, { pics = { at: new Map(), top: null } } = {}) {
   for (const l of body.split('\n')) {
     if (/^\s*(?:`{3,}|~{3,})/.test(l)) { if (!code) flush(); buf.push(l); if (code) flush(); code = !code; continue; }
     const want = !code && /^\s*\[配图\d*\s*[：:]?\s*(.*?)\]\s*$/.exec(l);
-    if (want) { flush(); const g = pics.at.get(++mark) || (pics.card && /作者卡片|author card/i.test(want[1]) ? (own++, { file: pics.card, what: '', source: '' }) : null); out.push(g ? figure({ file: g.file }, g.what, g.source) : `<figure class="want"><i class="ico">&#xE91B;</i><span>${esc(want[1] || '配图')}</span></figure>`); continue; }
+    if (want) { flush(); const g = pics.at.get(++mark) || (pics.card && /作者卡片|author card/i.test(want[1]) ? (own++, { file: pics.card, what: '' }) : null); out.push(g ? figure({ file: g.file }, g.what) : `<figure class="want"><i class="ico">&#xE91B;</i><span>${esc(want[1] || '配图')}</span></figure>`); continue; }
     if (!code && !l.trim()) { flush(); continue; }
     buf.push(l);
   }

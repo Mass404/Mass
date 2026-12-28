@@ -8,10 +8,10 @@ let n = 0; const ok = (name, fn) => { fn(); n++; console.log('过', name); };
 const dir = path.join(root, 'media'); fs.mkdirSync(path.join(dir, '03'), { recursive: true }); fs.writeFileSync(path.join(dir, '03', 'a.png'), png); fs.writeFileSync(path.join(dir, '03', '封面.png'), png);
 const text = '# 标题**一**\n\n开头一段。\n\n[配图：雨夜的街]\n\n## 第一节\n\n- 甲\n- 乙\n\n[配图2：还没找到的]\n\n## 第二节\n\n完。';
 ok('没有图单：两处都留着位置，说清要什么图', () => { const d = doc.build(text, { pics: doc.picsIn(dir) }); assert.equal(d.title, '标题一'); assert.deepEqual([d.wants, d.has, d.pics.length], [2, 0, 0]); assert.match(d.html, /figure class="want">.*雨夜的街/); assert.ok(!d.html.includes('[配图')); });
-fs.writeFileSync(path.join(dir, '03', '图单.json'), JSON.stringify({ images: [{ mark: 1, file: 'a.png', what: '实机 <b>', source: 'https://a.com/x"y' }, { mark: 2, file: 'x.exe' }], top: { heybox: '封面.png' } }));
-ok('有图单：第几个标记就换哪张，封面在最前，来源能点', () => {
+fs.writeFileSync(path.join(dir, '03', '图单.json'), JSON.stringify({ images: [{ mark: 1, file: 'a.png', what: '实机 <b>', source: 'https://a.com/x"y' }, { mark: 2, file: 'x.exe' }, { mark: 3, file: 'a.png', what: '作者卡片', source: 'own' }], top: { heybox: '封面.png' } }));
+ok('有图单：第几个标记就换哪张，封面在最前，图下面不写来源', () => {
   const d = doc.build(text, { pics: doc.picsIn(dir) }); assert.deepEqual(d.pics.map(p => path.basename(p.file)), ['封面.png', 'a.png']); assert.deepEqual([d.wants, d.has], [2, 1]);
-  assert.ok(d.html.indexOf('data-pic="0"') < d.html.indexOf('开头一段') && d.html.indexOf('开头一段') < d.html.indexOf('data-pic="1"') && d.html.indexOf('data-pic="1"') < d.html.indexOf('第一节')); assert.match(d.html, /实机 &lt;b&gt;/); assert.match(d.html, /data-url="https:\/\/a\.com\/x&quot;y"/); assert.ok(!d.html.includes(dir));
+  assert.ok(d.html.indexOf('data-pic="0"') < d.html.indexOf('开头一段') && d.html.indexOf('开头一段') < d.html.indexOf('data-pic="1"') && d.html.indexOf('data-pic="1"') < d.html.indexOf('第一节')); assert.match(d.html, /实机 &lt;b&gt;/); assert.ok(!/来源|a\.com/.test(d.html)); assert.equal(doc.picsIn(dir).at.get(3).what, ''); assert.ok(!d.html.includes(dir));
 });
 ok('作者卡片没写进图单也放现成的那张', () => { const d = doc.build('一\n\n[配图：作者卡片 x.png]', { pics: { at: new Map(), top: null, card: 'D:\\b\\作者卡片.png' } }); assert.deepEqual([d.wants, d.has, d.pics.length], [1, 1, 1]); });
 ok('图单写坏了：当还没配', () => { const b = path.join(root, 'bad'); fs.mkdirSync(b); fs.writeFileSync(path.join(b, '图单.json'), '{坏'); assert.equal(doc.picsIn(b).at.size, 0); assert.equal(doc.picsIn(path.join(root, '没有')).at.size, 0); });

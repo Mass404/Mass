@@ -6,7 +6,7 @@
     claude: { install: window.mass.installClaude, login: window.mass.loginClaude, look: window.mass.refreshClaude },
     agy: { install: window.mass.installAgy, login: window.mass.loginAgy, look: window.mass.refreshAgy },
   };
-  let data = null, at = '', can = '', form = null, q = '', pg = { list: 0, chips: 0 }, busy = '', armed = false, said = {}, order = { id: '', list: [] };
+  let data = null, at = '', can = '', form = null, q = '', find = '', pg = { list: 0, chips: 0 }, busy = '', armed = false, said = {}, order = { id: '', list: [] };
   const Q = window.MassQuota, cur = () => data.items.find(x => x.id === at), shown = () => data.items.filter(e => !can || e.can.includes(can));
   const btn = (act, text, cls = 'link-quiet', more = '') => `<button type="button" class="${cls}" data-act="${act}" ${more}${busy === act ? ' disabled' : ''}>${busy === act ? '…' : text}</button>`;
   const pager = w => `<i class="hr-gap"></i><span class="cal-pager" data-w="${w}" hidden><button type="button" class="cal-turn" data-pg="-1" aria-label="上一页">‹</button><span></span><button type="button" class="cal-turn" data-pg="1" aria-label="下一页">›</button></span>`;
@@ -21,9 +21,19 @@
   const stateOf = e => (e.tone === 'off' && e.elsewhere.length ? `${e.elsewhere.join('、')} 能用` : e.back ? `${e.state}，${backAt(e.back)} 恢复` : e.state);
   const who = e => [e.bots.join('、'), e.spare.length ? `${e.spare.join('、')}的候补` : ''].filter(Boolean).join('，');
   const rowHtml = e => `<button type="button" class="ai-row${e.id === at ? ' on' : ''}" data-act="pick" data-id="${esc(e.id)}" data-t="${e.tone}"><b>${esc(e.name)}</b><span class="ai-can">${e.can.map(c => `<i>${c}</i>`).join('')}</span><span class="ai-left">${e.tone === 'ok' && e.quota?.tiers?.length ? Q.row({ tiers: [e.quota.tight] }) : esc(stateOf(e))}</span><small>${esc(who(e))}</small></button>`;
+  // 加一家：整页摊开选，能搜；网页登录的点一下就去登录，要填 key 的右边才出来填
+  const adding = () => form?.from !== undefined && !form.id;
+  function tiles() {
+    const w = find.trim().toLowerCase(), have = x => data.items.find(e => e.name === x.name || (x.url && e.url === x.url));
+    const sect = (name, list) => { const l = list.filter(x => !w || `${x.name} ${x.what || ''} ${name}`.toLowerCase().includes(w)); return l.length ? `<section class="ai-shelf"><h4>${esc(name)}</h4><div>${l.map(x => { const old = have(x); return `<button type="button" class="ai-tile${form.from === x.from ? ' on' : ''}" data-act="${old ? 'pick' : 'from'}" data-id="${esc(old ? old.id : x.from)}"><b>${esc(x.name)}</b><small>${old ? '加过了' : esc(x.what || '')}</small></button>`; }).join('')}</div></section>` : ''; };
+    return [...new Set(data.mcps.map(x => x.of))].map(g => sect(g, data.mcps.filter(x => x.of === g).map(x => ({ ...x, from: `-mcp:${x.id}` })))).join('')
+      + sect('模型，填 key', data.vendors.filter(x => !x.local).map(x => ({ name: x.name, from: x.id })))
+      + sect('这台电脑上跑的', data.vendors.filter(x => x.local).map(x => ({ name: x.name, from: x.id })))
+      + sect('上面没有的', [{ name: 'MCP', what: '填网址', from: '-mcp' }, { name: '模型', what: '填网址和 key', from: '-url' }, { name: '没有接口的', what: '只记一笔', from: '-note' }]) || '<p class="muted">没搜到</p>';
+  }
   function drawList() {
-    const el = page.querySelector('.ai-list'), top = el.dataset.of === can ? el.scrollTop : 0;
-    el.dataset.of = can; el.innerHTML = shown().map(rowHtml).join(''); el.scrollTop = top;
+    const el = page.querySelector('.ai-list'), of = adding() ? `+${find}` : can, top = el.dataset.of === of ? el.scrollTop : 0;
+    page.classList.toggle('adding', adding()); el.dataset.of = of; el.innerHTML = adding() ? tiles() : shown().map(rowHtml).join(''); el.scrollTop = top;
     Q.paint(el);
   }
   function drawMain() {
@@ -45,7 +55,7 @@
   function sideHtml(e) {
     const words = e.login?.active ? (e.login.needCode ? '粘贴授权码' : e.login.code ? `网页上填 ${e.login.code}` : '等浏览器授权') : e.login?.error || stateOf(e) || (e.tone === 'ok' ? '能用' : ''), say = said[e.id];
     return `<h3>${esc(e.name)}</h3><div class="ai-facts">
-      <div class="ai-act"><span class="ai-state" data-t="${e.login?.error ? 'bad' : e.tone}">${esc(words)}</span>${actions(e)}</div>
+      <div class="ai-act"><span class="ai-state" data-t="${e.login?.error ? 'bad' : e.tone}">${esc(words)}</span>${actions(e)}${['own', 'note', 'mcp'].includes(e.way) ? btn('drop', armed ? '再点一次删掉' : '删掉', 'link-quiet danger') : ''}</div>
       ${form?.key === e.id ? `<form class="ai-key" data-form="key"><input name="key" type="password" autocomplete="off" placeholder="贴上 key" aria-label="key"><button class="button primary">存</button><p class="error"></p></form>` : ''}
       ${e.login?.needCode ? '<form class="ai-key" data-form="code"><input name="code" autocomplete="off" spellcheck="false" placeholder="授权码" aria-label="授权码"><button class="button primary">提交</button><p class="error"></p></form>' : ''}
       ${line('能干', e.can.map(c => `<i class="ai-tag">${c}</i>`).join('') + (e.free ? '<i class="ai-tag free">免费档</i>' : ''))}
@@ -57,7 +67,7 @@
       ${e.last ? line('上次', `${esc(e.last.who || '')} ${esc(e.last.tool)}<small>${esc(backAt(e.last.at))}${e.last.ok ? '' : '，没成'}</small>`) : ''}
       ${say ? line('试了', `<span class="${say.bad ? 'bad' : ''}">${esc(say.text)}</span>${say.ms ? `<small>${say.model ? `${esc(modelShort(say.model))} · ` : ''}${(say.ms / 1000).toFixed(1)} 秒</small>` : ''}`) : ''}</div>
       ${e.way === 'mcp' && e.tools.length ? `<div class="ai-models"><header><span>让用的工具</span><b>${e.tools.filter(t => t.on).length}</b> / ${e.tools.length}${e.tools.length > 12 ? `<input id="ai-q" type="search" placeholder="搜工具" aria-label="搜工具" autocomplete="off" spellcheck="false" value="${esc(q)}">` : ''}</header><div class="ai-chips"></div></div>` : e.models.length ? `<div class="ai-models"><header><span>模型</span><b>${e.lit.length}</b> / ${e.models.length}${e.models.length > 12 ? `<input id="ai-q" type="search" placeholder="搜模型" aria-label="搜模型" autocomplete="off" spellcheck="false" value="${esc(q)}">` : ''}</header><div class="ai-chips"></div></div>` : '<div class="ai-models"></div>'}
-      <footer>${canTry(e) ? btn('try', e.way === 'mcp' ? '试连' : '试一句') : ''}${e.url && !['own', 'mcp'].includes(e.way) ? btn('open', '打开网页') : ''}${e.plugin ? btn('plugin', '去插件') : ''}${e.way === 'note' ? btn('edit', '改') : ''}${['own', 'note', 'mcp'].includes(e.way) ? btn('drop', armed ? '再点一次移出' : '移出', 'link-quiet danger') : ''}${pager('chips')}</footer>`;
+      <footer>${canTry(e) ? btn('try', e.way === 'mcp' ? '试连' : '试一句') : ''}${e.url && !['own', 'mcp'].includes(e.way) ? btn('open', '打开网页') : ''}${e.plugin ? btn('plugin', '去插件') : ''}${e.way === 'note' ? btn('edit', '改') : ''}${pager('chips')}</footer>`;
   }
   function drawChips() {
     const el = page.querySelector('.ai-chips'), e = data && cur(); if (!el || !e) return;
@@ -77,18 +87,18 @@
   // 加一家：选了认识的只要 key；「别的」多填网址；「没有接口」只记一笔
   function formHtml(f) {
     const v = data.vendors.find(x => x.id === f.from), note = f.from === '-note', mcp = data.mcps.find(x => `-mcp:${x.id}` === f.from), other = ['-url', '-mcp'].includes(f.from);
-    return `<form class="cal-form ai-form" data-form="add"><h3>${f.id ? '改' : '加一家'}</h3>
-      ${f.id ? '' : `<label>哪家<select name="from"><option value="">选一家</option><optgroup label="填 key 就能用">${data.vendors.filter(x => !x.local).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}<option value="-url">别的，填网址</option></optgroup><optgroup label="这台电脑上跑的">${data.vendors.filter(x => x.local).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</optgroup>${[...new Set(data.mcps.map(x => x.of))].map(g => `<optgroup label="MCP：${esc(g)}">${data.mcps.filter(x => x.of === g).map(x => `<option value="-mcp:${x.id}">${esc(x.name)}</option>`).join('')}</optgroup>`).join('')}<optgroup label="MCP：别的"><option value="-mcp">填网址</option></optgroup><optgroup label="没有接口"><option value="-note">只记一笔，自己打开用</option></optgroup></select></label>`}
+    return `<form class="cal-form ai-form" data-form="add"><h3>${esc(f.id ? '改' : (v || mcp)?.name || { '-url': '填网址，接模型', '-mcp': '填网址，接 MCP', '-note': '只记一笔' }[f.from])}</h3>
       ${other || note ? `<label>${note ? '网址' : '接口地址'}<input name="url" autocomplete="off" spellcheck="false" placeholder="https://…" value="${esc(f.url || '')}"></label>` : ''}
-      ${other || note || v || mcp ? `<label>名字<input name="name" autocomplete="off" maxlength="30" placeholder="${esc((v || mcp)?.name || '')}" value="${esc(f.name || '')}"></label>` : ''}
+      ${other || note ? `<label>名字<input name="name" autocomplete="off" maxlength="30" placeholder="${esc((v || mcp)?.name || '')}" value="${esc(f.name || '')}"></label>` : ''}
       ${(v && !v.local) || f.from === '-url' || f.needKey ? `<label>key<input name="key" type="password" autocomplete="off"></label>${/^-mcp/.test(f.from) ? '' : '<label class="rel-check"><input type="checkbox" name="free">免费档，只给实习生用</label>'}` : ''}
       ${note ? `<fieldset class="ai-pick">${data.can.map(c => `<label><input type="checkbox" name="can" value="${c}"${(f.can || []).includes(c) ? ' checked' : ''}>${c}</label>`).join('')}</fieldset><label class="cal-note">备注<textarea name="note" spellcheck="false">${esc(f.note || '')}</textarea></label>` : ''}
-      <p class="error"></p><menu><i class="hr-gap"></i>${btn('back', '取消', 'button subtle')}<button class="button primary"${f.from ? '' : ' disabled'}>${note ? '记下' : /^-mcp/.test(f.from) && !f.needKey ? '接上' : '试连并加上'}</button></menu></form>`;
+      <p class="error"></p><menu><i class="hr-gap"></i>${f.id ? btn('back', '取消', 'button subtle') : ''}<button class="button primary"${f.from ? '' : ' disabled'}>${note ? '记下' : /^-mcp/.test(f.from) && !f.needKey ? '接上' : '试连并加上'}</button></menu></form>`;
   }
   function drawSide(force) {
     const box = page.querySelector('.cal-side');
     if (!force && box.contains(document.activeElement) && document.activeElement.matches('input, textarea, select')) return;   // 正在填：别冲掉
-    if (form?.from !== undefined) { box.innerHTML = formHtml(form); const s = box.querySelector('select'); if (s) s.value = form.from; return; }
+    if (!force && form?.from && box.querySelector('.ai-form')) return;   // 填了一半的也别冲掉
+    if (form?.from !== undefined) { box.innerHTML = form.from || form.id ? formHtml(form) : '<p class="rel-pick"></p>'; return; }
     const e = cur();
     box.innerHTML = e ? sideHtml(e) : '';
     if (e) { Q.paint(box); drawChips(); }
@@ -101,9 +111,9 @@
   }
   const say = (id, e) => { said[id] = { text: e.message, bad: true }; };
 
-  page.innerHTML = `<div class="cal-main"><header class="cal-head"><nav class="ai-cans"></nav><button type="button" class="button primary" data-act="add">加一家</button></header><div class="ai-list"></div></div><aside class="cal-side"></aside>`;
-  page.addEventListener('change', ev => { if (ev.target.name === 'from') { form = { from: ev.target.value }; drawSide(true); page.querySelector('.ai-form input')?.focus(); } });
-  page.addEventListener('input', ev => { if (ev.target.id === 'ai-q') { q = ev.target.value; pg.chips = 0; drawChips(); } });
+  page.innerHTML = `<div class="cal-main"><header class="cal-head"><nav class="ai-cans"></nav><input id="ai-find" type="search" placeholder="搜名字、能干什么" aria-label="搜要加的" autocomplete="off" spellcheck="false"><button type="button" class="button subtle" data-act="back">取消</button><button type="button" class="button primary" data-act="add">加一家</button></header><div class="ai-list"></div></div><aside class="cal-side"></aside>`;
+  page.addEventListener('keydown', ev => { if (ev.key === 'Escape' && adding()) { ev.stopPropagation(); page.querySelector('.cal-head [data-act="back"]').click(); } });
+  page.addEventListener('input', ev => { if (ev.target.id === 'ai-find') { find = ev.target.value; return drawList(); } if (ev.target.id === 'ai-q') { q = ev.target.value; pg.chips = 0; drawChips(); } });
   page.addEventListener('submit', async ev => {
     ev.preventDefault();
     const f = ev.target, kind = f.dataset.form, ok = f.querySelector('.primary'), v = Object.fromEntries(new FormData(f)), text = ok.textContent, id = at;
@@ -128,9 +138,22 @@
     if (act !== 'drop') armed = false;
     if (act === 'can') { can = b.dataset.c; pg.list = 0; return drawMain(); }
     if (act === 'pick') { at = b.dataset.id; form = null; q = ''; pg.chips = 0; drawList(); return drawSide(true); }
-    if (act === 'add') { form = { from: '' }; return drawSide(true); }
+    if (act === 'add') { form = { from: '' }; find = page.querySelector('#ai-find').value = ''; drawList(); drawSide(true); return page.querySelector('#ai-find').focus(); }
+    if (act === 'from') {
+      const from = b.dataset.id;
+      if (!from.startsWith('-mcp:')) { form = { from }; drawList(); drawSide(true); return page.querySelector('.ai-form input')?.focus(); }
+      if (busy) return;   // 认识的 MCP 什么都不用填：点一下就去登录
+      busy = act; b.disabled = true;
+      try {
+        const r = await run('link', { from: from.slice(5) });
+        if (r.needKey) { form = { from, needKey: true }; drawList(); drawSide(true); page.querySelector('.ai-form .error').textContent = '这一家没有网页登录，要填 key'; page.querySelector('.ai-form [name=key]').focus(); return; }
+        toast(r.waiting ? '去浏览器里点允许' : `接上了，${r.tools} 个工具`); form = null; at = r.id; can = '';
+        await readState(); await load(); drawSide(true);
+      } catch (x) { toast(x.message); b.disabled = false; } finally { busy = ''; }
+      return;
+    }
     if (act === 'edit') { form = { from: '-note', ...e }; return drawSide(true); }
-    if (act === 'back') { form = null; return drawSide(true); }
+    if (act === 'back') { form = null; drawList(); return drawSide(true); }
     if (act === 'key') { form = form?.key ? null : { key: e.id }; drawSide(true); return page.querySelector('.ai-key input')?.focus(); }
     if (act === 'plugin') return window.MassBox.open('plugins');
     if (act === 'colab') return openSettings();
