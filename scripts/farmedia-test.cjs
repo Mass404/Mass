@@ -6,7 +6,7 @@ const ok = (t, c, why = '') => { console.log(`${c ? 'ok  ' : 'FAIL'} ${t}${c ? '
 const put = (f, b) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, b); return f; }, big = n => crypto.randomBytes(n);
 (async () => {
   const A = path.join(root, 'a'), B = path.join(root, 'b'), src = path.join(A, 'w1'), to = path.join(B, 'w1'), key = link.newKey();
-  put(path.join(src, '1.jpg'), big(1000)); put(path.join(src, '大.png'), big(12e6)); put(path.join(src, '封面', 'wx.png'), big(500)); put(path.join(src, '小红书_01.jpg'), big(300)); put(path.join(src, '_候选', 'x.jpg'), big(99)); put(path.join(src, 'page.html'), 'x'); const card = put(path.join(root, 'brand', '卡.png'), big(400));
+  put(path.join(src, '1.jpg'), big(1000)); put(path.join(src, '大.png'), big(12e6)); put(path.join(src, '封面', 'wx.png'), big(500)); put(path.join(src, '小红书_01.jpg'), big(300)); put(path.join(src, '_候选', 'x.jpg'), big(99)); put(path.join(src, 'page.html'), 'x'); put(path.join(src, '小红书_甲', '01.jpg'), big(200)); put(path.join(src, '小红书_甲', '文字.txt'), '标题\n甲'); put(path.join(src, '小红书_甲', '小红书_可编辑.html'), 'x'); put(path.join(src, '小红书_没字', '01.jpg'), big(9)); const card = put(path.join(root, 'brand', '卡.png'), big(400));
   const list = { images: [{ mark: 1, file: path.join(src, '1.jpg'), what: '甲' }, { mark: 2, file: '大.png' }, { mark: 3, file: card }, { mark: 4, file: path.join(root, 'secret.txt') }], top: { wechat: path.join(src, '封面', 'wx.png') } }; put(path.join(root, 'secret.txt'), 'no');
   put(path.join(src, '图单.json'), JSON.stringify(list));
   let asked = 0; const srv = link.serve({ key: () => key, host: '127.0.0.1', port: 0, onEvent() {}, onAsk: q => { asked++; return far.answer(path.join(A, q.id), q); } }); await new Promise(r => setTimeout(r, 150));
@@ -14,6 +14,7 @@ const put = (f, b) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.w
   const why = await get(), p = doc.picsIn(to), same = (a, b) => fs.existsSync(b) && fs.readFileSync(a).equals(fs.readFileSync(b));
   ok('图、封面、别处的卡片都拿来了，一个字节不差（12 MB 的分几趟）', why === '' && same(path.join(src, '1.jpg'), p.at.get(1).file) && same(path.join(src, '大.png'), p.at.get(2).file) && same(card, p.at.get(3).file) && same(path.join(src, '封面', 'wx.png'), p.tops.wechat), why);
   ok('放在这台自己的文件夹里；小红书的图也在', [1, 2, 3].every(n => p.at.get(n).file.startsWith(to)) && fs.existsSync(path.join(to, '小红书_01.jpg')));
+  ok('小红书那一套（编好号的图和文字）也拿来；大的可编辑网页不拿', far.xhsDir(to) === path.join(to, '小红书_甲') && same(path.join(src, '小红书_甲', '01.jpg'), path.join(to, '小红书_甲', '01.jpg')) && fs.readdirSync(path.join(to, '小红书_甲')).length === 2 && !fs.existsSync(path.join(to, '小红书_没字')));
   ok('候选、网页、不是图的不拿', !p.at.get(4) && !fs.existsSync(path.join(to, '_候选')) && !fs.existsSync(path.join(to, 'page.html')) && !JSON.stringify(far.answer(src)).includes('secret'));
   let bad = 0; for (const file of ['../../secret.txt', path.join(root, 'secret.txt'), '_候选/x.jpg']) try { far.answer(src, { file }); } catch { bad++; } ok('只给列出来的，别的路径要不到', bad === 3);
   asked = 0; await get(); ok('再来一次：没变的不重新传', asked === 1, String(asked));

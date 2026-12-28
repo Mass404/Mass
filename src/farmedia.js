@@ -7,12 +7,19 @@ const sha = b => crypto.createHash('sha1').update(b).digest('hex'), json = f => 
 const inside = (dir, f) => { const r = path.relative(dir, f); return r && !r.startsWith('..') && !path.isAbsolute(r) ? r.replace(/\\/g, '/') : ''; };
 const listOf = dir => (fs.existsSync(dir) ? [dir, ...fs.readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => path.join(dir, e.name))].map(d => path.join(d, LIST)).find(f => fs.existsSync(f)) : '') || '';
 
+/** 小红书那一套：「小红书_<稿名>」文件夹，里面是编好号的图和「文字.txt」。有几份取最新的，没有就是 '' */
+function xhsDir(dir) {
+  const at = listOf(dir), when = d => fs.statSync(path.join(d, '文字.txt'), { throwIfNoEntry: false })?.mtimeMs || 0;
+  return [...new Set([dir, at && path.dirname(at)])].filter(d => d && fs.existsSync(d)).flatMap(d => fs.readdirSync(d, { withFileTypes: true }).filter(e => e.isDirectory() && /^小红书_/.test(e.name)).map(e => path.join(d, e.name)))
+    .filter(d => when(d) && fs.readdirSync(d).some(f => PIC.test(f))).sort((a, b) => when(b) - when(a))[0] || '';
+}
 /** 有图单的那台：这篇有哪些文件。图单里的路径换成这个文件夹里的相对路径，指到别处的图（作者卡片这些）放进「别处」 */
 function shelf(dir) {
   const at = listOf(dir), list = at && json(at); if (!list) return null;
   const files = new Map(), base = path.dirname(at);
   const add = (rel, file) => { const s = fs.statSync(file, { throwIfNoEntry: false }); if (s?.isFile() && s.size && s.size <= MOST) files.set(rel, file); };
   for (const d of new Set([dir, base])) for (const e of fs.readdirSync(d, { withFileTypes: true })) if (e.isFile() && KEEP.test(e.name) && !/^[_.]/.test(e.name)) { const f = path.join(d, e.name); add(inside(dir, f), f); }
+  const red = xhsDir(dir); if (red) for (const f of fs.readdirSync(red)) if (PIC.test(f) || /\.txt$/i.test(f)) add(inside(dir, path.join(red, f)), path.join(red, f));
   const move = x => {
     if (typeof x !== 'string' || !PIC.test(x)) return x;
     const f = path.resolve(base, x), rel = inside(dir, f) || `别处/${sha(f.toLowerCase()).slice(0, 6)}_${path.basename(f)}`; add(rel, f); return files.has(rel) ? rel : x;
@@ -55,4 +62,4 @@ async function pull(dir, { peers, ask }) {
   }
   return off && !had ? `${off} 没连上，图可能在那台` : '';
 }
-module.exports = { answer, pull };
+module.exports = { answer, pull, xhsDir };

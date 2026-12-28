@@ -28,6 +28,9 @@ const post = (port, b, h = {}) => new Promise((yes, no) => { const q = http.requ
   const rules = { wechat: { 清单: [{ 项: '来源', 填: '个人' }, { 项: '合集', 填: ['甲'], 只在: '甲栏' }, { 项: '别的', 除了: '甲栏' }] } };
   ok('清单照规则列，只在、除了都认', W.todoOf(rules, 'wechat', x.title, { text: '上一期：甲栏#01', url: 'u' }).map(t => `${t.k}=${t.v}`).join(' ') === '上一期=上一期：甲栏#01,u 来源=个人 合集=甲' && W.todoOf({}, 'heybox', '', null).length === 0);
 
+  ok('话题带上这期的词', W.wordOf('甲栏#03：PBR 是什么') === 'PBR' && W.wordOf('甲栏#02：什么') === '什么' && W.wordOf('随便') === '' && W.todoOf({ heybox: { 清单: [{ 项: '话题', 填: ['子'], 加这期的词: true }] } }, 'heybox', 'x', null, 'PBR')[0].v.join() === '子,PBR');
+  ok('顺手填的几样照规则；没写就不填', JSON.stringify(W.setOf({ wechat: { 自动: { 作者: '甲', 封面: true, 原创: '文字原创' } } }, 'wechat')) === '{"author":"甲","cover":true,"original":"文字原创"}' && JSON.stringify(W.setOf(rules, 'wechat')) === '{}');
+
   const shown = [], seen = [], ops = W.make({ version: '1.2.3', works: () => [{ project: 'p', work: w }, { project: 'p', work: old }, { project: 'p', work: { id: 'w3', title: '没过的', status: 'open', events: [sub('# 甲\n\n字', 'z')] } }], media: () => media, card: () => card, rules: () => rules, show: p => shown.push(p), seen: v => seen.push(v) });
   const srv = http.createServer((q, r) => W.serve(ops, q, r, body.read) || r.writeHead(404).end('{}')); await new Promise(r => srv.listen(0, '127.0.0.1', r)); const port = srv.address().port;
   const l = await post(port, { op: 'list', site: 'wechat' }); ok('列表：只列通过了、还没发、没收掉的', l.ok && l.value.length === 1 && l.value[0].id === 'w2' && l.value[0].pics === 4 && l.value[0].bad === 1, JSON.stringify(l));
@@ -38,10 +41,16 @@ const post = (port, b, h = {}) => new Promise((yes, no) => { const q = http.requ
   const codes = await Promise.all([post(port, { op: 'list', site: 'wechat' }, { origin: 'https://mp.weixin.qq.com' }), post(port, { op: 'list', site: 'wechat' }, { origin: `chrome-extension://${'a'.repeat(32)}` }), post(port, { op: 'list', site: 'wechat' }, { origin: '' }), post(port, { op: 'list', site: 'wechat' }, { host: 'evil.com' })]);
   ok('网页、别的插件、没写来历的、换了域名的：都不给', codes.every(c => c.code === 403), codes.map(c => c.code).join()); srv.close();
 
+  const red = path.join(media, '小红书_甲'); const none = await ops.xhs(); fs.mkdirSync(red); fs.writeFileSync(path.join(red, '01.jpg'), PNG); fs.writeFileSync(path.join(red, '02.jpg'), PNG); fs.writeFileSync(path.join(red, '文字.txt'), '标题\n短的\n\n正文\n第一段\n\n第二段\n\n话题\n我在做游戏 / 3D建模 / PBR\n');
+  const r = await ops.xhs(); ok('小红书：文件夹、张数、标题、正文、一个个话题；没做好的说没有', none.length === 1 && !none[0].path && r.length === 1 && r[0].path === red && r[0].pics === 2 && r[0].head === '短的' && r[0].body === '第一段\n\n第二段' && r[0].tags.join() === '我在做游戏,3D建模,PBR', JSON.stringify(r));
+  await ops.xhsFolder({ id: 'w2' }); ok('小红书：打开的是那个文件夹', shown.at(-1) === red);
   const to = path.join(dir, 'plug'); W.install(to, { version: '1.2.3', port: 5 }); const m = JSON.parse(fs.readFileSync(path.join(to, 'manifest.json'), 'utf8'));
-  ok('放到固定的文件夹：版本跟着 Mass，端口写进去', m.version === '1.2.3' && JSON.parse(fs.readFileSync(path.join(to, 'conf.json'), 'utf8')).port === 5 && ['sw.js', 'fill.js', m.icons['64']].every(f => fs.existsSync(path.join(to, f))));
+  ok('放到固定的文件夹：版本跟着 Mass，端口写进去', m.version === '1.2.3' && JSON.parse(fs.readFileSync(path.join(to, 'conf.json'), 'utf8')).port === 5 && ['sw.js', 'fill.js', 'xhs.html', 'xhs.js', 'xhs.css', m.icons['64']].every(f => fs.existsSync(path.join(to, f))));
   ok('权限只有这几样：点了才进那一页，只连本机', m.permissions.join() === 'activeTab,scripting' && m.host_permissions.join() === 'http://127.0.0.1/*' && !m.content_scripts && W.ID.length === 32);
   const fill = fs.readFileSync(path.join(to, 'fill.js'), 'utf8'); new vm.Script(fill); new vm.Script(fs.readFileSync(path.join(to, 'sw.js'), 'utf8'));
   ok('插件里没有存草稿、发布的按钮，也没有小红书', !/save-draft|publish__|js_send|js_submit|xiaohongshu/.test(fill));
+  ok('原创协议不替用户勾', !/checked\s*=\s*true|checkbox|协议[^'」]*'\s*\]/.test(fill));
+  const sw = fs.readFileSync(path.join(to, 'sw.js'), 'utf8'), pop = fs.readFileSync(path.join(to, 'xhs.js'), 'utf8'); new vm.Script(pop);
+  ok('小红书的网页里不放东西：先认出来就只开自己的小窗', sw.indexOf('if (isRed(tab.url)) return red(tab);') > 0 && sw.indexOf('if (isRed(tab.url)) return red(tab);') < sw.indexOf("files: ['fill.js']") && !/executeScript|scripting|chrome\.tabs/.test(pop) && !/red\(tab\) \{[^]*?executeScript[^]*?\nconst isRed/.test(sw));
   fs.rmSync(dir, { recursive: true, force: true }); console.log(fail ? `${fail} 个没过` : '全过'); process.exit(fail ? 1 : 0);
 })();

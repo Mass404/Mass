@@ -1,12 +1,13 @@
 // 「填稿子」Chrome 插件（src/plug/）和 Mass 之间这一头（12-28 用户：「还是用插件自动导入的」「你来写」）。
 // 用户自己打开公众号、小黑盒的写文章页，自己点插件，选一篇：标题、正文、图按位置填好就停住，存草稿、发布都由用户点。
-// 这里只做三件事：哪些稿子能填、一篇稿子在某个平台上长什么样、一张张给图。文字一个不改，排版的样式定死。小红书不做（它警告过账号）。
+// 这里只做三件事：哪些稿子能填、一篇稿子在某个平台上长什么样、一张张给图。文字一个不改，排版的样式定死。小红书只给素材文件夹和要复制的字，不碰网页（它警告过账号）。
 // 只认我们这个插件（Origin 是它的编号，网页冒充不了）和本机的 Host。测试 scripts/webfill-test.cjs
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const editorial = require('./editorial');
 const readerDoc = require('./reader/doc');
+const far = require('./farmedia');
 
 const FROM = path.join(__dirname, 'plug');
 const SITES = { wechat: '公众号', heybox: '小黑盒' };
@@ -81,24 +82,46 @@ function prevOf(w, site, works) {
   for (const x of works) if (x.title?.startsWith(`${name}#${no}`)) { const url = editorial.pieceOf(x).links.find(l => l.platform === SITES[site])?.url; if (url) return { text: `上一期：${name}#${no}`, url }; }
   return null;
 }
+/** 这一期讲的词：「…#03：PBR 是什么」→ PBR。规则里写了「加这期的词」的那一项用 */
+const wordOf = title => { const m = /#\d+\s*[：:]\s*(.+?)\s*(?:是什么|到底|怎么|[（(，,？?：:]|$)/.exec(title || ''); return m && m[1].length <= 12 ? m[1] : ''; };
 /** 要用户自己点的那几项。写在数据目录 gear/dress-article/发布规则.json 的「清单」里：[{ 项, 填, 只在 }]，只在 = 标题里有这几个字才列 */
-function todoOf(rules, site, title, prev) {
-  const l = (Array.isArray(rules?.[site]?.清单) ? rules[site].清单 : []).filter(x => x?.项 && (!x.只在 || title.includes(x.只在)) && !(x.除了 && title.includes(x.除了))).map(x => ({ k: String(x.项), v: [].concat(x.填 || []).map(String) }));
+function todoOf(rules, site, title, prev, word = '') {
+  const l = (Array.isArray(rules?.[site]?.清单) ? rules[site].清单 : []).filter(x => x?.项 && (!x.只在 || title.includes(x.只在)) && !(x.除了 && title.includes(x.除了))).map(x => ({ k: String(x.项), v: [...new Set([...[].concat(x.填 || []).map(String), ...(x.加这期的词 && word ? [word] : [])])] }));
   return [...(prev ? [{ k: '上一期', v: [prev.text, prev.url] }] : []), ...l];
+}
+
+/** 插件顺手填的几样：规则里的「自动」= { 作者, 封面, 原创 }。原创只打开弹窗、填好，协议和确定由用户点 */
+function setOf(rules, site) {
+  const r = rules?.[site]?.自动; if (!r || typeof r !== 'object') return {};
+  return { ...(r.作者 ? { author: String(r.作者).slice(0, 40) } : {}), ...(r.封面 ? { cover: true } : {}), ...(r.原创 ? { original: String(r.原创).slice(0, 20) } : {}), ...(r.社区 ? { groups: true } : {}), ...(r.话题 ? { tags: true } : {}) };
 }
 
 // ---------------------------------------------------------------- 插件来问
 /** d = { pull(id) → 图在另一台时拿过来，返回没拿到的原因；works() → [{ project, work }]，media(id) → 素材文件夹，card() → 作者卡片，rules() → 发布规则，version，seen(版本) } */
+/** 「文字.txt」：标题、正文、话题各一段 */
+function wordsOf(text) {
+  const got = { 标题: [], 正文: [], 话题: [] }; let k = '';
+  for (const l of String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/)) { const h = /^[#【\s]*(标题|正文|话题)[】\s：:]*$/.exec(l); if (h) k = h[1]; else if (k) got[k].push(l); }
+  const t = x => got[x].join('\n').trim();
+  return { head: t('标题'), body: t('正文'), tags: t('话题').split(/\s*[/、,，\n]\s*|\s+#/).map(x => x.replace(/^#/, '').trim()).filter(Boolean) };
+}
 function make(d) {
   const all = () => d.works(), find = id => { const x = all().find(x => x.work.id === id); if (!x) throw new Error('这篇不在了'); return x.work; };
   const siteOf = s => { if (!SITES[s]) throw new Error('只管公众号和小黑盒'); return s; };
   const lay = (w, site) => layout(w, site, { dir: d.media(w.id), card: d.card() });
   const near = async id => (await d.pull?.(id).catch(e => e.message)) || '';
+  const red = id => far.xhsDir(d.media(id));
   const ops = {
+    // 小红书只给素材：文件夹在哪、要复制的字。这里不给任何往网页里填的东西
+    xhs: async () => Promise.all(all().map(x => x.work).filter(w => w.status !== 'done' && editorial.isPiece(w) && passed(w) && !editorial.pieceOf(w).links.some(l => l.platform === '小红书')).map(async w => {
+      const why = await near(w.id), at = red(w.id); if (!at) return { id: w.id, title: w.title, why };
+      return { id: w.id, title: w.title, name: path.basename(at), path: at, pics: fs.readdirSync(at).filter(f => /\.(jpe?g|png|webp)$/i.test(f)).length, ...wordsOf(fs.readFileSync(path.join(at, '文字.txt'), 'utf8')) };
+    })),
+    xhsFolder: ({ id }) => { const at = red(find(String(id)).id); if (!at) throw new Error('文件夹不在了'); d.show(at); return true; },
     hello: ({ version }) => { d.seen?.(String(version || '').slice(0, 20)); return { version: d.version }; },
     list: async ({ site }) => { siteOf(site); const l = all().map(x => x.work).filter(w => w.status !== 'done' && editorial.isPiece(w) && passed(w) && !editorial.pieceOf(w).links.some(l => l.platform === SITES[site]));
       return Promise.all(l.map(async w => { try { lay(w, site); const why = await near(w.id), x = lay(w, site); return { id: w.id, title: x.title, pics: x.images.length, bad: x.bad.length, ...(x.bad.length && why ? { why } : {}) }; } catch (e) { return { id: w.id, title: w.title, no: e.message }; } })); },
-    piece: ({ id, site }) => { const w = find(String(id)), x = lay(w, siteOf(site)), prev = prevOf(w, site, all().map(y => y.work)); return { ...x, images: x.images.map(({ what, at }) => ({ what, at })), todo: todoOf(d.rules(), site, x.title, prev) }; },
+    piece: ({ id, site }) => { const w = find(String(id)), x = lay(w, siteOf(site)), prev = prevOf(w, site, all().map(y => y.work)); return { ...x, images: x.images.map(({ what, at }) => ({ what, at })), todo: todoOf(d.rules(), site, x.title, prev, wordOf(w.title)), set: setOf(d.rules(), site) }; },
     pic: ({ id, site, n }) => { const g = lay(find(String(id)), siteOf(site)).images[Number(n)]; if (!g) throw new Error('没有这张图'); return { name: path.basename(g.file), url: readerDoc.readPic(g.file) }; },
     folder: async ({ id }) => { await near(find(String(id)).id); d.show(d.media(find(String(id)).id)); return true; },
   };
@@ -127,4 +150,4 @@ function install(to, { version, port }) {
   return to;
 }
 
-module.exports = { make, serve, install, layout, passed, titlesOf, prevOf, todoOf, norm, SITES, ID, ORIGIN };
+module.exports = { make, serve, install, layout, passed, titlesOf, prevOf, todoOf, wordOf, setOf, wordsOf, norm, SITES, ID, ORIGIN };

@@ -1,0 +1,21 @@
+*{box-sizing:border-box;margin:0}
+html{background:#050506}
+body{width:340px;padding:20px 20px 18px;color:#f3f3f4;font:14px/1.55 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif}
+main{max-height:520px;overflow:auto;scrollbar-width:none}
+main::-webkit-scrollbar{display:none}
+button{all:unset;box-sizing:border-box;cursor:pointer}
+button:focus-visible{outline:2px solid #ff7a47;outline-offset:2px}
+section+section{margin-top:24px}
+h1{font-size:15px;font-weight:600;line-height:1.4}
+.mute{color:#8b8c92;font-size:12px}
+.o{color:#ff7a47}
+.b{display:flex;gap:8px;margin:12px 0 14px}
+.b button{padding:8px 17px;border-radius:99px;background:#1d1d20}
+.b button:hover{background:#2a2a2e}
+.b .m{background:#fff;color:#000;font-weight:600}
+.b .m:hover{background:#e4e4e8}
+.r{display:grid;grid-template-columns:44px minmax(0,1fr);padding:4px 0}
+.r>span{color:#8b8c92;font-size:12px;line-height:26px}
+.c{display:inline-block;max-width:100%;padding:3px 11px;margin:0 5px 5px 0;border-radius:99px;background:#1a1a1d;color:#c9cad0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:top}
+.c:hover{background:#2a2a2e;color:#fff}
+.c.did{color:#7d7e85}

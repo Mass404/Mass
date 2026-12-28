@@ -22,13 +22,21 @@ function hook(on) {
   const was = window.__massClick = P.click;
   P.click = function () { if (this.type !== 'file') return was.apply(this, arguments); this.setAttribute('data-mass-file', '1'); if (!this.isConnected) { this.style.display = 'none'; document.body.appendChild(this); } };
 }
+/** 小红书：不往网页里放东西，只弹插件自己的小窗（素材文件夹、要复制的字） */
+async function red(tab) {
+  try { await chrome.action.setPopup({ tabId: tab.id, popup: 'xhs.html' }); await chrome.action.openPopup(); }
+  catch { await chrome.windows.create({ url: 'xhs.html', type: 'popup', width: 380, height: 520 }); }
+  finally { await chrome.action.setPopup({ tabId: tab.id, popup: '' }); }   // 这一页下次可能换成别的网站了，每次点都重新认
+}
+const isRed = url => { try { return /(^|\.)(xiaohongshu|rednote)\.com$/.test(new URL(url).hostname); } catch { return false; } };
 async function open(tab) {
+  if (isRed(tab.url)) return red(tab);
   try { await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['fill.js'] }); chrome.action?.setBadgeText({ tabId: tab.id, text: '' }); }
   catch { chrome.action?.setBadgeText({ tabId: tab.id, text: '×' }); }   // 新标签页、Chrome 自己的页放不进去
 }
 chrome.action?.onClicked.addListener(open);
 chrome.runtime.onMessage.addListener((m, from, reply) => {
-  if (from.id !== chrome.runtime.id || !from.tab) return;
+  if (from.id !== chrome.runtime.id || !(from.tab || from.url?.startsWith(chrome.runtime.getURL('')))) return;
   const go = m.op === 'hook' ? chrome.scripting.executeScript({ target: { tabId: from.tab.id }, world: 'MAIN', func: hook, args: [!!m.on] }).then(() => true) : ask(m.op, m.a);
   go.then(value => reply({ ok: true, value }), e => reply({ ok: false, error: e.message }));
   return true;

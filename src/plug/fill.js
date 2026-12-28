@@ -9,6 +9,119 @@
   const halt = () => { if (stopped) throw new Error('停了'); };
   const call = async (op, a) => { const r = await chrome.runtime.sendMessage(op === 'hook' ? { op, on: a } : { op, a }).catch(() => null); if (!r) throw new Error('插件刚更新过：刷新这一页，再点一次'); if (!r.ok) throw new Error(r.error); return r.value; };
 
+  // ---------------------------------------------------------------- 公众号：作者、封面、原创（12-28 用户要的）
+  // 每一步认不出来就请用户点完那个弹窗，不卡住整篇，并把看到的结构记下来（odd）。协议不勾，「确定」不点
+  const odd = [], flat = e => (e?.innerText || e?.textContent || '').replace(/\s+/g, '');
+  const DLG = '[class*=editor-model i],.cover-edit-dialog,.weui-desktop-dialog,[role=dialog],[class*=dialog i]';
+  let base = new Set();   // 本来就在页面上、名字里带 dialog 的，不当弹窗
+  const dlg = () => qa(DLG).filter(e => { if (base.has(e)) return false; const r = e.getBoundingClientRect(), c = getComputedStyle(e); return r.width > 260 && r.height > 140 && r.top < innerHeight && r.bottom > 0 && c.visibility !== 'hidden' && +c.opacity > 0.05 && !e.closest('.ProseMirror') && flat(e); }).filter((e, i, l) => !l.some(o => o !== e && o.contains(e))).pop();
+  /** 正好是这几个字的最里面那个 */
+  const named = (words, root = document) => { const l = qa('button,a,label,li,span,div,p,i', root).filter(e => (words.test ? words.test(flat(e)) : words.includes(flat(e))) && !e.closest('.ProseMirror')), deep = l.filter(e => !l.some(o => o !== e && e.contains(o))); return deep.find(seen) || deep[0]; };
+  const vis = (words, root) => { const e = root && named(words, root); return e && seen(e) ? e : null; };
+  const hand = e => e?.closest('button,a,label,li,[role=button]') || e;
+  const note1 = (what, root) => { const out = []; for (const e of [root, ...qa('*', root)].slice(0, 400)) { const own = [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.data.trim()).join('').slice(0, 14), c = String(e.className?.baseVal ?? e.className ?? '').slice(0, 70); if (own || /^(INPUT|BUTTON|IMG|CANVAS)$/.test(e.tagName) || /btn|crop|item|check/i.test(c)) out.push(`${e.tagName.toLowerCase()}${e.id ? `#${e.id}` : ''}${c ? `.${c.replace(/\s+/g, '.')}` : ''}${seen(e) ? '' : ' (藏着)'}${own ? ` ${own}` : ''}`); } odd.push(`【${what}】\n${out.slice(0, 90).join('\n')}`); };
+  /** 等用户把弹窗点完 */
+  const handOver = async (say, t) => { say(t, true); await until(() => !dlg(), 600); halt(); };
+  const coverAt = () => document.querySelector('#js_cover_area') || document.querySelector('.js_cover_btn_area')?.parentElement;
+  const hasCover = () => { const a = coverAt(); return !!a && [a, ...qa('*', a)].some(e => seen(e) && (/url\(["']?https?:/.test(getComputedStyle(e).backgroundImage) || (e.tagName === 'IMG' && /^https?:/.test(e.src) && e.getBoundingClientRect().width > 60))); };
+  const declareAt = () => document.querySelector('#js_original'), declared = () => { const a = declareAt(); return !!a && seen(a) && /文字原创|已声明/.test(flat(a)) && !/未声明/.test(flat(a)); };
+  const penName = root => qa('#author,input.js_author,input[placeholder*="作者"]', root || document).find(e => seen(e) && (root || !e.closest(DLG)));
+  async function type(e, v) {   // 直接改 value 它不认（字数、校验不动）：照打字的样子来
+    e.scrollIntoView({ block: 'center' }); e.focus(); e.select?.(); document.execCommand('insertText', false, v);
+    for (const t of ['keydown', 'keyup']) e.dispatchEvent(new KeyboardEvent(t, { key: v.at(-1), bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); await wait(200); e.blur(); await wait(200); return e.value === v;
+  }
+  const idOf = u => String(u).replace(/^https?:\/\/[^/]+/, '').split(/[?#]/)[0].split('/').sort((a, b) => b.length - a.length)[0];
+  async function pickCover(say) {
+    if (hasCover()) return '';
+    const area = coverAt(); if (!area) return '没找到封面那一栏'; area.scrollIntoView({ block: 'center' }); await wait(300);
+    const from = ['从正文选择', '从正文中选择'], spot = document.querySelector('.js_cover_btn_area') || area; let menu = named(from);
+    for (const t of ['pointerenter', 'mouseenter', 'pointerover', 'mouseover', 'mousemove']) spot.dispatchEvent(new MouseEvent(t, { bubbles: /over|move/.test(t), view: window }));
+    await wait(400); if (!seen(named(from) || document.createElement('i'))) { tap(spot); await wait(500); }
+    menu = named(from); if (!menu && !dlg()) { note1('封面', area); return '没找到「从正文选择」'; }
+    if (menu) tap(hand(menu));
+    const first = idOf(state().out[0]?.src), look = e => (e.tagName === 'IMG' ? e.src : getComputedStyle(e).backgroundImage), tiles = () => { const d = dlg(); return d ? qa('*', d).filter(e => /mmbiz|qpic|^https?:|url\(/.test(look(e)) && look(e) !== 'none' && e.getBoundingClientRect().width > 50 && e.getBoundingClientRect().height > 30) : []; };
+    const l = await until(() => tiles().length && tiles(), 10); halt();
+    if (!l) { if (dlg()) note1('选封面', dlg()); return dlg() ? '选图的弹窗里没认出图' : '选图的弹窗没出来'; }
+    const mine = l.find(e => first && look(e).includes(first)); if (!mine) { note1('选封面', dlg()); return '弹窗里没认出头图'; }
+    tap(mine.closest('li,[class*=item i]') || mine); await wait(500);
+    const next = vis(['下一步'], dlg()); if (!next) { note1('选封面', dlg()); return '没找到「下一步」'; } tap(hand(next));
+    if (!await until(() => vis(['确认', '完成', '确定'], dlg()) && !vis(['下一步'], dlg()), 15)) { halt(); if (dlg()) note1('裁封面', dlg()); return '没等到裁剪那一步'; }
+    note1('裁封面', dlg()); await handOver(say, '看一眼 2.35:1 和 1:1 框得对不对，点「确认」');
+    await wait(800); return hasCover() ? '' : '封面没换上';
+  }
+  async function declare(p, say) {
+    if (declared()) return '';
+    const a = declareAt(); if (!a || !seen(a)) return '这一页没有原创那一栏';
+    a.scrollIntoView({ block: 'center' }); await wait(300); const was = dlg();
+    for (const e of [hand(named(['未声明'], a)), a.querySelector('.js_original_apply,[class*=apply i],[class*=switch i]'), a]) { if (!e || (dlg() && dlg() !== was)) continue; tap(e); await until(() => dlg() && dlg() !== was, 2.5); }
+    const d = dlg(); if (!d || d === was || !/原创/.test(flat(d))) { note1('原创', a); return '原创的弹窗没出来'; }
+    const kind = named([p.set.original], d); if (kind) tap(hand(kind)); else note1('原创弹窗', d); await wait(300);
+    const who = penName(d); if (who && p.set.author && !who.value.trim()) await type(who, p.set.author);
+    await handOver(say, kind ? '勾上原创协议，点「确定」' : `选「${p.set.original}」，勾上协议，点「确定」`);
+    await wait(800); return declared() ? '' : '原创没开成';
+  }
+  /** 一样一样来：没成的请用户把开着的弹窗点完，再写进提醒。done(name) 看页面上是不是已经好了 */
+  async function steps(say, warn, done) {
+    base = new Set(); if (dlg()) { const d = dlg(); if (d.matches('.cover-edit-dialog,[class*=weui-desktop-dialog],[role=dialog],[class*=editor-model i]')) await handOver(say, '先关掉这个弹窗'); base = new Set(qa(DLG).filter(seen)); }
+    return async (name, fn) => {
+      let why; try { why = await fn(); } catch (e) { if (stopped || /弹了验证/.test(e.message)) throw e; why = e.message; }
+      halt(); guard(); if (!why) return;
+      if (dlg()) await handOver(say, `${name}这一步没认出来，你点完这个弹窗`);
+      if (!done(name)) warn.push(`${name}要你自己来：${why}`);
+    };
+  }
+  async function moreWechat(p, say, warn) {
+    const set = p.set || {}, step = await steps(say, warn, n => (n === '封面' ? hasCover() : n === '原创' ? declared() : false));
+    if (set.author) await step('作者', async () => { const e = penName(); if (!e) return set.original ? '' : '没找到作者那一栏'; if (e.value.trim()) return ''; say('填作者'); return await type(e, set.author) ? '' : '没填进去'; });
+    if (set.cover) await step('封面', () => { say('选封面'); return pickCover(say); });
+    if (set.original) await step('原创', () => { say('开原创'); return declare(p, say); });
+  }
+
+  // ---------------------------------------------------------------- 小黑盒：封面、关联社区、话题（12-28 用户要的）
+  const OK = '.hb-color__btn--confirm', chosen = q => qa(q).map(e => flat(e).replace(/^#/, '')), GROUPS = '.topics .topic-item__text', TAGS = '.hashtags .hashtag-item__text';
+  const thumb = () => !!document.querySelector('.form-thumb img')?.getAttribute('src');
+  /** 弹窗里的「确认」：先替用户点，它不认就请用户点 */
+  async function yes(say) {
+    const b = qa(OK).find(seen); if (b && !byHand) { tap(b); if (await until(() => !dlg(), 2)) return; }
+    if (dlg()) await handOver(say, '点弹窗里的「确认」');
+  }
+  async function heyCover(id, say) {
+    if (thumb()) return '';
+    const item = qa('.creator-editor__form-item').find(e => /封面/.test(flat(e.querySelector('.creator-editor__form-label')))) || document.querySelector('.form-thumb')?.parentElement; if (!item) return '没找到封面那一栏';
+    item.scrollIntoView({ block: 'center' }); await wait(300); const f = await fileOf(id, 0), came = () => thumb() || dlg();
+    const spots = [...qa('[class*=upload i],[class*=thumb i]', item).filter(seen), item].slice(0, 4), input = qa('input[type=file]', item)[0];
+    if (input) { give(input, f); await until(came, 5); }
+    for (const e of spots) { if (came()) break; const r = e.getBoundingClientRect(); for (const t of ['dragenter', 'dragover', 'drop']) e.dispatchEvent(new DragEvent(t, { dataTransfer: files(f), bubbles: true, cancelable: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 })); await until(came, 2.5); }
+    if (!came()) {   // 拖不进去：点它，接住它造的传图框
+      await call('hook', true);
+      try { tap(spots[0]); const i = await until(() => document.querySelector('input[data-mass-file]') || dlg(), 4), box = i && i.tagName !== 'INPUT' && (qa('[class*=upload i]', i).find(seen) || null); if (box) tap(box); const x = await until(() => document.querySelector('input[data-mass-file]'), box ? 4 : 0.2); if (x) { give(x, f); await until(() => thumb() || qa('img,canvas', dlg() || item).some(seen), 15); } } finally { await call('hook', false); }
+    }
+    halt(); if (!came()) { note1('封面', item); return '传不上去'; }
+    if (dlg()) { note1('封面弹窗', dlg()); await wait(1200); await yes(say); }
+    return await until(thumb, 15) ? '' : '封面没换上';
+  }
+  /** 社区、话题：搜一个点一个。搜出来的名字要一模一样，没有就不选，不新建 */
+  async function pick(kind, q, words, say) {
+    const miss = [], full = () => chosen(q), field = () => qa('.editor__search-input--input,input', dlg() || document.createElement('i')).find(seen);
+    for (const w of words) {
+      halt(); guard(); if (full().includes(w)) continue;
+      if (!field()) { const b = named(new RegExp(`^[+＋]?(添加|关联)${kind}$`)); if (!b || !seen(b)) { note1(kind, document.querySelector(q.split(' ')[0])?.parentElement || document.body); return `没找到「添加${kind}」`; } b.scrollIntoView({ block: 'center' }); await wait(200); tap(hand(b)); if (!await until(field, 5)) { halt(); if (dlg()) note1(kind, dlg()); return '搜索框没出来'; } }
+      const i = field(); i.focus(); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, w); i.dispatchEvent(new InputEvent('input', { bubbles: true, data: w, inputType: 'insertText' }));
+      const hit = () => { const d = dlg(); if (!d) return null; const l = qa('.editor-model__topic-list-item', d).filter(seen); return l.find(e => [e, ...qa('*', e)].some(x => flat(x).replace(/^#/, '').toLowerCase() === w.toLowerCase())); };
+      const e = await until(hit, 6); halt(); if (!e) { if (dlg()) note1(`${kind} ${w}`, dlg()); miss.push(w); continue; }
+      tap(e); await until(() => full().includes(w) || !dlg(), 1.5); await wait(400);
+    }
+    if (dlg()) { if (words.filter(w => !miss.includes(w)).every(w => full().includes(w))) { const x = qa('[class*=close i]', dlg()).find(seen); if (x) tap(x); if (!await until(() => !dlg(), 1.5)) await yes(say); } else await yes(say); }
+    await wait(500); const no = words.filter(w => !full().includes(w)); return no.length ? `没选上 ${no.join('、')}` : '';
+  }
+  async function moreHeybox(p, say, warn, id) {
+    const set = p.set || {}, list = k => p.todo.find(x => x.k === k)?.v || [], step = await steps(say, warn, n => n === '封面' && thumb());
+    if (set.cover && p.images[0]?.what === '封面') await step('封面', () => { say('传封面'); return heyCover(id, say); });
+    if (set.groups && list('关联社区').length) await step('关联社区', () => { say('选社区'); return pick('社区', GROUPS, list('关联社区'), say); });
+    if (set.tags && list('话题').length) await step('话题', () => { say('选话题'); return pick('话题', TAGS, list('话题'), say); });
+  }
+  const fileOf = async (id, n) => { const pic = await call('pic', { id, site, n }); return new File([Uint8Array.from(atob(pic.url.slice(pic.url.indexOf(',') + 1)), c => c.charCodeAt(0))], pic.name, { type: pic.url.slice(5, pic.url.indexOf(';')) }); };
+
   // ---------------------------------------------------------------- 两个平台
   const CARD = 'mp-common-profile,[class*=mp_profile],[class*=common_profile]', BOX = '.editor-model__image-model';
   const files = f => { const d = new DataTransfer(); d.items.add(f); return d; };
@@ -19,6 +132,7 @@
   /** 选中整块。落在第一段里面会冲掉开头几个字，要从第一段前面选到最后一段后面 */
   const all = e => { e.focus(); const r = document.createRange(); if (e.firstElementChild) { r.setStartBefore(e.firstElementChild); r.setEndAfter(e.lastElementChild); } else r.selectNodeContents(e); const s = getSelection(); s.removeAllRanges(); s.addRange(r); };
   const tap = e => { const r = e.getBoundingClientRect(), o = { bubbles: true, cancelable: true, view: window, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, button: 0 }; for (const [T, t] of [[PointerEvent, 'pointerdown'], [MouseEvent, 'mousedown'], [PointerEvent, 'pointerup'], [MouseEvent, 'mouseup']]) e.dispatchEvent(new T(t, o)); e.click(); };
+  let noPaste = false;   // 小黑盒：图能直接贴进正文就不走弹窗；贴不进、贴错地方，这一页后面都走弹窗
   let byHand = false;   // 小黑盒弹窗的「确认」不认程序点的：试一次不行，后面都请用户点
   const SITES = {
     wechat: {
@@ -29,13 +143,22 @@
         const l = qa('input[type=file]').filter(i => /image|png|jpe?g|gif/i.test(i.accept) && !i.closest('[data-mass]')), i = l.length === 1 ? l[0] : l.find(i => i.closest('#js_editor_insertimage'));
         if (i) give(i, f); else paste(this.body(), '', '', f);
       },
-      check: () => ({ 公众号名片: qa(CARD, SITES.wechat.body()).some(seen), 上一期: qa('a', SITES.wechat.body()).some(a => /上一期|黑话/.test(a.textContent) && /mp\.weixin\.qq\.com/.test(a.href)) }),
+      more: moreWechat,
+      check: () => ({ 封面: hasCover(), 原创声明: declared(), 公众号名片: qa(CARD, SITES.wechat.body()).some(seen), 上一期: qa('a', SITES.wechat.body()).some(a => /上一期|黑话/.test(a.textContent) && /mp\.weixin\.qq\.com/.test(a.href)) }),
     },
     heybox: {
       name: '小黑盒', on: () => /(^|\.)xiaoheihe\.cn$/.test(location.hostname), go: 'https://www.xiaoheihe.cn/creator/content_management/home?article_type=all',
       title: () => document.querySelector('.hb-cpt__editor-title .hb-editor'), body: () => document.querySelector('.article__edit-content .hb-editor'), skip: true,
       async write(e, html, text) { all(e); await wait(300); if (html) paste(e, html, text); else document.execCommand('insertText', false, text); },
-      async put(f, say) {
+      more: moreHeybox,
+      async put(f, say, was, at) {
+        if (!noPaste) {
+          const more = () => state().out.length > was.out.length;
+          paste(this.body(), '', '', f);
+          if (await until(() => more() || qa(BOX).some(seen), 6) && more() && await until(() => { const n = state(); return right(n, was, at) && n.out[0].up && n.out[0].ok; }, 20)) return;
+          noPaste = true; if (!await undo(was)) throw new Error('图贴进去的位置不对，撤不回去');
+          await caret(at); await wait(150);
+        }
         const tool = await until(() => qa('[data-name="插入图片"]').find(b => !b.disabled && !/disabled/.test(b.className)), 4); if (!tool) throw new Error('「插入图片」点不动，页面可能改版了');
         const gone = () => !qa(BOX).some(seen); if (!gone()) { mid = false; say('先关掉插图的弹窗', true); if (!await until(gone, 600)) { halt(); throw new Error('弹窗还开着'); } mid = true; }
         await call('hook', true);
@@ -52,7 +175,7 @@
         mid = false; say('点弹窗里的「确认」', true); if (!await until(gone, 600)) { halt(); throw new Error('弹窗还开着'); }
       },
       check: () => {
-        const t = e => (e?.innerText || '').replace(/\s+/g, ' ').trim(), form = n => qa('.creator-editor__form-item').find(e => t(e.querySelector('.creator-editor__form-label')) === n), has = (q, v) => { const l = qa(q).map(t); return v.length > 0 && v.every(x => l.includes(x)); };
+        const t = e => (e?.innerText || '').replace(/\s+/g, ' ').trim(), form = n => qa('.creator-editor__form-item').find(e => t(e.querySelector('.creator-editor__form-label')) === n), has = (q, v) => { const l = qa(q).map(e => t(e).replace(/^#\s*/, '')); return v.length > 0 && v.every(x => l.includes(x)); };
         return { 关联社区: v => has('.topics .topic-item__text', v), 话题: v => has('.hashtags .hashtag-item__text', v), 创作计划: v => !!document.querySelector('.creation-plan-join .switch__true-label.active') && t(form('选择计划')?.querySelector('.hb-cpt__radio.selected')) === v[0], 内容声明: v => t(form('内容声明')?.querySelector('.selector__active')) === v[0], 转载权限: v => t(form('转载权限')?.querySelector('.selector__active')) === v[0], 封面: () => !!document.querySelector('.form-thumb img')?.getAttribute('src'), 上一期: v => qa('.article__link-box').some(e => norm(e.textContent).includes(norm(v[0]))) };
       },
     },
@@ -134,11 +257,11 @@
     // 从后往前：放好的都在后面，接着填的时候从断的地方往前
     for (let i = p.images.length - 1 - s.out.length; i >= 0; i--) {
       halt(); guard(); const g = p.images[i]; say(`放图 ${p.images.length - i} / ${p.images.length}`);
-      const pic = await call('pic', { id, site, n: i }), f = new File([Uint8Array.from(atob(pic.url.slice(pic.url.indexOf(',') + 1)), c => c.charCodeAt(0))], pic.name, { type: pic.url.slice(5, pic.url.indexOf(';')) });
+      const f = await fileOf(id, i);
       await until(() => state().out.length === p.images.length - 1 - i, 6);   // 上一张的占位图撤得慢，别把它数进来
       const was = state(); if (was.t.slice(0, g.at) !== want.slice(0, g.at)) throw new Error('放图的时候正文变了，先别动这一页');
       await caret(g.at); await wait(150);
-      mid = true; let now; try { await S.put(f, (t, you) => say(you ? t : `放图 ${p.images.length - i} / ${p.images.length}`, you));
+      mid = true; let now; try { await S.put(f, (t, you) => say(you ? t : `放图 ${p.images.length - i} / ${p.images.length}`, you), was, g.at);
       mid = true; now = await settle(was, g.at); } finally { mid = false; } guard();
       if (!now) throw new Error(`第 ${i + 1} 张图一分钟没传上去`);
       if (!right(now, was, g.at)) await move(now, was, g.at).catch(e => { if (e.note) e.message = `第 ${i + 1} 张${e.message}`; throw e; });
@@ -147,6 +270,7 @@
     }
     if (!same(p, state())) throw new Error('填完核对没过：图或者字的位置不对');
     if (site === 'wechat') for (const b of p.blocks) if (b.lv) { const e = qa('*', S.body()).filter(e => norm(e.textContent) === b.t).pop(); if (!e || Math.round(parseFloat(getComputedStyle(e).fontSize)) !== (b.lv === 2 ? 20 : 17)) { warn.push('有的小标题样子不对，看一眼'); break; } }
+    odd.length = 0; if (S.more) await S.more(p, say, warn, id);
     return warn;
   }
   /** 页面上是不是已经是这篇：字都在、放好的图正好是最后那几张 */
@@ -213,7 +337,7 @@ main{overflow:auto;scrollbar-width:none}main::-webkit-scrollbar{display:none}
     // 页面上看得出来的自己变灰；看不出来的，点前面的圈自己划掉
     const rows = p.todo.map(x => { const o = { ...x, mine: false }, dot = btn('', () => { o.mine = !o.mine; look(); }); dot.title = '好了'; o.e = el('div', 't', dot, el('div', '', x.k), el('div', '', ...x.v.map(chip))); return o; });
     const look = () => { const can = S.check(); let left = 0; for (const x of rows) { const c = can[x.k], ok = x.mine || (typeof c === 'function' ? c(x.v) : !!c); x.e.classList.toggle('ok', ok); if (!ok) left++; } panel.classList.toggle('you', left > 0); };
-    show(true, el('div', 'big', p.bad.length ? `填好了，还缺 ${p.bad.length} 张图` : '填好了'), el('div', 'mute', `标题、正文、${p.images.length} 张图都对过`), ...warn.map(x => el('div', 'o', x)), el('div', 'l', ...rows.map(x => x.e)), row(btn('素材文件夹', () => call('folder', { id }).catch(oops)), btn('换一篇', list)));
+    show(true, el('div', 'big', p.bad.length ? `填好了，还缺 ${p.bad.length} 张图` : '填好了'), el('div', 'mute', `标题、正文、${p.images.length} 张图都对过`), ...warn.map(x => el('div', 'o', x)), el('div', 'l', ...rows.map(x => x.e)), row(warn.some(w => /要你自己来/.test(w)) && odd.length && btn('复制给 Claude', async e => { try { await navigator.clipboard.writeText(`${S.name}插件 ${warn.join('；')}\n${odd.join('\n')}`); e.target.textContent = '复制了'; } catch { /* 没给剪贴板就算了 */ } }), btn('素材文件夹', () => call('folder', { id }).catch(oops)), btn('换一篇', list)));
     look(); tick = setInterval(() => (host.isConnected ? look() : clearInterval(tick)), 1500);
   }
   window.__mass = { toggle: () => { if (host.isConnected) { if (!busy) host.remove(); } else { document.documentElement.append(host); if (!main.querySelector('.l')) list(); } } };
