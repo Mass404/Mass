@@ -144,7 +144,7 @@ const TOOLS = [
 /**
  * api: { bots(), send({bot, task, from, project, work}), projects(), workStart / workLog / workDone / works / work, status(id, wait), reply(id, answer), stop(id), list({bot, n}) }，都可以是 async，出错就 throw
  */
-function start({ port, token, api, onError }) {
+function start({ side, port, token, api, onError }) {
   const calls = {
     bots: () => api.bots(),
     task_send: a => api.send(a),
@@ -207,6 +207,7 @@ function start({ port, token, api, onError }) {
       res.writeHead(code, { 'Content-Type': 'application/json', ...headers });
       res.end(body == null ? '' : JSON.stringify(body));
     };
+    if (side?.(req, res, body.read)) return;   // Chrome 插件（webfill.js），自己认来的是谁
     // 网页不能借浏览器打进来：只认本机的 Host，带 Origin 的也只认本机
     if (!localHost(req.headers.host) || (req.headers.origin && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(req.headers.origin))) return reply(403, { error: 'forbidden' });
     if ((req.headers.authorization || '') !== `Bearer ${token}`) return reply(401, { error: 'unauthorized' });

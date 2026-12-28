@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "Mass 填稿子",
+  "description": "把 Mass 里通过了的稿子和图填进你正开着的公众号、小黑盒写文章页。只在你点它的那一页动手，不发布。",
+  "version": "0.0.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA43iCWZykPfFBMuV2gBkmc+1J38+2hMtus1xmUysFiFAKvvLptkpNK62/eEX0qssuaafFlOm/m+m6yCoh+8/PD8LpfWR1huG2bC4udTzjI+etkGWos8nENNrrryTkQXusgxKzZjyJR5Oe/UZPlM/urT+6Ok8ngZTw/e75r92FQLitStkUXBDo5PHl9LE3mjMh1CbxAXW4YEJky3boz97xM73Ybi1eiPHSCoubjazyr4GljvwwYa2glI6Dj2xDvFn/UOV8nkRVLgMHrk94eShruRuaB0t50MGTYjmFVbqrHfz2EOST0YG+ffR9sARr+LWFQFrKKrN0RACyqwsVgOIgAQIDAQAB",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "sw.js"
+  },
+  "action": {
+    "default_title": "填一篇稿子",
+    "default_icon": {
+      "64": "icon.png"
+    }
+  },
+  "icons": {
+    "64": "icon.png"
+  }
+}

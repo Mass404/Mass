@@ -1,0 +1,129 @@
+// 「填稿子」Chrome 插件（src/plug/）和 Mass 之间这一头（12-28 用户：「还是用插件自动导入的」「你来写」）。
+// 用户自己打开公众号、小黑盒的写文章页，自己点插件，选一篇：标题、正文、图按位置填好就停住，存草稿、发布都由用户点。
+// 这里只做三件事：哪些稿子能填、一篇稿子在某个平台上长什么样、一张张给图。文字一个不改，排版的样式定死。小红书不做（它警告过账号）。
+// 只认我们这个插件（Origin 是它的编号，网页冒充不了）和本机的 Host。测试 scripts/webfill-test.cjs
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const editorial = require('./editorial');
+const readerDoc = require('./reader/doc');
+
+const FROM = path.join(__dirname, 'plug');
+const SITES = { wechat: '公众号', heybox: '小黑盒' };
+const idOf = key => [...crypto.createHash('sha256').update(Buffer.from(key, 'base64')).digest('hex').slice(0, 32)].map(x => String.fromCharCode(97 + parseInt(x, 16))).join('');
+const manifest = () => JSON.parse(fs.readFileSync(path.join(FROM, 'manifest.json'), 'utf8'));
+
+// ---------------------------------------------------------------- 一篇稿子
+const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const LINK = /\[([^\]]+)\]\(https?:[^)]*\)/g, MARK = /^\[配图\d*\s*[：:]?\s*(.*?)\]$/;
+/** 只剩字：去掉 Markdown 记号和空白，和网页上读回来的对得上 */
+const norm = s => String(s || '').replace(LINK, '$1').replace(/\*\*|`/g, '').replace(/\*(?=\S)([^*\n]*\S)\*/g, '$1').replace(/[\s\u200b\ufeff]+/g, '');
+const level = l => (/^#{2,4}\s/.test(l) ? 2 : /^\*\*[^*]+\*\*$/.test(l) ? 3 : 0);
+const bare = l => l.replace(/^#{2,4}\s+/, '').replace(/^(?:[-*]|\d+\.)\s+/, '');
+const words = t => String(t).replace(/\r/g, '').split('\n').filter(l => !MARK.test(l.trim())).map(norm).join('');
+
+/** 用户通过的那一版；之后只加了配图标记、字没动的也算 */
+function passed(w) {
+  const p = editorial.pieceOf(w); if (!p.text) return null;
+  if (p.approved) return p;
+  const subs = (w.events || []).filter(e => e.kind === '提交' && e.ref?.hash && !e.ref.action), ok = [...(w.events || [])].reverse().find(e => e.who === '你' && e.ref && 'approved' in e.ref)?.ref.approved;
+  const was = ok && subs.find(e => e.ref.hash === ok);
+  return was && words(was.text) === words(p.text) ? p : null;
+}
+/** 主笔定的各平台标题：备注「平台标题…」下面一行一个「公众号 | …」 */
+function titlesOf(w) {
+  const note = [...(w.events || [])].reverse().find(e => e.kind === '备注' && /^平台标题/.test(e.text || '')), out = {};
+  for (const l of (note?.text || '').replace(/\r/g, '').split('\n').slice(1)) { const m = /^\s*([^|｜]{1,12}?)\s*[|｜]\s*(.+?)\s*$/.exec(l); if (m && !(m[1] in out)) out[m[1]] = m[2]; }
+  return out;
+}
+
+const INK = '#25237a';
+/** 公众号排版：大标题 20 号带橙线、小标题 17 号、正文 16 号、栏目说明小一号灰字（12-22 用户：「排版一塌糊度主次不分」） */
+const LOOK = {
+  wechat: (l, lv, early) => {
+    const line = t => esc(t).replace(LINK, '$1').replace(/`/g, '').replace(/\*\*(.+?)\*\*/g, `<strong style="color:${INK};font-weight:bold;">$1</strong>`), plain = esc(l.replace(/^#+\s+/, '').replace(/\*\*/g, ''));
+    if (lv === 2) return `<p style="margin:44px 0 18px;padding:0 0 8px;border-bottom:3px solid #ffb04d;font-size:20px;line-height:1.5;font-weight:bold;color:${INK};"><span style="font-size:20px;font-weight:bold;color:${INK};">${plain}</span></p>`;
+    if (lv === 3) return `<p style="margin:28px 0 8px;font-size:17px;line-height:1.6;font-weight:bold;color:${INK};"><span style="font-size:17px;font-weight:bold;color:${INK};">${plain}</span></p>`;
+    if (early && /^\*\*《/.test(l)) return `<p style="margin:0 0 18px;font-size:14px;line-height:1.7;color:#8a8794;"><span style="font-size:14px;color:#8a8794;">${plain}</span></p>`;
+    return `<p style="margin:0 0 18px;font-size:16px;line-height:1.8;letter-spacing:0.5px;color:#333333;text-align:left;">${line(bare(l))}</p>`;
+  },
+  heybox: (l, lv) => { const line = t => esc(t).replace(LINK, '$1').replace(/`/g, '').replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>'); return lv === 2 ? `<h2>${line(l.replace(/^#+\s+/, '').replace(/\*\*/g, ''))}</h2>` : `<p>${line(bare(l))}</p>`; },
+};
+
+/** 稿子 → 某个平台上的样子：{ title, html, blocks, images, bad }。images[i].at 是图前面有多少个字，插件照它找位置；blocks 是一段段的字，填完拿来对 */
+function layout(w, site, { dir, card } = {}) {
+  const p = passed(w); if (!p) throw new Error('这篇还没点「通过」');
+  const lines = p.text.replace(/\r/g, '').split('\n').map(l => l.trim()).filter(Boolean), pics = readerDoc.picsIn(dir);
+  const head = /^#\s/.test(lines[0]) ? lines.shift().replace(/^#\s+/, '').replace(/\*\*|`/g, '') : '', title = titlesOf(w)[SITES[site]] || head || w.title;
+  if (lines.some(l => /^\|.*\|$/.test(l))) throw new Error('稿子里有表格，平台上会变成一串竖线，先让助理改成一段一段的');
+  const blocks = [], html = [], images = [], bad = []; let n = 0, mark = 0, early = true;
+  const top = pics.tops?.[site] || pics.top?.file; if (top) images.push({ file: top, what: '封面', at: 0 });
+  for (const l of lines) {
+    if (/^-{3,}$/.test(l)) continue;
+    const want = MARK.exec(l);
+    if (want) {
+      const g = pics.at.get(++mark) || (card && /作者卡片|author card/i.test(want[1]) ? { file: card, what: '作者卡片' } : null);
+      if (g) images.push({ file: g.file, what: g.what || want[1], at: n }); else bad.push(`还没有图：${want[1].slice(0, 40)}`);
+      continue;
+    }
+    const lv = level(l), t = norm(bare(l)); if (!t) continue;
+    if (lv === 2) early = false;
+    html.push(LOOK[site](l, lv, early)); blocks.push({ t, lv }); n += t.length;
+  }
+  for (const g of images) if (!fs.existsSync(g.file)) bad.push(`图不在这台电脑上：${path.basename(g.file)}`);
+  return { title, html: html.join(''), text: blocks.map(b => b.t).join('\n'), blocks, images: images.filter(g => fs.existsSync(g.file)), bad };
+}
+
+/** 同一个栏目的上一期在这个平台上的网址：标题里「…#03」→ 找「…#02」 */
+function prevOf(w, site, works) {
+  const m = /^(.*?)#(\d+)/.exec(w.title || ''); if (!m || +m[2] < 2) return null;
+  const name = m[1].trim(), no = String(+m[2] - 1).padStart(m[2].length, '0');
+  for (const x of works) if (x.title?.startsWith(`${name}#${no}`)) { const url = editorial.pieceOf(x).links.find(l => l.platform === SITES[site])?.url; if (url) return { text: `上一期：${name}#${no}`, url }; }
+  return null;
+}
+/** 要用户自己点的那几项。写在数据目录 gear/dress-article/发布规则.json 的「清单」里：[{ 项, 填, 只在 }]，只在 = 标题里有这几个字才列 */
+function todoOf(rules, site, title, prev) {
+  const l = (Array.isArray(rules?.[site]?.清单) ? rules[site].清单 : []).filter(x => x?.项 && (!x.只在 || title.includes(x.只在)) && !(x.除了 && title.includes(x.除了))).map(x => ({ k: String(x.项), v: [].concat(x.填 || []).map(String) }));
+  return [...(prev ? [{ k: '上一期', v: [prev.text, prev.url] }] : []), ...l];
+}
+
+// ---------------------------------------------------------------- 插件来问
+/** d = { works() → [{ project, work }]，media(id) → 素材文件夹，card() → 作者卡片，rules() → 发布规则，version，seen(版本) } */
+function make(d) {
+  const all = () => d.works(), find = id => { const x = all().find(x => x.work.id === id); if (!x) throw new Error('这篇不在了'); return x.work; };
+  const siteOf = s => { if (!SITES[s]) throw new Error('只管公众号和小黑盒'); return s; };
+  const lay = (w, site) => layout(w, site, { dir: d.media(w.id), card: d.card() });
+  const ops = {
+    hello: ({ version }) => { d.seen?.(String(version || '').slice(0, 20)); return { version: d.version }; },
+    list: ({ site }) => siteOf(site) && all().map(x => x.work).filter(w => w.status !== 'done' && editorial.isPiece(w) && passed(w) && !editorial.pieceOf(w).links.some(l => l.platform === SITES[site]))
+      .map(w => { try { const x = lay(w, site); return { id: w.id, title: x.title, pics: x.images.length, bad: x.bad.length }; } catch (e) { return { id: w.id, title: w.title, no: e.message }; } }),
+    piece: ({ id, site }) => { const w = find(String(id)), x = lay(w, siteOf(site)), prev = prevOf(w, site, all().map(y => y.work)); return { ...x, images: x.images.map(({ what, at }) => ({ what, at })), todo: todoOf(d.rules(), site, x.title, prev) }; },
+    pic: ({ id, site, n }) => { const g = lay(find(String(id)), siteOf(site)).images[Number(n)]; if (!g) throw new Error('没有这张图'); return { name: path.basename(g.file), url: readerDoc.readPic(g.file) }; },
+    folder: ({ id }) => { d.show(d.media(find(String(id)).id)); return true; },
+  };
+  return ops;
+}
+
+const ID = idOf(manifest().key), ORIGIN = `chrome-extension://${ID}`;
+/** 挂在 Mass 的本机服务上（mcp.js）。不归它管的返回 false */
+function serve(ops, req, res, read) {
+  if (req.url !== '/plug') return false;
+  const reply = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+  if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(req.headers.host || '') || req.headers.origin !== ORIGIN) { reply(403, { ok: false, error: 'forbidden' }); return true; }
+  if (req.method !== 'POST') { reply(405, { ok: false, error: 'POST' }); return true; }
+  read(req).then(raw => { const { op, ...a } = JSON.parse(raw || '{}'); if (!Object.hasOwn(ops, op)) throw new Error('没有这个操作'); return ops[op](a); }).then(value => reply(200, { ok: true, value }), e => reply(200, { ok: false, error: e.message }));
+  return true;
+}
+
+/** 把插件放到一个不会随更新换位置的文件夹，Chrome 从那里加载；版本号跟 Mass 走，插件自己看到新的就重新载入 */
+function install(to, { version, port }) {
+  const want = JSON.stringify({ port }), file = path.join(to, 'manifest.json');
+  const m = { ...manifest(), version };
+  fs.mkdirSync(to, { recursive: true });
+  for (const f of fs.readdirSync(FROM)) if (f !== 'manifest.json') { const b = fs.readFileSync(path.join(FROM, f)), at = path.join(to, f); if (!fs.existsSync(at) || !fs.readFileSync(at).equals(b)) fs.writeFileSync(at, b); }
+  fs.writeFileSync(path.join(to, 'conf.json'), want);
+  fs.writeFileSync(file, JSON.stringify(m, null, 2));   // 最后写：插件看到新版本号时别的文件已经齐了
+  return to;
+}
+
+module.exports = { make, serve, install, layout, passed, titlesOf, prevOf, todoOf, norm, SITES, ID, ORIGIN };

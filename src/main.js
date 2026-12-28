@@ -3862,12 +3862,30 @@ const mcpApi = {
   },
 };
 
+// Chrome 插件：稿子和图填进用户正开着的公众号、小黑盒（webfill.js）。放在 local 里，更新 Mass 不换位置
+const webfill = require('./webfill');
+const plugDir = () => path.join(app.getPath('userData'), 'chrome-plugin'), plugSeen = () => readJson(path.join(app.getPath('userData'), 'plug.json'), null);
+const plugOps = webfill.make({
+  version: app.getVersion(), media: edMedia, show: p => { fs.mkdirSync(p, { recursive: true }); reveal(p); },
+  works: () => projects.projects(dataDir()).flatMap(p => projects.works(dataDir(), p.id).map(work => ({ project: p.id, work }))),
+  card: () => path.join(dataDir(), 'brand', 'assets', '作者卡片.png'), rules: () => readJson(path.join(dataDir(), 'gear', 'dress-article', '发布规则.json'), {}),
+  seen: version => { fs.writeFileSync(path.join(app.getPath('userData'), 'plug.json'), JSON.stringify({ version, at: new Date().toISOString() })); send('', { type: 'toolbox' }); },
+});
+function plugSide(port) {
+  try { webfill.install(plugDir(), { version: app.getVersion(), port }); } catch (e) { console.error('Chrome 插件没放好', e.message); }
+  return (req, res, read) => webfill.serve(plugOps, req, res, read);
+}
+handle('plug', op => {
+  if (op === 'open') { if (!chrome.exe()) throw new Error('这台电脑没装 Chrome'); require('electron').clipboard.writeText('chrome://extensions'); openChrome(); return true; }   // Chrome 不让别的程序直接打开那一页
+  return { dir: plugDir(), on: featureOn('mcp'), seen: plugSeen() };
+});
+
 function applyMcp() {
   if (mcpServer) { mcpServer.close(); mcpServer = null; }
   mcpState.error = null;
   if (!featureOn('mcp')) return;
   const { port, token } = mcpConfig();
-  mcpServer = require('./mcp').start({ port, token, api: mcpApi, onError: e => { mcpState.error = e.code === 'EADDRINUSE' ? `端口 ${port} 被占了` : e.message; mcpServer = null; updateFeatures(); } });
+  mcpServer = require('./mcp').start({ port, token, side: plugSide(port), api: mcpApi, onError: e => { mcpState.error = e.code === 'EADDRINUSE' ? `端口 ${port} 被占了` : e.message; mcpServer = null; updateFeatures(); } });
 }
 
 function mcpInfo() {

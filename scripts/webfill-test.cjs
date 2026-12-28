@@ -1,0 +1,47 @@
+// Chrome 插件填稿子，Mass 这一头：稿子怎么排、图放哪、谁能来问、放到哪个文件夹。node scripts/webfill-test.cjs
+const fs = require('fs'), path = require('path'), os = require('os'), http = require('http'), vm = require('vm');
+const W = require('../src/webfill'), body = require('../src/body.js');
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mass-webfill-')); let fail = 0;
+const ok = (t, c, why = '') => { console.log(`${c ? 'ok  ' : 'FAIL'} ${t}${c ? '' : ` ${why}`}`); if (!c) fail++; };
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const TEXT = '# 甲栏#02：什么是乙\n\n**《甲栏》** 每期讲一个词。\n\n[配图：街道]\n\n### 从哪来\n\n一段 **重点** 和 [链接](https://a.com/x)，<b>不是标签</b>。\n[配图：老图]\n[配图：没找到的]\n\n---\n\n**1. 小标题**\n\n- 一条\n\n[配图：作者卡片]';
+const sub = (text, hash) => ({ kind: '提交', who: '助理', text, ref: { hash } }), pass = hash => ({ kind: '答', who: '你', ref: { approved: hash } });
+const note = { kind: '备注', who: '助理', text: '平台标题（改版后）：\n公众号 | 甲栏#02：公众号的标题\n小红书 | 短的\n\n别的话' };
+const w = { id: 'w2', title: '甲栏#02：什么是乙', status: 'open', events: [sub(TEXT, 'h1'), note, pass('h1')] };
+const old = { id: 'w1', title: '甲栏#01：甲', status: 'done', events: [sub('# 旧', 'o'), { kind: '动手', ref: { platform: '公众号', url: 'https://mp.weixin.qq.com/s/a' } }] };
+const post = (port, b, h = {}) => new Promise((yes, no) => { const q = http.request({ host: '127.0.0.1', port, path: '/plug', method: 'POST', headers: { origin: W.ORIGIN, ...h } }, r => { let t = ''; r.on('data', d => (t += d)); r.on('end', () => yes({ code: r.statusCode, ...JSON.parse(t) })); }); q.on('error', no); q.end(JSON.stringify(b)); });
+(async () => {
+  const media = path.join(dir, 'media'); fs.mkdirSync(media); for (const f of ['a.png', 'b.png', 'wx.png', 'hb.png', 'card.png']) fs.writeFileSync(path.join(media, f), PNG);
+  fs.writeFileSync(path.join(media, '图单.json'), JSON.stringify({ images: [{ mark: 1, file: 'a.png', what: '街' }, { mark: 2, file: 'b.png', what: '老' }], top: { wechat: 'wx.png', heybox: 'hb.png' } }));
+  const card = path.join(media, 'card.png'), x = W.layout(w, 'wechat', { dir: media, card }), y = W.layout(w, 'heybox', { dir: media, card });
+  ok('标题用主笔给这个平台定的；没写的用稿子自己的', x.title === '甲栏#02：公众号的标题' && y.title === '甲栏#02：什么是乙', `${x.title} ${y.title}`);
+  const all = x.blocks.map(b => b.t).join('');
+  ok('字一个不少，记号、分割线、配图标记不算字', all === '《甲栏》每期讲一个词。从哪来一段重点和链接，<b>不是标签</b>。1.小标题一条', all);
+  ok('图：封面在最前面，按平台各用各的；位置是前面有几个字', x.images.map(g => [path.basename(g.file), g.at].join()).join(' ') === `wx.png,0 a.png,${'《甲栏》每期讲一个词。'.length} b.png,${all.indexOf('1.小标题')} card.png,${all.length}` && path.basename(y.images[0].file) === 'hb.png', JSON.stringify(x.images));
+  ok('没找到的图说出来，不拦', x.bad.length === 1 && x.bad[0].includes('没找到的'));
+  ok('公众号有层次；小黑盒小标题用 h2；稿子里的尖括号当字', /font-size:20px[^>]*>从哪来/.test(x.html) && /font-size:17px[^>]*>1\. 小标题/.test(x.html) && y.html.includes('<h2>从哪来</h2>') && y.html.includes('<strong>重点</strong>') && x.html.includes('&lt;b&gt;') && !/<b>|https:\/\/a\.com/.test(x.html + y.html));
+  const no = f => { try { f(); return ''; } catch (e) { return e.message; } };
+  ok('没通过的不给填', /通过/.test(no(() => W.layout({ ...w, events: [sub(TEXT, 'h1')] }, 'wechat'))) && /通过/.test(no(() => W.layout({ ...w, events: [sub(TEXT, 'h1'), pass('h1'), sub(TEXT + '\n\n多一句', 'h3')] }, 'wechat'))));
+  ok('通过以后只加了配图标记，还算通过', !!W.passed({ ...w, events: [sub(TEXT, 'h1'), pass('h1'), sub(TEXT + '\n\n[配图：再来一张]', 'h2')] }));
+  ok('有表格的停下', /表格/.test(no(() => W.layout({ ...w, events: [sub('# 甲\n\n| a | b |', 'h1'), pass('h1')] }, 'heybox'))));
+  ok('上一期：同一栏、前一个号、这个平台上的网址', W.prevOf(w, 'wechat', [w, old]).url === 'https://mp.weixin.qq.com/s/a' && W.prevOf(w, 'heybox', [w, old]) === null && W.prevOf(old, 'wechat', [w, old]) === null);
+  const rules = { wechat: { 清单: [{ 项: '来源', 填: '个人' }, { 项: '合集', 填: ['甲'], 只在: '甲栏' }, { 项: '别的', 除了: '甲栏' }] } };
+  ok('清单照规则列，只在、除了都认', W.todoOf(rules, 'wechat', x.title, { text: '上一期：甲栏#01', url: 'u' }).map(t => `${t.k}=${t.v}`).join(' ') === '上一期=上一期：甲栏#01,u 来源=个人 合集=甲' && W.todoOf({}, 'heybox', '', null).length === 0);
+
+  const shown = [], seen = [], ops = W.make({ version: '1.2.3', works: () => [{ project: 'p', work: w }, { project: 'p', work: old }, { project: 'p', work: { id: 'w3', title: '没过的', status: 'open', events: [sub('# 甲\n\n字', 'z')] } }], media: () => media, card: () => card, rules: () => rules, show: p => shown.push(p), seen: v => seen.push(v) });
+  const srv = http.createServer((q, r) => W.serve(ops, q, r, body.read) || r.writeHead(404).end('{}')); await new Promise(r => srv.listen(0, '127.0.0.1', r)); const port = srv.address().port;
+  const l = await post(port, { op: 'list', site: 'wechat' }); ok('列表：只列通过了、还没发、没收掉的', l.ok && l.value.length === 1 && l.value[0].id === 'w2' && l.value[0].pics === 4 && l.value[0].bad === 1, JSON.stringify(l));
+  const p = await post(port, { op: 'piece', id: 'w2', site: 'wechat' }); ok('一篇：不带本机路径', p.ok && p.value.todo[0].k === '上一期' && !JSON.stringify(p).includes(path.basename(dir)));
+  const g = await post(port, { op: 'pic', id: 'w2', site: 'wechat', n: 1 }); ok('图一张张给', g.value.name === 'a.png' && g.value.url.startsWith('data:image/png;base64,'));
+  ok('没有的图、没有的稿子、没有的操作、别的平台：说为什么', !(await post(port, { op: 'pic', id: 'w2', site: 'wechat', n: 99 })).ok && !(await post(port, { op: 'piece', id: 'x', site: 'wechat' })).ok && !(await post(port, { op: 'constructor' })).ok && !(await post(port, { op: 'list', site: 'xhs' })).ok);
+  await post(port, { op: 'hello', version: '1.0.0' }); await post(port, { op: 'folder', id: 'w2' }); ok('记下插件的版本；素材文件夹能打开', seen[0] === '1.0.0' && shown[0] === media);
+  const codes = await Promise.all([post(port, { op: 'list', site: 'wechat' }, { origin: 'https://mp.weixin.qq.com' }), post(port, { op: 'list', site: 'wechat' }, { origin: `chrome-extension://${'a'.repeat(32)}` }), post(port, { op: 'list', site: 'wechat' }, { origin: '' }), post(port, { op: 'list', site: 'wechat' }, { host: 'evil.com' })]);
+  ok('网页、别的插件、没写来历的、换了域名的：都不给', codes.every(c => c.code === 403), codes.map(c => c.code).join()); srv.close();
+
+  const to = path.join(dir, 'plug'); W.install(to, { version: '1.2.3', port: 5 }); const m = JSON.parse(fs.readFileSync(path.join(to, 'manifest.json'), 'utf8'));
+  ok('放到固定的文件夹：版本跟着 Mass，端口写进去', m.version === '1.2.3' && JSON.parse(fs.readFileSync(path.join(to, 'conf.json'), 'utf8')).port === 5 && ['sw.js', 'fill.js', m.icons['64']].every(f => fs.existsSync(path.join(to, f))));
+  ok('权限只有这几样：点了才进那一页，只连本机', m.permissions.join() === 'activeTab,scripting' && m.host_permissions.join() === 'http://127.0.0.1/*' && !m.content_scripts && W.ID.length === 32);
+  const fill = fs.readFileSync(path.join(to, 'fill.js'), 'utf8'); new vm.Script(fill); new vm.Script(fs.readFileSync(path.join(to, 'sw.js'), 'utf8'));
+  ok('插件里没有存草稿、发布的按钮，也没有小红书', !/save-draft|publish__|js_send|js_submit|xiaohongshu/.test(fill));
+  fs.rmSync(dir, { recursive: true, force: true }); console.log(fail ? `${fail} 个没过` : '全过'); process.exit(fail ? 1 : 0);
+})();

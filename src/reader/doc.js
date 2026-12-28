@@ -18,15 +18,15 @@ function picOf(raw) {
 
 /** 编辑写的图单：第几个标记 → 图。找不到、写坏了就当还没配 */
 function picsIn(dir) {
-  const none = { at: new Map(), top: null };
+  const none = { at: new Map(), top: null, tops: {} };
   if (!dir || !fs.existsSync(dir)) return none;
   const f = [dir, ...fs.readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => path.join(dir, e.name))].map(d => path.join(d, '图单.json')).find(x => fs.existsSync(x));
   if (!f) return none;
   let list; try { list = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')); } catch { return none; }
   const full = x => (typeof x === 'string' && x ? path.resolve(path.dirname(f), x) : ''), ok = x => /^[A-Za-z]:[\\/]/.test(x) && PIC.test(x);
   const at = new Map((Array.isArray(list?.images) ? list.images : []).map(g => [Number(g?.mark), { file: full(g?.file), what: String(g?.what || ''), source: /^https?:\/\//.test(g?.source || '') ? g.source : '' }]).filter(([n, g]) => n > 0 && ok(g.file)));
-  const top = full(list?.top?.heybox || list?.top?.wechat);
-  return { at, top: ok(top) ? { file: top, what: '封面', source: '' } : null };
+  const top = full(list?.top?.heybox || list?.top?.wechat), tops = Object.fromEntries(Object.entries(list?.top || {}).map(([k, x]) => [k, full(x)]).filter(([, x]) => ok(x)));   // 每个平台的横版封面
+  return { at, tops, top: ok(top) ? { file: top, what: '封面', source: '' } : null };
 }
 
 /** 一篇字 → { title, html, heads, pics, chars }。pics 是 { file | url } 一张张，html 里只写第几张 */
