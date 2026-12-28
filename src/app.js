@@ -24,6 +24,14 @@ async function call(promise) {
   return r.value;
 }
 
+/** 一排筛选换成一个下拉（所有页都这样，不再散成好几行）：按钮还在，藏着；选了哪个就替你点哪个 */
+function asPick(nav, label = '筛选') {
+  const bs = [...nav.querySelectorAll('button')]; nav.classList.add('as-pick'); if (bs.length < 2) return;
+  const s = document.createElement('select'); s.setAttribute('aria-label', label);
+  s.append(...bs.map((b, i) => { const o = new Option([...b.childNodes].map(n => n.textContent).join('　'), i, false, b.classList.contains('on')); o.disabled = b.disabled; return o; }));
+  s.addEventListener('change', e => { e.stopPropagation(); bs[s.value].click(); }); nav.append(s);
+}
+
 function toast(text) {
   const t = document.createElement('div');
   t.className = 'toast';
@@ -759,8 +767,11 @@ async function readProjects() {
 }
 
 function renderProjects() {
-  $('#projects').innerHTML = projects.map(p => `<button class="bot-item proj-item ${view === 'project' && p.id === proj.id ? 'active' : ''}" data-id="${esc(p.id)}" data-room="${esc(p.room)}" data-scope="${esc(p.scope || '')}" data-look="${esc(p.look || '')}" data-ask="${roomNeeds(p.id).filter(r => r.status === 'ask').length || ''}" data-maint="${p.maint ? 1 : ''}"><span class="bot-name">${esc(p.name)}</span>${p.open ? `<span class="count">${p.open}</span>` : ''}</button>`).join('');
+  const item = p => `<button class="bot-item proj-item ${view === 'project' && p.id === proj.id ? 'active' : ''}" data-id="${esc(p.id)}" data-room="${esc(p.room)}" data-scope="${esc(p.scope || '')}" data-look="${esc(p.look || '')}" data-ask="${roomNeeds(p.id).filter(r => r.status === 'ask').length || ''}" data-maint="${p.maint ? 1 : ''}"><span class="bot-name">${esc(p.name)}</span>${p.open ? `<span class="count">${p.open}</span>` : ''}</button>`;
+  const off = projects.filter(p => p.off), show = offOpen || (view === 'project' && off.some(p => p.id === proj.id));   // 收起来的：平时只占一行
+  $('#projects').innerHTML = projects.filter(p => !p.off).map(item).join('') + (off.length ? `<button type="button" class="nav-item off-h" aria-expanded="${show}"><span>收起来的</span><span class="count">${off.length}</span></button>${show ? `<div class="off-list">${off.map(item).join('')}</div>` : ''}` : '');
 }
+let offOpen = false;
 
 async function openProject(id, workId = null, editing = false) {
   current = null;
@@ -894,7 +905,7 @@ function projectHtml(p) {
   return `<div class="pj" data-room="${esc(p.room)}"><div class="proj-title"><button data-act="p-edit">改</button><button data-act="p-new">＋ 新项目</button></div>
     <div class="pj-main">${main}</div>
     <aside class="pj-side">${window.MassCrew.html(p.id)}</aside>
-    <footer class="pj-foot">${p.room === 'intern' ? '' : `<button class="link-quiet" data-act="p-tab" data-tab="room">聊天室${window.MassSteps.news(p.id, p.lastSaid) ? '<b class="tk-new"></b>' : ''}</button>`}${p.room === 'publishing' ? '<button class="link-quiet" data-act="p-rel" data-tab="advice">策略建议</button><button class="link-quiet" data-act="p-rel" data-tab="keys">激活码</button><button class="link-quiet" data-act="p-rel" data-tab="contacts">联系人</button><button class="link-quiet" data-act="p-rel" data-tab="upload">上传</button><button class="link-quiet" data-act="p-rel" data-tab="feedback">反馈</button><button class="link-quiet" data-act="p-rel" data-tab="texts">翻译</button>' : p.room === 'code' ? '<button class="link-quiet" data-act="p-git">代码仓库</button>' : ''}${done.length ? `<button class="link-quiet" data-act="p-tab" data-tab="done">做完的 ${done.length}</button>` : ''}${who.length ? `<button class="link-quiet" data-act="p-tab" data-tab="people">参与的人 ${who.length}</button>` : ''}${memN ? `<button class="link-quiet" data-act="p-mem" data-kind="${MEM_KINDS.find(k => projMem.counts[k])}">记忆 ${memN}</button>` : ''}${total ? `<span>${total}</span>` : ''}</footer></div>`;
+    <footer class="pj-foot">${p.room === 'intern' ? '' : `<button class="link-quiet" data-act="p-tab" data-tab="room">聊天室${window.MassSteps.news(p.id, p.lastSaid) ? '<b class="tk-new"></b>' : ''}</button>`}${p.room === 'publishing' ? '<button class="link-quiet" data-act="p-rel" data-tab="advice">策略建议</button><button class="link-quiet" data-act="p-rel" data-tab="keys">激活码</button><button class="link-quiet" data-act="p-rel" data-tab="contacts">联系人</button><button class="link-quiet" data-act="p-rel" data-tab="upload">上传</button><button class="link-quiet" data-act="p-rel" data-tab="feedback">反馈</button><button class="link-quiet" data-act="p-rel" data-tab="texts">翻译</button>' : p.room === 'code' ? '<button class="link-quiet" data-act="p-git">代码仓库</button>' : ''}${done.length ? `<button class="link-quiet" data-act="p-tab" data-tab="done">做完的 ${done.length}</button>` : ''}${who.length ? `<button class="link-quiet" data-act="p-tab" data-tab="people">参与的人 ${who.length}</button>` : ''}${memN ? `<button class="link-quiet" data-act="p-mem" data-kind="${MEM_KINDS.find(k => projMem.counts[k])}">记忆 ${memN}</button>` : ''}<button class="link-quiet pj-set" data-act="p-edit">改</button>${p.room === 'dev' ? `<button class="link-quiet" data-act="p-off">${p.off ? '放回来' : '收起来'}</button>` : ''}${total ? `<span>${total}</span>` : ''}</footer></div>`;
 }
 
 function projectEditHtml(p) {
@@ -1005,7 +1016,7 @@ async function loadEvTraces() {
   }
 }
 
-$('#projects').addEventListener('click', e => { const b = e.target.closest('.proj-item'); if (b) openProject(b.dataset.id); });
+$('#projects').addEventListener('click', e => { if (e.target.closest('.off-h')) { offOpen = !offOpen; return renderProjects(); } const b = e.target.closest('.proj-item'); if (b) openProject(b.dataset.id); });
 $('#new-project').addEventListener('click', async () => {
   try {
     let name = '新项目', n = 1;
@@ -1035,6 +1046,7 @@ $('#project').addEventListener('click', async e => {
       $('#inbox-link').click();
       return;
     }
+    if (act === 'p-off') { await call(window.mass.offProject(p.id, !p.off)); toast(p.off ? '放回来了' : `「${p.name}」收起来了，在左边最下面还找得到`); await loadProjects(); if (!p.off) $('#inbox-link').click(); return; }
     if (act === 'p-git') return window.MassGit.open();
     if (act === 'p-rel') return window.MassRelease.open(b.dataset.tab, b.dataset.id);
     if (act === 'p-tab') { proj.tab = b.dataset.tab; proj.editing = false; return renderProject(); }
@@ -2000,8 +2012,8 @@ async function loadBrain() {
   counts = { ...counts, 待你定: cardCount };
   $('#brain-tabs').innerHTML = ['现行', '待验收', '待你定', '已废弃', '体检'].map(t => `<button class="link-quiet ${t === brainTab ? 'on' : ''}" data-tab="${t}">${t === '待验收' ? '新交的' : t}${counts && t in counts ? ` ${counts[t]}` : ''}</button>`).join('');
   $('#brain-kinds').hidden = !kinds;
-  if (kinds) $('#brain-kinds').innerHTML = [['', '全部'], ['约定', '约定'], ['规范', '规范'], ['经验', '经验']]
-    .map(([k, name]) => `<button class="link-quiet ${k === brainKind ? 'on' : ''}" data-kind="${k}">${name}${k && kinds[k] ? ` ${kinds[k]}` : ''}</button>`).join('');
+  if (kinds) { $('#brain-kinds').innerHTML = [['', '全部'], ['约定', '约定'], ['规范', '规范'], ['经验', '经验']]
+    .map(([k, name]) => `<button class="link-quiet ${k === brainKind ? 'on' : ''}" data-kind="${k}">${name}${k && kinds[k] ? ` ${kinds[k]}` : ''}</button>`).join(''); asPick($('#brain-kinds'), '哪一种'); }
   $('#brain-list').querySelector('.brain-edit [name=title]')?.focus();
 }
 

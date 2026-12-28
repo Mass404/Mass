@@ -93,7 +93,7 @@
     const box = page.querySelector('.cal-side');
     if (editing) return;   // 正在填：别冲掉
     dayRows = rows();
-    box.innerHTML = `<h3>${nice(picked)}${picked === data.date ? ' · 今天' : ''}</h3><div class="cal-list">${dayRows.length ? '' : '<p class="muted">没有安排</p>'}</div><footer><button type="button" class="button primary" data-act="add">＋ 加一条</button><i class="hr-gap"></i><span class="cal-pager" hidden><button type="button" class="cal-turn" data-pg="-1" aria-label="上一页">‹</button><span></span><button type="button" class="cal-turn" data-pg="1" aria-label="下一页">›</button></span></footer>`;
+    box.innerHTML = `<h3>${nice(picked)}${picked === data.date ? ' 今天' : ''}<button type="button" class="button primary" data-act="add">加一条</button></h3><div class="cal-list">${dayRows.length ? '' : '<p class="muted">没有安排</p>'}</div><footer><i class="hr-gap"></i><span class="cal-pager" hidden><button type="button" class="cal-turn" data-pg="-1" aria-label="上一页">‹</button><span></span><button type="button" class="cal-turn" data-pg="1" aria-label="下一页">›</button></span></footer>`;
     const list = box.querySelector('.cal-list'), pager = box.querySelector('.cal-pager');
     if (!dayRows.length) return;
     list.innerHTML = dayRows.join('');

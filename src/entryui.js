@@ -8,7 +8,7 @@
   const head = (act, id, name, n, on) => `<button type="button" class="td-h" data-act="${act}" data-id="${esc(id)}" aria-expanded="${on}">${esc(name)}<b>${n}</b></button>`;
 
   function drawTop() {
-    page.querySelector('.box-kinds').innerHTML = all.length > 1 ? all.map(p => `<button type="button" class="mem-kind ${p.id === proj ? 'on' : ''}" data-act="proj" data-id="${esc(p.id)}">${esc(p.name)}<b>${p.n}</b></button>`).join('') : '';
+    page.querySelector('.box-kinds').innerHTML = all.length > 1 ? all.map(p => `<button type="button" class="mem-kind ${p.id === proj ? 'on' : ''}" data-act="proj" data-id="${esc(p.id)}">${esc(p.name)}<b>${p.n}</b></button>`).join('') : ''; asPick(page.querySelector('.box-kinds'), '哪个游戏');
     const off = game()?.cats.reduce((n, c) => n + c.off, 0) || 0, b = page.querySelector('[data-act="old"]'); b.hidden = !off; b.textContent = old ? '收起归档的' : `归档的 ${off}`;
     page.querySelector('[data-act="new"]').hidden = !kind || !!q.trim();
   }
@@ -134,7 +134,7 @@
     } catch (x) { toast(x.message); if (at === id) draw(); }
   }
 
-  page.innerHTML = `<div class="pg-main"><input class="td-q" type="search" placeholder="搜条目" aria-label="搜条目" autocomplete="off"><nav class="box-kinds"></nav><div class="pg-list"></div><footer><button type="button" class="link-quiet" data-act="new">加一条</button><button type="button" class="link-quiet" data-act="out">导出到游戏</button><button type="button" class="link-quiet" data-act="old"></button></footer></div><div class="pg-side"></div><datalist id="en-near"></datalist>`;
+  page.innerHTML = `<div class="pg-main"><header class="cal-head"><nav class="box-kinds"></nav><input class="td-q" type="search" placeholder="搜条目" aria-label="搜条目" autocomplete="off"></header><div class="pg-list"></div><footer><button type="button" class="link-quiet" data-act="new">加一条</button><button type="button" class="link-quiet" data-act="out">导出到游戏</button><button type="button" class="link-quiet" data-act="old"></button></footer></div><div class="pg-side"></div><datalist id="en-near"></datalist>`;
   page.addEventListener('input', e => {
     if (e.target.matches('.td-q')) { q = e.target.value; clearTimeout(timer); timer = setTimeout(() => loadRows().catch(x => toast(x.message)), 200); }
     else if (e.target.dataset.ref !== undefined && e.target.value.trim()) { const t = e.target; clearTimeout(timer); timer = setTimeout(async () => { const l = await run('near', { project: proj, kind: t.dataset.ref, q: t.value }).catch(() => []); $('#en-near').innerHTML = l.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join(''); }, 150); }

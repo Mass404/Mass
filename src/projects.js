@@ -157,6 +157,7 @@ function saveProject(dataDir, input) {
   const look = String(input.look ?? old?.look ?? '').replace(/[^a-z0-9]/g, ''), more = look ? { look } : {};   // 办公室背景，空着就按项目自动配
   const codes = input.codes || old?.codes; if (codes?.length) more.codes = codes;   // 工作台里叫的代号（hvz、sol…），工具里写它也认得
   if (input.maint ?? old?.maint) more.maint = true;   // 不再开发新内容：交给老项目维护（12-21）
+  if (old?.off) more.off = true;   // 收起来的（setOff），改别的不把它放回来
   let saved;
   if (!old) {
     saved = { id: newId(), name, dirs: dirs || [], scope, ...more, createdAt: new Date().toISOString() };
@@ -174,6 +175,15 @@ function saveProject(dataDir, input) {
   }
   return saved;
 }
+
+/** 收起来 / 放回来（用户 12-28：「有些是不用了的，怎么去掉」）：左栏、待办、页面、球里都不再列它；待办、页面、做过的事都留着。固定的几个不能收 */
+function setOff(dataDir, id, on) {
+  const raw = rawProjects(dataDir), p = dedupe(raw).find(x => isProject(x, id)); if (!p) throw new Error(`没有这个项目：${id}`);
+  const fixed = require('./posts').roomOf(p); if (on && fixed.room !== 'dev') throw new Error(`「${p.name}」是${fixed.title}，固定的，不能收起来`);
+  writeList(projectsFile(dataDir), raw.map(({ off, ...x }) => (x.name === p.name ? { ...x, ...(on ? { off: true } : {}) } : off ? { ...x, off } : x)));
+}
+/** 收起来的项目的所有编号 */
+const offIds = dataDir => new Set(projects(dataDir).filter(p => p.off).flatMap(p => [p.id, ...(p.aliases || [])]));
 
 /** 只删项目本身（同名的几条一起删），它的事留在 works/ 里（同步时别的电脑可能还在用） */
 function removeProject(dataDir, id) {
@@ -433,4 +443,4 @@ function leadOpenedNote(workId, projectName) {
   return `（这个需求已经开成事 ${workId}，项目「${projectName}」。直接用这件事，不要再 work_start；标题不合适就 work_rename。先用 work_brief 把用户的要求一条条记下；要几个人或分几步做的，用 work_plan 列好步骤再派，发帖、长文、发版、修问题、出图有现成流程。）`;
 }
 
-module.exports = { scopes, seedId, addSeed, retitle, localDirs, dirsOn, leadOpenedNote, workUsage, approvalRef, pieceStatus, doubts, readyOn, sentOn, pendingSubmitText, KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, rename, autoTitle, interventions, interventionStats, summary, projectList };
+module.exports = { setOff, offIds, scopes, seedId, addSeed, retitle, localDirs, dirsOn, leadOpenedNote, workUsage, approvalRef, pieceStatus, doubts, readyOn, sentOn, pendingSubmitText, KINDS, projects, getProject, saveProject, removeProject, match, works, find, start, log, done, reopen, rename, autoTitle, interventions, interventionStats, summary, projectList };

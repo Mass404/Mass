@@ -1,0 +1,30 @@
+// 图在另一台配的，填稿子的这台自己拿过来：走真的 link.js，两台都在本机。node scripts/farmedia-test.cjs
+const fs = require('fs'), path = require('path'), os = require('os'), crypto = require('crypto');
+const far = require('../src/farmedia'), link = require('../src/link'), W = require('../src/webfill'), doc = require('../src/reader/doc');
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mass-farmedia-')); let fail = 0;
+const ok = (t, c, why = '') => { console.log(`${c ? 'ok  ' : 'FAIL'} ${t}${c ? '' : ` ${why}`}`); if (!c) fail++; };
+const put = (f, b) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, b); return f; }, big = n => crypto.randomBytes(n);
+(async () => {
+  const A = path.join(root, 'a'), B = path.join(root, 'b'), src = path.join(A, 'w1'), to = path.join(B, 'w1'), key = link.newKey();
+  put(path.join(src, '1.jpg'), big(1000)); put(path.join(src, '大.png'), big(12e6)); put(path.join(src, '封面', 'wx.png'), big(500)); put(path.join(src, '小红书_01.jpg'), big(300)); put(path.join(src, '_候选', 'x.jpg'), big(99)); put(path.join(src, 'page.html'), 'x'); const card = put(path.join(root, 'brand', '卡.png'), big(400));
+  const list = { images: [{ mark: 1, file: path.join(src, '1.jpg'), what: '甲' }, { mark: 2, file: '大.png' }, { mark: 3, file: card }, { mark: 4, file: path.join(root, 'secret.txt') }], top: { wechat: path.join(src, '封面', 'wx.png') } }; put(path.join(root, 'secret.txt'), 'no');
+  put(path.join(src, '图单.json'), JSON.stringify(list));
+  let asked = 0; const srv = link.serve({ key: () => key, host: '127.0.0.1', port: 0, onEvent() {}, onAsk: q => { asked++; return far.answer(path.join(A, q.id), q); } }); await new Promise(r => setTimeout(r, 150));
+  const peer = { name: '那台', lan: { ips: ['127.0.0.1'], port: srv.port, key } }, get = (dir = to, id = 'w1', peers = [peer]) => far.pull(dir, { peers, ask: (p, q) => link.ask(p, { ...q, type: 'media', id }) });
+  const why = await get(), p = doc.picsIn(to), same = (a, b) => fs.existsSync(b) && fs.readFileSync(a).equals(fs.readFileSync(b));
+  ok('图、封面、别处的卡片都拿来了，一个字节不差（12 MB 的分几趟）', why === '' && same(path.join(src, '1.jpg'), p.at.get(1).file) && same(path.join(src, '大.png'), p.at.get(2).file) && same(card, p.at.get(3).file) && same(path.join(src, '封面', 'wx.png'), p.tops.wechat), why);
+  ok('放在这台自己的文件夹里；小红书的图也在', [1, 2, 3].every(n => p.at.get(n).file.startsWith(to)) && fs.existsSync(path.join(to, '小红书_01.jpg')));
+  ok('候选、网页、不是图的不拿', !p.at.get(4) && !fs.existsSync(path.join(to, '_候选')) && !fs.existsSync(path.join(to, 'page.html')) && !JSON.stringify(far.answer(src)).includes('secret'));
+  let bad = 0; for (const file of ['../../secret.txt', path.join(root, 'secret.txt'), '_候选/x.jpg']) try { far.answer(src, { file }); } catch { bad++; } ok('只给列出来的，别的路径要不到', bad === 3);
+  asked = 0; await get(); ok('再来一次：没变的不重新传', asked === 1, String(asked));
+  put(path.join(src, '1.jpg'), big(900)); put(path.join(to, '小红书_01.jpg'), 'mine'); await get(); ok('那台换了图就跟着换；这台改过的不盖', same(path.join(src, '1.jpg'), path.join(to, '1.jpg')) && fs.readFileSync(path.join(to, '小红书_01.jpg'), 'utf8') === 'mine');
+  asked = 0; ok('本机自己配的：不去问', await get(src) === '' && asked === 0);
+  ok('那台没配这篇：当没有', await get(path.join(B, 'w2'), 'w2') === '' && !fs.existsSync(path.join(B, 'w2')));
+  srv.close(); const dead = { name: '那台', lan: { ips: ['127.0.0.1'], port: srv.port || 1, key } }; dead.lan.port = 1;
+  ok('连不上：说图可能在哪台；拿到过的照样能用', /那台 没连上/.test(await get(path.join(B, 'w3'), 'w3', [dead])) && await get(to, 'w1', [dead]) === '');
+  const w = { id: 'w9', title: '甲#02', status: 'open', events: [{ kind: '提交', text: '# 甲\n\n字\n\n[配图：乙]', ref: { hash: 'h' } }, { kind: '答', who: '你', ref: { approved: 'h' } }] };
+  const ops = W.make({ version: '1', works: () => [{ project: 'p', work: w }], media: () => path.join(B, 'w9'), card: () => '', rules: () => ({}), show() {}, pull: async () => { put(path.join(B, 'w9', '乙.png'), big(9)); put(path.join(B, 'w9', '图单.json'), JSON.stringify({ images: [{ mark: 1, file: '乙.png' }] })); return ''; } });
+  const l = await ops.list({ site: 'wechat' }); ok('插件看列表的时候就去拿，拿完再数图', l[0].pics === 1 && l[0].bad === 0, JSON.stringify(l));
+  const l2 = await W.make({ version: '1', works: () => [{ project: 'p', work: w }], media: () => path.join(B, 'none'), card: () => '', rules: () => ({}), pull: async () => '那台 没连上，图可能在那台' }).list({ site: 'wechat' }); ok('拿不到：缺图后面写为什么', /那台/.test(l2[0].why) && l2[0].bad === 1);
+  fs.rmSync(root, { recursive: true, force: true }); console.log(fail ? `${fail} 个没过` : '全过'); process.exit(fail ? 1 : 0);
+})().catch(e => { console.log('FAIL', e); process.exit(1); });

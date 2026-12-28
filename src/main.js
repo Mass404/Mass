@@ -1136,6 +1136,7 @@ function linkPush(body) {
 /** 别台要这台代查外面的 MCP，或者和住在这台的 bot 说话 */
 function askedFrom(q) {
   if (q?.type === 'bot') return farChat.answer(q);
+  if (q?.type === 'media') return farMedia.answer(edMedia(String(q.id || '-')), q);
   if (q?.type !== 'outside') throw new Error('不认得要做什么');
   return outsideBook.answer(q, `${String(q.who || '').slice(0, 14)}（${deviceText(String(q.from || '')).slice(0, 12)}）`);
 }
@@ -2384,6 +2385,7 @@ handle('routines:list', () => store.list(dataDir()).filter(b => !b.paused).flatM
 handle('routines:act', (op, id, routineId) => routineAct(store.get(dataDir(), String(id)), op, String(routineId)));
 handle('projects:list', () => projects.projectList(dataDir()).map(p => ({ ...p, lastSaid: lastSaid(p.id) })));
 handle('projects:save', p => projects.saveProject(dataDir(), p));
+handle('projects:off', (id, on) => { projects.setOff(dataDir(), id, !!on); send('', { type: 'plan' }); return true; });
 handle('projects:remove', id => { projects.removeProject(dataDir(), id); return true; });
 handle('works:list', projectId => projects.works(dataDir(), projectId).map(projects.summary));
 // 取一件事的详情；事件里的运行在本机找得到的，带上 bot 编号（界面据此展开过程）
@@ -3206,7 +3208,7 @@ handle('ais', async (op, a) => {
 const PLAN = {
   on: () => plans.on(),
   needs: () => todos.NEEDS.map(k => [k, plans.rows({ need: k }).length]).filter(x => x[1]),
-  view: () => ({ rows: plans.rows({ status: 'all' }), projects: projects.projects(dataDir()).map(p => ({ id: p.id, name: p.name, ids: plans.idsOf(p), milestones: plans.idsOf(p).flatMap(pid => todos.milestones(dataDir(), pid)).map(m => ({ id: m.id, title: m.title, status: m.status, due: m.due || '' })) })), types: todos.TYPES }),
+  view: () => ({ rows: plans.rows({ status: 'all' }), projects: projects.projects(dataDir()).map(p => ({ id: p.id, name: p.name, off: !!p.off, ids: plans.idsOf(p), milestones: plans.idsOf(p).flatMap(pid => todos.milestones(dataDir(), pid)).map(m => ({ id: m.id, title: m.title, status: m.status, due: m.due || '' })) })), types: todos.TYPES }),
   item: a => {
     const { pid, item: w } = todos.need(dataDir(), a.id), look = id => { const f = todos.find(dataDir(), id); return f && plans.row(f.pid, f.item); };
     return { ...plans.row(pid, w), body: w.body || '', log: w.events.filter(e => e.kind !== '提出').slice(-200), total: w.events.length - 1, after: (w.after || []).map(look).filter(Boolean), pages: (w.pages || []).map(id => pages.find(dataDir(), id)).filter(Boolean).map(p => ({ id: p.id, title: p.title })), on: team.takers()(w), started: todos.started(w) };
@@ -3863,10 +3865,15 @@ const mcpApi = {
 };
 
 // Chrome 插件：稿子和图填进用户正开着的公众号、小黑盒（webfill.js）。放在 local 里，更新 Mass 不换位置
-const webfill = require('./webfill');
+const webfill = require('./webfill'), farMedia = require('./farmedia'), pulling = new Map();
+/** 图在另一台配的：拿过来。同一篇一次只拿一趟 */
+function pullMedia(id) {
+  if (!pulling.has(id)) pulling.set(id, farMedia.pull(edMedia(id), { peers: linkPeers(), ask: (p, q) => link.ask(p, { ...q, type: 'media', id }, { wait: 60000 }) }).finally(() => pulling.delete(id)));
+  return pulling.get(id);
+}
 const plugDir = () => path.join(app.getPath('userData'), 'chrome-plugin'), plugSeen = () => readJson(path.join(app.getPath('userData'), 'plug.json'), null);
 const plugOps = webfill.make({
-  version: app.getVersion(), media: edMedia, show: p => { fs.mkdirSync(p, { recursive: true }); reveal(p); },
+  version: app.getVersion(), media: edMedia, pull: pullMedia, show: p => { fs.mkdirSync(p, { recursive: true }); reveal(p); },
   works: () => projects.projects(dataDir()).flatMap(p => projects.works(dataDir(), p.id).map(work => ({ project: p.id, work }))),
   card: () => path.join(dataDir(), 'brand', 'assets', '作者卡片.png'), rules: () => readJson(path.join(dataDir(), 'gear', 'dress-article', '发布规则.json'), {}),
   seen: version => { fs.writeFileSync(path.join(app.getPath('userData'), 'plug.json'), JSON.stringify({ version, at: new Date().toISOString() })); send('', { type: 'toolbox' }); },
@@ -4106,28 +4113,17 @@ function applyOrb() {
 }
 handle('orb', (op, a) => { if (op === 'to') { const t = bigTo; bigTo = null; return t; } if (!orb) throw new Error('球没开'); if (op === 'ready' && arrived) setTimeout(sayLanded, 1500); return orb.act(op, a); });
 
+let big = null;
+handle('big', (op, a) => { if (!big) throw new Error('大窗口没开'); return big.act(op, a); });
 function open() {
   Menu.setApplicationMenu(null);   // 不要 File / Edit 那排菜单
-  win = new BrowserWindow({
-    ...(app.isPackaged ? {} : { icon: path.join(__dirname, '..', 'build', 'icon.png') }),   // 装好的用 exe 自己的图标
-    width: 1180,
-    height: 780,
-    minWidth: 760,
-    minHeight: 520,
-    title: 'Mass',
-    show: false,
-    backgroundColor: require('electron').nativeTheme.shouldUseDarkColors ? '#1c1c1b' : '#f7f6f3',
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  big ||= require('./bigwin').make({
+    preload: path.join(__dirname, 'preload.js'), file: path.join(app.getPath('userData'), 'bigwin.json'), icon: app.isPackaged ? {} : { icon: path.join(__dirname, '..', 'build', 'icon.png') },   // 装好的用 exe 自己的图标
+    circle: () => orb?.circle() || null, stays: () => !orb, leaving: () => quitting, quiet: () => startHidden && !orb,   // 有球时大窗口都是点出来的，开机自启的也要露面
   });
+  win = big.open();
   win.webContents.on('did-finish-load', liftPriority);
-  win.loadFile(path.join(__dirname, 'index.html'));
   win.on('show', () => { winShown = true; });
-  win.once('ready-to-show', () => { if (!startHidden || orb) win?.show(); });   // 有球时大窗口都是点出来的，开机自启的也要露面
-  win.on('close', event => {
-    if (quitting || orb) return;   // 有球在，大窗口关了就真的关，不占内存
-    event.preventDefault();
-    win.hide();
-  });
   win.on('closed', () => { win = null; });
 }
 
@@ -4136,9 +4132,7 @@ function showWindow(inbox) { if (orb) orb.pop(); else showBig(inbox); }
 function showBig(inbox) {
   if (!win) { if (orb) open(); return; }
   cancelCapture();   // 选区卡住、窗口还透明着：从托盘或再双击 Mass 能救回来
-  if (win.isMinimized()) win.restore();
-  win.show();
-  win.focus();
+  big.show();
   if (inbox) send(null, { type: 'showInbox' });
 }
 
@@ -4317,7 +4311,7 @@ async function captureShot(botId) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   capture = {};
   // 让开用透明而不是隐藏：Mass 还是前台，它起的选区窗口才拿得到键盘（Esc、回车）
-  win?.setOpacity(0);
+  const up = !!win?.isVisible(); win?.setOpacity(0);
   try {
     const code = await new Promise((resolve, reject) => {
       // --parent：万一是旧版的截图程序（不认 --capture），它会安静退出，不会去叫别的 Mass 的那份
@@ -4332,7 +4326,7 @@ async function captureShot(botId) {
   } finally {
     capture = null;
     fs.rmSync(`${file}.part`, { force: true });
-    if (win && !win.isDestroyed()) { win.setOpacity(1); win.show(); win.focus(); }
+    if (win && !win.isDestroyed()) { win.setOpacity(1); if (up) { win.show(); win.focus(); } }
   }
 }
 

@@ -19,11 +19,11 @@
   entryOn();
   const planOn = () => { if (todo.hidden) window.mass.plan('on').then(r => { todo.hidden = pgs.hidden = !(r.ok && r.value); }); };   // 数据搬进来才有这两页；另一台搬的，同步到就出来
   planOn();
-  $('#cal-link').after(todo, pgs, ent, $('#hr-link'), ai, rel, box);
-  const team = document.createElement('div');
-  team.className = 'side-group'; team.innerHTML = '<span>bot</span>';
-  team.append($('#new-bot'));
-  $('#projects').previousElementSibling.before(team, $('#bots'));   // bot 排在项目上面：平常找的就是它们
+  // 三段（12-28 重排）：每天看的在上，项目在中间，隔几天才动一次的收成底下一小块。新建 bot 在「团队」页里
+  $('#cal-link').after(todo, pgs, rel, $('#bots'));
+  $('#new-bot').remove();
+  const more = document.createElement('div'); more.id = 'side-more'; more.append($('#hr-link'), ai, box, $('#brain-link'), ent, $('#open-settings'));
+  $('#side footer').prepend(more);
   $('#open-settings').innerHTML = '设置';
   $('#lead-input').placeholder = '跟助理说';
 
@@ -59,7 +59,7 @@
   const under = (p, r) => (p.places || []).flatMap(x => x.dirs).concat(p.dirs || []).some(d => { const a = d.toLowerCase().replace(/[\\/]+/g, '/'), b = r.path.toLowerCase().replace(/[\\/]+/g, '/'); return b === a || b.startsWith(a + '/') || a.startsWith(b + '/'); });
   const git = r => (r.error || r.fail ? ['bad', '读不出来'] : r.count ? ['wait', `${r.count} 个没提交`] : r.behind ? ['wait', `少 ${r.behind} 次`] : r.ahead && r.remote ? ['wait', `${r.ahead} 次没推`] : r.remote ? ['', '已同步'] : ['wait', '只在本机']);
   function projHtml() {
-    const list = projects.filter(p => !ROOMS.has(p.room)), used = new Set();
+    const list = projects.filter(p => !ROOMS.has(p.room) && !p.off), used = new Set();
     const rows = list.map(p => {
       const mine = (repos || []).filter(r => under(p, r)); for (const r of mine) used.add(r.path);
       const [cls, text] = mine.length ? git(mine.sort((a, b) => (b.count || b.ahead || 0) - (a.count || a.ahead || 0))[0]) : ['', ''];
@@ -83,9 +83,17 @@
       + sect('项目', projHtml(), repos ? `<button type="button" class="link-quiet" data-home="git">${repos.length ? '代码仓库' : '加仓库，看哪些没同步'}</button>` : '');
     if (shown === html && page.firstElementChild?.classList.contains('hm')) return;
     shown = html; page.innerHTML = html;
+    fold();
     for (const [id, v] of drafts) { const t = page.querySelector(`.run[data-run="${CSS.escape(id)}"] textarea`); if (t) { t.value = v; if (id === typing) t.focus(); } }
     loadTraces();
     if (Date.now() - calAt > 60e3) readMore().catch(() => {});
+  }
+  /** 等你的一多就把后面几段全压到看不见的地方：先摆 7 件，点开的那件一直在 */
+  let every = false;
+  function fold() {
+    const box = $('#inbox-list .hm'), rows = box ? [...box.children].filter(x => x.matches('.now-row, .run')) : [], rest = every ? [] : rows.slice(7).filter(x => !x.matches('.open')); if (rows.length < 10) return;
+    for (const r of rest) r.hidden = true;
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'hm-all'; b.textContent = every ? '收起' : `还有 ${rest.length} 件`; b.onclick = () => { every = !every; shown = ''; home(); }; box.append(b);
   }
   $('#inbox-list').addEventListener('click', e => {
     const b = e.target.closest('[data-home]'); if (!b) return;

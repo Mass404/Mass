@@ -1,0 +1,20 @@
+/* 从球里长出来的那一块黑板：看文章的（reader/）和大窗口共用。黑底，边上一圈冷白的光，右上亮、左下暗；颜色只有一种橙，只给等你的。
+   字的颜色、按钮、弹的手感都和 orb/page.css 一样，那边改了这边跟着改。 */
+:root {
+  color-scheme: dark;
+  --body: #000; --hair: rgb(255 255 255 / .11); --ink: #fff; --text: rgb(255 255 255 / .86); --soft: rgb(255 255 255 / .56); --fill: rgb(255 255 255 / .11); --fill-hot: rgb(255 255 255 / .18); --you: #ff7a47;
+  --spring: linear(0, 0.038, 0.132, 0.254, 0.387, 0.515, 0.633, 0.735, 0.819, 0.886, 0.938, 0.975, 1.001, 1.017, 1.027, 1.031, 1.031, 1.029, 1.026, 1.022, 1.018, 1.014, 1.01, 1.007, 1.005, 1.003, 1.001, 1, 1);
+  --out: cubic-bezier(.22, 1, .36, 1);
+  --pad: 26px; --r: 58px;
+}
+#slab { position: fixed; inset: var(--pad); border-radius: var(--r); background: var(--body); box-shadow: 0 10px 26px rgb(0 0 0 / .34); visibility: hidden; } .shown #slab { visibility: visible; }
+/* 光：里面一条细的亮线，两边慢慢化开。外面还留一道黑，和球一样 */
+#light, #light i { position: absolute; inset: 0; pointer-events: none; } #light { border-radius: var(--r); overflow: hidden; }   /* 先描出一圈再化开：模糊得放在外面那层，不然会被切出硬边 */
+#light b { position: absolute; inset: 11px; border-radius: calc(var(--r) - 11px); padding: 2px; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  background: conic-gradient(from 0deg at 50% 50%, rgb(214 226 250 / .62), rgb(240 245 255 / .98) 12%, rgb(232 240 255 / .92) 27%, rgb(170 186 216 / .42) 38%, rgb(120 136 168 / .16) 50%, rgb(96 112 144 / .08) 64%, rgb(110 126 158 / .14) 77%, rgb(190 204 232 / .5) 92%, rgb(214 226 250 / .62)); }
+#light i:nth-child(1) { filter: blur(9px); opacity: .55; } #light i:nth-child(1) b { padding: 9px; } #light i:nth-child(2) { filter: blur(2px); opacity: .7; } #light i:nth-child(2) b { padding: 4px; }
+/* 等你点头：底下那一段是橙的 */
+.you #slab::after { content: ""; position: absolute; left: 50%; bottom: 6px; width: 260px; height: 14px; translate: -50% 0; border-radius: 50%; background: radial-gradient(closest-side, #ffe3c4, rgb(255 122 71 / .85) 42%, transparent); mask: linear-gradient(transparent 12%, #000 40% 60%, transparent 88%); pointer-events: none; }
+#in { position: absolute; inset: 22px; border-radius: calc(var(--r) - 22px); overflow: hidden; opacity: 0; transform: scale(.97); filter: blur(10px); transition: opacity .1s, transform .12s, filter .12s; } .open #in { opacity: 1; transform: none; filter: none; transition: opacity .28s, transform .5s var(--spring), filter .34s var(--out); }
+#close { justify-self: end; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: var(--soft); transition: color .15s, background .15s, scale .4s var(--spring); } #close:hover { color: var(--ink); background: var(--fill); } #close:active { scale: .9; } #close .ico { font-size: 12px; }
+.grip { position: absolute; } .grip[data-way=x] { right: -6px; top: 70px; bottom: 70px; width: 16px; cursor: ew-resize; } .grip[data-way=y] { bottom: -6px; left: 70px; right: 70px; height: 16px; cursor: ns-resize; } .grip[data-way=xy] { right: -4px; bottom: -4px; width: 58px; height: 58px; cursor: nwse-resize; clip-path: polygon(100% 0, 100% 100%, 0 100%); }

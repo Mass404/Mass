@@ -230,7 +230,7 @@ async function mainTests() {
 
   // ---- 截图
   const winCalls = [];
-  M.setWin({ setOpacity: v => winCalls.push(v), show() {}, focus() {}, isDestroyed: () => false, webContents: { send() {} } });
+  M.setWin({ setOpacity: v => winCalls.push(v), show() {}, focus() {}, isVisible: () => true, isDestroyed: () => false, webContents: { send() {} } });
   onSpawn = (args, child) => { fs.writeFileSync(args[1], PNG); child.emit('exit', 0); };
   const shot = await M.ipc('shot:capture', 'cc');
   const s = spawned.at(-1);

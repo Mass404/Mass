@@ -53,7 +53,7 @@ function make(dataDir, opts = {}) {
     },
     /** 一件事挂到哪：{ project: 项目编号, id: 事编号 }，事不存在就抛错 */
     ref,
-    projects: () => { ensureBrand(d()); return projects.projectList(d()).map(p => ({ name: p.name, dirs: projects.localDirs(d(), p), open: p.open })); },
+    projects: () => { ensureBrand(d()); return projects.projectList(d()).filter(p => !p.off).map(p => ({ name: p.name, dirs: projects.localDirs(d(), p), open: p.open })); },
     start: ({ project, title, text, who, brief, steps, flow }) => {
       if (flow && !S.TEMPLATES[flow]) throw new Error(`没有这种流程：${flow}（有：${Object.keys(S.TEMPLATES).join('、')}）`);
       const p = projects.getProject(d(), project), plan = Array.isArray(steps) ? steps.map(S.step) : [];   // 步骤写错的先报，不留半件事

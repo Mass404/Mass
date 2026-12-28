@@ -22,7 +22,7 @@ function make(dataDir, opts = {}) {
   const line = r => `${short(r.id)} ${r.state}${r.priority ? ` ${r.priority}` : ''}${r.need ? ` 等用户${r.need}` : ''}${r.waits ? ` 前置没做完${r.waits}条` : ''}${r.type ? ` [${r.type}]` : ''} ${r.title}（${[r.projectName, r.group, day(r.updatedAt)].filter(Boolean).join('，')}）`;
 
   function rows({ project, status, need, milestone, group } = {}) {
-    const p = pick(project), pids = p ? idsOf(p) : todos.pids(d());
+    const p = pick(project), off = p || status === 'all' ? null : projects.offIds(d()), pids = p ? idsOf(p) : todos.pids(d()).filter(x => !off?.has(x));   // 收起来的项目：点名问才给
     let list = pids.flatMap(pid => todos.list(d(), pid).map(w => ({ pid, w })));
     if (status === '完成') list.push(...pids.flatMap(pid => todos.archived(d(), pid).map(w => ({ pid, w }))));
     const want = status || 'open';

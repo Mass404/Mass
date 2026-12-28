@@ -2,7 +2,7 @@
 
 ## icon/
 
-- icon/mass_icon.png（应用图标）、build/icon.*：Mass 原创，出图模型按 Mass 美术标准画，scripts/icon.py 导出各尺寸。许可证 GPL-3.0。
+- icon/icon_64.png、build/icon.*（应用图标）：Mass 原创，拿桌面球自己的着色器画的，scripts/icon.cjs 导出各尺寸
 
 ## 所在地的时区
 

@@ -160,7 +160,7 @@ main{overflow:auto;scrollbar-width:none}main::-webkit-scrollbar{display:none}
       if (!S.title() || !S.body()) return show(false, el('div', 'big', '这一页没有正文框'), el('div', 'mute', '打开写文章的页，再点一次插件'), row(btn('再看一次', list, 'm')));
       const l = await call('list', { site });
       if (!l.length) return show(false, el('div', 'big', '没有要填的稿子'), el('div', 'mute', '在 Mass 里点了「通过」的才会出现'), row(btn('再看一次', list)));
-      show(false, ...l.map(w => { const b = btn('', () => start(w), 'w'); b.append(el('b', '', w.title), el('small', w.bad || w.no ? 'o' : '', w.no || (w.bad ? `${w.pics} 张图，还缺 ${w.bad} 张` : `${w.pics} 张图`))); if (w.no) b.disabled = true; return b; }));
+      show(false, ...l.map(w => { const b = btn('', () => start(w), 'w'); b.append(el('b', '', w.title), el('small', w.bad || w.no ? 'o' : '', w.no || (w.bad ? `${w.pics} 张图，还缺 ${w.bad} 张${w.why ? `，${w.why}` : ''}` : `${w.pics} 张图`))); if (w.no) b.disabled = true; return b; }));
     } catch (e) { oops(e); }
   }
   async function start(w) {

@@ -462,6 +462,16 @@ import('../src/engine/tools.mjs').then(async ({ progressTimer }) => {
   ok('进度心跳：发了 notifications/progress 且带 token、progress 递增', n >= 2 && got.every(m => m.method === 'notifications/progress' && m.params.progressToken === 'tok1') && got[1].params.progress === 2);
   ok('进度心跳：清掉定时器后不再发', got.length === n);
   fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(real, { recursive: true, force: true });
+  {   // 不用了的项目收起来：哪都不列，东西都在，放得回来
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'mass-off-')), P = require('../src/projects'), T = require('../src/todos'), plan = require('../src/planops').make(d), a = P.saveProject(d, { name: '老游戏', dirs: [] }), b = P.saveProject(d, { name: '新游戏', dirs: [] });
+    require('../src/posts').ensure(d); T.add(d, a.id, { title: '老的一条' }, '你'); T.add(d, b.id, { title: '新的一条' }, '你');
+    const titles = q => plan.rows(q).map(r => r.title).join(); P.setOff(d, a.id, true);
+    ok('收起来：待办不再混进来，点名问还给', titles({}) === '新的一条' && titles({ project: '老游戏' }) === '老的一条' && titles({ status: 'all' }).includes('老的一条'));
+    ok('收起来：项目还在，列表里标着', P.projectList(d).find(p => p.id === a.id).off === true && !P.projectList(d).find(p => p.id === b.id).off);
+    P.saveProject(d, { id: a.id, name: '老游戏二', dirs: [] }); ok('改名不会把它放回来', P.getProject(d, a.id).off === true);
+    P.setOff(d, a.id, false); ok('放回来：和原来一样', !P.getProject(d, a.id).off && titles({}).includes('老的一条'));
+    let e = ''; try { P.setOff(d, P.getProject(d, '厂牌').id, true); } catch (x) { e = x.message; } ok('固定的不能收', /不能收/.test(e)); fs.rmSync(d, { recursive: true, force: true });
+  }
   await delegationTests();
   console.log(fail ? `${fail} failed` : 'all passed');
   process.exit(fail ? 1 : 0);

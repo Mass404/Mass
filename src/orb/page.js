@@ -65,7 +65,8 @@
     const who = face(e.title.split(' ')[0]), box = make('div'); box.append(make('b', '', e.title)); if (e.text) box.append(make('span', '', first(e.text))); b.replaceChildren(...(who === null ? [] : [pic(who)]), box); b.hidden = false;
     b.style.left = left ? '' : `${at.x + 64}px`; b.style.right = left ? `${W - at.x + 64}px` : ''; b.classList.toggle('left', left);
     b.style.top = `${Math.max(12, Math.min(W - 14 - b.offsetHeight, at.y - b.offsetHeight / 2))}px`;
-    const r = b.getBoundingClientRect(); orb('bubble', { x: r.left - 14, y: r.top - 12, width: r.width + 28, height: r.height + 32 });
+    // 窗口给它留多大的地方：按弹开以后的样子算（这会儿它还缩着），再乘上整个放大的倍数；四周留出影子和弹过头的那一点
+    const l = b.offsetLeft - 16, t = b.offsetTop - 14; orb('bubble', { x: l * Z, y: t * Z, width: (b.offsetWidth + 32) * Z, height: (b.offsetHeight + 42) * Z });
     requestAnimationFrame(() => b.classList.add('on'));
   }
   function hush() { said = null; $('#said').classList.remove('on'); $('#said').hidden = true; }

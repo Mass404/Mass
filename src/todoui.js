@@ -4,7 +4,8 @@
   let data = null, proj = '', at = '', item = null, q = '', hits = null, open = new Set(), editing = '', armed = '', loading = null;
   const NEED = { 拍板: '等你拍板', 动手: '等你动手', 验收: '等你验收' }, DAY = 864e5;
   const ago = t => { const n = Math.floor((Date.now() - Date.parse(t)) / DAY); return n < 1 ? '今天' : n < 2 ? '昨天' : n < 60 ? `${n} 天前` : `${Math.floor(n / 30)} 个月前`; };
-  const inProj = r => !proj || data.projects.find(p => p.id === proj)?.ids.includes(r.project);
+  const hid = r => data.projects.some(p => p.off && p.ids.includes(r.project));   // 收起来的项目：不混在「全部」里
+  const inProj = r => (proj ? null : !hid(r)) ?? data.projects.find(p => p.id === proj)?.ids.includes(r.project);
   const live = r => r.state === '待办' || r.state === '进行中';
 
   const row = r => `<button type="button" class="td-row${r.id === at ? ' on' : ''}" data-act="pick" data-id="${esc(r.id)}"><span class="td-t">${esc(r.title)}</span>${r.need && r.state !== '完成' && hits ? `<em>${NEED[r.need].slice(2)}</em>` : r.waits ? '<i>等前置</i>' : ''}<span class="td-p">${proj ? esc(r.group) : esc(r.projectName)}</span><span class="td-d">${ago(r.doneAt || r.updatedAt)}</span></button>`;
@@ -22,11 +23,11 @@
     box.scrollTop = top;
   }
   function drawTop() {
-    const act = data.rows.filter(live), n = p => act.filter(r => p.ids.includes(r.project)).length, list = data.projects.map(p => ({ ...p, n: n(p) })).filter(p => p.n || p.id === proj).sort((a, b) => b.n - a.n);
+    const act = data.rows.filter(live), all = act.filter(r => !hid(r)), n = p => act.filter(r => p.ids.includes(r.project)).length, list = data.projects.map(p => ({ ...p, n: n(p) })).filter(p => (p.n && !p.off) || p.id === proj).sort((a, b) => b.n - a.n);
     const chip = (id, name, c) => `<button type="button" class="mem-kind ${id === proj ? 'on' : ''}" data-act="proj" data-id="${esc(id)}">${esc(name)}<b>${c}</b></button>`;
-    page.querySelector('.box-kinds').innerHTML = chip('', '全部', act.length) + list.map(p => chip(p.id, p.name, p.n)).join('');
+    page.querySelector('.box-kinds').innerHTML = chip('', '全部', all.length) + list.map(p => chip(p.id, p.name, p.n)).join(''); asPick(page.querySelector('.box-kinds'), '哪个项目');
     const sel = page.querySelector('.td-add select'), was = sel.value; sel.hidden = !!proj;
-    sel.innerHTML = [...data.projects].sort((a, b) => n(b) - n(a)).map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join(''); if (was) sel.value = was;
+    sel.innerHTML = data.projects.filter(p => !p.off).sort((a, b) => n(b) - n(a)).map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join(''); if (was) sel.value = was;
   }
   const pickOne = (k, label, list, cur) => `<label><span>${label}</span><select data-k="${k}">${list.map(([v, t]) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
   function drawItem() {
@@ -56,8 +57,8 @@
   let timer = 0;
   async function search() { const t = q.trim(); hits = t ? await run('search', { q: t, project: proj }).catch(e => { toast(e.message); return []; }) : null; if (q.trim() === t) drawList(); }
 
-  page.innerHTML = `<div class="td-main"><header class="cal-head"><nav class="box-kinds"></nav><input class="td-q" type="search" placeholder="搜" aria-label="搜待办" autocomplete="off"></header>
-    <form class="td-add"><input placeholder="记一条" aria-label="记一条待办" maxlength="200" autocomplete="off"><select aria-label="哪个项目"></select></form><div class="td-list"></div></div><div class="td-side"></div>`;
+  page.innerHTML = `<div class="td-main"><header class="cal-head"><nav class="box-kinds"></nav><form class="td-add"><input placeholder="记一条" aria-label="记一条待办" maxlength="200" autocomplete="off"><select aria-label="记到哪个项目"></select></form><input class="td-q" type="search" placeholder="搜" aria-label="搜待办" autocomplete="off"></header>
+    <div class="td-list"></div></div><div class="td-side"></div><button type="button" class="side-x" data-act="shut" aria-label="收起右边"><i class="mdl">&#xE711;</i></button>`;
   page.addEventListener('input', e => { if (e.target.matches('.td-q')) { q = e.target.value; clearTimeout(timer); timer = setTimeout(search, 200); } });
   page.addEventListener('submit', e => {
     e.preventDefault();
@@ -76,6 +77,7 @@
     if (a === 'pick') return pick(b.dataset.id).catch(x => toast(x.message));
     if (a === 'fold') { const n = b.dataset.name; if (open.has(n)) open.delete(n); else open.add(n); return drawList(); }
     if (a === 'proj') { proj = b.dataset.id; drawTop(); page.querySelector('.td-list').scrollTop = 0; return q.trim() ? search() : drawList(); }
+    if (a === 'shut') { at = editing = ''; item = null; drawList(); return drawItem(); }
     if (a === 'edit') { editing = at; drawItem(); return page.querySelector('.td-edit textarea').focus(); }
     if (a === 'back') { editing = ''; return drawItem(); }
     if (a === 'done') return act(() => run('log', { id: at, status: '完成', text: '' }));

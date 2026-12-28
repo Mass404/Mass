@@ -88,18 +88,19 @@ function todoOf(rules, site, title, prev) {
 }
 
 // ---------------------------------------------------------------- 插件来问
-/** d = { works() → [{ project, work }]，media(id) → 素材文件夹，card() → 作者卡片，rules() → 发布规则，version，seen(版本) } */
+/** d = { pull(id) → 图在另一台时拿过来，返回没拿到的原因；works() → [{ project, work }]，media(id) → 素材文件夹，card() → 作者卡片，rules() → 发布规则，version，seen(版本) } */
 function make(d) {
   const all = () => d.works(), find = id => { const x = all().find(x => x.work.id === id); if (!x) throw new Error('这篇不在了'); return x.work; };
   const siteOf = s => { if (!SITES[s]) throw new Error('只管公众号和小黑盒'); return s; };
   const lay = (w, site) => layout(w, site, { dir: d.media(w.id), card: d.card() });
+  const near = async id => (await d.pull?.(id).catch(e => e.message)) || '';
   const ops = {
     hello: ({ version }) => { d.seen?.(String(version || '').slice(0, 20)); return { version: d.version }; },
-    list: ({ site }) => siteOf(site) && all().map(x => x.work).filter(w => w.status !== 'done' && editorial.isPiece(w) && passed(w) && !editorial.pieceOf(w).links.some(l => l.platform === SITES[site]))
-      .map(w => { try { const x = lay(w, site); return { id: w.id, title: x.title, pics: x.images.length, bad: x.bad.length }; } catch (e) { return { id: w.id, title: w.title, no: e.message }; } }),
+    list: async ({ site }) => { siteOf(site); const l = all().map(x => x.work).filter(w => w.status !== 'done' && editorial.isPiece(w) && passed(w) && !editorial.pieceOf(w).links.some(l => l.platform === SITES[site]));
+      return Promise.all(l.map(async w => { try { lay(w, site); const why = await near(w.id), x = lay(w, site); return { id: w.id, title: x.title, pics: x.images.length, bad: x.bad.length, ...(x.bad.length && why ? { why } : {}) }; } catch (e) { return { id: w.id, title: w.title, no: e.message }; } })); },
     piece: ({ id, site }) => { const w = find(String(id)), x = lay(w, siteOf(site)), prev = prevOf(w, site, all().map(y => y.work)); return { ...x, images: x.images.map(({ what, at }) => ({ what, at })), todo: todoOf(d.rules(), site, x.title, prev) }; },
     pic: ({ id, site, n }) => { const g = lay(find(String(id)), siteOf(site)).images[Number(n)]; if (!g) throw new Error('没有这张图'); return { name: path.basename(g.file), url: readerDoc.readPic(g.file) }; },
-    folder: ({ id }) => { d.show(d.media(find(String(id)).id)); return true; },
+    folder: async ({ id }) => { await near(find(String(id)).id); d.show(d.media(find(String(id)).id)); return true; },
   };
   return ops;
 }

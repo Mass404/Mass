@@ -1,13 +1,5 @@
-/* 读长文的那一块：和球是同一个东西摊开了。黑底，边上一圈冷白的光，右上亮、左下暗；颜色只有一种橙，只给等你点头的。
-   字的颜色、按钮、弹的手感都和 orb/page.css 一样，那边改了这边跟着改。 */
-:root {
-  color-scheme: dark;
-  --body: #000; --hair: rgb(255 255 255 / .11); --ink: #fff; --text: rgb(255 255 255 / .86); --soft: rgb(255 255 255 / .56); --fill: rgb(255 255 255 / .11); --fill-hot: rgb(255 255 255 / .18); --you: #ff7a47;
-  --spring: linear(0, 0.038, 0.132, 0.254, 0.387, 0.515, 0.633, 0.735, 0.819, 0.886, 0.938, 0.975, 1.001, 1.017, 1.027, 1.031, 1.031, 1.029, 1.026, 1.022, 1.018, 1.014, 1.01, 1.007, 1.005, 1.003, 1.001, 1, 1);
-  --out: cubic-bezier(.22, 1, .36, 1);
-  --pad: 26px; --r: 58px;
-  font: 15px/1.6 "Segoe UI Variable Text", "Noto Sans SC", "Segoe UI", "Microsoft YaHei UI", sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased;
-}
+/* 读长文的那一块里面怎么排。黑板、光、颜色在 ../slab.css，和大窗口共用。 */
+:root { font: 15px/1.6 "Segoe UI Variable Text", "Noto Sans SC", "Segoe UI", "Microsoft YaHei UI", sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased; }
 * { box-sizing: border-box; margin: 0; }
 html, body { height: 100%; overflow: hidden; background: transparent; cursor: default; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
@@ -15,20 +7,10 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .ico { font: 14px/1 "Segoe Fluent Icons", "Segoe MDL2 Assets"; font-style: normal; }
 [hidden] { display: none !important; }
 
-#slab { position: fixed; inset: var(--pad); border-radius: var(--r); background: var(--body); box-shadow: 0 10px 26px rgb(0 0 0 / .34); visibility: hidden; } .shown #slab { visibility: visible; }
-/* 光：里面一条细的亮线，两边慢慢化开。外面还留一道黑，和球一样 */
-#light, #light i { position: absolute; inset: 0; pointer-events: none; } #light { border-radius: var(--r); overflow: hidden; }   /* 先描出一圈再化开：模糊得放在外面那层，不然会被切出硬边 */
-#light b { position: absolute; inset: 11px; border-radius: calc(var(--r) - 11px); padding: 2px; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-  background: conic-gradient(from 0deg at 50% 50%, rgb(214 226 250 / .62), rgb(240 245 255 / .98) 12%, rgb(232 240 255 / .92) 27%, rgb(170 186 216 / .42) 38%, rgb(120 136 168 / .16) 50%, rgb(96 112 144 / .08) 64%, rgb(110 126 158 / .14) 77%, rgb(190 204 232 / .5) 92%, rgb(214 226 250 / .62)); }
-#light i:nth-child(1) { filter: blur(9px); opacity: .55; } #light i:nth-child(1) b { padding: 9px; } #light i:nth-child(2) { filter: blur(2px); opacity: .7; } #light i:nth-child(2) b { padding: 4px; }
-/* 等你点头：底下那一段是橙的 */
-.you #slab::after { content: ""; position: absolute; left: 50%; bottom: 6px; width: 260px; height: 14px; translate: -50% 0; border-radius: 50%; background: radial-gradient(closest-side, #ffe3c4, rgb(255 122 71 / .85) 42%, transparent); mask: linear-gradient(transparent 12%, #000 40% 60%, transparent 88%); pointer-events: none; }
 
-#in { position: absolute; inset: 22px; border-radius: calc(var(--r) - 22px); overflow: hidden; opacity: 0; transform: scale(.97); filter: blur(10px); transition: opacity .1s, transform .12s, filter .12s; } .open #in { opacity: 1; transform: none; filter: none; transition: opacity .28s, transform .5s var(--spring), filter .34s var(--out); }
 header { position: absolute; inset: 0 0 auto; height: 58px; padding: 8px 12px 0 22px; display: grid; grid-template-columns: 1fr minmax(0, auto) 1fr; gap: 16px; align-items: center; z-index: 2; -webkit-app-region: drag; } header button { -webkit-app-region: no-drag; }
 #tabs { display: flex; gap: 4px; white-space: nowrap; } #tabs button { height: 32px; padding: 0 14px; border-radius: 16px; font-size: 14px; color: var(--soft); transition: color .15s, background .15s; } #tabs button:hover { color: var(--ink); } #tabs .on { color: var(--ink); background: var(--fill); }
 #name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 14px; font-weight: 600; color: var(--text); opacity: 0; transform: translateY(8px); transition: opacity .2s, transform .4s var(--spring); } .down #name { opacity: 1; transform: none; }
-#close { justify-self: end; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: var(--soft); transition: color .15s, background .15s, scale .4s var(--spring); } #close:hover { color: var(--ink); background: var(--fill); } #close:active { scale: .9; } #close .ico { font-size: 12px; }
 
 /* 正文：一行三十六七个字，行距放松；白字不用纯白，长时间看不刺眼 */
 #text { position: absolute; inset: 0; overflow: auto; scrollbar-width: none; outline: none; user-select: text; cursor: text; mask: linear-gradient(transparent 56px, #000 92px calc(100% - 40px), transparent); } .has-foot #text { mask: linear-gradient(transparent 56px, #000 92px calc(100% - 132px), transparent calc(100% - 82px)); }
@@ -58,7 +40,6 @@ figure.want { margin-inline: 0; padding: 18px 22px; display: flex; gap: 14px; al
 .ask button { position: absolute; right: 6px; bottom: 6px; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; color: #000; background: #fff; transition: opacity .15s, scale .4s var(--spring); } .ask textarea:placeholder-shown ~ button { opacity: 0; scale: .4; pointer-events: none; }
 #toast { position: absolute; left: 50%; top: 62px; translate: -50% 0; max-width: 60%; padding: 0 20px; border-radius: 19px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 14px; line-height: 38px; color: #000; background: #fff; opacity: 0; transform: translateY(-14px) scale(.8); filter: blur(6px); transition: opacity .16s, transform .5s var(--spring), filter .2s; pointer-events: none; z-index: 3; } #toast.on { opacity: 1; transform: none; filter: none; }
 
-.grip { position: absolute; } .grip[data-way=x] { right: -6px; top: 70px; bottom: 70px; width: 16px; cursor: ew-resize; } .grip[data-way=y] { bottom: -6px; left: 70px; right: 70px; height: 16px; cursor: ns-resize; } .grip[data-way=xy] { right: -4px; bottom: -4px; width: 58px; height: 58px; cursor: nwse-resize; clip-path: polygon(100% 0, 100% 100%, 0 100%); }
 /* 点图放大：还在这一块里 */
 #big { position: fixed; inset: calc(var(--pad) + 14px); border-radius: calc(var(--r) - 14px); overflow: hidden; display: grid; place-items: center; background: #000; cursor: zoom-out; z-index: 9; animation: seen .16s; } #big img { max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; object-fit: contain; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: .01s !important; transition-delay: 0s !important; animation: none !important; } }

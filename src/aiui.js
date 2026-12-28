@@ -22,15 +22,12 @@
   const who = e => [e.bots.join('、'), e.spare.length ? `${e.spare.join('、')}的候补` : ''].filter(Boolean).join('，');
   const rowHtml = e => `<button type="button" class="ai-row${e.id === at ? ' on' : ''}" data-act="pick" data-id="${esc(e.id)}" data-t="${e.tone}"><b>${esc(e.name)}</b><span class="ai-can">${e.can.map(c => `<i>${c}</i>`).join('')}</span><span class="ai-left">${e.tone === 'ok' && e.quota?.tiers?.length ? Q.row({ tiers: [e.quota.tight] }) : esc(stateOf(e))}</span><small>${esc(who(e))}</small></button>`;
   function drawList() {
-    const el = page.querySelector('.ai-list'), rows = shown().map(rowHtml);
-    el.innerHTML = rows[0] || '';
-    if (!rows.length) return turn('list', 1);
-    const per = Math.max(1, Math.floor(el.clientHeight / (el.firstElementChild.offsetHeight || 1))), i = turn('list', Math.ceil(rows.length / per));
-    el.innerHTML = rows.slice(i * per, i * per + per).join('');
+    const el = page.querySelector('.ai-list'), top = el.dataset.of === can ? el.scrollTop : 0;
+    el.dataset.of = can; el.innerHTML = shown().map(rowHtml).join(''); el.scrollTop = top;
     Q.paint(el);
   }
   function drawMain() {
-    page.querySelector('.ai-cans').innerHTML = ['', ...data.can].map(c => { const n = data.items.filter(e => !c || e.can.includes(c)).length; return n ? `<button type="button" class="mem-kind ${c === can ? 'on' : ''}" data-act="can" data-c="${c}">${c || '全部'}<b>${n}</b></button>` : ''; }).join('');
+    page.querySelector('.ai-cans').innerHTML = ['', ...data.can].map(c => { const n = data.items.filter(e => !c || e.can.includes(c)).length; return n ? `<button type="button" class="mem-kind ${c === can ? 'on' : ''}" data-act="can" data-c="${c}">${c || '全部'}<b>${n}</b></button>` : ''; }).join(''); asPick(page.querySelector('.ai-cans'), '能干什么');
     drawList();
   }
 
@@ -104,7 +101,7 @@
   }
   const say = (id, e) => { said[id] = { text: e.message, bad: true }; };
 
-  page.innerHTML = `<div class="cal-main"><header class="cal-head"><nav class="ai-cans"></nav></header><div class="ai-list"></div><footer><button type="button" class="button primary" data-act="add">加一家</button>${pager('list')}</footer></div><aside class="cal-side"></aside>`;
+  page.innerHTML = `<div class="cal-main"><header class="cal-head"><nav class="ai-cans"></nav><button type="button" class="button primary" data-act="add">加一家</button></header><div class="ai-list"></div></div><aside class="cal-side"></aside>`;
   page.addEventListener('change', ev => { if (ev.target.name === 'from') { form = { from: ev.target.value }; drawSide(true); page.querySelector('.ai-form input')?.focus(); } });
   page.addEventListener('input', ev => { if (ev.target.id === 'ai-q') { q = ev.target.value; pg.chips = 0; drawChips(); } });
   page.addEventListener('submit', async ev => {

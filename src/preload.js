@@ -111,6 +111,7 @@ contextBridge.exposeInMainWorld('mass', {
   ais: (op, a) => ipcRenderer.invoke('ais', op, a),
   projects: () => ipcRenderer.invoke('projects:list'),
   saveProject: project => ipcRenderer.invoke('projects:save', project),
+  offProject: (id, on) => ipcRenderer.invoke('projects:off', id, on),
   removeProject: id => ipcRenderer.invoke('projects:remove', id),
   stepPlan: (work, a) => ipcRenderer.invoke('steps:plan', work, a),
   stepBrief: (work, a) => ipcRenderer.invoke('steps:brief', work, a),
@@ -159,6 +160,7 @@ contextBridge.exposeInMainWorld('mass', {
   orb: (op, a) => ipcRenderer.invoke('orb', op, a),   // 桌面上的球（orb/window.js）
   reader: (op, a) => ipcRenderer.invoke('reader', op, a),   // 桌面上读长文的那一块（reader/window.js）
   onReader: fn => ipcRenderer.on('reader', (_e, data) => fn(data)),
+  big: (op, a) => ipcRenderer.invoke('big', op, a),   // 大窗口那块黑板（bigwin.js）
   onOrb: fn => ipcRenderer.on('orb', (_e, data) => fn(data)),
   onEvent: fn => ipcRenderer.on('chat:event', (_e, data) => fn(data)),
 });

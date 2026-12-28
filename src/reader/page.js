@@ -71,29 +71,11 @@
     else if (!typing && [' ', 'PageDown', 'PageUp', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key) && !e.target.closest?.('button')) text.focus({ preventScroll: true });
   });
   addEventListener('wheel', e => { if (e.ctrlKey) { e.preventDefault(); act('zoom', { d: e.deltaY < 0 ? 1 : -1 }).catch(() => {}); } }, { passive: false });
-  for (const g of document.querySelectorAll('.grip')) {
-    let from = null; const by = e => ({ x: /x/.test(g.dataset.way) ? e.screenX - from.x : 0, y: /y/.test(g.dataset.way) ? e.screenY - from.y : 0 });
-    g.addEventListener('pointerdown', e => { if (e.button) return; from = { x: e.screenX, y: e.screenY }; g.setPointerCapture(e.pointerId); act('grip', { on: 'start' }).catch(() => {}); });
-    g.addEventListener('pointermove', e => { if (from) act('grip', { on: 'go', ...by(e) }).catch(() => {}); });
-    for (const n of ['pointerup', 'pointercancel']) g.addEventListener(n, e => { if (from) act('grip', { on: 'end', ...by(e) }).catch(() => {}); from = null; });
-  }
-
-  // ---------------------------------------------------------------- 从那个圆长成一块，关的时候收回去
-  /** 圆在窗口外面的，从窗口里离它最近的地方开始；不知道在哪就从正中间 */
-  function round(c, small) { const w = innerWidth, h = innerHeight, r = Math.min(c?.r || 40, w / 2 - 2, h / 2 - 2, small || 1e4), x = Math.max(r + 2, Math.min(w - r - 2, c?.x ?? w / 2)), y = Math.max(r + 2, Math.min(h - r - 2, c?.y ?? h / 2)); return { inset: `${y - r}px ${w - x - r}px ${h - y - r}px ${x - r}px`, borderRadius: `${r}px` }; }
-  const full = () => { const s = getComputedStyle(document.documentElement), p = s.getPropertyValue('--pad'); return { inset: `${p} ${p} ${p} ${p}`, borderRadius: s.getPropertyValue('--r') }; };
-  const SPRING = getComputedStyle(document.documentElement).getPropertyValue('--spring').trim();
-  async function rise() {
-    body.classList.add('shown'); await act('ready'); if (still) return body.classList.add('open');
-    const a = slab.animate([round(D.from), full()], { duration: 520, easing: SPRING, fill: 'backwards' }); setTimeout(() => body.classList.add('open'), 170); await a.finished.catch(() => {});
-  }
-  async function close() {
-    if (shut) return; shut = true; spots.set(key(), text.scrollTop); body.classList.remove('open', 'you');
-    if (!still) { const to = await act('home').catch(() => null); await slab.animate([full(), { ...round(to, 32), offset: .85 }, { ...round(to, 32), opacity: 0 }], { duration: 260, easing: 'cubic-bezier(.5, 0, .2, 1)', fill: 'forwards' }).finished.catch(() => {}); }
-    act('close').catch(() => {});
-  }
+  // ---------------------------------------------------------------- 从那个圆长成一块，关的时候收回去（../slab.js）
+  const board = window.Slab(act);
+  async function close() { if (shut) return; shut = true; spots.set(key(), text.scrollTop); await board.fold(); act('close').catch(() => {}); }
   async function again() { const v = await act('get'), same = D && v.id === D.id; if (D && !same) spots.set(key(), text.scrollTop); D = v; if (!same) tab = 0; draw(same); }
   api.onReader(e => { if (e.type === 'doc') again().catch(x => toast(x.message)); });
-  again().then(() => rise()).catch(e => { body.classList.add('shown', 'open'); art.textContent = e.message; act('ready').catch(() => {}); });
+  again().then(() => board.rise(D.from)).catch(e => { body.classList.add('shown', 'open'); art.textContent = e.message; act('ready').catch(() => {}); });
   window.Reader = { close, again, get D() { return D; } };
 })();

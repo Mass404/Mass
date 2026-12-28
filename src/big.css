@@ -1,0 +1,98 @@
+/* 大窗口：装在那块黑板里（slab.css），颜色、按钮、弹的手感和球一样。排版还是 light.css、pages.css 的，这里只换样子。
+   规矩同球：黑底，白和灰分轻重；橙只给等你的；在干活是白。没有框，选中的是一块淡淡的底。 */
+:root.board[data-theme="light"] {
+  --bg: #000; --side: transparent; --card: #0f0f10; --field: #1a1a1b; --hover: #1f1f21; --line: rgb(255 255 255 / .1); --ink: #fff; --soft: rgb(255 255 255 / .74); --muted: rgb(255 255 255 / .54);
+  --accent: #fff; --accent-ink: #000; --danger: var(--you); --user: #1f1f21; --code: #1a1a1b; --call: var(--you); --run: #fff; --edge: var(--line);
+}
+.board, .board body { background: transparent; overflow: hidden; }
+.board body { display: block; cursor: default; color: var(--text); -webkit-font-smoothing: antialiased; }
+.board body.lite, .board body.lite :is(button, input, textarea, select), .board body.lite dialog :is(h2, label, p, span, em) { font-family: "Segoe UI Variable Text", "Noto Sans SC", "Segoe UI", "Microsoft YaHei UI", sans-serif !important; }
+.board #in { display: grid; grid-template-columns: 196px minmax(0, 1fr); }
+#bar { position: absolute; inset: 0 0 auto; height: 44px; z-index: 5; -webkit-app-region: drag; } #bar button { -webkit-app-region: no-drag; } #bar #close { position: absolute; right: 8px; top: 6px; border: 0; background: none; cursor: pointer; z-index: 6; } #bar #close:hover { background: var(--fill); } .mdl { font: 12px/1 "Segoe Fluent Icons", "Segoe MDL2 Assets"; font-style: normal; }
+.board :focus-visible { outline: 2px solid rgb(255 255 255 / .7); outline-offset: 2px; }
+
+/* 左边：和球外圈的词一样，平时淡，手到了亮，在的那个最亮 */
+.board .lite #side { padding: 34px 6px 0 12px; background: none; mask: linear-gradient(transparent 14px, #000 40px); }
+.board .lite :is(.nav-item, #projects .proj-item) { height: 34px; padding: 0 14px; border-radius: 17px; font-size: 14.5px; color: var(--muted); transition: color .15s, background .15s; } .board .lite :is(.nav-item, #projects .proj-item, #bots .bot-item):hover { color: #fff; background: none; }
+.board .lite :is(.nav-item, .bot-item, #projects .proj-item).active, .board .lite[data-view="rel"] #rel-link, .board .lite[data-view="box"] #box-link, .board .lite[data-view="todo"] #todo-link, .board .lite[data-view="pages"] #pages-link, .board .lite[data-view="entry"] #entry-link, .board .lite[data-view="ai"] #ai-link { color: #fff; background: var(--fill); font-weight: 600; }
+.board .lite .side-group { margin-top: 18px; padding-left: 14px; font-size: 12.5px; } .board .lite #bots .bot-item { height: 32px; border-radius: 16px; color: var(--muted); } .board .lite #bots { padding: 0 4px; }
+.board .lite #side footer { background: #000; padding-bottom: 14px; } .board .lite #side footer #open-settings { height: 34px; padding: 0 14px; border-radius: 17px; color: var(--muted); } .board .lite #side footer #open-settings:hover { color: #fff; background: var(--fill); }
+
+/* 右边：上下化开，不画线分区 */
+.board body.lite #main { padding-top: 30px; } .board .hm > h2, .board body.lite #main :is(h1, h2) { font-family: "Segoe UI Variable Display", "Noto Sans SC", "Segoe UI", sans-serif; color: #fff; }
+.board .hm > h2 { font-size: 21px; margin-bottom: 10px; } .board .hm + .hm { margin-top: 40px; } .board .hm-row { min-height: 44px; border-bottom-color: transparent; border-radius: 16px; padding: 0 14px; margin: 0 -14px; width: calc(100% + 28px); transition: background .15s; } .board .hm-row:hover { background: var(--fill); } .board .hm-t { font-size: 15px; color: var(--text); }
+.board body.lite #main #inbox .run-row { border-radius: 16px; }
+
+/* 按钮、输入：都是圆头的；主要的那个白底黑字 */
+.board body.lite :is(.button, .chip-btn) { height: 38px; padding: 0 20px; border-radius: 19px; font-weight: 500; transition: background .15s, scale .4s var(--spring), opacity .15s; } .board body.lite :is(.button, .chip-btn):not(.primary) { background: var(--fill); color: #fff; } .board body.lite :is(.button, .chip-btn):not(.primary):hover { background: var(--fill-hot); opacity: 1; } .board body.lite :is(.button, .chip-btn).primary { background: #fff; color: #000; font-weight: 600; } .board body.lite :is(.button, .chip-btn):active { scale: .95; }
+.board .icon { border-radius: 50%; } .board .icon:hover { background: var(--fill); }
+.board body.lite :is(input:not([type="checkbox"]), select, textarea):not(.composer *, .reply *, .search *) { border-radius: 12px; color: #fff; } .board body.lite :is(input:not([type="checkbox"]), select):not(.composer *, .reply *, .search *) { min-height: 34px; } .board body.lite :is(input, select, textarea):focus-visible { box-shadow: inset 0 0 0 1px rgb(255 255 255 / .4) !important; outline: none; }
+.board .composer-box { border: 0; border-radius: 24px; background: #1c1c1c; box-shadow: none; } .board .composer-box:focus-within { background: #2a2a2b; } .board .search { border: 0; border-radius: 19px; background: var(--field); }
+.board option { background: #1c1c1c; color: #fff; }
+
+/* 弹出来的：黑板上再叠一小块，外面不压灰 */
+.board body.lite dialog { border-radius: 36px; background: #0b0b0c; color: var(--text); padding: 28px 32px 24px; box-shadow: inset 0 0 0 1px rgb(214 226 250 / .2), 0 30px 80px rgb(0 0 0 / .8); scrollbar-width: none; } .board body.lite dialog::backdrop { background: none; } .board body:has(dialog[open]) #in { opacity: .3; filter: blur(3px); transition: opacity .2s, filter .2s; }
+.board body.lite .hr-pop { border-radius: 20px; background: #141415; box-shadow: inset 0 0 0 1px var(--hair), 0 16px 40px rgb(0 0 0 / .7); }
+.board .toast { bottom: calc(var(--pad) + 34px); height: 38px; padding: 0 20px; border-radius: 19px; background: #fff; color: #000; font-size: 14px; line-height: 38px; }
+
+/* 一行一行的：不画线，隔开靠空，手到的那行亮起来 */
+.board body.lite #main :is(.now-row, .run-row, .td-row, .ai-row, .cal-row, .hr-row, .pw-row, .hm-row, .pg-row, .hr-head) { border-color: transparent !important; } .board body.lite #main :is(.now-row, .run-row, .td-row, .ai-row, .hr-row):not(.hr-head) { border-radius: 14px; transition: background .15s; } .board body.lite #main :is(.now-row, .run-row, .td-row, .ai-row, .hr-row):not(.hr-head):hover { background: var(--fill); }
+.board body.lite #main .run.open { border-bottom-color: transparent; }
+/* 一排里选一个：圆头小块，和看文章那边一样 */
+.board body.lite #main :is(.tab, .rel-tabs button, .box-kinds button, .box-sts button, .dk-tabs button) { height: 30px; padding: 0 13px; border-radius: 15px; transition: color .15s, background .15s; } .board body.lite #main :is(.tab.on, .rel-tabs button.on, .box-kinds button.on, .box-sts button.on, .dk-tabs button.on, [aria-pressed="true"]:is(.rel-tabs *, .box-kinds *, .box-sts *)) { background: var(--fill-hot) !important; font-weight: 600; }
+.board body.lite #main .rel-tabs { gap: 2px; } .board body.lite #main .box-kinds { gap: 4px 2px; }
+.board body.lite #main .model-chip { border-radius: 15px; box-shadow: none; background: transparent; color: var(--muted); } .board body.lite #main .model-chip:hover { background: var(--fill); color: #fff; } .board body.lite #main .model-chip:is(.on, [aria-pressed="true"]) { background: var(--fill-hot); color: #fff; }
+/* 日历：不画格子，今天是一个白的圆 */
+.board body.lite #main :is(.cal-grid, .cal-w, .cal-d) { border-color: transparent; } .board body.lite .cal-d { border-radius: 18px; } .board body.lite .cal-d.on { background: #141415; } .board body.lite .cal-d.today .cal-n b { display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0; border-radius: 50%; }
+.board #settings-close, .board #settings header .icon { display: none; }
+.board body.lite #main .ai-cans { flex-wrap: wrap; min-width: 0; gap: 2px; } .board body.lite #main .ai-cans button { height: 30px; padding: 0 13px; border-radius: 15px; background: none; box-shadow: none; } .board body.lite #main .ai-cans button.on { background: var(--fill-hot); color: #fff; }
+.board body.lite #main .link-quiet { box-shadow: none; }
+.board body.lite .crew-row { border: 0; padding: 6px 10px; border-radius: 14px; background: none; color: var(--text); cursor: pointer; } .board body.lite .crew-row:hover { background: var(--fill); }
+.board body.lite #log .run.ln { border-radius: 20px; padding: 12px 18px; }
+.board body.lite #main .cal-head:has(.ai-cans) { height: auto; min-height: 40px; margin-bottom: 8px; }
+
+/* 左栏三段：每天看的在上，项目在中间，隔几天才动一次的在底下一小块 */
+.board .lite #side > #bots { flex: none; margin: 6px 0 0; padding: 0; display: block; } .board .lite #side > #bots .bot-item { width: 100%; height: 36px; padding: 0 12px 0 9px; gap: 9px; border-radius: 18px; }
+.board .lite #projects { flex: 1 0 auto; } .board .lite #projects .off-h { justify-content: space-between; margin-top: 6px; opacity: .8; } .board .lite #projects .off-h .count { color: var(--muted); font-weight: 400; } .board .lite #projects .off-list { opacity: .7; }
+.board .lite #side footer { display: block; padding: 10px 0 12px; } #side-more { display: grid; grid-template-columns: 1fr 1fr; gap: 0 4px; } .board .lite #side-more :is(.nav-item, #open-settings) { width: auto; height: 32px; padding: 0 14px; border-radius: 16px; text-align: left; font-size: 14px; } .board .lite #side footer .version { padding: 4px 14px 0; font-size: 11.5px; }
+.board .lite #side-more > * { margin: 0 !important; } .board .lite #side footer #open-settings { display: flex; align-items: center; justify-content: flex-start; height: 32px; } .board .lite :is(.nav-item, #projects .proj-item) { height: 32px; }
+
+/* ---------------- 每一页共用的排法（12-28）：最上面一行是筛选、搜、主要的那个按钮；下面列表铺满，点开一条右边才出来 */
+.as-pick > button { display: none !important; } .as-pick select { max-width: 13em; padding: 0 10px; cursor: pointer; }
+.board body.lite #main .cal-head { flex: none; height: 38px; min-height: 38px; margin-bottom: 14px; gap: 10px; align-items: center; white-space: nowrap; } .board body.lite #main :is(#todo, #pages, #entry, #box) .box-kinds, .board body.lite #main .ai-cans { display: block; flex: none; margin: 0; }
+.board body.lite #main .cal-head :is(input, select) { height: 38px; min-height: 38px; border-radius: 19px; padding: 0 16px; } .board body.lite #main .cal-head select { padding-right: 8px; }
+.board body.lite #main .cal-head :is(.td-q, #box-q, #rel-q) { width: 200px; min-width: 90px; flex: 0 1 200px; margin-left: auto; border: 0; } .board body.lite #main .cal-head > .button.primary:last-child:not(.td-q ~ *, #box-q ~ *) { margin-left: auto; }
+.td-add { flex: 1; min-width: 0; margin: 0; } .td-add select { display: none; } .td-add:focus-within select:not([hidden]) { display: block; } .board body.lite #main .td-add + .td-q { margin-left: 0; }
+/* 没点开东西：右边不留空，列表铺满 */
+.board body.lite #main > section { position: relative; } .side-x { position: absolute; top: 14px; right: 26px; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: #000; color: var(--soft); cursor: pointer; z-index: 2; } .side-x:hover { background: var(--fill); color: #fff; }
+.board body.lite #main > :is(#todo, #pages, #entry, #box, #rel, #git):not([hidden]):has(> :is(.td-side, .pg-side):empty, > .cal-side > .rel-pick) { grid-template-columns: minmax(0, 1fr); } .board :is(.td-side, .pg-side):empty, .board :is(.td-side, .pg-side):empty ~ .side-x, .board .cal-side:has(> .rel-pick), .board .cal-side:has(> .rel-pick) ~ .side-x { display: none; }
+.board body.lite #main > #todo:not([hidden]):not(:has(> .td-side:empty)) { grid-template-columns: minmax(0, 1fr) minmax(360px, 46%); } .board body.lite #main > #pages:not([hidden]):not(:has(> .pg-side:empty)) { grid-template-columns: 270px minmax(0, 1fr); }
+.board :is(.td-side h2, .pg-side header, #box .box-title) { padding-right: 44px; } .board .pg-side header { border: 0; } .board .td-set { border: 0; }
+.board body.lite #main #todo:not(:has(> .td-side:empty)) .td-q, .board body.lite #main #pages:not(:has(> .pg-side:empty)) :is(.td-q, [data-act="old"], [data-act="new"]) { display: none; } .board body.lite #main #box:not(:has(.rel-pick)) :is(#box-q, .box-kinds) { display: none; }
+.board body.lite #main .pg-row { display: grid; grid-template-columns: minmax(0, 1fr) 9em 3.5em; gap: 14px; align-items: center; min-height: 36px; padding: 0 14px; border-radius: 14px; } .pg-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pg-row > i { font-style: normal; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; } .pg-row > small { grid-column: 1 / -1; }
+.board body.lite #main :is(#pages:not(:has(> .pg-side:empty)), #entry) .pg-row { grid-template-columns: minmax(0, 1fr); } #pages:not(:has(> .pg-side:empty)) .pg-row > i { display: none; }
+.board body.lite #main .td-row { min-height: 38px; padding: 0 14px; border-radius: 14px; } .board body.lite #main .td-h { margin-top: 14px; padding-left: 14px; }
+.board body.lite #main .cal-side h3 { gap: 12px; justify-content: space-between; margin-bottom: 14px; height: 38px; } 
+.board #hr { flex-direction: column; } .board body.lite #hr .hr-foot { order: -1; margin-bottom: 14px; min-height: 38px; } .board #hr .hr-head { order: 0; } .board #hr .hr-list { order: 1; }
+/* 记忆：分类、种类、搜，也是一行 */
+.board body.lite #main #brain .brain-head { flex-wrap: nowrap; gap: 10px; min-height: 38px; margin: 0 0 14px; } .board #brain .search { order: 3; flex: 0 1 220px; margin-left: 4px; } .board body.lite #main #brain :is(#brain-tabs, #brain-kinds) { flex-wrap: nowrap; gap: 0; }
+.board body.lite #main #brain :is(#brain-tabs, #brain-kinds) .link-quiet { height: 30px !important; padding: 0 11px !important; border-radius: 15px; } .board body.lite #main #brain :is(#brain-tabs, #brain-kinds) .link-quiet.on { background: var(--fill-hot) !important; box-shadow: none !important; }
+.hm-all { display: block; height: 36px; margin: 4px -14px 0; padding: 0 14px; border: 0; border-radius: 18px; background: none; color: var(--soft); cursor: pointer; } .hm-all:hover { background: var(--fill); color: #fff; }
+.board body.lite #main #brain #brain-kinds { margin-left: 0; } .board #brain .search { flex: 0 1 240px; width: 240px; min-width: 0; margin-left: auto; } .board #brain .search input { width: 100%; min-width: 0; } .board #brain-kinds select { height: 38px; border-radius: 19px; padding: 0 8px 0 16px; }
+/* 发行：分类多，那一行横跨左右两边，右边从它下面开始 */
+.board body.lite #main #rel .rel-head { width: max-content; min-width: 100%; position: relative; z-index: 1; } .board #rel .cal-side { padding-top: 52px; }
+/* 长列表往下滚，不翻页 */
+.board body.lite #main :is(#box .cal-main .cal-list, #ai .ai-list) { overflow: auto; scrollbar-width: none; margin-top: 0; } .board #box .cal-main > footer:not(:has(.box-n:not(:empty))) { display: none; }
+.board body.lite #main #brain .search { flex: 0 1 240px; margin-left: auto; } .board body.lite #main #brain .brain-head { width: 100%; box-sizing: border-box; }
+@media (max-width: 1040px) {
+  .board body.lite #main .ai-row { grid-template: "name left" auto "can left" auto / minmax(0, 1fr) auto; } .board .ai-row > small { display: none; } .board .ai-left { max-width: 9em; }
+  .board body.lite #main > #ai:not([hidden]) { grid-template-columns: minmax(0, 1fr) 280px; column-gap: 24px; }
+  .board body.lite #main .td-add + .td-q { flex-basis: 130px; } .board body.lite #main #brain #brain-tabs .link-quiet { padding: 0 8px !important; }
+}
+@media (max-width: 1040px) {
+  .board body.lite #main #cal:not([hidden]) { grid-template-columns: minmax(0, 1fr) 190px; column-gap: 20px; } .board body.lite #main #cal .cal-zone { display: none; }
+  .board body.lite #main #cal .cal-side h3 { font-size: 13px; }
+  .board body.lite #main #rel .rel-tabs { gap: 0; } .board body.lite #main #rel .rel-tabs button { padding: 0 9px; }
+  .board body.lite #main .hr-row { grid-template-columns: 14px 32px 70px 80px minmax(0, 1fr) 0 60px 44px; } .board .hr-row > :nth-child(6) { visibility: hidden; overflow: hidden; }
+}
+.board .button { white-space: nowrap; flex-shrink: 0; }

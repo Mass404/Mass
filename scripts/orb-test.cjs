@@ -47,6 +47,12 @@ async function windowSide() {
   const mid = { x: w.b.x + w.sent.find(m => m[1].type === 'place')[1].at.x, y: w.b.y + w.sent.find(m => m[1].type === 'place')[1].at.y }, told = t => w.sent.filter(m => m[1].type === t).map(m => m[1]);
   ok('小的时候自己不进截屏', w.unseen === true); ok('手不在球上：整个窗口点得穿', w.through === true);
   E.hand = { x: mid.x + 10, y: mid.y }; await wait(200); ok('手到球上：接得住', w.through === false); ok('手在旁边：告诉页面在哪', told('hand').at(-1)?.at?.x === mid.x + 10);
+  {   // 录屏最费：人走开就停，回来再录
+    let made = 0, stopped = 0, gone = 0; const w = { }, media = { getUserMedia: async () => { made++; return { getVideoTracks: () => [{ stop() { stopped++; } }], getTracks: () => [] }; } };
+    new Function('window', 'navigator', 'performance', 'MediaStreamTrackProcessor', fs.readFileSync(path.join(__dirname, '../src/orb/behind.js'), 'utf8'))(w, { mediaDevices: media }, performance, class { constructor() { this.readable = { getReader: () => ({ read: () => new Promise(() => {}) }) }; } });
+    const b = w.Behind({ ask: async () => 'screen:0:0', seen: async () => false, gone: () => gone++, busy() {} }), rest = () => new Promise(r => setTimeout(r, 20));
+    b.on(); await rest(); ok('球出来：开始看后面', made === 1 && b.rate > 0); b.here(false); await rest(); ok('人走开：录屏整个停掉', stopped === 1 && gone === 1 && b.rate === 0); b.again(); await rest(); ok('没人的时候换屏：不重开', made === 1); b.here(true); await rest(); ok('人回来：接着看', made === 2 && b.rate > 0); b.off();
+  }
   E.hand = { x: mid.x - 70, y: mid.y }; await wait(200); ok('手在折弯的那一圈上：点到的是后面的东西', w.through === true); E.hand = { x: 100, y: 100 }; await wait(200); ok('手走远了：也说一声', told('hand').at(-1)?.at === null);
   E.hand = { x: 300, y: 300 }; o.act('trail'); E.hand = { x: 340, y: 300 }; const way = o.act('trail'); ok('鼠标走过的地方报得出来，最后一个是现在', way.at(-1).x === 340 && way.some(p => p.x === 300) && way.length <= 18, JSON.stringify(way));
   await wait(620); ok('半秒以前的不再算', o.act('trail').every(p => p.x === 340)); E.hand = { x: 100, y: 100 };
@@ -58,7 +64,7 @@ async function windowSide() {
   const small = w.shape.length; o.act('open'); ok('张开：先不剪，长完再剪成圆', w.shape.length === 0 && o.isOpen()); ok('张开的时候整个窗口都接鼠标', w.through === false); o.act('opened'); ok('张开后剪成大圆', w.shape.length > small * 3); ok('张开以后可以截图', w.unseen === false);
   ok('开着的时候有事：不冒，页面自己提一句', o.say('小桔', '做完了') && !w.shape.some(r => r.height > 2)); o.act('close'); o.act('closed'); ok('收回来又只剩小球', w.shape.length === small && !o.isOpen()); ok('收回来又不进截屏、又点得穿', w.unseen === true && w.through === true);
   let clicked = 0; o.say('到点了', '交表', () => clicked++); o.act('bubble', { x: 40, y: 200, width: 220, height: 60 });
-  ok('冒一句：那块也点得到', w.shape.some(r => r.width === 220 && r.height === 60)); ok('有专门去处的：点了去那里，不张开', o.act('tap') === false && clicked === 1 && w.shape.length === small);
+  ok('冒一句：那块也点得到', w.shape.some(r => r.width === 220 && r.height === 60)); { const was = w.shape; o.act('bubble', { x: 700, y: 200, width: 900, height: 60 }); ok('靠边冒的一句：留的地方不超出窗口', w.shape.every(r => r.x + r.width <= w.b.width), JSON.stringify([w.b, w.shape.at(-1)])); o.act('bubble', { x: 40, y: 200, width: 220, height: 60 }); } ok('有专门去处的：点了去那里，不张开', o.act('tap') === false && clicked === 1 && w.shape.length === small);
   o.say('小桔', '做完了'); ok('没有去处的：点了张开', o.act('tap') === true);
   ok('没在冒的时候画不出那块', (o.act('bubble', { x: 0, y: 0, width: 500, height: 500 }), w.shape.length === small));
   o.act('menu'); ok('右键出菜单', E.menu[0].label === '退出'); o.act('big', { page: 'settings' }); o.act('big', {}); ok('去大窗口：带去处的和不带的', big[0].page === 'settings' && big[1] === null);
@@ -113,6 +119,7 @@ async function cats() {
   await shelf[1].acts[0].fn(); ok('插件：没装的能装', shelf[1].state === '这台没装' && shelf[1].acts.map(a => a.t).join() === '安装' && x.calls.some(c => c[0] === 'toolbox' && c[1] === 'install' && c[2].id === 'live2d'));
   x.data.toolbox = { ...x.data.toolbox, plugins: [{ ...x.data.toolbox.plugins[1], own: { state: '没装', setup: true, job: { busy: true, step: '在下载' } } }] };
   const lv = box[1].level(); o.stale('toolbox'); ok('插件：报进度时列表不变空', lv.source().length === 2); await lv.load(); ok('插件：读到新的再换，显示在装', lv.source().length === 1 && lv.source()[0].state === '在装' && lv.source()[0].acts.length === 0);
+  for (const [seen, at] of [[null, 0], [{ version: '1.0.0' }, 2]]) { x.data.plug = { dir: 'D:/x', on: true, seen }; o.stale('toolbox'); await of('box').load(); const l = of('box').items().map(i => i.id); ok(seen ? 'Chrome 插件：装好了就排到后面' : 'Chrome 插件：没装排最前面，一眼看得到', l.indexOf('k:chrome') === at && l.filter(i => i === 'k:chrome').length === 1, l.join()); }
   await x.opened.at(-1).submit({ to: '老王', note: '' }); ok('再点才给', x.clip.length === 2); 
   // 记忆：新交的不来烦人，只列非用户定不可的
   const E1 = { id: 'e1', title: '价格定 15 元', body: '', scope: 'hvz' }, E2 = { id: 'e2', title: '价格定 10 元', body: '', scope: 'hvz' };

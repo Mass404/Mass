@@ -123,7 +123,7 @@ function make({ preload, file, onBig, onOpen = () => {}, menu, electron = requir
     opened: () => { if (open) { shape(); win.setContentProtection(false); } },   // 开着的时候可以截图
     close: () => { win.setContentProtection(true); win.setShape([]); open = false; },
     closed: () => { if (!open) { place(); feel(); } },   // 开着的时候换过屏幕的，收回来再对一次位置
-    bubble: r => { if (open || !said) return; const n = k => clamp(Math.round(Number(r[k]) || 0), 0, size); bubble = { x: n('x'), y: n('y'), width: n('width'), height: n('height') }; shape(); },
+    bubble: r => { if (open || !said) return; const n = k => clamp(Math.round(Number(r[k]) || 0), 0, size); const x = n('x'), y = n('y'); bubble = { x, y, width: Math.min(size - x, n('width')), height: Math.min(size - y, n('height')) }; shape(); },
     /** 点了冒出来的那句：有专门去处的去那里，没有的由页面张开。返回还要不要张开 */
     tap: () => { const s = said; hush(); if (!s?.onClick) return true; s.onClick(); return false; },
     menu: () => { Menu.buildFromTemplate(menu()).popup({ window: win }); },

@@ -23,24 +23,22 @@
   const rowOf = x => (tab === 'skills' ? row(x, x.out || x.in, usersOf(x.id).map(b => b.name).join('、')) : tab === 'items' ? row(x, x.summary || x.kind, x.use, tone(x.use)) : row(x, x.what, x.own ? (x.own.job?.busy ? '在装' : x.own.state === '好了' ? '' : x.own.state) : x.here ? '' : x.others.length ? `在 ${x.others.join('、')}` : '找不到文件夹', x.here || x.others.length ? '' : 'bad'));
 
   function drawList() {
-    const el = page.querySelector('.cal-main .cal-list'), pg = page.querySelector('.cal-main .cal-pager'), rows = shown().map(rowOf);
-    el.innerHTML = rows[0] || `<p class="muted">${q || kind ? '没搜到' : tab === 'skills' ? '还没有技能' : tab === 'items' ? '还没记东西，点「记一样」贴个链接' : '架子空着，点「加插件」选文件夹'}</p>`;
-    pg.hidden = true;
-    if (!rows.length) return;
-    const per = Math.max(1, Math.floor(el.clientHeight / (el.firstElementChild.offsetHeight || 1))), i = turn(pg, 'main', Math.ceil(rows.length / per));
-    el.innerHTML = rows.slice(i * per, i * per + per).join('');
+    const el = page.querySelector('.cal-main .cal-list'), rows = shown().map(rowOf), same = `${tab}|${kind}|${q}`, top = el.dataset.of === same ? el.scrollTop : 0;   // 往下滚，不翻页；换了分类才回到最上面
+    el.dataset.of = same;
+    el.innerHTML = rows.join('') || `<p class="muted">${q || kind ? '没搜到' : tab === 'skills' ? '还没有技能' : tab === 'items' ? '还没记东西，点「记一样」贴个链接' : '架子空着，点「加插件」选文件夹'}</p>`;
+    el.scrollTop = top;
   }
   function drawMain() {
     const box = page.querySelector('.cal-main'), n = shown().length;
     if (box.dataset.tab !== tab) {
       box.dataset.tab = tab;
-      box.innerHTML = `<header class="cal-head"><span class="rel-tabs"></span>
-        <input id="box-q" type="search" placeholder="搜名字、用途" aria-label="搜" autocomplete="off" value="${esc(q)}"></header><nav class="box-kinds"></nav>
-        <div class="cal-list"></div><footer>${tab === 'skills' ? '' : `<button type="button" class="button primary" data-act="add">${tab === 'items' ? '记一样' : '加插件'}</button>`}<span class="muted box-n"></span>${pager('main')}</footer>`;
+      box.innerHTML = `<header class="cal-head"><span class="rel-tabs"></span><nav class="box-kinds"></nav>
+        <input id="box-q" type="search" placeholder="搜名字、用途" aria-label="搜" autocomplete="off" value="${esc(q)}">${tab === 'skills' ? '' : `<button type="button" class="button primary" data-act="add">${tab === 'items' ? '记一样' : '加插件'}</button>`}</header>
+        <div class="cal-list"></div><footer><span class="muted box-n"></span></footer>`;
     }
     box.querySelector('.rel-tabs').innerHTML = [['skills', '技能'], ['items', '工具箱'], ['plugins', '插件']].map(([k, name]) => `<button type="button" class="mem-kind ${k === tab ? 'on' : ''}" data-act="tab" data-tab="${k}">${name}</button>`).join('');
     const all = data[tab], of = x => (tab === 'items' ? x.kind : x.group), chip = (k, name, c) => `<button type="button" class="mem-kind ${k === kind ? 'on' : ''}" data-act="kind" data-k="${esc(k)}"${c ? '' : ' disabled'}>${esc(name)}<b>${c}</b></button>`;
-    box.querySelector('.box-kinds').innerHTML = chip('', '全部', all.length) + (tab === 'items' ? data.kinds : tab === 'skills' ? data.skillGroups : data.groups).map(k => chip(k, k, all.filter(x => of(x) === k).length)).join('');
+    box.querySelector('.box-kinds').innerHTML = chip('', '全部', all.length) + (tab === 'items' ? data.kinds : tab === 'skills' ? data.skillGroups : data.groups).map(k => chip(k, k, all.filter(x => of(x) === k).length)).join(''); asPick(box.querySelector('.box-kinds'), '哪一类');
     box.querySelector('.box-n').textContent = q ? `找到 ${n} 样` : '';
     drawList();
   }
@@ -88,7 +86,7 @@
   };
   const go = f => { form = f; armed = false; pageNo.text = 0; drawSide(true); drawList(); };
 
-  page.innerHTML = '<div class="cal-main"></div><aside class="cal-side"></aside>';
+  page.innerHTML = '<div class="cal-main"></div><aside class="cal-side"></aside><button type="button" class="side-x" data-act="shut" aria-label="收起右边"><i class="mdl">&#xE711;</i></button>';
   page.addEventListener('submit', async ev => {
     ev.preventDefault();
     if (busy) return;
@@ -112,6 +110,7 @@
       if (act === 'pick') { at = b.dataset.id; return go(null); }
       if (act === 'use') { b.disabled = true; await call(window.mass.useSkill(x.id, b.dataset.bot, !b.classList.contains('on'))); await loadBots(); drawSide(); return drawList(); }
       if (act === 'back') return go(null);
+      if (act === 'shut') { at = ''; return go(null); }
       if (act === 'add') { if (tab === 'items') return go({}); const p = await run('pick', {}); return p && go(p); }
       if (act === 'folder') { const p = await run('pick', {}); if (p) page.querySelector('[name=path]').value = p.path; return; }
       if (act === 'edit') return go({ ...x });
