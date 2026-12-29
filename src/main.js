@@ -1655,6 +1655,7 @@ function logWork(work, event, waiting) {
 
 // 这次运行结束：交回（done/failed）或问（ask）。接着跑的运行每次结束各记一条，用量只算这一段。
 function reportWork(bot, run, usageBefore) {
+  try { takeDraft(bot, run); } catch (e) { console.error('稿子没交上', run.id, e.message); }
   if (!run.work || run.job) return;   // 另一台派来的：「交回」由发起台记，两边各记就成两条了
   const ref = { run: run.id, bot: bot.name };
   const u = run.usage, was = usageBefore || {};
@@ -2517,20 +2518,55 @@ const edNow = (projectId, workId, hash) => {
   if (hash && now.hash !== hash) throw new Error('稿子刚有了新的一版，看过新的再改');
   return { w, now };
 };
-handle('pieces:titles', (projectId, workId, hint, given) => {
+const askTitles = (projectId, workId, hint, given, { last, draft, en } = {}) => {
   const { w, now } = edNow(projectId, workId), used = [...new Set([...editorial.versionsOf(w).map(v => editorial.split(v.text).title), ...(Array.isArray(given) ? given.map(String) : [])])].filter(Boolean).slice(-30);
-  return edAsk(w.id, '正在想标题', edBot(), editorial.titlesPrompt(now.text, { hint: String(hint || '').trim().slice(0, 300), used }), a => {
-    const out = editorial.parseTitles(a, used);
+  const body = en ? readerDoc.englishIn(w)?.text : now.text; if (!body) throw new Error('没有英文稿');
+  return edAsk(w.id, '正在想标题', edBot(), editorial.titlesPrompt(body, { hint: String(hint || '').trim().slice(0, 300), used, last: Array.isArray(last) ? last.map(String).slice(0, 3) : [], draft: String(draft || '').trim().slice(0, 120), en: !!en }), a => {
+    const out = editorial.parseTitles(a, used, en ? 120 : 60);
     if (!out.length) throw new Error('这次没想出新的，再点一次');
     return out;
   });
-});
-handle('pieces:title', (projectId, workId, title, hash) => {
-  const { w, now } = edNow(projectId, workId, hash), t = String(title || '').trim();
+};
+handle('pieces:titles', (projectId, workId, hint, given) => askTitles(projectId, workId, hint, given));
+/** 换标题：各平台的标题跟着换，正在给这篇配图的也告诉一声。回没跟着换的平台；没变回 null */
+function retitle(projectId, workId, title, hash) {
+  const { w, now } = edNow(projectId, workId, hash), t = String(title || '').replace(/\s+/g, ' ').trim(), was = editorial.split(now.text).title;
   if (!t) throw new Error('标题不能是空的');
-  if (t === editorial.split(now.text).title) return false;
-  return edSubmit(projectId, w.id, '你', editorial.withTitle(now.text, t), '换标题');
-});
+  if (t === was) return null;
+  edSubmit(projectId, w.id, '你', editorial.withTitle(now.text, t), '换标题');
+  const { titles, left, moved } = editorial.moveTitles(webfill.titlesOf(w), was, t);
+  if (moved) projects.log(dataDir(), projectId, w.id, { who: '你', kind: '备注', text: `平台标题（跟着新标题换的）：\n${Object.entries(titles).map(([k, v]) => `${k} | ${v}`).join('\n')}` });
+  for (const s of steps.view(w).steps) if (s.state === 'doing' && s.key) sayTask(s.key, `用户把标题换成了「${t}」，正文没动。用到标题的地方都用新的，以这件事里最新一版提交为准，别的接着做`, '要求').catch(() => { /* 刚好做完了 */ });
+  return left;
+}
+handle('pieces:title', (projectId, workId, title, hash) => !!retitle(projectId, workId, title, hash));
+/** 英文稿记在备注里：标题换了另记一条，最新的算数 */
+function retitleEnglish(projectId, workId, title) {
+  const w = edWork(projectId, workId), en = readerDoc.englishIn(w), t = String(title || '').replace(/\s+/g, ' ').trim();
+  if (!en) throw new Error('没有英文稿');
+  if (!t) throw new Error('标题不能是空的');
+  const was = editorial.split(en.text).title; if (t === was) return;
+  projects.log(dataDir(), projectId, w.id, { who: '你', kind: '备注', text: `${en.head}\n${/^#\s/.test(en.text) ? en.text.replace(/^#\s+.*/, () => `# ${t}`) : `# ${t}\n\n${en.text}`}` });
+  const map = webfill.titlesOf(w), hit = Object.keys(map).filter(k => map[k] === was);
+  if (hit.length) projects.log(dataDir(), projectId, w.id, { who: '你', kind: '备注', text: `平台标题（跟着新标题换的）：\n${Object.entries(map).map(([k, v]) => `${k} | ${hit.includes(k) ? t : v}`).join('\n')}` });
+  notifyChanged('');
+}
+/** 主笔把整篇写在回话里、没按「提交」交的，替它交上：不然用户那边没有通过，也换不了标题 */
+function takeDraft(bot, run) {
+  if (!run.work || run.status !== 'done' || posts.roomOf(projects.getProject(dataDir(), run.work.project) || {}).room !== 'editorial') return;
+  if (posts.list(dataDir()).find(p => p.id === 'editorial-writer')?.bot !== bot.id) return;
+  const w = projects.find(dataDir(), run.work.id).work, draft = editorial.draftOf(run.text, edMedia(w.id)), text = draft && editorial.keepTitle(w, draft); if (!text) return;
+  const now = editorial.isPiece(w) ? editorial.pieceOf(w) : null;
+  if (w.status === 'done' || now && (!['待你审', '打回了'].includes(now.stage) || now.at >= run.startedAt || now.text === text)) return;   // 自己交过了、用户已经通过的，不动
+  projects.log(dataDir(), run.work.project, w.id, { who: bot.name, kind: '提交', text, ref: { why: '写在回话里的，替它交上' } });   // 第一次交还不算稿件，不走 edSubmit
+  edArchive.soon(); notifyChanged('');
+}
+/** 打开时补一遍：这台上主笔最后一次写的那篇还没交上的 */
+function sweepDrafts() {
+  const id = posts.list(dataDir()).find(p => p.id === 'editorial-writer')?.bot, bot = id && store.list(dataDir()).find(b => b.id === id); if (!bot) return;
+  const last = new Map(); for (const r of store.runs(bot)) if (r.work && r.status === 'done' && editorial.draftOf(r.text, edMedia(r.work.id)) && !(last.get(r.work.id)?.startedAt > r.startedAt)) last.set(r.work.id, r);
+  for (const r of last.values()) try { takeDraft(bot, r); } catch (e) { console.error('稿子没交上', e.message); }
+}
 handle('pieces:edit', (projectId, workId, from, to, hash) => {
   const { w, now } = edNow(projectId, workId, hash), a = String(from || '');
   if (!a || now.text.split(a).length !== 2) throw new Error('这段在稿子里对不上，刷新再改');
@@ -2601,8 +2637,8 @@ function readerView(ask) {
   if (w && editorial.isPiece(w)) {
     const p = editorial.pieceOf(w), title = editorial.split(p.text).title;
     if (!text || (title && text.includes(title) && text.length > 2000)) {
-      const pics = readerDoc.picsIn(edMedia(w.id)), you = p.stage === '待你审', busy = edBusy.get(w.id) || '';
-      return { id: `w:${w.id}`, project: f.project.id, work: w.id, hash: p.hash, title: title || w.title, stage: p.stage, sub: `第 ${p.version} 版`, you, ask: ['待你审', '已通过'].includes(p.stage) && !busy ? '哪里要改' : '',
+      const pics = readerDoc.picsIn(edMedia(w.id)), you = p.stage === '待你审', busy = /标题/.test(edBusy.get(w.id) || '') ? '' : edBusy.get(w.id) || '';
+      return { id: `w:${w.id}`, name: !busy && w.status !== 'done', project: f.project.id, work: w.id, hash: p.hash, title: title || w.title, stage: p.stage, sub: `第 ${p.version} 版`, you, ask: ['待你审', '已通过'].includes(p.stage) && !busy ? '哪里要改' : '',
         acts: busy ? [] : you ? [{ op: 'ok', t: '通过' }] : p.stage === '已通过' && !pics.at.size ? [{ op: 'dress', t: '去配图' }] : [], tabs: readerDoc.pieceTexts(w, p.text).map(t => ({ name: t.name, ...readerDoc.build(t.text, { pics: { ...pics, card: ['作者卡片.png', ...(t.name === 'English' ? ['作者卡片_英文.png'] : [])].map(n => path.join(dataDir(), 'brand', 'assets', n)).reverse().find(f => fs.existsSync(f)) } }) })) };
     }
   }
@@ -2621,11 +2657,16 @@ async function readerPic(p) {
   throw new Error('这个网址一直在转跳');
 }
 /** 稿子上的几个钮。只认刚才看的那一版：看的时候换了新的一版，先看过再点 */
-function readerDo({ op, hash, text }) {
+function readerDo({ op, hash, text, tab, given, last, hint }) {
   const v = readerView(reader.asked());
   if (!v.work) throw new Error('这不是稿子');
   if (v.hash !== hash) { reader.changed(); throw new Error('刚换了新的一版，看过再点'); }
   if (op === 'ok') { approvePiece(v.project, v.work); send('', { type: 'projects' }); return '通过了'; }
+  if (op === 'titles') return askTitles(v.project, v.work, hint, given, { last, draft: text, en: !!tab });
+  if (op === 'title') {
+    if (tab) { retitleEnglish(v.project, v.work, text); send('', { type: 'projects' }); return '英文标题换了'; }
+    const left = retitle(v.project, v.work, text, hash); send('', { type: 'projects' }); return left?.length ? `标题换了，${left.join('、')}的没动` : '标题换了';
+  }
   if (op === 'dress') return `交给${pieceToEditor(v.project, v.work)}了`;
   if (op === 'back') { const r = rejectPiece(v.project, v.work, text); send('', { type: 'projects' }); return r.sent ? `交给${r.sent}改了` : `记下了${r.why ? `，还没派出去：${r.why}` : ''}`; }
   throw new Error('没有这个操作');
@@ -4595,6 +4636,7 @@ app.whenReady().then(async () => {
   const shelve = () => { try { todos.tidy(dataDir()); } catch (e) { console.error('待办没收成档', e.message); } }; setTimeout(shelve, 60e3); setInterval(shelve, 6 * 3600e3);   // 做完两周的待办收起来
   setInterval(freshModels, 3600e3);   // 里面自己看过没过一天
   recoverRuns();
+  try { sweepDrafts(); } catch (e) { console.error('补交稿子出错', e.message); }
   applyVideo();
   plugReady();
   probeTools().catch(e => console.error('探测工具失败', e.message));

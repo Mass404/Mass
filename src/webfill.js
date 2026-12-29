@@ -63,10 +63,11 @@ function layout(w, site, { dir, card, text } = {}) {
   const lines = (text || p.text).replace(/\r/g, '').split('\n').map(l => l.trim()).filter(Boolean), pics = readerDoc.picsIn(dir);
   const head = /^#\s/.test(lines[0]) ? lines.shift().replace(/^#\s+/, '').replace(/\*\*|`/g, '') : '', title = (text ? '' : titlesOf(w)[site === 'x' ? 'X 中文' : SITES[site]]) || head || w.title;
   if (lines.some(l => /^\|.*\|$/.test(l))) throw new Error('稿子里有表格，平台上会变成一串竖线，先让助理改成一段一段的');
-  const blocks = [], html = [], images = [], bad = []; let n = 0, mark = 0, early = true;
+  const blocks = [], html = [], images = [], bad = [], cards = []; let n = 0, mark = 0, early = true;
   const top = site !== 'x' && (pics.tops?.[site] || pics.top?.file); if (top) images.push({ file: top, what: '封面', at: 0 });   // X 的封面在文章最上面单独一格
   for (const l of lines) {
     if (/^-{3,}$/.test(l)) continue;
+    const game = /^\[游戏卡片\s*[：:]?\s*(.*?)\]$/.exec(l); if (game) { if (game[1]) cards.push(game[1]); continue; }   // 小黑盒自带的卡片，用户自己插，不当字贴上去
     const want = MARK.exec(l);
     if (want) {
       const g = pics.at.get(++mark) || (card && /作者卡片|author card/i.test(want[1]) ? { file: card, what: '作者卡片' } : null);
@@ -78,7 +79,7 @@ function layout(w, site, { dir, card, text } = {}) {
     html.push(LOOK[site](l, lv, early)); blocks.push({ t, lv, s: bare(l).replace(LINK, '$1').replace(/\*\*|`/g, '') }); n += t.length;
   }
   for (const g of images) if (!fs.existsSync(g.file)) bad.push(`图不在这台电脑上：${path.basename(g.file)}`);
-  return { title, html: html.join('').replace(/<\/(ul|ol)><\1>/g, ''), text: blocks.map(b => b.t).join('\n'), blocks, images: images.filter(g => fs.existsSync(g.file)), bad };
+  return { title, html: html.join('').replace(/<\/(ul|ol)><\1>/g, ''), text: blocks.map(b => b.t).join('\n'), blocks, images: images.filter(g => fs.existsSync(g.file)), bad, cards };
 }
 
 /** 同一个栏目的上一期在这个平台上的网址：标题里「…#03」→ 找「…#02」 */
@@ -154,7 +155,7 @@ function make(d) {
     hello: ({ version }) => { d.seen?.(String(version || '').slice(0, 20)); return { version: d.version }; },
     list: async ({ site }) => { siteOf(site); const l = all().map(x => x.work).filter(w => w.status !== 'done' && editorial.isPiece(w) && passed(w) && !projects.sentOn(w).includes(SITES[site]));
       return Promise.all(l.map(async w => { try { lay(w, site); const why = await near(w.id), x = lay(w, site); return { id: w.id, title: x.title, pics: x.images.length, bad: x.bad.length, ...(x.bad.length && why ? { why } : {}) }; } catch (e) { return { id: w.id, title: w.title, no: e.message }; } })); },
-    piece: ({ id, site }) => { const w = find(String(id)), x = lay(w, siteOf(site)), prev = prevOf(w, site, all().map(y => y.work)); return { ...x, images: x.images.map(({ what, at }) => ({ what, at })), todo: todoOf(d.rules(), site, x.title, prev, wordOf(w.title)), set: setOf(d.rules(), site) }; },
+    piece: ({ id, site }) => { const w = find(String(id)), x = lay(w, siteOf(site)), prev = prevOf(w, site, all().map(y => y.work)); return { ...x, images: x.images.map(({ what, at }) => ({ what, at })), todo: [...(site === 'heybox' && x.cards.length ? [{ k: '游戏卡片', v: x.cards }] : []), ...todoOf(d.rules(), site, x.title, prev, wordOf(w.title))], set: setOf(d.rules(), site) }; },
     pic: ({ id, site, n }) => { const g = lay(find(String(id)), siteOf(site)).images[Number(n)]; if (!g) throw new Error('没有这张图'); return { name: path.basename(g.file), url: readerDoc.readPic(g.file) }; },
     folder: async ({ id }) => { await near(find(String(id)).id); d.show(d.media(find(String(id)).id)); return true; },
   };

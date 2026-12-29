@@ -376,7 +376,9 @@ export async function ask(bot, { agentDir, system, prompt }) {
   const { session } = await createAgentSession({ cwd, agentDir, model, ...(thinkingLevel ? { thinkingLevel } : {}), modelRuntime: runtime, resourceLoader: loader, sessionManager: SessionManager.inMemory(cwd), noTools: 'all' });
   try {
     await session.prompt(prompt);
-    return session.getLastAssistantText() || '';
+    const text = session.getLastAssistantText() || '', last = session.messages.at(-1);
+    if (!text && last?.stopReason === 'error') throw new Error(`${bot.model} 没回成：${String(last.errorMessage || '原因不明').slice(0, 160)}`);   // 别当成它没话说
+    return text;
   } finally {
     session.dispose();
   }

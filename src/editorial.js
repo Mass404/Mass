@@ -58,6 +58,41 @@ function split(text) {
   return { title, secs: secs.map(s => ({ ...s, body: s.body.join('\n').trim() })).filter(s => s.h || s.body) };
 }
 const join = ({ title, secs }) => [title ? `# ${title}` : '', ...secs.flatMap(s => [s.h ? `${s.mark || '###'} ${s.h}` : '', s.body])].filter(Boolean).join('\n\n');
+/** 回话里夹着的整篇稿子：「# 标题」起，到作者卡片或者资料出处为止。不是稿子回空的
+ * （12-29：主笔把长文写在回话里、没按「提交」交，窗口里就换不了标题，也没有通过） */
+function draftIn(text) {
+  const lines = String(text || '').replace(/\r/g, '').split('\n'); let code = false, from = -1;
+  for (const [i, l] of lines.entries()) { if (/^\s*(?:`{3,}|~{3,})/.test(l)) code = !code; else if (!code && /^#\s+\S/.test(l)) { from = i; break; } }
+  if (from < 0) return '';
+  let body = lines.slice(from); const card = body.findLastIndex(l => /^\s*\[(?:配图\d*\s*[：:]\s*)?作者卡片/.test(l)), tail = body.findIndex((l, i) => i && /^(?:#{1,6}\s*|\*\*)?(?:参考|资料|来源|出处|事实核对|核实)[^。，]{0,16}$/.test(l.trim()));
+  if (card > 0) body = body.slice(0, card + 1); else if (tail > 0) body = body.slice(0, tail);
+  body = body.map(l => l.replace(/^\s*\[作者卡片[^\]]*\]\s*$/, '[配图：作者卡片]'));   // 别处只认这一种写法
+  const t = body.join('\n').replace(/(?:\n\s*(?:---+)?\s*)+$/, '').trim(), heads = body.filter(l => HEAD.test(l)).length;
+  return heads >= 2 && t.replace(/\s/g, '').length >= 800 && t.length <= 8000 ? t : '';
+}
+/** 这次写的那篇：回话里说存进了素材文件夹哪个 .md，就以文件为准（补几处配图标记时，回话里没有全文），不然是回话里那篇 */
+function draftOf(text, dir) {
+  for (const [, f] of String(text || '').matchAll(/([A-Za-z]:[\\/][^\n`"<>|?*]+?\.md)(?![\w.])/g)) {
+    const at = path.resolve(f), rel = path.relative(path.resolve(dir), at);
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) try { const t = draftIn(fs.readFileSync(at, 'utf8')); if (t) return t; } catch { /* 文件没了、在另一台：看回话里的 */ }
+  }
+  return draftIn(text);
+}
+/** 用户换过标题，写稿的人拿旧标题又交一版：还用用户定的 */
+function keepTitle(w, text) {
+  const all = versionsOf(w), i = all.findLastIndex(v => v.who === '你' && v.why === '换标题'); if (i < 0) return text;
+  const mine = split(all[i].text).title, t = split(text).title;
+  return t !== mine && all.slice(0, i).some(v => split(v.text).title === t) ? withTitle(text, mine) : text;
+}
+/** 用户换了标题，各平台的跟着换：原来和它一样的换成新的，原来是冒号后面那半句的换成新的那半句（小红书最多 20 字）。left：没跟着换的 */
+function moveTitles(map, was, now) {
+  const cut = t => t.replace(/^.*?[：:]\s*/, ''), out = {}, left = [];
+  for (const [k, t] of Object.entries(map || {})) {
+    const to = t === was ? now : t === cut(was) ? cut(now) : '';
+    if (to && !(/小红书|贴图/.test(k) && to.length > 20)) out[k] = to; else { out[k] = t; if (!/英/.test(k)) left.push(k); }
+  }
+  return { titles: out, left, moved: Object.keys(out).some(k => out[k] !== map[k]) };
+}
 const plain = s => String(s || '').replace(/\*\*|`/g, '').replace(/^\s*[-*]\s+/gm, '').trim();
 /** 大纲：一节一张卡 */
 const outlineOf = text => split(text).secs.map(s => {
@@ -110,19 +145,22 @@ function applyPlan(p, answer) {
   return join({ title: p.title, secs: p.next.map(s => ({ ...s, body: (s.must || s.may) && got[s.id] ? got[s.id] : s.body })) });
 }
 
-function titlesPrompt(text, { hint = '', used = [] } = {}) {
+/** hint 用户的意见；last 刚给过的几个（意见里会说「第二个」）；draft 用户自己写了一半的 */
+function titlesPrompt(text, { hint = '', used = [], last = [], draft = '', en = false } = {}) {
   const { title } = split(text), prefix = title.match(/^.*?#\s*\d+\s*[：:]/)?.[0] || '';
   return [
     `现在的标题：${title || '（没有）'}`,
-    hint ? `用户的提示：${hint}` : '用户没给提示，只是想换一个。',
-    used.length ? `这些都给过了，不要重复，也不要只换几个字：\n${used.map(t => `- ${t}`).join('\n')}` : '',
-    '给 3 个新标题。三个的角度要互相不同；不超过 30 字；只说正文里真有的内容，不夸大。',
+    draft && draft !== title ? `用户自己写的：${draft}\n在它的意思上改，别丢掉用户的说法。` : '',
+    last.length ? `刚才给的：\n${last.map((t, i) => `${i + 1}. ${t}`).join('\n')}` : '',
+    hint ? `用户的意见，三个都要照做：${hint}` : '用户没给意见，只是想换一个。',
+    used.length ? `这些都给过了，不要重复${hint ? '（意见是说其中某一个的，就照意见改那一个）' : '，也不要只换几个字'}：\n${used.map(t => `- ${t}`).join('\n')}` : '',
+    `给 3 个新标题${en ? '，用英文写' : ''}。${hint ? '三个写法要有区别' : '三个的角度要互相不同'}；不超过 ${en ? '90 个字符' : '30 字'}；只说正文里真有的内容，不夸大。`,
     prefix ? `每个都以「${prefix}」开头，照原样。` : '',
     '只回三行，一行一个标题，不要编号、引号和解释。',
     `正文：\n${text}`,
   ].filter(Boolean).join('\n\n');
 }
-const parseTitles = (answer, used = []) => [...new Set(String(answer || '').split('\n').map(l => l.replace(/^\s*(?:[-*]\s+|\d+[.、)]\s*|#\s+)/, '').replace(/^["“「]|["”」]$/g, '').replace(/\*\*/g, '').trim()).filter(l => l && l.length <= 60 && !used.includes(l)))].slice(0, 3);
+const parseTitles = (answer, used = [], most = 60) => [...new Set(String(answer || '').split('\n').map(l => l.replace(/^\s*(?:[-*]\s+|\d+[.、)]\s*|#\s+)/, '').replace(/^["“「]|["”」]$/g, '').replace(/\*\*/g, '').trim()).filter(l => l && l.length <= most && !used.includes(l)))].slice(0, 3);
 
 function outlinePrompt(topic) {
   return `给下面这篇起大纲，先不写正文，用户改过大纲才写。\n\n${topic}\n\n照这个栏目的结构分节，4～8 节。每节一行，格式：小标题 | 这一节讲什么（一句，说具体） | 配什么图（只写找得到的真图，不写示意图、对比图）\n只回这些行，不要编号和解释。没有把握的事实写 ___。`;
@@ -240,4 +278,4 @@ async function archive({ dir, transport, works, device = '' }) {
   throw new Error('推不上去：另一台一直在推，过会儿再试');
 }
 
-module.exports = { REPO, isPiece, pieceOf, waitsFor, fileOf, render, mediaDir, unsent, finished, sweep, archive, safe, split, join, outlineOf, withTitle, plan, rewritePrompt, parseSections, applyPlan, titlesPrompt, parseTitles, outlinePrompt, parseOutline, versionsOf, draftOutline };
+module.exports = { REPO, isPiece, pieceOf, waitsFor, fileOf, render, mediaDir, unsent, finished, sweep, archive, safe, split, join, outlineOf, withTitle, draftIn, draftOf, keepTitle, moveTitles, plan, rewritePrompt, parseSections, applyPlan, titlesPrompt, parseTitles, outlinePrompt, parseOutline, versionsOf, draftOutline };

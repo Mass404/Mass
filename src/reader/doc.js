@@ -47,6 +47,7 @@ function build(text, { pics = { at: new Map(), top: null } } = {}) {
   if (pics.top) out.push(figure({ file: pics.top.file }, '', ''));
   for (const l of body.split('\n')) {
     if (/^\s*(?:`{3,}|~{3,})/.test(l)) { if (!code) flush(); buf.push(l); if (code) flush(); code = !code; continue; }
+    const game = !code && /^\s*\[(游戏卡片\s*[：:]?\s*.*?)\]\s*$/.exec(l); if (game) { flush(); out.push(`<figure class="want"><i class="ico">&#xE7FC;</i><span>${esc(game[1])}</span></figure>`); continue; }
     const want = !code && /^\s*\[配图\d*\s*[：:]?\s*(.*?)\]\s*$/.exec(l);
     if (want) { flush(); const g = pics.at.get(++mark) || (pics.card && /作者卡片|author card/i.test(want[1]) ? (own++, { file: pics.card, what: '' }) : null); out.push(g ? figure({ file: g.file }, g.what) : `<figure class="want"><i class="ico">&#xE91B;</i><span>${esc(want[1] || '配图')}</span></figure>`); continue; }
     if (!code && !l.trim()) { flush(); continue; }
@@ -59,10 +60,14 @@ function build(text, { pics = { at: new Map(), top: null } } = {}) {
 /** 列表中间空了行，会被拆成好几个只有一条的：接回去 */
 const join = out => out.join('').replace(/<\/ul><ul>/g, '').replace(/<\/ol><ol(?: start="\d+")?>/g, '');
 
-/** 一件稿子：中文、英文（主笔另记的一条备注） */
+/** 主笔另记的英文稿：{ head 第一行说明, text }，没有是 null */
+function englishIn(w) {
+  const en = [...(w.events || [])].reverse().find(e => e.kind === '备注' && /^英文(?:稿|长文)/.test(e.text || '')); if (!en) return null;
+  const [head, ...rest] = en.text.replace(/\r/g, '').split('\n'); return { head, text: rest.join('\n').trim() };
+}
+/** 一件稿子：中文、英文 */
 function pieceTexts(w, text) {
-  const en = [...(w.events || [])].reverse().find(e => e.kind === '备注' && /^英文(?:稿|长文)/.test(e.text || ''));
-  const t = en ? en.text.replace(/\r/g, '').split('\n').slice(1).join('\n').trim() : '';
+  const t = englishIn(w)?.text || '';
   return [{ name: '中文', text }, ...(t.length > 200 ? [{ name: 'English', text: t }] : [])];
 }
 
@@ -80,4 +85,4 @@ function readPic(file) {
 }
 function dataUrl(b) { const k = kindOf(b); if (!k) throw new Error('这不是图片'); return `data:image/${k};base64,${b.toString('base64')}`; }
 
-module.exports = { build, picsIn, pieceTexts, picOf, readPic, dataUrl, MOST };
+module.exports = { build, picsIn, pieceTexts, englishIn, picOf, readPic, dataUrl, MOST };

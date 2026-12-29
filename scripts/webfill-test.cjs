@@ -21,6 +21,7 @@ const post = (port, b, h = {}) => new Promise((yes, no) => { const q = http.requ
   ok('没找到的图说出来，不拦', x.bad.length === 1 && x.bad[0].includes('没找到的'));
   ok('公众号有层次；小黑盒小标题用 h2；稿子里的尖括号当字', /font-size:20px[^>]*>从哪来/.test(x.html) && /font-size:17px[^>]*>1\. 小标题/.test(x.html) && y.html.includes('<h2>从哪来</h2>') && y.html.includes('<strong>重点</strong>') && x.html.includes('&lt;b&gt;') && !/<b>|https:\/\/a\.com/.test(x.html + y.html));
   const no = f => { try { f(); return ''; } catch (e) { return e.message; } };
+  { const g = W.layout({ ...w, events: [sub(TEXT + '\n\n[游戏卡片：某游戏]', 'h1'), pass('h1')] }, 'heybox', { dir: media, card }); ok('游戏卡片不当字贴上去，列出来让用户插', g.cards[0] === '某游戏' && !/游戏卡片/.test(g.html + g.text)); }
   ok('没通过的不给填', /通过/.test(no(() => W.layout({ ...w, events: [sub(TEXT, 'h1')] }, 'wechat'))) && /通过/.test(no(() => W.layout({ ...w, events: [sub(TEXT, 'h1'), pass('h1'), sub(TEXT + '\n\n多一句', 'h3')] }, 'wechat'))));
   ok('通过以后只加了配图标记，还算通过', !!W.passed({ ...w, events: [sub(TEXT, 'h1'), pass('h1'), sub(TEXT + '\n\n[配图：再来一张]', 'h2')] }));
   ok('有表格的停下', /表格/.test(no(() => W.layout({ ...w, events: [sub('# 甲\n\n| a | b |', 'h1'), pass('h1')] }, 'heybox'))));

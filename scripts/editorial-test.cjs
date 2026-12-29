@@ -14,6 +14,23 @@ const p = projects.projects(data).find(x => x.name === '厂牌') || projects.sav
 const w = projects.start(data, p.id, { title: '黑话#02', by: '用户' });
 const get = () => projects.find(data, w.id).work;
 
+{ // 写在回话里的整篇
+  const long = '这一节讲清楚一件事。'.repeat(50), art = `# 怎么选字体：看得清\n\n开头。\n\n### 甲\n\n${long}\n\n[配图：街]\n\n### 乙\n\n${long}\n\n[作者卡片]`, want = art.replace('[作者卡片]', '[配图：作者卡片]');
+  ok('从回话里取出整篇，前后的说明和出处不要', ed.draftIn(`写好了，存在 D:\\x\n\n- 说明\n\n${art}\n\n---\n\n### 资料来源\n1. https://a.com`) === want);
+  ok('没有作者卡片，到出处为止', ed.draftIn(`${art.replace('\n\n[作者卡片]', '')}\n\n---\n\n### 资料来源\n1. x`) === art.replace('\n\n[作者卡片]', ''));
+  ok('不是整篇的不拿', !ed.draftIn('# 标题\n\n短短一句') && !ed.draftIn(long + long) && !ed.draftIn('```\n' + art + '\n```'));
+  const dir = path.join(tmp, 'm'); fs.mkdirSync(dir); fs.writeFileSync(path.join(dir, 'a.md'), art.replace('街', '河')); fs.writeFileSync(path.join(tmp, 'b.md'), art);
+  ok('说存进素材文件夹了：以文件为准', ed.draftOf(`写回 \`${path.join(dir, 'a.md')}\`：好了`, dir) === want.replace('街', '河') && ed.draftOf(`写回 \`${path.join(dir, 'a.md')}\`\n\n${art}`, dir).includes('河'));
+  ok('别处的文件不读', !ed.draftOf(`写回 \`${path.join(tmp, 'b.md')}\``, dir) && !ed.draftOf(`写回 \`${dir}\\..\\b.md\``, dir));
+  const v = (who, text, why) => ({ who, at: '', kind: '提交', text, ref: { hash: '1', why } }), w2 = { events: [v('主笔', want), v('你', ed.withTitle(want, '我定的'), '换标题')] };
+  ok('用户定过的标题，旧标题顶不回来；真起了新的不拦', ed.split(ed.keepTitle(w2, want)).title === '我定的' && ed.split(ed.keepTitle(w2, ed.withTitle(want, '全新的'))).title === '全新的');
+  const m = ed.moveTitles({ 小黑盒: '栏目：旧的', 公众号: '栏目：旧的', 小红书: '旧的', 公众号贴图: '另起的', 'X 英文': 'Old' }, '栏目：旧的', '栏目：新的');
+  ok('各平台标题跟着换，另起的不动', m.titles.小黑盒 === '栏目：新的' && m.titles.小红书 === '新的' && m.titles.公众号贴图 === '另起的' && m.titles['X 英文'] === 'Old' && m.left.join() === '公众号贴图');
+  ok('小红书装不下 20 字就不换', ed.moveTitles({ 小红书: '旧的' }, '栏目：旧的', '栏目：' + '长'.repeat(21)).left[0] === '小红书');
+}
+{ const q = ed.titlesPrompt('# 旧的\n\n正文', { hint: '第二个再短一点', used: ['甲', '乙'], last: ['甲', '乙'], draft: '我写的' }), z = ed.titlesPrompt('# 旧的\n\n正文');
+  ok('换标题：意见、刚给的几个、自己写了一半的都带上', /第二个再短一点/.test(q) && /2\. 乙/.test(q) && /用户自己写的：我写的/.test(q) && !/用户自己写的|刚才给的/.test(z) && /没给意见/.test(z));
+  ok('英文标题按英文来', /用英文写/.test(ed.titlesPrompt('# A', { en: true })) && ed.parseTitles('x'.repeat(90), [], 120).length === 1 && !ed.parseTitles('x'.repeat(90)).length); }
 ok('没交稿不算稿件', !ed.isPiece(get()));
 projects.log(data, p.id, w.id, { who: '主笔', kind: '提交', text: '第一版正文' });
 ok('交了稿：待你审', ed.isPiece(get()) && ed.pieceOf(get()).stage === '待你审' && ed.pieceOf(get()).text === '第一版正文');

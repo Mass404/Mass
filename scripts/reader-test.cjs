@@ -15,6 +15,7 @@ ok('有图单：第几个标记就换哪张，封面在最前，图下面不写�
 });
 ok('作者卡片没写进图单也放现成的那张', () => { const d = doc.build('一\n\n[配图：作者卡片 x.png]', { pics: { at: new Map(), top: null, card: 'D:\\b\\作者卡片.png' } }); assert.deepEqual([d.wants, d.has, d.pics.length], [1, 1, 1]); });
 ok('图单写坏了：当还没配', () => { const b = path.join(root, 'bad'); fs.mkdirSync(b); fs.writeFileSync(path.join(b, '图单.json'), '{坏'); assert.equal(doc.picsIn(b).at.size, 0); assert.equal(doc.picsIn(path.join(root, '没有')).at.size, 0); });
+ok('游戏卡片留个位置，不算图、不当字', () => { const d = doc.build('一\n\n[游戏卡片：某游戏]\n\n二'); assert.equal(d.wants, 0); assert.match(d.html, /class="want".*游戏卡片：某游戏/); });
 ok('小标题能跳过去', () => { const d = doc.build(text); assert.deepEqual(d.heads, ['第一节', '第二节']); assert.match(d.html, /<h2 id="h1">第二节/); });
 ok('别的长文：写了图片路径的，图放在那段后面；同一张只放一次', () => {
   const d = doc.build('看 D:\\图\\a b.png 和 D:\\图\\a b.png\n\n![街](file:///D:/%E5%9B%BE/c.jpg)\n\n[封面](D:/图/d.webp)');
@@ -50,5 +51,6 @@ ok('关了再开，还在老地方', () => { const b = Win.all[0].getBounds(); r
 // ---------------- 接线：通过、说哪里要改都走原来那条路；换了新的一版不认旧的点法
 const main = fs.readFileSync(path.join(__dirname, '../src/main.js'), 'utf8'), at = main.indexOf('function readerDo('), body = main.slice(at, main.indexOf('\n}', at));
 ok('点之前先对版本', () => { assert.ok(at > 0 && body.indexOf('v.hash !== hash') > 0 && body.indexOf('v.hash !== hash') < body.indexOf('approvePiece(')); });
+ok('换标题也先对版本；正在想标题时照样能点通过', () => { assert.ok(body.indexOf('v.hash !== hash') < body.indexOf('retitle(')); assert.match(main, /busy = \/标题\/\.test\(edBusy/); });
 ok('交给编辑的话里不再叫它去填发布页', () => { const i = main.indexOf('const pieceToEditor'), t = main.slice(i, main.indexOf('\n};', i)); assert.ok(!/停在发布按钮前|填好各平台/.test(t)); assert.match(t, /不打开任何平台/); });
 fs.rmSync(root, { recursive: true, force: true }); console.log(`${n} 项全过`); process.exit(0);
