@@ -13,6 +13,8 @@ function xhsDir(dir) {
   return [...new Set([dir, at && path.dirname(at)])].filter(d => d && fs.existsSync(d)).flatMap(d => fs.readdirSync(d, { withFileTypes: true }).filter(e => e.isDirectory() && /^小红书_/.test(e.name)).map(e => path.join(d, e.name)))
     .filter(d => when(d) && fs.readdirSync(d).some(f => PIC.test(f))).sort((a, b) => when(b) - when(a))[0] || '';
 }
+/** X 的 5:2 封面，在「封面_<稿名>」文件夹里：X_5x2.png、X英文_5x2.png */
+const covers = dir => (fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory() && /^封面_/.test(e.name)).flatMap(e => fs.readdirSync(path.join(dir, e.name)).filter(f => /^X(英文)?_5x2\.(png|jpe?g)$/i.test(f)).map(f => path.join(dir, e.name, f))) : []);
 /** 有图单的那台：这篇有哪些文件。图单里的路径换成这个文件夹里的相对路径，指到别处的图（作者卡片这些）放进「别处」 */
 function shelf(dir) {
   const at = listOf(dir), list = at && json(at); if (!list) return null;
@@ -20,6 +22,7 @@ function shelf(dir) {
   const add = (rel, file) => { const s = fs.statSync(file, { throwIfNoEntry: false }); if (s?.isFile() && s.size && s.size <= MOST) files.set(rel, file); };
   for (const d of new Set([dir, base])) for (const e of fs.readdirSync(d, { withFileTypes: true })) if (e.isFile() && KEEP.test(e.name) && !/^[_.]/.test(e.name)) { const f = path.join(d, e.name); add(inside(dir, f), f); }
   const red = xhsDir(dir); if (red) for (const f of fs.readdirSync(red)) if (PIC.test(f) || /\.txt$/i.test(f)) add(inside(dir, path.join(red, f)), path.join(red, f));
+  for (const f of covers(dir)) add(inside(dir, f), f);
   const move = x => {
     if (typeof x !== 'string' || !PIC.test(x)) return x;
     const f = path.resolve(base, x), rel = inside(dir, f) || `别处/${sha(f.toLowerCase()).slice(0, 6)}_${path.basename(f)}`; add(rel, f); return files.has(rel) ? rel : x;
@@ -62,4 +65,4 @@ async function pull(dir, { peers, ask }) {
   }
   return off && !had ? `${off} 没连上，图可能在那台` : '';
 }
-module.exports = { answer, pull, xhsDir };
+module.exports = { answer, pull, xhsDir, covers };

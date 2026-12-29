@@ -172,7 +172,7 @@ window.OrbCats = ui => {
       acts: [...acts, ...(e.url && !['own', 'mcp'].includes(e.way) ? [act('打开网页', () => call(api.ais('open', { id: e.id })))] : [])], go: async () => ui.big(big) };
   };
   /** 填稿子的 Chrome 插件：Chrome 只让用户自己装，地址和文件夹替他复制好 */
-  const chromeItem = () => ({ id: 'k:chrome', ico: 0xE774, top: ['Chrome 插件'], state: D.plug.seen ? '装好了' : '没装', text: '填稿子', more: '公众号、小黑盒、小红书', go: async () => ({ title: '填稿子', sub: D.plug.seen ? `装好了，${D.plug.seen.version}` : '没装',
+  const chromeItem = () => ({ id: 'k:chrome', ico: 0xE774, top: ['Chrome 插件'], state: D.plug.seen ? '装好了' : '没装', text: '填稿子', more: '公众号、小黑盒、小红书、X', go: async () => ({ title: '填稿子', sub: D.plug.seen ? `装好了，${D.plug.seen.version}` : '没装',
     text: D.plug.seen ? '打开公众号或小黑盒写文章的页，点 Chrome 右上角的 Mass 图标，选一篇。' : '1. 点「打开 Chrome」，在地址栏粘贴，回车\n2. 打开右上角的「开发者模式」\n3. 点「加载未打包的扩展程序」，在文件夹那一栏粘贴地址，选定',
     acts: [act('打开 Chrome', async () => { await call(api.plug('open')); toast('地址复制好了，粘贴到地址栏'); return 'stay'; }, !D.plug.seen), act('复制文件夹地址', async () => { await navigator.clipboard.writeText(D.plug.dir); toast('复制了'); return 'stay'; })] }) });
   const aiLevel = () => ({ name: 'AI', load: () => fresh('ais'), source: () => [...(D.ais?.items || []).map(aiItem), { id: 'ai:+', top: [], ico: 0xE710, text: '加一家', go: async () => ui.big({ page: 'ai' }) }] });

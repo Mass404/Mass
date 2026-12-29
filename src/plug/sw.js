@@ -22,15 +22,15 @@ function hook(on) {
   const was = window.__massClick = P.click;
   P.click = function () { if (this.type !== 'file') return was.apply(this, arguments); this.setAttribute('data-mass-file', '1'); if (!this.isConnected) { this.style.display = 'none'; document.body.appendChild(this); } };
 }
-/** 小红书：不往网页里放东西，只弹插件自己的小窗（素材文件夹、要复制的字） */
-async function red(tab) {
-  try { await chrome.action.setPopup({ tabId: tab.id, popup: 'xhs.html' }); await chrome.action.openPopup(); }
-  catch { await chrome.windows.create({ url: 'xhs.html', type: 'popup', width: 380, height: 520 }); }
-  finally { await chrome.action.setPopup({ tabId: tab.id, popup: '' }); }   // 这一页下次可能换成别的网站了，每次点都重新认
+/** 小红书、X：不往网页里放东西，只开插件自己的边栏（素材文件夹、要复制的字和图）。边栏要在点图标的当口开，前面不能等别的 */
+const sideOf = url => { try { const h = new URL(url).hostname; return /(^|\.)(xiaohongshu|rednote)\.com$/.test(h) ? 'xhs' : /(^|\.)(x|twitter)\.com$/.test(h) ? 'x' : ''; } catch { return ''; } };
+async function side(tab, site) {
+  const page = `side.html?site=${site}`;
+  chrome.sidePanel.setOptions({ tabId: tab.id, path: page, enabled: true });
+  try { await chrome.sidePanel.open({ tabId: tab.id }); } catch { await chrome.windows.create({ url: page, type: 'popup', width: 400, height: 720 }); }
 }
-const isRed = url => { try { return /(^|\.)(xiaohongshu|rednote)\.com$/.test(new URL(url).hostname); } catch { return false; } };
 async function open(tab) {
-  if (isRed(tab.url)) return red(tab);
+  const site = sideOf(tab.url); if (site) return side(tab, site);
   try { await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['fill.js'] }); chrome.action?.setBadgeText({ tabId: tab.id, text: '' }); }
   catch { chrome.action?.setBadgeText({ tabId: tab.id, text: '×' }); }   // 新标签页、Chrome 自己的页放不进去
 }

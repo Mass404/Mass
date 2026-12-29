@@ -43,14 +43,20 @@ const post = (port, b, h = {}) => new Promise((yes, no) => { const q = http.requ
 
   const red = path.join(media, '小红书_甲'); const none = await ops.xhs(); fs.mkdirSync(red); fs.writeFileSync(path.join(red, '01.jpg'), PNG); fs.writeFileSync(path.join(red, '02.jpg'), PNG); fs.writeFileSync(path.join(red, '文字.txt'), '标题\n短的\n\n正文\n第一段\n\n第二段\n\n话题\n我在做游戏 / 3D建模 / PBR\n');
   const r = await ops.xhs(); ok('小红书：文件夹、张数、标题、正文、一个个话题；没做好的说没有', none.length === 1 && !none[0].path && r.length === 1 && r[0].path === red && r[0].pics === 2 && r[0].head === '短的' && r[0].body === '第一段\n\n第二段' && r[0].tags.join() === '我在做游戏,3D建模,PBR', JSON.stringify(r));
+  const c = await ops.cards(), k = ops.card({ id: 'w2' }); ok('贴图：图按编号，字用小红书的，标题放得下用小黑盒的、放不下用小红书的', c.length === 1 && c[0].pics === 2 && k.title === '短的' && k.images.map(g => g.what).join() === '01.jpg,02.jpg' && ops.cardPic({ id: 'w2', n: 1 }).name === '02.jpg' && k.text === '第一段\n\n第二段', JSON.stringify(k));
+  w.events.push({ kind: '备注', text: '英文长文全文（X 英文版）：\n# Jargon #02\n\nOne **two**.\n[配图：a]\n\n- p\n- q' }, { kind: '备注', text: '平台标题：\n公众号 | 甲栏#02：公众号的标题\n\nX 短推：\n中文（9/280）：\n一\n\n#a #b\n\n英文：\nOne\n\n#a\n\n别的说明' }); fs.mkdirSync(path.join(media, '封面_甲')); fs.writeFileSync(path.join(media, '封面_甲', 'X英文_5x2.png'), PNG);
+  const [xx] = await ops.x(), [zh, en] = xx.parts; ok('X：中英文各一份，列表、加粗、链接在，图写着放哪', en.title === 'Jargon #02' && en.html === '<p>One <strong>two</strong>.</p><ul><li>p</li><li>q</li></ul>' && en.images.map(g => `${g.name} ${g.at}`).join() === 'X英文_5x2.png 封面,a.png 「…One two.」后面' && zh.html.includes('<a href="https://a.com/x">') && !zh.images.some(g => g.name === 'wx.png') && zh.bad[0].includes('封面'), JSON.stringify(xx).slice(0, 900));
+  ok('X：短推到标签为止', zh.tweet === '一\n\n#a #b' && en.tweet === 'One\n\n#a' && ops.xPic({ id: 'w2', lang: 'en', n: 0 }).url.startsWith('data:image/png'), JSON.stringify([zh.tweet, en.tweet]));
   await ops.xhsFolder({ id: 'w2' }); ok('小红书：打开的是那个文件夹', shown.at(-1) === red);
   const to = path.join(dir, 'plug'); W.install(to, { version: '1.2.3', port: 5 }); const m = JSON.parse(fs.readFileSync(path.join(to, 'manifest.json'), 'utf8'));
-  ok('放到固定的文件夹：版本跟着 Mass，端口写进去', m.version === '1.2.3' && JSON.parse(fs.readFileSync(path.join(to, 'conf.json'), 'utf8')).port === 5 && ['sw.js', 'fill.js', 'xhs.html', 'xhs.js', 'xhs.css', m.icons['64']].every(f => fs.existsSync(path.join(to, f))));
-  ok('权限只有这几样：点了才进那一页，只连本机', m.permissions.join() === 'activeTab,scripting' && m.host_permissions.join() === 'http://127.0.0.1/*' && !m.content_scripts && W.ID.length === 32);
+  ok('放到固定的文件夹：版本跟着 Mass，端口写进去', m.version === '1.2.3' && JSON.parse(fs.readFileSync(path.join(to, 'conf.json'), 'utf8')).port === 5 && ['sw.js', 'fill.js', 'side.html', 'side.js', 'side.css', m.icons['64']].every(f => fs.existsSync(path.join(to, f))));
+  ok('权限只有这几样：点了才进那一页，只连本机', m.permissions.join() === 'activeTab,scripting,sidePanel' && m.host_permissions.join() === 'http://127.0.0.1/*' && !m.content_scripts && W.ID.length === 32);
   const fill = fs.readFileSync(path.join(to, 'fill.js'), 'utf8'); new vm.Script(fill); new vm.Script(fs.readFileSync(path.join(to, 'sw.js'), 'utf8'));
-  ok('插件里没有存草稿、发布的按钮，也没有小红书', !/save-draft|publish__|js_send|js_submit|xiaohongshu/.test(fill));
+  ok('插件里没有存草稿、发布的按钮，也没有小红书、X', !/save-draft|publish__|js_send|js_submit|xiaohongshu|twitter|\bx\.com/.test(fill));
   ok('原创协议不替用户勾', !/checked\s*=\s*true|checkbox|协议[^'」]*'\s*\]/.test(fill));
-  const sw = fs.readFileSync(path.join(to, 'sw.js'), 'utf8'), pop = fs.readFileSync(path.join(to, 'xhs.js'), 'utf8'); new vm.Script(pop);
-  ok('小红书的网页里不放东西：先认出来就只开自己的小窗', sw.indexOf('if (isRed(tab.url)) return red(tab);') > 0 && sw.indexOf('if (isRed(tab.url)) return red(tab);') < sw.indexOf("files: ['fill.js']") && !/executeScript|scripting|chrome\.tabs/.test(pop) && !/red\(tab\) \{[^]*?executeScript[^]*?\nconst isRed/.test(sw));
+  const sw = fs.readFileSync(path.join(to, 'sw.js'), 'utf8'), bar = fs.readFileSync(path.join(to, 'side.js'), 'utf8'); new vm.Script(bar);
+  const did = [], box = { URL, fetch: async () => ({ json: async () => ({}) }), chrome: { runtime: { getURL: x => x, getManifest: () => ({ version: '1' }), onMessage: { addListener() {} }, reload() {} }, action: { onClicked: { addListener(f) { box.click = f; } }, setBadgeText() {} }, scripting: { executeScript: async x => did.push(`放 ${x.files}`) }, sidePanel: { setOptions: x => did.push(x.path), open: async () => did.push('开') }, windows: { create: async () => did.push('窗') } } };
+  vm.createContext(box); vm.runInContext(sw, box); const hit = async url => { did.length = 0; await box.click({ id: 1, url }); return did.join(); };
+  ok('小红书、X 的网页里不放东西，只开边栏；公众号、小黑盒照旧', await hit('https://creator.xiaohongshu.com/publish') === 'side.html?site=xhs,开' && await hit('https://x.com/compose/articles') === 'side.html?site=x,开' && await hit('https://mp.weixin.qq.com/a') === '放 fill.js' && await hit('https://notx.com/') === '放 fill.js' && !/executeScript|scripting|chrome\.tabs/.test(bar));
   fs.rmSync(dir, { recursive: true, force: true }); console.log(fail ? `${fail} 个没过` : '全过'); process.exit(fail ? 1 : 0);
 })();

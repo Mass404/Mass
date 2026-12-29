@@ -48,17 +48,22 @@ const LOOK = {
     if (early && /^\*\*《/.test(l)) return `<p style="margin:0 0 18px;font-size:14px;line-height:1.7;color:#8a8794;"><span style="font-size:14px;color:#8a8794;">${plain}</span></p>`;
     return `<p style="margin:0 0 18px;font-size:16px;line-height:1.8;letter-spacing:0.5px;color:#333333;text-align:left;">${line(bare(l))}</p>`;
   },
+  x: (l, lv) => {
+    const line = t => esc(t).replace(/\[([^\]]+)\]\((https?:[^)]*)\)/g, '<a href="$2">$1</a>').replace(/`/g, '').replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>'), li = /^(?:[-*]|(\d+)\.)\s+/.exec(l);
+    if (lv === 2) return `<h2>${line(l.replace(/^#+\s+/, '').replace(/\*\*/g, ''))}</h2>`;
+    return li ? `<${li[1] ? 'ol' : 'ul'}><li>${line(bare(l))}</li></${li[1] ? 'ol' : 'ul'}>` : `<p>${line(l)}</p>`;
+  },
   heybox: (l, lv) => { const line = t => esc(t).replace(LINK, '$1').replace(/`/g, '').replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>'); return lv === 2 ? `<h2>${line(l.replace(/^#+\s+/, '').replace(/\*\*/g, ''))}</h2>` : `<p>${line(bare(l))}</p>`; },
 };
 
 /** 稿子 → 某个平台上的样子：{ title, html, blocks, images, bad }。images[i].at 是图前面有多少个字，插件照它找位置；blocks 是一段段的字，填完拿来对 */
-function layout(w, site, { dir, card } = {}) {
+function layout(w, site, { dir, card, text } = {}) {
   const p = passed(w); if (!p) throw new Error('这篇还没点「通过」');
-  const lines = p.text.replace(/\r/g, '').split('\n').map(l => l.trim()).filter(Boolean), pics = readerDoc.picsIn(dir);
-  const head = /^#\s/.test(lines[0]) ? lines.shift().replace(/^#\s+/, '').replace(/\*\*|`/g, '') : '', title = titlesOf(w)[SITES[site]] || head || w.title;
+  const lines = (text || p.text).replace(/\r/g, '').split('\n').map(l => l.trim()).filter(Boolean), pics = readerDoc.picsIn(dir);
+  const head = /^#\s/.test(lines[0]) ? lines.shift().replace(/^#\s+/, '').replace(/\*\*|`/g, '') : '', title = (text ? '' : titlesOf(w)[site === 'x' ? 'X 中文' : SITES[site]]) || head || w.title;
   if (lines.some(l => /^\|.*\|$/.test(l))) throw new Error('稿子里有表格，平台上会变成一串竖线，先让助理改成一段一段的');
   const blocks = [], html = [], images = [], bad = []; let n = 0, mark = 0, early = true;
-  const top = pics.tops?.[site] || pics.top?.file; if (top) images.push({ file: top, what: '封面', at: 0 });
+  const top = site !== 'x' && (pics.tops?.[site] || pics.top?.file); if (top) images.push({ file: top, what: '封面', at: 0 });   // X 的封面在文章最上面单独一格
   for (const l of lines) {
     if (/^-{3,}$/.test(l)) continue;
     const want = MARK.exec(l);
@@ -69,17 +74,24 @@ function layout(w, site, { dir, card } = {}) {
     }
     const lv = level(l), t = norm(bare(l)); if (!t) continue;
     if (lv === 2) early = false;
-    html.push(LOOK[site](l, lv, early)); blocks.push({ t, lv }); n += t.length;
+    html.push(LOOK[site](l, lv, early)); blocks.push({ t, lv, s: bare(l).replace(LINK, '$1').replace(/\*\*|`/g, '') }); n += t.length;
   }
   for (const g of images) if (!fs.existsSync(g.file)) bad.push(`图不在这台电脑上：${path.basename(g.file)}`);
-  return { title, html: html.join(''), text: blocks.map(b => b.t).join('\n'), blocks, images: images.filter(g => fs.existsSync(g.file)), bad };
+  return { title, html: html.join('').replace(/<\/(ul|ol)><\1>/g, ''), text: blocks.map(b => b.t).join('\n'), blocks, images: images.filter(g => fs.existsSync(g.file)), bad };
 }
 
 /** 同一个栏目的上一期在这个平台上的网址：标题里「…#03」→ 找「…#02」 */
+/** X 的两篇：英文稿在备注「英文长文全文」里；短推在「X 短推：」下面，中文、英文各一条 */
+const lastNote = (w, re) => [...(w.events || [])].reverse().find(e => /^(备注|写文字)$/.test(e.kind) && re.test(e.text || ''))?.text.replace(/\r/g, '') || '';
+const englishOf = w => lastNote(w, /^英文长文全文/).split('\n').slice(1).join('\n').trim();
+function tweetsOf(w) {
+  const t = /(?:^|\n)X 短推[：:]\n([^]*)$/.exec(lastNote(w, /(?:^|\n)X 短推[：:]\n/))?.[1] || '', got = k => new RegExp(`(?:^|\\n)${k}(?:（[^）]*）)?[：:]\\n([^]*?)(?=\\n(?:中文|英文)(?:（[^）]*）)?[：:]\\n|$)`).exec(t)?.[1].trim().replace(/(\n#[^\n]*)\n[^]*$/, '$1') || '';   // 标签那行后面是别的说明
+  return { zh: got('中文'), en: got('英文') };
+}
 function prevOf(w, site, works) {
   const m = /^(.*?)#(\d+)/.exec(w.title || ''); if (!m || +m[2] < 2) return null;
   const name = m[1].trim(), no = String(+m[2] - 1).padStart(m[2].length, '0');
-  for (const x of works) if (x.title?.startsWith(`${name}#${no}`)) { const url = editorial.pieceOf(x).links.find(l => l.platform === SITES[site])?.url; if (url) return { text: `上一期：${name}#${no}`, url }; }
+  for (const x of works) if (x.title?.startsWith(`${name}#${no}`)) { const url = editorial.pieceOf(x).links.find(l => l.platform === (SITES[site] || site))?.url; if (url) return { text: `上一期：${name}#${no}`, url }; }
   return null;
 }
 /** 这一期讲的词：「…#03：PBR 是什么」→ PBR。规则里写了「加这期的词」的那一项用 */
@@ -111,13 +123,33 @@ function make(d) {
   const lay = (w, site) => layout(w, site, { dir: d.media(w.id), card: d.card() });
   const near = async id => (await d.pull?.(id).catch(e => e.message)) || '';
   const red = id => far.xhsDir(d.media(id));
+  const waiting = name => all().map(x => x.work).filter(w => w.status !== 'done' && editorial.isPiece(w) && passed(w) && !editorial.pieceOf(w).links.some(l => l.platform === name));
+  const words = at => wordsOf(fs.readFileSync(path.join(at, '文字.txt'), 'utf8')), cardsIn = at => fs.readdirSync(at).filter(f => /\.(jpe?g|png|webp)$/i.test(f)).sort();
+  const X = { zh: ['中文', 'X'], en: ['英文', 'X 英文版'] };
+  /** X 的一篇：封面排第一，后面照稿子的顺序，每张写着放在哪句话后面 */
+  const xPart = (w, lang) => {
+    const text = lang === 'en' ? englishOf(w) : ''; if (lang === 'en' && !text) throw new Error('没有英文稿');
+    const p = layout(w, 'x', { dir: d.media(w.id), card: d.card(), text }), top = far.covers(d.media(w.id)).find(f => /^X英文/.test(path.basename(f)) === (lang === 'en'));
+    const at = n => { let k = 0, last = ''; for (const b of p.blocks) { if (k >= n) break; k += b.t.length; last = b.s; } return last; };
+    return { ...p, bad: [...(top ? [] : ['还没有 5:2 的封面']), ...p.bad], images: [...(top ? [{ file: top, what: '封面', at: '封面' }] : []), ...p.images.map(g => { const s = at(g.at), card = d.card().replace(/(\.\w+)$/, '_英文$1'), mine = lang === 'en' && /作者卡片/.test(`${g.what}${path.basename(g.file)}`) && fs.existsSync(card); return { ...g, ...(mine ? { file: card } : {}), at: s ? `「…${s.slice(/[\u4e00-\u9fff]/.test(s) ? -14 : -28)}」后面` : '放在最前面' }; })] };
+  };
   const ops = {
     // 小红书只给素材：文件夹在哪、要复制的字。这里不给任何往网页里填的东西
-    xhs: async () => Promise.all(all().map(x => x.work).filter(w => w.status !== 'done' && editorial.isPiece(w) && passed(w) && !editorial.pieceOf(w).links.some(l => l.platform === '小红书')).map(async w => {
+    xhs: async () => Promise.all(waiting('小红书').map(async w => {
       const why = await near(w.id), at = red(w.id); if (!at) return { id: w.id, title: w.title, why };
-      return { id: w.id, title: w.title, name: path.basename(at), path: at, pics: fs.readdirSync(at).filter(f => /\.(jpe?g|png|webp)$/i.test(f)).length, ...wordsOf(fs.readFileSync(path.join(at, '文字.txt'), 'utf8')) };
+      return { id: w.id, title: w.title, name: path.basename(at), path: at, pics: cardsIn(at).length, ...words(at) };
     })),
     xhsFolder: ({ id }) => { const at = red(find(String(id)).id); if (!at) throw new Error('文件夹不在了'); d.show(at); return true; },
+    // X 也一样：它不许用脚本操作网页，只把要贴的备齐
+    x: async () => Promise.all(all().map(x => x.work).filter(w => ['X', 'X 英文版'].some(n => waiting(n).includes(w))).map(async w => {
+      await near(w.id); const tw = tweetsOf(w), works = all().map(y => y.work);
+      return { id: w.id, title: w.title, path: d.media(w.id), parts: Object.keys(X).map(lang => { try { const { title, html, text, images, bad } = xPart(w, lang); return { lang, name: X[lang][0], title, html, text, bad, tweet: tw[lang], prev: prevOf(w, X[lang][1], works), images: images.map((g, n) => ({ n, what: g.what, at: g.at, name: path.basename(g.file) })) }; } catch (e) { return { lang, name: X[lang][0], no: e.message }; } }) };
+    })),
+    xPic: ({ id, lang, n }) => { if (!X[lang]) throw new Error('没有这一篇'); const g = xPart(find(String(id)), lang).images[Number(n)]; if (!g) throw new Error('没有这张图'); return { url: readerDoc.readPic(g.file) }; },
+    // 公众号贴图：图和字用小红书那一套；标题放得下就用小黑盒的（≤20 字），放不下用小红书的
+    cards: async () => Promise.all(waiting('公众号贴图').map(async w => { const why = await near(w.id), at = red(w.id); return { id: w.id, title: w.title, pics: at ? cardsIn(at).length : 0, bad: 0, ...(at ? {} : { no: why || '小红书的图还没做' }) }; })),
+    card: ({ id }) => { const w = find(String(id)), at = red(w.id); if (!passed(w) || !at) throw new Error('小红书的图还没做'); const t = words(at), long = titlesOf(w).小黑盒 || ''; return { title: long && long.length <= 20 ? long : t.head, text: t.body, images: cardsIn(at).map(what => ({ what })), bad: [], todo: todoOf(d.rules(), 'tietu', w.title, null) }; },
+    cardPic: ({ id, n }) => { const at = red(find(String(id)).id), f = at && cardsIn(at)[Number(n)]; if (!f) throw new Error('没有这张图'); return { name: f, url: readerDoc.readPic(path.join(at, f)) }; },
     hello: ({ version }) => { d.seen?.(String(version || '').slice(0, 20)); return { version: d.version }; },
     list: async ({ site }) => { siteOf(site); const l = all().map(x => x.work).filter(w => w.status !== 'done' && editorial.isPiece(w) && passed(w) && !editorial.pieceOf(w).links.some(l => l.platform === SITES[site]));
       return Promise.all(l.map(async w => { try { lay(w, site); const why = await near(w.id), x = lay(w, site); return { id: w.id, title: x.title, pics: x.images.length, bad: x.bad.length, ...(x.bad.length && why ? { why } : {}) }; } catch (e) { return { id: w.id, title: w.title, no: e.message }; } })); },
@@ -150,4 +182,4 @@ function install(to, { version, port }) {
   return to;
 }
 
-module.exports = { make, serve, install, layout, passed, titlesOf, prevOf, todoOf, wordOf, setOf, wordsOf, norm, SITES, ID, ORIGIN };
+module.exports = { make, serve, install, layout, passed, titlesOf, prevOf, todoOf, wordOf, setOf, wordsOf, tweetsOf, englishOf, norm, SITES, ID, ORIGIN };
