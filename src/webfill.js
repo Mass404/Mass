@@ -141,7 +141,7 @@ function make(d) {
     })),
     xhsFolder: ({ id }) => { const at = red(find(String(id)).id); if (!at) throw new Error('文件夹不在了'); d.show(at); return true; },
     // X 也一样：它不许用脚本操作网页，只把要贴的备齐
-    x: async () => Promise.all(all().map(x => x.work).filter(w => ['X', 'X 英文版'].some(n => waiting(n).includes(w))).map(async w => {
+    x: async () => Promise.all([...new Map(['X', 'X 英文版'].flatMap(waiting).map(w => [w.id, w])).values()].map(async w => {
       await near(w.id); const tw = tweetsOf(w), works = all().map(y => y.work);
       return { id: w.id, title: w.title, path: d.media(w.id), parts: Object.keys(X).map(lang => { try { const { title, html, text, images, bad } = xPart(w, lang); return { lang, name: X[lang][0], title, html, text, bad, tweet: tw[lang], prev: prevOf(w, X[lang][1], works), images: images.map((g, n) => ({ n, what: g.what, at: g.at, name: path.basename(g.file) })) }; } catch (e) { return { lang, name: X[lang][0], no: e.message }; } }) };
     })),

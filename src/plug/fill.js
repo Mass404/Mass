@@ -123,26 +123,50 @@
   const fileOf = async (id, n, op = 'pic') => { const pic = await call(op, { id, site, n }); return new File([Uint8Array.from(atob(pic.url.slice(pic.url.indexOf(',') + 1)), c => c.charCodeAt(0))], pic.name, { type: pic.url.slice(5, pic.url.indexOf(';')) }); };
 
   // ---------------------------------------------------------------- 公众号贴图：标题、文字、一组图（和小红书同一套）
-  const SHELF = '.image-selector', isCards = () => /(^|\.)mp\.weixin\.qq\.com$/.test(location.hostname) && (/createType=8\b/.test(location.search) || qa('.image-selector__add').some(seen));
+  // 两种开法：「新的创作 → 贴图」（createType=8），和从文章转过来的（网址不带，图满了也没有加图的格子）
+  const SHELF = '.image-selector', isCards = () => /(^|\.)mp\.weixin\.qq\.com$/.test(location.hostname) && (/createType=8\b/.test(location.search) || qa('[class*="image-selector"]').some(seen) || !!counter());
+  /** 大图右下角的「1/19」 */
+  const counter = () => { for (const e of qa('div,span,p,em,i')) if (e.childElementCount < 4 && e.textContent.length < 12 && !e.closest('[data-mass],.ProseMirror')) { const m = /^(\d{1,2})\/(\d{1,2})$/.exec(flat(e)); if (m && +m[1] >= 1 && +m[1] <= +m[2] && seen(e)) return +m[2]; } return 0; };
   const boxes = () => qa('textarea,input:not([type]),input[type=text],[contenteditable=true],[contenteditable=""]').filter(e => seen(e) && !e.closest(`[data-mass],${DLG}`)), hintOf = e => `${e.id} ${e.getAttribute('placeholder') || ''} ${e.getAttribute('data-placeholder') || ''} ${e.querySelector('[data-placeholder]')?.getAttribute('data-placeholder') || ''}`;
-  const cardTitle = () => boxes().find(e => /标题|(^|\s)title(\s|$)/i.test(hintOf(e))), cardBody = () => { const l = boxes().filter(e => e !== cardTitle()); return l.find(e => /描述|正文|说点|内容|分享/.test(hintOf(e))) || l.find(e => e.isContentEditable) || l.find(e => e.tagName === 'TEXTAREA'); };
-  const shelf = () => { const l = qa(`${SHELF} a.comm_del,${SHELF} .comm_del`); if (l.length) return l.length; return new Set(qa(`${SHELF} *`).filter(e => !e.closest('.image-selector__add') && (e.tagName === 'IMG' ? !!e.src : /url\(["']?(https?|blob|data):/.test(getComputedStyle(e).backgroundImage))).map(e => (e.tagName === 'IMG' ? e.src : getComputedStyle(e).backgroundImage))).size; };
+  const pms = () => boxes().filter(e => e.matches('.ProseMirror')), cardTitle = () => boxes().find(e => /标题|(^|\s)title(\s|$)/i.test(hintOf(e))) || (pms().length > 1 ? pms()[0] : undefined), cardBody = () => { const l = boxes().filter(e => e !== cardTitle()); return l.find(e => /描述|正文|说点|内容|分享/.test(hintOf(e))) || l.find(e => e.isContentEditable) || l.find(e => e.tagName === 'TEXTAREA'); };
+  const dels = () => qa(`${SHELF} .comm_del,[class*="image-selector"] .comm_del`);
+  const shelf = () => { const c = counter(); if (c) return c; if (dels().length) return dels().length; return new Set(qa(`${SHELF} *`).filter(e => !e.closest('.image-selector__add') && (e.tagName === 'IMG' ? !!e.src : /url\(["']?(https?|blob|data):/.test(getComputedStyle(e).backgroundImage))).map(e => (e.tagName === 'IMG' ? e.src : getComputedStyle(e).backgroundImage))).size; };
   async function put1(e, v) {
     const now = () => norm(e.value ?? e.innerText); if (now() === norm(v)) return true;
-    e.scrollIntoView({ block: 'center' }); e.focus(); await wait(150); if (e.select) e.select(); else all(e); await wait(100);
+    e.scrollIntoView({ block: 'center' }); if (e.matches('.ProseMirror') && !/\n/.test(v)) { await SITES.wechat.write(e, '', v); await wait(400); if (now() === norm(v)) return true; }
+    e.focus(); await wait(150); if (e.select) e.select(); else all(e); await wait(100);
     if (e.isContentEditable && /\n/.test(v)) paste(e, v.split(/\n+/).map(t => `<p>${t.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`).join(''), v); else document.execCommand('insertText', false, v);
     await wait(400); return now() === norm(v);
   }
-  async function fillCards(p, id, say) {
+  const titled = p => { const T = cardTitle(); return !!T && norm(T.value ?? T.innerText) === norm(p.title); };
+  /** 用户点了「换掉」：原来的图从后往前一张张删 */
+  async function wipe(say) {
+    for (let n = shelf(); n > 0; n = shelf()) {
+      halt(); guard(); say(`删原来的图，还有 ${n} 张`); const l = dels(), x = l.at(-1); if (!x) throw new Error('没找到删图的地方：从「新的创作 → 贴图」开一条新的');
+      tap(x); if (!await until(() => shelf() < n || dlg(), 3)) throw new Error('图删不掉：从「新的创作 → 贴图」开一条新的');
+      if (dlg()) { await handOver(say, '点弹窗里的「删除」'); await until(() => shelf() < n, 3); } await wait(150);
+    }
+  }
+  /** 贴图页长什么样：认不出来的时候给 Claude 看。只有标签、类名和框上的提示字，网址里的登录串不带 */
+  function mapCards() {
+    odd.length = 0; const line = e => { const r = e.getBoundingClientRect(); return `${e.tagName.toLowerCase()}${e.id ? `#${e.id}` : ''}.${String(e.className?.baseVal ?? e.className ?? '').trim().replace(/\s+/g, '.').slice(0, 90)} ${Math.round(r.width)}x${Math.round(r.height)}`; };
+    odd.push(`网址 ${location.pathname} ${[...new URLSearchParams(location.search)].filter(([k]) => /^(t|type|action|createType|isNew|isMul)$/.test(k)).map(x => x.join('=')).join('&')}`, `图 ${shelf()} 计数 ${counter()} 删 ${dels().length}`,
+      `框\n${qa('textarea,input[type=text],input:not([type]),[contenteditable=true]').filter(e => !e.closest('[data-mass]')).slice(0, 14).map(e => `${line(e)} 提示「${hintOf(e).trim().slice(0, 40)}」`).join('\n')}`, `传图\n${qa('input[type=file]').slice(0, 12).map(e => `${line(e)} ${e.accept.slice(0, 40)} 在 ${e.parentElement ? line(e.parentElement) : ''}`).join('\n')}`,
+      `图区\n${qa('[class*="image-selector"],[class*="swiper"],[class*="comm_del"],[class*="pic_item"],[class*="img_item"]').slice(0, 50).map(line).join('\n')}`);
+  }
+  async function fillCards(p, id, say) { try { return await cardsIn(p, id, say); } catch (e) { if (!stopped && !/弹了验证/.test(e.message)) mapCards(); throw e; } }
+  async function cardsIn(p, id, say) {
     guard(); const T = cardTitle(); if (!T || !cardBody()) { throw new Error('没认出标题和文字的框'); }
-    const n = p.images.length, mine = norm(T.value ?? T.innerText) === norm(p.title), had = shelf();
-    if (had && !mine) throw new Error(`这一页已经有 ${had} 张图：先删掉，再接着填`); if (had > n) throw new Error(`这一页有 ${had} 张图，比要传的 ${n} 张多：删掉多的，再接着填`);
-    say('填标题'); if (!await put1(T, p.title)) throw new Error('标题没填进去');
+    const n = p.images.length; if (shelf() && !titled(p)) { if (!p.wipe) throw new Error(`这一页已经有 ${shelf()} 张图`); await wipe(say); }
+    const had = shelf(); if (had > n) throw new Error(`这一页有 ${had} 张图，比要传的 ${n} 张多：删掉多的，再接着填`);
+    const door = () => qa('.image-selector__add input[type=file],[class*="image-selector"] input[type=file]')[0];
+    if (had < n && !await until(door, 6)) throw new Error('没找到传图的地方，标题和文字都没动');   // 先看能不能传，再动字
+    say('填标题'); if (!await put1(cardTitle(), p.title)) throw new Error('标题没填进去');
     say('填正文'); if (!await put1(cardBody(), p.text)) throw new Error('文字没填进去');
     for (let i = had; i < n; i++) {   // 一张张传，顺序才不会乱；断了从断的那张接着
       halt(); guard(); say(`放图 ${i + 1} / ${n}`); const f = await fileOf(id, i, 'cardPic');
-      const input = await until(() => qa('.image-selector__add input[type=file],.image-selector input[type=file]')[0], 6); if (!input) throw new Error('没找到传图的地方');
-      give(input, f); if (!await until(() => shelf() > i, 60)) throw new Error(`第 ${i + 1} 张没传上去`); await wait(300);
+      const input = await until(door, 6); if (!input) throw new Error('没找到传图的地方');
+      mid = true; try { give(input, f); if (!await until(() => shelf() > i, 60)) throw new Error(`第 ${i + 1} 张没传上去`); await wait(300); } finally { mid = false; }   // 点了「停」也先把手上这张传完，不然接着填会重一张
       if (shelf() !== i + 1) throw new Error(`传完第 ${i + 1} 张，页面上是 ${shelf()} 张`);
     }
     if (norm(cardTitle().value ?? cardTitle().innerText) !== norm(p.title) || norm(cardBody().value ?? cardBody().innerText) !== norm(p.text)) throw new Error('填完核对没过：标题或文字变了');
@@ -208,7 +232,9 @@
       },
     },
   };
-  const site = Object.keys(SITES).find(k => SITES[k].on()) || '', S = SITES[site];
+  let site = Object.keys(SITES).find(k => SITES[k].on()) || '', S = SITES[site];
+  /** 公众号的两种页认错了，用户自己拨 */
+  const other = () => (/^(wechat|tietu)$/.test(site) ? btn(site === 'tietu' ? '填文章' : '填贴图', () => { site = site === 'tietu' ? 'wechat' : 'tietu'; S = SITES[site]; list(); }) : null);
   /** 弹没弹验证：弹了就停，不碰，等用户自己过 */
   const guard = () => {
     const big = e => { const r = e.getBoundingClientRect(), c = getComputedStyle(e); return r.width > 120 && r.height > 80 && r.bottom > 0 && r.top < innerHeight && c.visibility !== 'hidden' && +c.opacity > 0.05; };
@@ -331,7 +357,7 @@ main{overflow:auto;scrollbar-width:none}main::-webkit-scrollbar{display:none}
   let busy = false, tick = 0;
   const show = (you, ...kids) => { clearInterval(tick); panel.classList.toggle('you', !!you); const l = kids.filter(Boolean), b = l.at(-1)?.foot ? l.pop().foot : []; main.replaceChildren(...l); foot.replaceChildren(...b); };
   const row = (...b) => ({ foot: b.filter(Boolean) });   // 按钮留在底下，不跟着滚
-  const oops = (e, again) => show(true, el('div', 'big', e.message), e.note && el('div', 'mute', e.note), row(again && btn('接着填', again, 'm'), btn('换一篇', list)));
+  const oops = (e, again) => show(true, el('div', 'big', e.message), e.note && el('div', 'mute', e.note), row(again && btn('接着填', again, 'm'), S?.cards && odd.length && btn('复制给 Claude', async b => { try { await navigator.clipboard.writeText(`${S.name}插件 ${e.message}\n${odd.join('\n')}`); b.target.textContent = '复制了'; } catch { /* 没给剪贴板就算了 */ } }), btn('换一篇', list)));
   head.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; const r = panel.getBoundingClientRect(), dx = e.clientX - r.x, dy = e.clientY - r.y; head.setPointerCapture(e.pointerId); const move = m => Object.assign(panel.style, { left: `${Math.min(innerWidth - 80, Math.max(80 - r.width, m.clientX - dx))}px`, top: `${Math.min(innerHeight - 50, Math.max(0, m.clientY - dy))}px`, right: 'auto', bottom: 'auto' }); head.addEventListener('pointermove', move); head.addEventListener('pointerup', () => head.removeEventListener('pointermove', move), { once: true }); });
 
   async function list() {
@@ -339,15 +365,15 @@ main{overflow:auto;scrollbar-width:none}main::-webkit-scrollbar{display:none}
     if (!S) return show(false, el('div', 'big', '先打开写文章的页，再点一次'), row(...Object.values(SITES).map(s => btn(s.name, () => window.open(s.go, '_blank')))));
     show(false, el('div', 'mute', '在找稿子'));
     try {
-      if (!S.title() || !S.body()) return show(false, el('div', 'big', '这一页没有正文框'), el('div', 'mute', '打开写文章的页，再点一次插件'), row(btn('再看一次', list, 'm')));
+      if (!S.title() || !S.body()) return show(false, el('div', 'big', '这一页没有正文框'), el('div', 'mute', '打开写文章的页，再点一次插件'), row(btn('再看一次', list, 'm'), other()));
       const l = await (S.cards ? call('cards') : call('list', { site }));
-      if (!l.length) return show(false, el('div', 'big', '没有要填的稿子'), el('div', 'mute', '在 Mass 里点了「通过」的才会出现'), row(btn('再看一次', list)));
-      show(false, ...l.map(w => { const b = btn('', () => start(w), 'w'); b.append(el('b', '', w.title), el('small', w.bad || w.no ? 'o' : '', w.no || (w.bad ? `${w.pics} 张图，还缺 ${w.bad} 张${w.why ? `，${w.why}` : ''}` : `${w.pics} 张图`))); if (w.no) b.disabled = true; return b; }));
+      if (!l.length) return show(false, el('div', 'big', '没有要填的稿子'), el('div', 'mute', '在 Mass 里点了「通过」的才会出现'), row(btn('再看一次', list), other()));
+      show(false, ...l.map(w => { const b = btn('', () => start(w), 'w'); b.append(el('b', '', w.title), el('small', w.bad || w.no ? 'o' : '', w.no || (w.bad ? `${w.pics} 张图，还缺 ${w.bad} 张${w.why ? `，${w.why}` : ''}` : `${w.pics} 张图`))); if (w.no) b.disabled = true; return b; }), row(other()));
     } catch (e) { oops(e); }
   }
   async function start(w) {
     try {
-      if (S.cards) return run(await call('card', { id: w.id }), w.id);
+      if (S.cards) { const p = await call('card', { id: w.id }), n = shelf(), go = () => run(p, w.id); return n && !titled(p) ? show(true, el('div', 'big', `这一页已经有 ${n} 张图，会全部换掉`), row(btn('换掉', () => { p.wipe = true; go(); }, 'm'), btn('不填', list))) : go(); }
       const p = await call('piece', { id: w.id, site }), s = state(), old = s.t.length || s.out.length, go = () => run(p, w.id);
       if (p.bad.length) return show(true, el('div', 'big', `还缺 ${p.bad.length} 张图`), ...p.bad.slice(0, 6).map(t => el('div', 'mute', t)), row(btn('先填有的', () => (old && !same(p, s) ? sure(go) : go()), 'm'), btn('不填', list)));
       if (old && s.t !== text(p) && !same(p, s)) return sure(go); go();
