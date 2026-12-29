@@ -85,7 +85,7 @@
 .board body.lite #main :is(#box .cal-main .cal-list, #ai .ai-list) { overflow: auto; scrollbar-width: none; margin-top: 0; } .board #box .cal-main > footer:not(:has(.box-n:not(:empty))) { display: none; }
 .board body.lite #main #brain .search { flex: 0 1 240px; margin-left: auto; } .board body.lite #main #brain .brain-head { width: 100%; box-sizing: border-box; }
 @media (max-width: 1040px) {
-  .board body.lite #main .ai-row { grid-template: "name left" auto "can left" auto / minmax(0, 1fr) auto; } .board .ai-row > small { display: none; } .board .ai-left { max-width: 9em; }
+  .board body.lite #main .ai-row { grid-template-columns: minmax(0, 1fr) auto; } .board .ai-row > small { display: none; } .board .ai-left { max-width: 9em; }
   .board body.lite #main > #ai:not([hidden]) { grid-template-columns: minmax(0, 1fr) 280px; column-gap: 24px; }
   .board body.lite #main .td-add + .td-q { flex-basis: 130px; } .board body.lite #main #brain #brain-tabs .link-quiet { padding: 0 8px !important; }
 }
@@ -99,7 +99,8 @@
 /* AI 页的「加一家」：整页摊开选，不用长下拉 */
 #ai:not(.adding) :is(#ai-find, .cal-head > [data-act="back"]), #ai.adding .cal-head > :is(.ai-cans, [data-act="add"]) { display: none !important; }
 .board body.lite #main #ai-find { flex: 1; width: auto; min-width: 0; border: 0; } .board body.lite #main > #ai.adding:not([hidden]):has(> .cal-side > .rel-pick) { grid-template-columns: minmax(0, 1fr); }
-.ai-shelf { margin-bottom: 26px; } .ai-shelf h4 { margin: 0 0 6px 14px; font-size: 13px; font-weight: 400; color: var(--soft); } .ai-shelf > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 4px; }
-.board body.lite #main .ai-tile { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; height: 54px; padding: 0 14px; border: 0; border-radius: 16px; background: none; box-shadow: none; color: var(--ink); text-align: left; cursor: pointer; } .board body.lite #main .ai-tile:hover { background: var(--fill); } .board body.lite #main .ai-tile.on { background: var(--fill-hot); } .board body.lite #main .ai-tile:disabled { opacity: .5; }
-.ai-tile :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ai-tile b { font-weight: 600; } .ai-tile small { font-size: 12.5px; color: var(--soft); } .ai-tile small:empty { display: none; }
+.ai-kinds { flex: none; display: flex; flex-wrap: wrap; gap: 2px; margin: 0 0 16px; } .ai-kinds:empty { display: none; } .board body.lite #main .ai-kinds button { height: 30px; padding: 0 13px; border: 0; border-radius: 15px; background: none; box-shadow: none; color: var(--soft); cursor: pointer; white-space: nowrap; } .board body.lite #main .ai-kinds button:hover { background: var(--fill); color: #fff; } .board body.lite #main .ai-kinds button.on { background: var(--fill-hot); color: #fff; font-weight: 600; }
+.ai-shelf { margin-bottom: 20px; } .ai-shelf h4 { margin: 0 0 6px 14px; font-size: 13px; font-weight: 400; color: var(--soft); } .ai-shelf > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 2px 4px; }
+.board body.lite #main .ai-tile { display: flex; align-items: baseline; gap: 10px; min-width: 0; height: 38px; line-height: 38px; padding: 0 14px; border: 0; border-radius: 16px; background: none; box-shadow: none; color: var(--ink); text-align: left; cursor: pointer; } .board body.lite #main .ai-tile:hover { background: var(--fill); } .board body.lite #main .ai-tile.on { background: var(--fill-hot); } .board body.lite #main .ai-tile:disabled { opacity: .5; }
+.ai-tile :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ai-tile b { flex: none; font-weight: 600; } .ai-app { margin-bottom: 6px; } .ai-tile small { font-size: 12.5px; color: var(--soft); } .ai-tile small:empty { display: none; }
 .board .ai-act .link-quiet { white-space: nowrap; flex: none; }

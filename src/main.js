@@ -162,7 +162,7 @@ redactMod.setSource(() => {
     try { return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(String(v), 'base64')) : ''; } catch { return ''; }
   });
   // 自己加的那几家，地址和 key 存在一条里：要遮的是里面的 key
-  return [...Object.values(envKeys), ...saved.flatMap(v => { if (!v.startsWith('{')) return [v]; try { return [JSON.parse(v).key || '']; } catch { return [v]; } }), ...Object.keys(readJson(outAuthPath(), {})).flatMap(id => outAuth.secrets(id)), ghToken(), ghSecret('refresh')];
+  return [...Object.values(envKeys), ...saved.flatMap(v => { if (!v.startsWith('{')) return [v]; try { const o = JSON.parse(v); return [o.key || '', o.app?.secret || '']; } catch { return [v]; } }), ...Object.keys(readJson(outAuthPath(), {})).flatMap(id => outAuth.secrets(id)), ghToken(), ghSecret('refresh')];
 });
 
 // ---------------------------------------------------------------- 密钥保险箱
@@ -3104,11 +3104,16 @@ const aiOps = {
     if (!safeStorage.isEncryptionAvailable()) throw new Error('这台电脑上系统加密用不了');
     if (ownMcps().some(d => d.url === url)) throw new Error('已经接过这一家了');
     // 能网页登录的都网页登录（12-27 用户）；没有网页登录的那几家才要 key
-    const login = !key && (mcpOut.isGitHub(url) || k?.login || await mcpLogin(url));
+    let app = null;
+    if (k?.app) {   // 不让程序自己登记的（Google）：用户建一个编号，接过一家的，别的几家接着用
+      app = a.appId ? mcpOut.appOf(k.app, a.appId, a.appSecret) : ownMcps().find(d => d.app && mcpOut.KNOWN.find(x => x.url === d.url)?.app === k.app)?.app;
+      if (!app) return { needApp: true };
+    }
+    const login = !key && (app || mcpOut.isGitHub(url) || k?.login || await mcpLogin(url));
     if (login === null) return { needKey: true };
     const n = login ? 0 : (await mcpOut.probe({ url, key, fetch: netFetch })).length, id = mcpOut.newId(url, ownIds().filter(x => savedKey(x) !== ais.GONE));
     const name = String(a.name || '').trim() || k?.name || new URL(url).host, here = /^http:/.test(url);
-    setOwnKey(id, mcpOut.pack({ name: ownMcps().some(d => d.name === name) ? `${name} ${id.split('-').pop()}` : name, url, key, login, device: here ? device().id : '' }));
+    setOwnKey(id, mcpOut.pack({ name: ownMcps().some(d => d.name === name) ? `${name} ${id.split('-').pop()}` : name, url, key, login: !!login, app, device: here ? device().id : '' }));
     if (!login) { await outsideBook.look(mcpOf(id)); return { id, tools: n }; }
     try { return { id, ...await aiOps.login({ id }) }; } catch (e) { await dropOwn(id); throw e; }
   },
@@ -3122,15 +3127,25 @@ const aiOps = {
       gh.error = null; ghLogin.start().then(() => ghToken() && (registerDevice(), look())).catch(() => {}); return { waiting: true };
     }
     const says = await mcpOut.probe({ url: d.url, key: '', fetch: netFetch }).then(() => ({}), e => { if (e.status !== 401) throw e; return e.says; });
-    const { done } = await outAuth.start(d, { says, scopes: mcpOut.KNOWN.find(k => k.url === d.url)?.scopes });
+    const k = mcpOut.KNOWN.find(x => x.url === d.url), { done } = await outAuth.start(d, { says, scopes: k?.scopes, app: d.app && { ...d.app, ask: mcpOut.APPS[k?.app]?.ask } });
     done.then(() => { registerDevice(); return look(); }).catch(() => {});   // 马上登记，别台不用等下一次报到
     return { waiting: true };
+  },
+  /** 去那家建编号的页面 */
+  appPage: async a => { const p = mcpOut.APPS[mcpOut.KNOWN.find(k => k.id === a.from)?.app]?.page; if (p) await require('electron').shell.openExternal(p); },
+  /** 换编号：同一家的几个一起换，都要重新登录 */
+  app: async a => {
+    const d = mcpOf(String(a.id || '')), kind = mcpOut.KNOWN.find(k => k.url === d.url)?.app;
+    if (!kind) throw new Error('这一家不用编号');
+    const app = mcpOut.appOf(kind, a.appId, a.appSecret);
+    for (const x of ownMcps().filter(x => mcpOut.KNOWN.find(k => k.url === x.url)?.app === kind)) { await outAuth.drop(x.id); setOwnKey(x.id, mcpOut.pack({ ...x, app })); }
+    registerDevice(); return aiOps.login({ id: d.id });
   },
   cancel: a => { const d = mcpOf(String(a.id || '')); if (mcpOut.isGitHub(d.url)) ghLogin.cancel(); else outAuth.stop(d.id); },
   /** 登录页关掉了：再开一次 */
   page: async a => { const d = mcpOf(String(a.id || '')), u = mcpOut.isGitHub(d.url) ? github.DEVICE_PAGE : outAuth.page(d.id); if (u) await require('electron').shell.openExternal(u); },
   /** 让不让用这个工具 */
-  tool: a => { mcpOf(a.id); outsideBook.set(a.id, String(a.name || ''), a.on === true); },
+  tool: a => { mcpOf(a.id); for (const n of Array.isArray(a.name) ? a.name.slice(0, 500) : [a.name]) outsideBook.set(a.id, String(n || ''), a.on === true); },
   /** 加一家：先试连，通了才存 */
   add: async a => {
     const v = ais.vendors(engine.vendors?.() || {}).find(x => x.id === a.from), key = cleanKey(a.key);

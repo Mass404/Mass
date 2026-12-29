@@ -29,6 +29,7 @@ const server = http.createServer((req, res) => {
     const f = new URLSearchParams(raw);
     if (u.pathname === '/revoke') { S.revoked.push(f.get('token')); return json(200, {}); }
     if (u.pathname === '/token') {
+      S.form = Object.fromEntries(f);
       if (S.down) return req.socket.destroy();
       if (S.secret && h.authorization !== `Basic ${Buffer.from(`${Object.keys(S.clients).pop()}:${encodeURIComponent(S.secret)}`).toString('base64')}`) return json(401, { error: 'invalid_client' });
       if (f.get('resource') !== `${ORIGIN}/mcp`) return json(400, { error: 'invalid_target' });
@@ -198,6 +199,17 @@ async function browser(link) {
     ok('不登录也应门的：点了名要登录的，直接去登录', t.waiting === true && opened.length === was + 1 && up, t);
     const v = await run('link', { from: 'tu' }); ok('不登录也应门的：没点名的，直接接上，不开网页', v.tools === 1 && opened.length === was + 1 && !(await at(v.id)).web, v);
     await run('drop', { id: t.id }); await run('drop', { id: v.id }); M.KNOWN.splice(-2); S.on = true; }
+  // 不让程序自己登记的（Google）：用户填编号，一家填过别的几家接着用
+  { S.on = false; S.as = { registration_endpoint: undefined }; act = 'yes'; const K = (id, n) => ({ id, of: '试', name: id, url: `${ORIGIN}/mcp?app=${n}`, app: 'google', scopes: ['mail.read'], only: ['look'] }), was = S.regs, A1 = { appId: '1-a.apps.googleusercontent.com', appSecret: 'GOCSPX-fake1' }, up = id => until(async () => (await at(id)).loggedIn);
+    M.KNOWN.push(K('ga', 1), K('gb', 2)); TOOLS.push({ name: 'send_message', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } });
+    ok('编号：没填过先要，填错不存', (await run('link', { from: 'ga' })).needApp === true && /googleusercontent/.test(await why(() => run('link', { from: 'ga', appId: 'x', appSecret: 'y' }))) && !X.ownMcps().some(x => x.app));
+    const a = await run('link', { from: 'ga', ...A1 }), fine = await up(a.id), q1 = seen.q;
+    ok('编号：拿它去登录，不登记；要能自己续的凭证，只要写明的权限', a.waiting && fine && S.regs === was && q1.client_id === A1.appId && q1.access_type === 'offline' && q1.prompt === 'consent' && q1.scope === 'mail.read' && S.form.client_secret === A1.appSecret, q1);
+    ok('编号：没列出来的工具看不到也调不动', (await until(async () => (await at(a.id)).tools.length)) && (await at(a.id)).tools.map(t => t.name).join() === 'look' && /没有「send_message」/.test(await why(() => X.mcpApi.outside({ who: 'Codex', action: 'call', server: 'ga', tool: 'send_message', args: {} }))));
+    ok('编号：密钥不在界面数据里、不明文落盘、进记录前遮掉', !JSON.stringify(await run('view')).includes(A1.appSecret) && !fs.readFileSync(path.join(user, 'keys.json'), 'utf8').includes(A1.appSecret) && X.redact(`用 ${A1.appSecret}`) === '用 ***');
+    const b = await run('link', { from: 'gb' }); ok('编号：第二家不用再填', b.waiting && await up(b.id) && seen.q.client_id === A1.appId);
+    await run('app', { id: b.id, appId: '2-b.apps.googleusercontent.com', appSecret: 'GOCSPX-fake2' }); ok('编号：换一个，几家一起换，这家重新登录', await up(b.id) && seen.q.client_id.startsWith('2-b') && X.ownMcps().filter(x => x.app).every(x => x.app.secret === 'GOCSPX-fake2') && !(await at(a.id)).loggedIn);
+    await run('drop', { id: a.id }); await run('drop', { id: b.id }); M.KNOWN.splice(-2); TOOLS.pop(); S.on = true; S.as = {}; }
   n = opened.length; const regs = S.regs, g = await run('link', { from: 'github' }); i = await at(g.id);
   ok('GitHub：Mass 登着就直接接上，不开网页也不登记', g.tools === 1 && opened.length === n && S.regs === regs && i.github && i.tone === 'ok', i);
   ok('GitHub：凭证只带去它自己的地址，点名要看 Actions', far.length && far.every(x => x.h.Authorization === `Bearer ${gh}` && /actions/.test(x.h['X-MCP-Toolsets'])) && S.hits.filter(x => x.pass === gh).length === far.length && !/gho-/.test(X.savedKey(g.id)));

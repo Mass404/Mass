@@ -3,14 +3,13 @@ body.g-on.g-room #main > #ai:not([hidden]) { grid-template-columns: minmax(0, 1f
 .ai-cans { display: flex; gap: 4px 18px; white-space: nowrap; }
 body.g-on #main .ai-cans button { padding: 0 0 4px; border: 0; background: none; } .ai-cans b { margin-left: 5px; font-weight: 400; color: var(--dim); }
 .ai-list { flex: 1; min-height: 0; overflow: hidden; margin-top: 10px; }
-/* 一家一行：名字和能干什么在上，谁在用在下，右边还剩多少 */
-body.g-on #main .ai-row { display: grid; grid-template: "name who left" auto "can who left" auto / minmax(0, 1fr) minmax(0, .8fr) 172px; align-content: center; gap: 2px 20px; width: 100%; height: 66px; margin: 0; padding: 0 12px; box-sizing: border-box; border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; background: none; box-shadow: none; color: var(--ink); text-align: left; cursor: pointer; }
+/* 一家一行：名字、谁在用或能干什么、还剩多少 */
+body.g-on #main .ai-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 150px; align-items: center; gap: 0 20px; width: 100%; height: 42px; margin: 0; padding: 0 14px; box-sizing: border-box; border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; background: none; box-shadow: none; color: var(--ink); text-align: left; cursor: pointer; }
 body.g-on #main .ai-row:hover { background: var(--hover); } body.g-on #main .ai-row.on { background: var(--pick); }
-.ai-row > b { grid-area: name; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ai-can { grid-area: can; display: flex; gap: 10px; min-width: 0; overflow: hidden; white-space: nowrap; font-size: .86em; color: var(--dim); }
-.ai-can i { font-style: normal; }
-.ai-row > small { grid-area: who; align-self: center; font-size: .9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
-.ai-left { grid-area: left; align-self: center; overflow: hidden; text-overflow: ellipsis; text-align: right; color: var(--dim); white-space: nowrap; }
+.ai-h { margin: 22px 0 6px 14px; font-size: 13px; font-weight: 400; color: var(--dim); } .ai-h:first-child { margin-top: 4px; }
+.ai-row > b { font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-row > small { font-size: .9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
+.ai-left { overflow: hidden; text-overflow: ellipsis; text-align: right; color: var(--dim); white-space: nowrap; }
 .ai-left .q-row { justify-content: flex-end; }
 .ai-row[data-t="off"] > b, .ai-row[data-t="self"] > b { color: var(--dim); }
 :is(.ai-left, .ai-state)[data-t="bad"], .ai-row[data-t="bad"] .ai-left, .ai-row[data-t="out"] .ai-left, .ai-state[data-t="out"], .ai-facts .bad { color: var(--bad); }
@@ -34,3 +33,10 @@ body.g-on #main .ai-form select { width: 100%; height: 36px; }
 body.g-on #main .ai-form .cal-note { flex: 0 1 150px; }
 body.g-on #main .ai-chips .model-chip { text-decoration: none; }
 .ai-chips .model-chip small { margin-left: 8px; font-size: 12px; opacity: .6; }
+/* 外面服务的工具：一行一个，右边是开关 */
+body.g-on #main #ai-q.wide { flex: none; width: 100%; box-sizing: border-box; margin: 0; }
+.ai-tools { flex: 1; min-height: 0; overflow: auto; scrollbar-width: none; margin: 0 -12px; }
+body.g-on #main .ai-tools header { position: sticky; top: 0; z-index: 1; height: 36px; gap: 8px; padding: 0 12px; background: var(--bg, #000); font-size: 13px; } body.g-on #main .ai-tools header:not(:first-child) { margin-top: 14px; } .ai-tools header .link-quiet { margin-left: auto; }
+body.g-on #main .ai-tool { display: flex; align-items: center; justify-content: space-between; gap: 14px; width: 100%; height: 34px; padding: 0 12px; border: 0; border-radius: 12px; background: none; box-shadow: none; color: var(--dim); text-align: left; cursor: pointer; } body.g-on #main .ai-tool:hover { background: var(--hover); } body.g-on #main .ai-tool[aria-pressed="true"] { color: var(--ink); }
+.ai-tool span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ai-tool span::first-letter { text-transform: uppercase; }
+.ai-tool i { position: relative; flex: none; width: 28px; height: 16px; border-radius: 8px; background: rgba(255, 255, 255, .14); transition: background .15s; } .ai-tool i::after { content: ""; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: #8a8a8d; transition: transform .15s, background .15s; } .ai-tool[aria-pressed="true"] i { background: rgba(255, 255, 255, .8); } .ai-tool[aria-pressed="true"] i::after { background: #000; transform: translateX(12px); }

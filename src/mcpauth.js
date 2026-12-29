@@ -35,7 +35,7 @@ async function ask(fetch, url, init = {}) {
 
 // ---------------------------------------------------------------- 找登录的地方
 /** 服务的地址 + 401 带的说明 → 去哪登录。没有网页登录、或者它不让自己登记，返回 null */
-async function find({ url, says = {}, fetch }) {
+async function find({ url, says = {}, fetch, app = false }) {
   const at = new URL(url), tail = at.pathname.replace(/\/+$/, '');
   const read = async list => { for (const u of list) { if (!safe(u)) continue; const r = await ask(fetch, u).catch(() => null); if (r?.ok && r.body) return r.body; } return null; };
   const about = await read(says.resource_metadata ? [says.resource_metadata] : [...new Set([`${at.origin}/.well-known/oauth-protected-resource${tail}`, `${at.origin}/.well-known/oauth-protected-resource`])]);
@@ -53,7 +53,7 @@ async function find({ url, says = {}, fetch }) {
   if (!as.code_challenge_methods_supported?.includes('S256')) return null;
   const [authorize, token, register] = [as.authorization_endpoint, as.token_endpoint, as.registration_endpoint].map(safe);
   const card = !register && as.client_id_metadata_document_supported === true;
-  if (!authorize || !token || !(register || card)) return null;
+  if (!authorize || !token || !(register || card || app)) return null;   // app：用户自己在那家建好的编号，不用登记
   return { issuer: as.issuer, authorize, token, register, card, revoke: safe(as.revocation_endpoint), iss: as.authorization_response_iss_parameter_supported === true, resource,
     scopes: scopeList(says.scope || about?.scopes_supported), knows: scopeList(as.scopes_supported) };
 }
@@ -90,9 +90,9 @@ function make({ fetch, openUrl, load, save, changed = () => {}, now = Date.now, 
   const saved = d => { const v = load(d.id); return v && v.url === d.url ? v : null; };
 
   /** 开浏览器。返回时网页已经打开，后面在背后等；done 是等到最后的结果（没成会 reject） */
-  async function start(d, { says, scopes = [] } = {}) {
+  async function start(d, { says, scopes = [], app = null } = {}) {
     stop(d.id); errors.delete(d.id);
-    const how = await find({ url: d.url, says, fetch });
+    const how = await find({ url: d.url, says, fetch, app: !!app });
     if (!how) throw new Error('这一家没有网页登录');
     const state = rand(), verifier = rand(), old = saved(d);
     let finish, server, done;
@@ -111,16 +111,16 @@ function make({ fetch, openUrl, load, save, changed = () => {}, now = Date.now, 
       done.then(() => say(200, `${d.name} 登录好了`, '可以关掉这一页，回到 Mass'), e => say(200, '没登录成', e.message));
     });
     const open = port => new Promise((ok, no) => { server.once('error', no); server.listen(port, '127.0.0.1', () => { server.off('error', no); ok(); }); });
-    await (how.card ? open(PORT).catch(() => open(0)) : open(0)).catch(() => { throw new Error('这台电脑上开不了收授权码的口子'); });
+    await (how.card && !app ? open(PORT).catch(() => open(0)) : open(0)).catch(() => { throw new Error('这台电脑上开不了收授权码的口子'); });
     const close = () => { server.close(); server.closeIdleConnections?.(); };
-    const back = `http://127.0.0.1:${server.address().port}/callback`, scope = scopeList([...wants(how, scopes), ...(old?.scope || []), ...(more.get(d.id) || [])]);
+    const back = `http://127.0.0.1:${server.address().port}/callback`, scope = scopeList([...(app ? scopes : wants(how, scopes)), ...(old?.scope || []), ...(more.get(d.id) || [])]);   // 自己的编号：只要写明的那几个，它列的是全部
     let client, page;
     try {
-      const r = how.card ? { ok: true, body: { client_id: CARD } } : await ask(fetch, how.register, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_name: 'Mass', redirect_uris: [back], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none', ...(scope.length ? { scope: scope.join(' ') } : {}) }) });
+      const r = app ? { ok: true, body: { client_id: app.id, client_secret: app.secret } } : how.card ? { ok: true, body: { client_id: CARD } } : await ask(fetch, how.register, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_name: 'Mass', redirect_uris: [back], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none', ...(scope.length ? { scope: scope.join(' ') } : {}) }) });
       if (!r.ok || !r.body?.client_id) throw new Error(`它不让 Mass 登记（回了 ${r.status}）`);
       client = { id: String(r.body.client_id), secret: String(r.body.client_secret || ''), auth: String(r.body.token_endpoint_auth_method || '') };
       page = new URL(how.authorize);
-      for (const [k, v] of Object.entries({ response_type: 'code', client_id: client.id, redirect_uri: back, scope: scope.join(' '), state, code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', resource: how.resource })) if (v) page.searchParams.set(k, v);
+      for (const [k, v] of Object.entries({ response_type: 'code', client_id: client.id, redirect_uri: back, scope: scope.join(' '), state, code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', resource: how.resource, ...(app?.ask || {}) })) if (v) page.searchParams.set(k, v);
     } catch (e) { close(); throw e; }
     stop(d.id);   // 连点两下：前一次的不要了
     const job = { page: page.href, stop: () => finish.no(Object.assign(new Error('取消了'), { quiet: true })) }, timer = setTimeout(() => finish.no(new Error('等太久了，再登录一次')), wait);

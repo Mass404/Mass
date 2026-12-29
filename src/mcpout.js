@@ -12,7 +12,12 @@ const { challenge } = require('./mcpauth');
 const OWN = /^m-[a-z0-9-]{1,40}$/;
 // of：「加一家」里排在哪一组；login：不登录也应门、登录了才有额度的，直接带去登录（12-27 用户：能登录的都可以登录）
 // scopes：登录时顺手要的只读权限（网站、部署、域名），要更多它会说；headers：GitHub 默认不给看 Actions，点名要
+// app：不让程序自己登记，要用户在那家建一个编号，一个编号这几家通用；only：只露这几个工具。Google 走 /v1self，那头就没有发信、回信、转发（发由用户自己在 Gmail 里点）
+const GOOGLE = 'https://www.googleapis.com/auth/';
 const KNOWN = [
+  { id: 'gmail', of: '邮箱和日历', name: 'Gmail', what: '找信、读信、写草稿', url: 'https://gmailmcp.googleapis.com/mcp/v1self', app: 'google', scopes: [`${GOOGLE}gmail.readonly`, `${GOOGLE}gmail.compose`], only: ['search_threads', 'get_thread', 'get_message', 'list_labels', 'list_drafts', 'get_draft', 'create_draft', 'update_draft'] },
+  { id: 'gcal', of: '邮箱和日历', name: 'Google 日历', what: '看日程、加日程', url: 'https://calendarmcp.googleapis.com/mcp/v1self', app: 'google', scopes: [`${GOOGLE}calendar.calendarlist.readonly`, `${GOOGLE}calendar.events.freebusy`, `${GOOGLE}calendar.events`], only: ['list_calendars', 'list_events', 'search_events', 'get_event', 'suggest_time', 'create_event', 'update_event', 'delete_event'] },
+  { id: 'gdrive', of: '邮箱和日历', name: 'Google 网盘', what: '找文件、读文件', url: 'https://drivemcp.googleapis.com/mcp/v1self', app: 'google', scopes: [`${GOOGLE}drive.readonly`, `${GOOGLE}drive.file`], only: ['search_files', 'list_recent_files', 'get_file_metadata', 'read_file_content', 'download_file_content', 'create_file'] },
   { id: 'cloudflare', of: '网站和代码', name: 'Cloudflare', what: '网站、域名、数据库', url: 'https://mcp.cloudflare.com/mcp', scopes: ['page.read', 'workers-scripts.read', 'zone.read', 'dns.read'] },
   { id: 'github', of: '网站和代码', name: 'GitHub', what: '代码仓库', url: 'https://api.githubcopilot.com/mcp/', headers: { 'X-MCP-Toolsets': 'context,repos,issues,pull_requests,users,actions' } },
   { id: 'gitlab', of: '网站和代码', name: 'GitLab', what: '代码仓库', url: 'https://gitlab.com/api/v4/mcp' },
@@ -46,6 +51,18 @@ const KNOWN = [
   { id: 'pika', of: '素材', name: 'Pika', what: '出视频', url: 'https://mcp.pika.art/mcp', login: true },
   { id: 'heygen', of: '素材', name: 'HeyGen', what: '数字人视频', url: 'https://mcp.heygen.com/mcp/v1/' },
 ];
+/** 要用户自己建编号的那几家：去哪建、编号长什么样、登录页上另外带什么（带了 Google 才给能自己续的凭证） */
+const APPS = { google: { page: 'https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true', id: /^[\w-]{3,120}\.apps\.googleusercontent\.com$/, ask: { access_type: 'offline', prompt: 'consent' } } };
+/** 用户填的编号和密钥；整个下载下来的 JSON 贴进来也认 */
+function appOf(kind, id, secret) {
+  let i = String(id || '').trim(), s = String(secret || '').trim();
+  if (i.startsWith('{')) try { const v = JSON.parse(i), c = v.installed || v.web || v; i = String(c.client_id || ''); s = String(c.client_secret || ''); } catch { throw new Error('这段 JSON 不完整，重新贴一次'); }
+  if (!i) throw new Error('填客户端 ID');
+  if (!APPS[kind].id.test(i)) throw new Error('客户端 ID 不对，应该以 .apps.googleusercontent.com 结尾');
+  if (!s) throw new Error('填客户端密钥');
+  if (/[^\x21-\x7e]/.test(s)) throw new Error('密钥里有空格或中文，重新贴一次');
+  return { id: i, secret: s };
+}
 /** Buffer 只许存草稿，发由用户自己在 Buffer 里点（12-27 用户）。它没说草稿和「现在就发」一起填听谁的，所以带了发布方式的不送出去 */
 const DRAFT = 'Mass 里的 Buffer 只存草稿，由用户自己去发。不要填 mode、dueAt';
 const isBuffer = url => { try { return /(^|\.)buffer\.com$/.test(new URL(url).hostname); } catch { return false; } };
@@ -71,13 +88,13 @@ function address(text) {
   cleanUrl(raw);
   return new URL(/^[a-z]+:\/\//i.test(raw) ? raw : `https://${raw}`).href;
 }
-const pack = d => JSON.stringify({ v: 1, name: d.name, url: d.url, key: d.key || '', ...(d.login ? { login: true } : {}), ...(d.device ? { device: d.device } : {}) });
+const pack = d => JSON.stringify({ v: 1, name: d.name, url: d.url, key: d.key || '', ...(d.login ? { login: true } : {}), ...(d.app ? { app: { id: d.app.id, secret: d.app.secret } } : {}), ...(d.device ? { device: d.device } : {}) });
 function unpack(id, text) {
   if (!OWN.test(id) || !text) return null;
   let d; try { d = JSON.parse(text); } catch { return null; }
   if (!d || d.gone || !d.name || !d.url) return null;
   try { if (address(d.url) !== d.url) return null; } catch { return null; }
-  return { id, name: clip(d.name, 30), url: d.url, key: String(d.key || ''), login: d.login === true, device: d.device || '' };
+  return { id, name: clip(d.name, 30), url: d.url, key: String(d.key || ''), login: d.login === true, device: d.device || '', ...(d.app?.id ? { app: { id: String(d.app.id), secret: String(d.app.secret || '') } } : {}) };
 }
 function newId(url, used) {
   const word = new URL(url).hostname.replace(/^(mcp|api|www)\./, '').replace(/\.[a-z]+$/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || crypto.randomBytes(3).toString('hex');
@@ -115,7 +132,7 @@ async function answer(r, id) {
 }
 
 /** key：填的那个；auth：网页登录的 { token(旧的), want(权限) }，token 给不出就是没登录 */
-function connect({ url, key, auth, headers = {}, fetch }) {
+function connect({ url, key, auth, only = null, headers = {}, fetch }) {
   let session = '', version = VERSION, hello = null, n = 0;
   async function post(body, ms, again = true) {
     let r;
@@ -170,7 +187,7 @@ function connect({ url, key, auth, headers = {}, fetch }) {
       const out = [];
       for (let cursor, i = 0; i < 20; i++) {
         const r = await ask('tools/list', cursor ? { cursor } : {});
-        for (const t of r.tools || []) if (typeof t?.name === 'string' && t.name) out.push({ name: t.name, what: String(t.description || t.title || ''), schema: t.inputSchema || { type: 'object' }, read: t.annotations?.readOnlyHint === true });
+        for (const t of r.tools || []) if (typeof t?.name === 'string' && t.name && (!only || only.includes(t.name))) out.push({ name: t.name, what: String(t.description || t.title || ''), schema: t.inputSchema || { type: 'object' }, read: t.annotations?.readOnlyHint === true });
         if (!(cursor = r.nextCursor)) break;
       }
       return out;
@@ -207,7 +224,7 @@ function make({ file, conns, fetch, seal, unseal, auth, away = () => null, chang
     fs.mkdirSync(path.dirname(file()), { recursive: true });
     fs.writeFileSync(`${file()}.tmp`, JSON.stringify(all, null, 2)); fs.renameSync(`${file()}.tmp`, file());
   }
-  const link = c => { const sig = `${c.url}\n${c.login ? '登录' : c.key}`; let l = live.get(c.id); if (l?.sig !== sig) { l = { sig, to: connect({ url: c.url, key: c.key, headers: KNOWN.find(k => k.url === c.url)?.headers, fetch, ...(c.login ? { auth: { token: old => auth.token(c, old), want: s => auth.want(c, s) } } : {}) }) }; live.set(c.id, l); full.delete(c.id); } return l.to; };
+  const link = c => { const sig = `${c.url}\n${c.login ? '登录' : c.key}`; let l = live.get(c.id); if (l?.sig !== sig) { l = { sig, to: connect({ url: c.url, key: c.key, headers: KNOWN.find(k => k.url === c.url)?.headers, only: KNOWN.find(k => k.url === c.url)?.only, fetch, ...(c.login ? { auth: { token: old => auth.token(c, old), want: s => auth.want(c, s) } } : {}) }) }; live.set(c.id, l); full.delete(c.id); } return l.to; };
   /** 用户点过的开关。锁打不开、不是这一家的就当没点过，只剩只读的 */
   let last = {};   // 工具多的一家要问几千遍，锁只开一次
   const picked = (id, rec) => {
@@ -277,7 +294,7 @@ function make({ file, conns, fetch, seal, unseal, auth, away = () => null, chang
     args = draftOnly(c.url, t, args);
     let fine = false;
     try {
-      const r = await link(c).call(t.name, args), text = (c.login ? auth.secrets(c) : [c.key]).filter(Boolean).reduce((t, k) => t.split(k).join('***'), words(r));
+      const r = await link(c).call(t.name, args), text = [...(c.login ? auth.secrets(c) : [c.key]), c.app?.secret].filter(Boolean).reduce((t, k) => t.split(k).join('***'), words(r));
       if (r.isError) throw new Error(text);
       fine = true;
       return text;
@@ -303,7 +320,7 @@ function make({ file, conns, fetch, seal, unseal, auth, away = () => null, chang
       return conns().map(c => {
         const p = via(c), f = p && far.get(c.id), rec = p ? { tools: f?.tools, last: f?.last } : all[c.id] || {}, tools = rec.tools || [];
         if (p && (f?.from !== p.id || Date.now() - f.at > 60e3)) lookFar(c, p).catch(() => {});   // 先照手上的画，问到了会再画一遍
-        return { id: c.id, name: c.name, url: new URL(c.url).origin, error: err.get(c.id) || '', auth: c.login ? { ...auth.view(c), github: isGitHub(c.url), via: p?.name || '' } : null, tools: tools.map(({ schema, ...t }) => ({ ...t, on: isOn(c.id, rec, t) })), last: rec.last || null };
+        return { id: c.id, name: c.name, url: new URL(c.url).origin, error: err.get(c.id) || '', what: KNOWN.find(k => k.url === c.url)?.what || '', app: !!c.app, auth: c.login ? { ...auth.view(c), github: isGitHub(c.url), via: p?.name || '' } : null, tools: tools.map(({ schema, ...t }) => ({ ...t, on: isOn(c.id, rec, t) })), last: rec.last || null };
       });
     },
     set(id, name, on) {
@@ -318,4 +335,4 @@ function make({ file, conns, fetch, seal, unseal, auth, away = () => null, chang
 /** 存之前试一下：通了返回工具单 */
 const probe = ({ url, key, fetch }) => connect({ url, key, fetch }).tools();
 
-module.exports = { OWN, KNOWN, TOOL, isGitHub, draftOnly, address, pack, unpack, newId, probe, make };
+module.exports = { OWN, KNOWN, APPS, appOf, TOOL, isGitHub, draftOnly, address, pack, unpack, newId, probe, make };

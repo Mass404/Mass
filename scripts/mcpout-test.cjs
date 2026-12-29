@@ -91,6 +91,10 @@ const LOCK = { seal: s => `锁${Buffer.from(s).toString('base64')}`, unseal: s =
     ok('接得多：只给工具名，没开的给个数，连不上的不耽误别家', l.length === 4 && l[0].tools === 'look' && l[0].off === 1 && !/看一眼/.test(t) && /连不上/.test(l[3].error) && /看一眼/.test(await mb.run({ action: 'list', server: '第1家' })), t); }
 
   // ---- Buffer 只许存草稿
+  { const J = JSON.stringify({ installed: { client_id: '1-a.apps.googleusercontent.com', client_secret: 'GOCSPX-x' } }), no = async (...a) => why(async () => M.appOf('google', ...a));
+    ok('编号：两格分开填、整个 JSON 贴进来都认', M.appOf('google', ' 1-a.apps.googleusercontent.com ', 'GOCSPX-x').secret === 'GOCSPX-x' && M.appOf('google', J, '').id === '1-a.apps.googleusercontent.com');
+    ok('编号：填错了说清楚', /googleusercontent/.test(await no('abc', 'x')) && /密钥/.test(await no('1-a.apps.googleusercontent.com', '')) && /JSON/.test(await no('{"installed":', '')) && /googleusercontent/.test(await no('a.apps.googleusercontent.com.evil.example', 'x')));
+    const g = M.KNOWN.filter(k => k.app === 'google'); ok('Google：走不能发信的那个口子，工具单里没有发信、转发、共享、删信', g.length === 3 && g.every(k => k.url.endsWith('/mcp/v1self') && k.only.length && !k.only.some(t => /send|reply|forward|trash|share|spam|filter/.test(t)))); }
   const post = { name: 'create_post', read: false, schema: { properties: { channelId: {}, mode: {}, dueAt: {}, saveToDraft: {} } } }, B = 'https://mcp.buffer.com/mcp', give = (a, t = post, u = B) => M.draftOnly(u, t, a);
   ok('Buffer：没写也存成草稿', JSON.stringify(give({ channelId: '1' })) === '{"channelId":"1","saveToDraft":true}');
   ok('Buffer：想直接发、排时间、不存草稿的都拦下', (await Promise.all([{ mode: 'shareNow' }, { mode: 'addToQueue', saveToDraft: true }, { dueAt: '2027-01-01T00:00:00Z' }, { saveToDraft: false }, { saveToDraft: 'false' }, { draftId: '1' }].map(a => why(() => give(a))))).every(t => /只存草稿/.test(t)));
@@ -123,7 +127,7 @@ const LOCK = { seal: s => `锁${Buffer.from(s).toString('base64')}`, unseal: s =
     id => (id === 'electron' ? electron : req(id)), mod, mod.exports, MAIN, SRC, { env: {}, argv: [], platform: process.platform, pid: process.pid }, { log() {}, error() {} });
   const X = mod.exports; X.setEngine({ runnableModels: () => [], knownModels: () => [], setOwn: async () => {}, setKey() {}, refreshModels: async () => true, vendors: () => ({}), canSee: () => false, readMessages: () => [], quotaAsks: () => ({}) });
   const run = async (op, a) => { const v = await handlers.ais(null, op, a); if (!v.ok) throw new Error(v.error); return v.value; }, at = async id => (await run('view')).items.find(e => e.id === id);
-  ok('没接时对外的工具单里不出现', X.mcpApi.outsideOn() === false && (await run('view')).mcps[0].name === 'Cloudflare');
+  ok('没接时对外的工具单里不出现', X.mcpApi.outsideOn() === false && (await run('view')).mcps.some(x => x.name === 'Cloudflare'));
   ok('接：key 不对不存', /不对/.test(await why(() => run('link', { url: URL0, key: KEY2 }))) && !X.ownMcps().length);
   const l = await run('link', { url: URL0, name: '甲', key: KEY }), e = await at(l.id);
   ok('接：连上了就在名册里，只读的亮着', l.tools === 2 && e.tone === 'ok' && e.way === 'mcp' && e.tools.map(t => t.on).join() === 'true,false', e);
