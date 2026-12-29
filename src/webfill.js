@@ -132,7 +132,7 @@ function make(d) {
   const near = async id => (await d.pull?.(id).catch(e => e.message)) || '';
   const red = id => far.xhsDir(d.media(id));
   const waiting = name => all().map(x => x.work).filter(w => w.status !== 'done' && editorial.isPiece(w) && passed(w) && !projects.sentOn(w).includes(name));
-  const words = at => wordsOf(fs.readFileSync(path.join(at, '文字.txt'), 'utf8')), cardsIn = at => fs.readdirSync(at).filter(f => /\.(jpe?g|png|webp)$/i.test(f)).sort();
+  const words = at => wordsOf(fs.readFileSync(path.join(at, '文字.txt'), 'utf8')), cardsIn = far.cardsOf;
   const X = { zh: ['中文', 'X'], en: ['英文', 'X 英文版'] };
   /** X 的一篇：封面排第一，后面照稿子的顺序，每张写着放在哪句话后面 */
   const xPart = (w, lang) => {
@@ -163,6 +163,11 @@ function make(d) {
       return Promise.all(l.map(async w => { try { lay(w, site); const why = await near(w.id), x = lay(w, site); return { id: w.id, title: x.title, pics: x.images.length, bad: x.bad.length, ...(x.bad.length && why ? { why } : {}) }; } catch (e) { return { id: w.id, title: w.title, no: e.message }; } })); },
     piece: ({ id, site }) => { const w = find(String(id)), x = lay(w, siteOf(site)), prev = prevOf(w, site, all().map(y => y.work)); return { ...x, images: x.images.map(({ what, at }) => ({ what, at })), todo: [...(site === 'wechat' && onSite(w) ? [{ k: '原文链接', v: [onSite(w).url] }] : []), ...(site === 'heybox' && x.cards.length ? [{ k: '游戏卡片', v: x.cards }] : []), ...todoOf(d.rules(), site, x.title, prev, wordOf(w.title))], set: setOf(d.rules(), site) }; },
     pic: ({ id, site, n }) => { const g = lay(find(String(id)), siteOf(site)).images[Number(n)]; if (!g) throw new Error('没有这张图'); return { name: path.basename(g.file), url: readerDoc.readPic(g.file) }; },
+    /** B站：标题、简介、标签、封面。视频不经过插件 */
+    film: a => d.film(String(a.platform || '')),
+    filmPic: ({ id, platform, n }) => { const f = d.film(String(platform || ''), String(id)).files[Number(n)]; if (!f) throw new Error('没有这张图'); return { name: path.basename(f), url: readerDoc.readPic(f) }; },
+    /** 素材盘弹出来，停在这个平台：视频平台不写 id，就开最近备好的那条 */
+    kit: ({ id, platform }) => d.kit(String(platform || ''), id && String(id)),
     folder: async ({ id }) => { await near(find(String(id)).id); d.show(d.media(find(String(id)).id)); return true; },
   };
   return ops;

@@ -73,6 +73,7 @@ h2, .big, #count, .say textarea { font-family: "Segoe UI Variable Display", "Not
 .page .text { flex: 1; min-height: 0; width: 348px; padding: 20px 2px; overflow: auto; scrollbar-width: none; user-select: text; cursor: text; font-size: 15px; line-height: 1.75; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; mask: linear-gradient(transparent, #000 24px calc(100% - 24px), transparent); }
 .page .text:not(.talk) { align-content: safe center; }
 .page .text b { font-weight: 600; color: var(--ink); } .page .text code { font: 13px/1.5 "Cascadia Mono", Consolas, monospace; background: var(--fill); padding: 1px 6px; border-radius: 6px; }
+.acts button { white-space: nowrap; } .acts:has(> :nth-child(4)) { gap: 6px; } .acts:has(> :nth-child(4)) button { height: 36px; padding: 0 14px; font-size: 14px; }   /* 四个钮也排得下一行 */
 .page .acts { flex: none; margin: 4px 0 0; } .page .acts button { height: 36px; padding: 0 18px; font-size: 14px; }
 .ask { flex: none; position: relative; margin-top: 10px; } .ask input { width: 248px; height: 42px; border: 0; border-radius: 21px; padding: 0 46px 0 19px; font: inherit; color: var(--ink); background: var(--fill); outline: none; transition: background .15s; } .ask input:focus { background: var(--fill-hot); }
 .ask button { position: absolute; right: 5px; top: 5px; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; color: #000; background: #fff; transition: opacity .15s, scale .4s var(--spring); } .ask input:placeholder-shown + button { opacity: 0; scale: .4; pointer-events: none; }

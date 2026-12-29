@@ -161,6 +161,8 @@ contextBridge.exposeInMainWorld('mass', {
   reply: (id, runId, answer) => ipcRenderer.invoke('inbox:reply', id, runId, answer),
   orb: (op, a) => ipcRenderer.invoke('orb', op, a),   // 桌面上的球（orb/window.js）
   reader: (op, a) => ipcRenderer.invoke('reader', op, a),   // 桌面上读长文的那一块（reader/window.js）
+  tray: (op, a) => ipcRenderer.invoke('tray', op, a),   // 素材盘：按住往网页里拖（tray/window.js）
+  onTray: fn => ipcRenderer.on('tray', (_e, data) => fn(data)),
   onReader: fn => ipcRenderer.on('reader', (_e, data) => fn(data)),
   big: (op, a) => ipcRenderer.invoke('big', op, a),   // 大窗口那块黑板（bigwin.js）
   onOrb: fn => ipcRenderer.on('orb', (_e, data) => fn(data)),

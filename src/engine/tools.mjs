@@ -11,6 +11,7 @@ import steamstats from '../steamstats.js';
 import mcpout from '../mcpout.js';
 import monid from '../monid.js';
 import video from '../video.js';
+import videokit from '../videokit.js';
 import workops from '../workops.js';
 import room from '../room.js';
 
@@ -146,6 +147,9 @@ export const socialTools = read => (read ? [{ def: { name: 'social_read', descri
 // 传文件到用户的另一台电脑：两台走局域网直接传（src/transfer.js）；有别的电脑能收时才有（hooks.sendFile）
 export const sendTools = run => (run ? [{ def: { name: 'send_file', description: '把这台电脑上的一个文件直接传到用户的另一台电脑（走局域网，视频这类大文件也行），回它在那台的路径。只在那台的人或同事要用时才传；交回里的小文件照旧放交回的文件夹。文件夹先打包成一个文件。', inputSchema: obj({ file: str('文件路径'), to: str('哪台电脑；只有一台别的电脑时不用填') }, ['file']) }, call: a => run(a || {}) }] : []);
 
+// 视频做好了交给用户去发（src/videokit.js）
+export const videoKitTools = run => (run ? [{ def: { name: videokit.TOOL.name, description: videokit.TOOL.description, inputSchema: obj((({ who, ...p }) => p)(videokit.TOOL.inputSchema.properties), ['platforms']) }, call: async a => json(await run(a || {})) }] : []);
+
 // 剪视频：带着「剪一段素材」的 bot 才有（hooks.video），在这台电脑上用 ffmpeg 做，不花钱
 export const videoTools = run => (run ? [{ def: { name: 'video_cut', description: '看和剪视频、音频文件。原文件不动，结果另存；不说存哪就放在原文件旁边。时间都用秒。长视频要几分钟。',
   inputSchema: obj({ action: { type: 'string', enum: Object.keys(video.ACTIONS), description: Object.entries(video.ACTIONS).map(([k, v]) => `${k} ${v}`).join('；') }, file: str('原文件'), out: str('存到哪，不能是已有的文件；可以不填'),
@@ -219,6 +223,7 @@ export function massTools(hooks, mode, onAsk) {
     ...socialTools(hooks.social),
     ...videoTools(hooks.video),
     ...sendTools(hooks.sendFile),
+    ...videoKitTools(hooks.videoKit),
     ...adviceTools(hooks.advice),
   ];
   if (mode === 'run') tools.push({

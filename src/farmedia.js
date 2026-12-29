@@ -13,6 +13,11 @@ function xhsDir(dir) {
   return [...new Set([dir, at && path.dirname(at)])].filter(d => d && fs.existsSync(d)).flatMap(d => fs.readdirSync(d, { withFileTypes: true }).filter(e => e.isDirectory() && /^小红书_/.test(e.name)).map(e => path.join(d, e.name)))
     .filter(d => when(d) && fs.readdirSync(d).some(f => PIC.test(f))).sort((a, b) => when(b) - when(a))[0] || '';
 }
+/** 那一套里的图，按发的顺序：封面最前，尾页、作者卡片最后，中间按编号（「小红书_封面」照名字排会落到 08 后面） */
+function cardsOf(dir) {
+  const at = f => (/封面|cover/i.test(f) ? 0 : /尾页|作者卡片|结尾/.test(f) ? 2 : 1);
+  return fs.readdirSync(dir).filter(f => PIC.test(f)).sort((a, b) => at(a) - at(b) || a.localeCompare(b, 'zh', { numeric: true }));
+}
 /** X 的 5:2 封面，在「封面_<稿名>」文件夹里：X_5x2.png、X英文_5x2.png */
 const covers = dir => (fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory() && /^封面_/.test(e.name)).flatMap(e => fs.readdirSync(path.join(dir, e.name)).filter(f => /^X(英文)?_5x2\.(png|jpe?g)$/i.test(f)).map(f => path.join(dir, e.name, f))) : []);
 /** 有图单的那台：这篇有哪些文件。图单里的路径换成这个文件夹里的相对路径，指到别处的图（作者卡片这些）放进「别处」 */
@@ -65,4 +70,4 @@ async function pull(dir, { peers, ask }) {
   }
   return off && !had ? `${off} 没连上，图可能在那台` : '';
 }
-module.exports = { answer, pull, xhsDir, covers };
+module.exports = { answer, pull, xhsDir, cardsOf, covers };

@@ -29,8 +29,13 @@ async function side(tab, site) {
   chrome.sidePanel.setOptions({ tabId: tab.id, path: page, enabled: true });
   try { await chrome.sidePanel.open({ tabId: tab.id }); } catch { await chrome.windows.create({ url: page, type: 'popup', width: 400, height: 720 }); }
 }
+/** 视频平台：叫 Mass 把素材盘弹出来，停在这个平台；没有等着发的，由 Mass 说。只有 B站再放 bili.js 填字，
+    别家的条款点名不许插件、脚本碰网页（12-29 查的），什么都不放进去 */
+const KIT = [[/^member\.bilibili\.com$/, 'B站'], [/^creator\.douyin\.com$/, '抖音'], [/^channels\.weixin\.qq\.com$/, '视频号'], [/^studio\.youtube\.com$/, 'YouTube'], [/(^|\.)tiktok\.com$/, 'TikTok']];
+const kitOf = url => { try { const h = new URL(url).hostname; return KIT.find(([re]) => re.test(h))?.[1] || ''; } catch { return ''; } };
 async function open(tab) {
-  const site = sideOf(tab.url); if (site) return side(tab, site);
+  const site = sideOf(tab.url), film = kitOf(tab.url); if (site) return side(tab, site);
+  if (film) return ask('kit', { platform: film }).then(() => film === 'B站' && chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['bili.js'] })).then(() => chrome.action?.setBadgeText({ tabId: tab.id, text: '' }), () => chrome.action?.setBadgeText({ tabId: tab.id, text: '×' }));
   try { await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['fill.js'] }); chrome.action?.setBadgeText({ tabId: tab.id, text: '' }); }
   catch { chrome.action?.setBadgeText({ tabId: tab.id, text: '×' }); }   // 新标签页、Chrome 自己的页放不进去
 }

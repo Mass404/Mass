@@ -11,7 +11,7 @@ const rich = (show, html, text, cls) => btn(show, async b => {
 }, cls);
 const main = document.getElementById('main'), say = (t, cls = 'mute') => main.replaceChildren(el('div', cls, t));
 const row = (k, ...v) => v.some(Boolean) && el('div', 'r', el('span', '', k), el('div', '', ...v));
-const top2 = (op, x) => el('div', 'b', btn('打开文件夹', async b => { try { await call(op, { id: x.id }); } catch (e) { b.after(el('div', 'o', e.message)); } }, 'm'), copy('复制路径', x.path));
+const top2 = (op, x) => el('div', 'b', btn('打开文件夹', async b => { try { await call(op, { id: x.id }); } catch (e) { b.after(el('div', 'o', e.message)); } }, 'm'), btn('拖图', async b => { try { await call('kit', { id: x.id, platform: op === 'xhsFolder' ? '小红书' : 'X' }); } catch (e) { b.after(el('div', 'o', e.message)); } }, 'm'), copy('复制路径', x.path));
 
 function xhs(x) {
   if (!x.path) return el('section', '', el('h1', '', x.title), el('div', 'o', x.why || '小红书的图还没做'));

@@ -199,6 +199,11 @@ function render(w) {
   return head.join('\n') + p.text.trim() + '\n';
 }
 
+/** 退回来的那句话说的是封面、配图，还是字：只说图的不算退稿，正文的「通过」还在（12-29：说「封面换一下」，通过被撤了，也没人接） */
+function aboutPics(note) {
+  const t = String(note || ''); if (!/封面|头图|配图|插图|图片|截图|图注|这张图|那张图|第\s*[\d一二三四五六七八九十]+\s*张/.test(t) || /标题|正文|文字|文案|开头|结尾|段落|这一段|那一段|句子|字数|重写|改写/.test(t)) return '';
+  return /封面|头图/.test(t) ? 'cover' : 'pics';
+}
 /** 本机的素材目录（不同步、不进仓库） */
 const mediaDir = (localDir, workId) => path.join(localDir, 'editorial-media', String(workId).replace(/[^\w-]/g, ''));
 
@@ -226,6 +231,10 @@ function finished(w, planned = []) {
   return last?.kind === '动手';
 }
 
+/** 成片就放在这个文件夹里的（视频单里写着它）：发完了也留着，清掉就没有第二份了 */
+function keepsFilm(dir) {
+  try { return Object.values(JSON.parse(fs.readFileSync(path.join(dir, '视频单.json'), 'utf8')).platforms).some(p => { const r = path.relative(dir, p.video); return r && !r.startsWith('..') && !path.isAbsolute(r); }); } catch { return false; }
+}
 const GRACE = 10 * 60e3;   // 点错了还来得及重开
 /** 清掉本机里已经做完的稿子的素材。只认用户自己点的完成，和各处都发完后 Mass 自动收的尾（ref.auto）：bot、外部 agent 标的不算。查不到是哪件事的、正有人做的不动。返回清了哪几件 */
 function sweep(localDir, { works, busy = () => false, now = Date.now() }) {
@@ -239,6 +248,7 @@ function sweep(localDir, { works, busy = () => false, now = Date.now() }) {
     if (!w || w.status !== 'done' || busy(w.id)) continue;
     const end = [...w.events].reverse().find(e => e.kind === '完成');
     if (!(end?.who === '你' || end?.ref?.auto) || !(now - Date.parse(end.at) >= GRACE)) continue;
+    if (keepsFilm(path.join(root, name))) continue;
     fs.rmSync(path.join(root, name), { recursive: true, force: true });
     gone.push(w.id);
   }
@@ -285,4 +295,4 @@ async function archive({ dir, transport, works, device = '' }) {
   throw new Error('推不上去：另一台一直在推，过会儿再试');
 }
 
-module.exports = { REPO, isPiece, pieceOf, waitsFor, fileOf, render, mediaDir, unsent, finished, sweep, archive, safe, split, join, outlineOf, withTitle, draftIn, draftOf, keepTitle, TITLE_MAX, longTitle, titlesFor, badSubmit, plan, rewritePrompt, parseSections, applyPlan, titlesPrompt, parseTitles, outlinePrompt, parseOutline, versionsOf, draftOutline };
+module.exports = { REPO, isPiece, pieceOf, waitsFor, fileOf, render, mediaDir, aboutPics, unsent, finished, sweep, archive, safe, split, join, outlineOf, withTitle, draftIn, draftOf, keepTitle, TITLE_MAX, longTitle, titlesFor, badSubmit, plan, rewritePrompt, parseSections, applyPlan, titlesPrompt, parseTitles, outlinePrompt, parseOutline, versionsOf, draftOutline };

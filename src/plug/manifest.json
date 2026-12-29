@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Mass 填稿子",
-  "description": "把 Mass 里通过了的稿子和图填进你正开着的公众号（文章、贴图）、小黑盒写文章页；在小红书、X 只在边栏里给素材，不碰网页。只在你点它的时候动手，不发布。",
+  "description": "把 Mass 里通过了的稿子和图填进你正开着的公众号（文章、贴图）、小黑盒写文章页；B站投稿页填标题、简介、标签、封面；在小红书、X 只在边栏里给素材，在抖音、视频号、YouTube、TikTok 只叫 Mass 弹出素材盘，都不碰网页。只在你点它的时候动手，不发布。",
   "version": "0.0.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA43iCWZykPfFBMuV2gBkmc+1J38+2hMtus1xmUysFiFAKvvLptkpNK62/eEX0qssuaafFlOm/m+m6yCoh+8/PD8LpfWR1huG2bC4udTzjI+etkGWos8nENNrrryTkQXusgxKzZjyJR5Oe/UZPlM/urT+6Ok8ngZTw/e75r92FQLitStkUXBDo5PHl9LE3mjMh1CbxAXW4YEJky3boz97xM73Ybi1eiPHSCoubjazyr4GljvwwYa2glI6Dj2xDvFn/UOV8nkRVLgMHrk94eShruRuaB0t50MGTYjmFVbqrHfz2EOST0YG+ffR9sARr+LWFQFrKKrN0RACyqwsVgOIgAQIDAQAB",
   "minimum_chrome_version": "116",

@@ -132,6 +132,7 @@ const envKeys = require('./secretenv').take(process.env);
 if (!app.requestSingleInstanceLock()) app.exit(0);
 
 let win = null;
+let kitTray = null;   // 素材盘（tray/）
 let reader = null;   // 桌面上读长文的那一块（reader/）
 let orb = null, bigTo = null;   // 桌面上的球；大窗口开出来要直接去哪
 let engine = null;
@@ -704,7 +705,7 @@ function chatView(session, imageDir = '') {
 /** 告诉页面：大窗口和桌面上的球各一份 */
 function toPages(body) {
   if (win && !win.isDestroyed()) win.webContents.send('chat:event', body);
-  orb?.tell(body); if (reader && !['delta', 'tool', 'text', 'thinking'].includes(body?.type)) reader.changed();
+  orb?.tell(body); if (reader && !['delta', 'tool', 'text', 'thinking'].includes(body?.type)) { reader.changed(); kitTray?.changed(); }
 }
 function send(botId, event) {
   toPages({ botId, ...event });
@@ -821,6 +822,7 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
       if (no) throw new Error(no.reason);
       return sendFile({ ...a, file: f }, bot().name);
     } } : {}),
+    ...(interns.isFree(bot().model) ? {} : { videoKit: a => addVideoKit(a, bot().name) }),
     // 助理在对话里派活：放到后台就回来，不占着对话；别的照旧等它做完
     askBot: async (name, task, work, more = {}) => {
       const to = !by.run && bot().lead ? hands.find(store.list(dataDir()), name) : null;
@@ -2504,9 +2506,17 @@ handle('pieces:approve', approvePiece);
 const rejectPiece = (projectId, workId, note) => {
   const w = edWork(projectId, workId), text = String(note || '').trim();
   if (!text) throw new Error('写一句要怎么改');
-  projects.log(dataDir(), projectId, w.id, { who: '你', kind: '返工', text, ref: { approved: '' } });
-  const by = editorial.pieceOf(w).writer, bot = hands.find(store.list(dataDir()), by);
-  if (!bot) return { sent: '' };
+  const pic = editorial.aboutPics(text), all = store.list(dataDir()), subs = (w.events || []).filter(e => e.kind === '提交').map(e => e.who).reverse();
+  projects.log(dataDir(), projectId, w.id, { who: '你', kind: pic ? '备注' : '返工', text, ...(pic ? {} : { ref: { approved: '' } }) });
+  if (pic) {
+    const bot = hands.find(all, pic === 'cover' ? '画图' : '配图排版'); if (!bot) return { sent: '', why: '没有能画图的' };
+    const task = pic === 'cover' ? `「${w.title}」的封面，用户看了说：${text}\n\n先看现在的封面和稿子讲什么，想好新的再画，不要在旧图上凑合。每个平台的封面都换，文件名和尺寸不变，放回原来的位置；旧的挪到「_旧封面」里留着。别的文件夹里拷过去的封面也一起换。正文和别的配图不动。`
+      : `「${w.title}」的配图，用户看了说：${text}\n\n只改用户说的那几张，图单跟着更新，正文不动。`;
+    try { dispatchTask(bot, { task, who: '你', first: `${pic === 'cover' ? '换封面' : '改配图'}：${text.slice(0, 30)}`, title: `${pic === 'cover' ? '换封面' : '改配图'}：${w.title}`.slice(0, 40), workFor: () => ({ project: projectId, id: w.id }) }); return { sent: bot.name }; } catch (e) { return { sent: '', why: e.message }; }
+  }
+  // 最后一版可能是用户自己换的标题、外部 agent 交的：往前找真正写它的 bot，都不是就交给写文字的
+  const bot = subs.map(n => n !== '你' && hands.find(all, n)).find(Boolean) || hands.find(all, '写文字');
+  if (!bot) return { sent: '', why: '没有写稿的' };
   try {
     dispatchTask(bot, { task: `「${w.title}」用户打回了，按这句改一版：${text}\n\n只改用户说的地方，别的保持原样。改好用 work_log 记 kind=提交，正文是整篇新稿。`, who: '你', first: `按意见改稿：${text.slice(0, 30)}`, title: `改稿：${w.title}`.slice(0, 40), workFor: () => ({ project: projectId, id: w.id }) });
     return { sent: bot.name };
@@ -2715,7 +2725,7 @@ function readerView(ask) {
       const pics = readerDoc.picsIn(edMedia(w.id)), you = p.stage === '待你审'; if (p.approved && !pics.at.size) nearPics(w.id);
       const busy = /标题/.test(edBusy.get(w.id) || '') ? '' : edBusy.get(w.id) || '';
       return { id: `w:${w.id}`, name: !busy && w.status !== 'done', max: editorial.TITLE_MAX, project: f.project.id, work: w.id, hash: p.hash, title: title || w.title, stage: p.stage, sub: [`第 ${p.version} 版`, busy].filter(Boolean).join('　'), you, ask: ['待你审', '已通过'].includes(p.stage) && !busy ? '哪里要改' : '',
-        acts: busy ? [] : you ? [{ op: 'ok', t: '通过' }] : [...(p.stage === '已通过' && !pics.at.size && !website.onSite(w) ? [{ op: 'dress', t: '去配图' }] : []), ...siteActs(w, p, pics)], tabs: readerDoc.pieceTexts(w, p.text).map(t => ({ name: t.name, ...readerDoc.build(t.text, { pics: { ...pics, card: ['作者卡片.png', ...(t.name === 'English' ? ['作者卡片_英文.png'] : [])].map(n => path.join(dataDir(), 'brand', 'assets', n)).reverse().find(f => fs.existsSync(f)) } }) })) };
+        acts: busy ? [] : you ? [{ op: 'ok', t: '通过' }] : [...(p.stage === '已通过' && !pics.at.size && !website.onSite(w) ? [{ op: 'dress', t: '去配图' }] : []), ...siteActs(w, p, pics), ...(p.approved && kitOf(w).length ? [{ op: 'kit', t: '素材' }] : [])], tabs: readerDoc.pieceTexts(w, p.text).map(t => ({ name: t.name, ...readerDoc.build(t.text, { pics: { ...pics, card: ['作者卡片.png', ...(t.name === 'English' ? ['作者卡片_英文.png'] : [])].map(n => path.join(dataDir(), 'brand', 'assets', n)).reverse().find(f => fs.existsSync(f)) } }) })) };
     }
   }
   if (!text.trim()) throw new Error('这里没有字');
@@ -2745,11 +2755,55 @@ function readerDo({ op, hash, text, tab, given, last, hint }) {
   }
   if (op === 'site') { toSite(v.project, v.work); return '在发了，网站上看得到了再告诉你'; }
   if (op === 'look' && v.acts.some(a => a.op === 'look')) { require('electron').shell.openExternal(website.onSite(edWork(v.project, v.work)).url); return ''; }
+  if (op === 'kit') return openKit(v.work).then(() => '');
   if (op === 'dress') return `交给${pieceToEditor(v.project, v.work)}了`;
   if (op === 'back') { const r = rejectPiece(v.project, v.work, text); send('', { type: 'projects' }); return r.sent ? `交给${r.sent}改了` : `记下了${r.why ? `，还没派出去：${r.why}` : ''}`; }
   throw new Error('没有这个操作');
 }
 reader = require('./reader/window').make({ preload: path.join(__dirname, 'preload.js'), file: path.join(app.getPath('userData'), 'reader.json'), circle: () => orb?.circle() || null, read: readerView, picture: readerPic });
+// 素材盘：封面、配图、视频按住就能拖进网页，字点一下就复制（12-29 用户：不想自己开文件夹拖）
+const kit = require('./kit'), videoKit = require('./videokit');
+const kitOf = w => { try { return kit.groupsOf(w, { dir: edMedia(w.id), card: path.join(dataDir(), 'brand', 'assets', '作者卡片.png'), rules: readJson(path.join(dataDir(), 'gear', 'dress-article', '发布规则.json'), {}) }); } catch { return []; } };
+const kitHome = w => (w.events || []).findLast(e => e.ref?.kit)?.ref.kit;   // 视频留在做它的那台电脑上
+function trayView({ work }) {
+  const w = projects.find(dataDir(), String(work)).work, groups = kitOf(w), at = kitHome(w);
+  return { id: w.id, title: editorial.isPiece(w) ? editorial.split(editorial.pieceOf(w).text).title || w.title : w.title, groups, why: at && at !== device().id ? `素材在 ${deviceText(at)} 上` : '' };
+}
+kitTray = require('./tray/window').make({ preload: path.join(__dirname, 'preload.js'), file: path.join(app.getPath('userData'), 'tray.json'), circle: () => orb?.circle() || null, read: trayView });
+const clipsFor = platform => projects.projects(dataDir()).flatMap(p => projects.works(dataDir(), p.id)).filter(w => w.status !== 'done' && kitHome(w) && projects.readyOn(w).includes(platform)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+/** 素材盘开着的那条先算；files 是完整路径，只在 Mass 里用 */
+function filmFor(platform, id) {
+  const l = clipsFor(platform), w = l.find(x => x.id === (id || kitTray.asked().work)) || (!id && l[0]), p = w && videoKit.read(edMedia(w.id))?.platforms[platform]; if (!p) throw new Error(`没有等着发的 ${platform} 视频`);
+  const v = { id: w.id, platform, title: p.title, text: p.text, tags: p.tags, covers: p.covers.map(c => c.what) }; Object.defineProperty(v, 'files', { value: p.covers.map(c => c.file) }); return v;
+}
+/** 插件在发布页上点的：开最近备好、这个平台还没发的那一条 */
+async function kitFor(platform, id) {
+  const l = id ? [id] : clipsFor(platform).map(w => w.id);
+  if (!l.length) { notifyUser(`没有等着发的 ${platform} 视频`, '', () => {}); throw new Error('没有等着发的'); }
+  try { await openKit(l[0], platform); } catch (e) { if (!id) notifyUser('素材盘没打开', e.message, () => {}); throw e; } return true;
+}
+async function openKit(work, tab) {
+  let why = ''; if (!trayView({ work }).groups.length) why = await pullMedia(String(work)).catch(e => e.message) || '';
+  try { kitTray.open({ work: String(work), tab }); } catch (e) { throw new Error(why || e.message); }
+}
+/** 用户在素材盘上点了「发好了」。各处都发完就自动收尾 */
+function kitSent(name) {
+  const f = projects.find(dataDir(), kitTray.asked().work), w = f.work; if (!kitOf(w).some(g => g.name === name)) return false;
+  projects.log(dataDir(), f.project.id, w.id, { who: '你', kind: '动手', text: `${name} 发出去了，链接还没记`, ref: { platform: name, sent: true } });
+  wrapSent([{ project: f.project.id, work: projects.find(dataDir(), w.id).work }]); send('', { type: 'projects' }); return true;
+}
+handle('tray', (op, a = {}) => (op === 'open' ? openKit(a.work).then(() => true) : op === 'sent' ? kitSent(String(a.g)) : kitTray.act(op, a)));
+/** 做视频的把发布要的东西交上来（bot、外部 agent 共用） */
+function addVideoKit({ work, title, platforms }, who) {
+  const made = videoKit.check({ platforms }), name = String(title || '').trim(); if (!work && !name) throw new Error('写 title（这件事叫什么），或者 work');
+  const f = work ? projects.find(dataDir(), String(work)) : null; if (f?.work.status === 'done') throw new Error('这件事已经收掉了，不写 work，用 title 开一件新的');
+  const at = f ? { project: f.project.id, id: f.work.id } : (r => ({ project: r.projectId, id: r.id }))(workOps.start({ project: edProject().id, title: name, who, steps: [{ text: '发出去', who: '你' }] }));
+  const sent = projects.sentOn(projects.find(dataDir(), at.id).work), names = Object.keys(made.platforms).filter(n => !sent.includes(n));
+  videoKit.save(edMedia(at.id), made);
+  names.forEach((platform, i) => projects.log(dataDir(), at.project, at.id, { who, kind: '动手', text: `${platform} 的视频和封面备好了`, ref: { platform, ready: true, ...(i ? {} : { kit: device().id }) } }));
+  notifyChanged(''); send('', { type: 'projects' });
+  return { work: at.id, platforms: names, note: '用户在 Mass 里看得到了，由他自己发' };
+}
 handle('reader', (op, a) => (op === 'open' ? (reader.open(a || {}), true) : op === 'do' ? readerDo(a || {}) : reader.act(op, a)));
 /** 没法确认发没发的那处，用户看过以后说一声 */
 handle('pieces:sure', (projectId, workId, platform, sent) => {
@@ -2845,7 +2899,7 @@ function nowData() {
     for (const w of projects.works(d, p.id)) {
       const events = w.events || [];
       const base = { projectId: p.id, projectName: p.name, id: w.id, title: w.title };
-      if (w.status !== 'done') { const s = nowStep(w, alive), on = editorial.waitsFor(w, s?.state); open.push({ ...base, ...on, draft: editorial.isPiece(w), site: editorial.isPiece(w) && !edBusy.has(w.id) && siteActs(w, editorial.pieceOf(w), readerDoc.picsIn(edMedia(w.id))).find(a => a.op === 'site')?.t || '', lastEventAt: events[events.length - 1]?.at || w.updatedAt, idle: !on.piece && steps.idle(w), s }); continue; }
+      if (w.status !== 'done') { const s = nowStep(w, alive), on = editorial.waitsFor(w, s?.state); open.push({ ...base, ...on, draft: editorial.isPiece(w), site: editorial.isPiece(w) && !edBusy.has(w.id) && siteActs(w, editorial.pieceOf(w), readerDoc.picsIn(edMedia(w.id))).find(a => a.op === 'site')?.t || '', kit: !!kitHome(w) && projects.readyOn(w).length > 0 || editorial.isPiece(w) && editorial.pieceOf(w).approved && kitOf(w).length > 0, lastEventAt: events[events.length - 1]?.at || w.updatedAt, idle: !on.piece && steps.idle(w), s }); continue; }
       const fin = events.findLast(e => e.kind === '完成');
       if (!isToday(fin?.at)) continue;
       const back = events.filter(e => e.kind === '交回');
@@ -3974,6 +4028,7 @@ const mcpApi = {
   steamKeys: ({ who, ...a }) => relAct(steamkeys, a, String(who || '').trim().replace(/^你$/, '') || '外部 agent'),
   releaseAdvice: ({ who, ...a }) => relAct(advice, a, String(who || '').trim().replace(/^你$/, '') || '外部 agent'),
   contacts: ({ who, ...a }) => relAct(contacts, a, String(who || '').trim().replace(/^你$/, '') || '外部 agent'),
+  videoKit: a => addVideoKit(a, String(a.who || '').trim().replace(/^你$/, '') || '外部 agent'),
   sendFile: a => { if (!path.isAbsolute(String(a.file || ''))) throw new Error('file 要写完整路径'); return sendFile(a, '外部 agent'); },
   planOn: () => plans.on(),
   entryOn: () => entryBook.on(),
@@ -4012,6 +4067,7 @@ const plugOps = webfill.make({
   version: app.getVersion(), media: edMedia, pull: pullMedia, show: p => { fs.mkdirSync(p, { recursive: true }); reveal(p); },
   works: () => projects.projects(dataDir()).flatMap(p => projects.works(dataDir(), p.id).map(work => ({ project: p.id, work }))),
   card: () => path.join(dataDir(), 'brand', 'assets', '作者卡片.png'), rules: () => readJson(path.join(dataDir(), 'gear', 'dress-article', '发布规则.json'), {}),
+  kit: (platform, id) => kitFor(platform, id), film: filmFor,
   seen: version => { fs.writeFileSync(path.join(app.getPath('userData'), 'plug.json'), JSON.stringify({ version, at: new Date().toISOString() })); send('', { type: 'toolbox' }); },
 });
 function plugSide(port) {
