@@ -63,6 +63,8 @@ function make({ preload, file, circle = () => null, read, picture, electron = re
   };
   return {
     open, isOpen: alive, asked: () => what || {},
+    /** 正看着这一篇时，在窗口里说一声 */
+    say: (work, text) => { if (now?.work === work) tell({ type: 'say', text }); },
     changed: () => { if (!alive()) return; clearTimeout(later); later = setTimeout(again, 700); later.unref?.(); },
     act: (op, a) => { if (!Object.hasOwn(ops, op) || !alive()) throw new Error('没有这个操作'); return ops[op](a || {}); },
   };

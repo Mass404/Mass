@@ -7,7 +7,7 @@
   let D = null, name = null, tab = 0, quote = '', shut = false, turn = 0, shown = '';
   const spots = new Map();   // 每一篇看到哪了
 
-  let hush = 0; function toast(t) { const n = $('#toast'); n.textContent = t; n.classList.add('on'); clearTimeout(hush); hush = setTimeout(() => n.classList.remove('on'), 2600); }
+  let hush = 0; function toast(t, stay = 2600) { const n = $('#toast'); n.textContent = t; n.classList.add('on'); clearTimeout(hush); hush = setTimeout(() => n.classList.remove('on'), stay); }
   const tryIt = fn => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message); } };
 
   // ---------------------------------------------------------------- 画
@@ -66,7 +66,7 @@
   // ---------------------------------------------------------------- 稿子：通过，或者说哪里要改；选中一段再写就是说那一段
   function foot() {
     const f = $('#foot'), typed = f.querySelector('textarea')?.value || ''; f.hidden = !D.acts?.length; body.classList.toggle('has-foot', !f.hidden); if (f.hidden) return f.replaceChildren();
-    const kids = D.acts.map(a => { const b = make('button', '', a.t); b.type = 'button'; b.onclick = tryIt(async () => { b.disabled = true; try { toast(await act('do', { op: a.op, hash: D.hash })); await again(); } finally { b.disabled = false; } }); return b; });
+    const kids = D.acts.map(a => { const b = make('button', '', a.t); b.type = 'button'; b.onclick = tryIt(async () => { b.disabled = true; try { const said = await act('do', { op: a.op, hash: D.hash }); if (said) toast(said); await again(); } finally { b.disabled = false; } }); return b; });
     if (D.ask) {
       const box = make('div', 'ask'), q = make('q'), i = make('textarea'), go = make('button'); q.hidden = true; go.type = 'submit'; go.setAttribute('aria-label', '发'); go.append(make('i', 'ico', '\uE74A')); i.rows = 1; i.placeholder = D.ask; i.value = typed;
       const grow = () => { i.style.height = '44px'; i.style.height = `${Math.min(140, i.scrollHeight)}px`; }; i.addEventListener('input', grow); if (typed) requestAnimationFrame(grow);
@@ -99,7 +99,7 @@
   const board = window.Slab(act);
   async function close() { if (shut) return; shut = true; spots.set(key(), text.scrollTop); await board.fold(); act('close').catch(() => {}); }
   async function again() { const v = await act('get'), same = D && v.id === D.id; if (D && !same) spots.set(key(), text.scrollTop); D = v; if (!same) { tab = 0; name = null; } draw(same); }
-  api.onReader(e => { if (e.type === 'doc') again().catch(x => toast(x.message)); });
+  api.onReader(e => { if (e.type === 'say') toast(e.text, 7000); if (e.type === 'doc') again().catch(x => toast(x.message)); });
   again().then(() => board.rise(D.from)).catch(e => { body.classList.add('shown', 'open'); art.textContent = e.message; act('ready').catch(() => {}); });
   window.Reader = { close, again, get D() { return D; } };
 })();

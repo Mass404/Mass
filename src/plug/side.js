@@ -33,7 +33,7 @@ function x(p) {
   const show = k => {
     const v = p.parts[k]; [...tabs.children].forEach((t, i) => t.classList.toggle('on', i === k));
     if (v.no) return body.replaceChildren(el('div', 'o', v.no));
-    body.replaceChildren(...[...v.bad.map(t => el('div', 'o', t)), row('标题', copy(v.title, v.title, 'c')), row('正文', rich('复制正文', v.html, v.text, 'c')), v.prev && row('上一期', copy(v.prev.url, v.prev.url, 'c')), row('短推', v.tweet && copy(v.tweet.replace(/\s+/g, ' '), v.tweet, 'c')), el('div', 'l', ...v.images.map(g => pic(p.id, v.lang, g)))].filter(Boolean));
+    body.replaceChildren(...[...v.bad.map(t => el('div', 'o', t)), row('标题', copy(v.title, v.title, 'c')), row('正文', rich('复制正文', v.html, v.text, 'c')), v.home && row('网站', copy(v.home, v.home, 'c')), v.prev && row('上一期', copy(v.prev.url, v.prev.url, 'c')), row('短推', v.tweet && copy(v.tweet.replace(/\s+/g, ' '), v.tweet, 'c')), el('div', 'l', ...v.images.map(g => pic(p.id, v.lang, g)))].filter(Boolean));
   };
   tabs.append(...p.parts.map((v, i) => btn(v.name, () => show(i)))); show(0);
   return el('section', '', el('h1', '', p.title), top2('folder', p), tabs, body);

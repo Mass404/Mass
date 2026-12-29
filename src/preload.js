@@ -140,6 +140,7 @@ contextBridge.exposeInMainWorld('mass', {
   restorePiece: (projectId, workId, n) => ipcRenderer.invoke('pieces:restore', projectId, workId, n),
   pieceOutline: (projectId, workId, topic) => ipcRenderer.invoke('pieces:outline', projectId, workId, topic),
   writePiece: (projectId, workId, cards) => ipcRenderer.invoke('pieces:write', projectId, workId, cards),
+  pieceToSite: (projectId, workId) => ipcRenderer.invoke('pieces:site', projectId, workId),
   pieceToEditor: (projectId, workId) => ipcRenderer.invoke('pieces:toEditor', projectId, workId),
   pieceSure: (projectId, workId, platform, sent) => ipcRenderer.invoke('pieces:sure', projectId, workId, platform, sent),
   workLeft: workId => ipcRenderer.invoke('works:left', workId),

@@ -7,7 +7,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const editorial = require('./editorial');
 const projects = require('./projects');
-const readerDoc = require('./reader/doc');
+const readerDoc = require('./reader/doc'), { onSite } = require('./website');
 const far = require('./farmedia');
 
 const FROM = path.join(__dirname, 'plug');
@@ -151,7 +151,7 @@ function make(d) {
     // X 也一样：它不许用脚本操作网页，只把要贴的备齐
     x: async () => Promise.all([...new Map(['X', 'X 英文版'].flatMap(waiting).map(w => [w.id, w])).values()].map(async w => {
       await near(w.id); const tw = tweetsOf(w), works = all().map(y => y.work);
-      return { id: w.id, title: w.title, path: d.media(w.id), parts: Object.keys(X).map(lang => { try { const { title, html, text, images, bad } = xPart(w, lang); return { lang, name: X[lang][0], title, html, text, bad, tweet: tw[lang], prev: prevOf(w, X[lang][1], works), images: images.map((g, n) => ({ n, what: g.what, at: g.at, name: path.basename(g.file) })) }; } catch (e) { return { lang, name: X[lang][0], no: e.message }; } }) };
+      return { id: w.id, title: w.title, path: d.media(w.id), parts: Object.keys(X).map(lang => { try { const { title, html, text, images, bad } = xPart(w, lang); return { lang, name: X[lang][0], title, html, text, bad, tweet: tw[lang], home: onSite(w)?.url && `${onSite(w).url}${lang === 'en' ? '/en' : ''}`, prev: prevOf(w, X[lang][1], works), images: images.map((g, n) => ({ n, what: g.what, at: g.at, name: path.basename(g.file) })) }; } catch (e) { return { lang, name: X[lang][0], no: e.message }; } }) };
     })),
     xPic: ({ id, lang, n }) => { if (!X[lang]) throw new Error('没有这一篇'); const g = xPart(find(String(id)), lang).images[Number(n)]; if (!g) throw new Error('没有这张图'); return { url: readerDoc.readPic(g.file) }; },
     // 公众号贴图：图和字用小红书那一套；标题就是稿子的；以前的长标题放不下，用小红书的
@@ -161,7 +161,7 @@ function make(d) {
     hello: ({ version }) => { d.seen?.(String(version || '').slice(0, 20)); return { version: d.version }; },
     list: async ({ site }) => { siteOf(site); const l = all().map(x => x.work).filter(w => w.status !== 'done' && editorial.isPiece(w) && passed(w) && !projects.sentOn(w).includes(SITES[site]));
       return Promise.all(l.map(async w => { try { lay(w, site); const why = await near(w.id), x = lay(w, site); return { id: w.id, title: x.title, pics: x.images.length, bad: x.bad.length, ...(x.bad.length && why ? { why } : {}) }; } catch (e) { return { id: w.id, title: w.title, no: e.message }; } })); },
-    piece: ({ id, site }) => { const w = find(String(id)), x = lay(w, siteOf(site)), prev = prevOf(w, site, all().map(y => y.work)); return { ...x, images: x.images.map(({ what, at }) => ({ what, at })), todo: [...(site === 'heybox' && x.cards.length ? [{ k: '游戏卡片', v: x.cards }] : []), ...todoOf(d.rules(), site, x.title, prev, wordOf(w.title))], set: setOf(d.rules(), site) }; },
+    piece: ({ id, site }) => { const w = find(String(id)), x = lay(w, siteOf(site)), prev = prevOf(w, site, all().map(y => y.work)); return { ...x, images: x.images.map(({ what, at }) => ({ what, at })), todo: [...(site === 'wechat' && onSite(w) ? [{ k: '原文链接', v: [onSite(w).url] }] : []), ...(site === 'heybox' && x.cards.length ? [{ k: '游戏卡片', v: x.cards }] : []), ...todoOf(d.rules(), site, x.title, prev, wordOf(w.title))], set: setOf(d.rules(), site) }; },
     pic: ({ id, site, n }) => { const g = lay(find(String(id)), siteOf(site)).images[Number(n)]; if (!g) throw new Error('没有这张图'); return { name: path.basename(g.file), url: readerDoc.readPic(g.file) }; },
     folder: async ({ id }) => { await near(find(String(id)).id); d.show(d.media(find(String(id)).id)); return true; },
   };

@@ -10,6 +10,8 @@ const projects = require('./projects');
 
 const REPO = 'MassEditorial';
 
+/** 自己的网站：放上去只是第一站，别的平台还没发，不算已发布 */
+const SITE = '网站';
 /** 一件事是不是稿件：有提交过正文 */
 const isPiece = w => (w.events || []).some(e => e.kind === '提交' && e.ref?.hash && !e.ref?.action);
 
@@ -25,7 +27,7 @@ function pieceOf(w) {
   }
   const rejected = !st.approved && (w.events || []).slice((w.events || []).indexOf(last) + 1).some(e => e.who === '你' && e.kind === '返工');
   const cleaned = (w.events || []).some(e => e.who === '你' && e.ref?.cleaned);
-  const stage = !last ? '' : links.length ? '已发布' : st.approved ? '已通过' : rejected ? '打回了' : '待你审';
+  const stage = !last ? '' : links.some(l => l.platform !== SITE) ? '已发布' : st.approved ? '已通过' : rejected ? '打回了' : '待你审';
   // 用户自己改过标题、句子的那版记在「你」名下，打回时还是找写稿的人
   const writer = [...subs].reverse().find(e => e.who !== '你')?.who || '';
   return { text: last?.text || '', by: last?.who || '', writer, hash: last?.ref.hash || '', version: subs.length, at: last?.at || '', approved: st.approved, stage, links, unsure: st.unsure, cleaned };
@@ -217,10 +219,10 @@ const NAMED = { 小黑盒: /小黑盒/, 公众号: /公众号/, 小红书: /小�
  * 最后一次发出去之后又派了活、又重开过的，是还有别的事，不收。
  */
 function finished(w, planned = []) {
-  const ev = w.events || [], sent = projects.sentOn(w);
+  const ev = w.events || [], sent = projects.sentOn(w).filter(p => p !== SITE);
   if (w.status === 'done' || !sent.length || projects.readyOn(w).length || projects.doubts(w).length || unsent(w, planned).length) return false;
   if (Object.entries(NAMED).some(([p, re]) => re.test(w.title || '') && !sent.includes(p))) return false;
-  const last = [...ev].reverse().find(e => e.kind === '动手' && e.ref?.platform && (e.ref.url || e.ref.sent) || ['派活', '问'].includes(e.kind) || (e.kind === '备注' && e.text === '重开'));
+  const last = [...ev].reverse().find(e => e.kind === '动手' && e.ref?.platform && e.ref.platform !== SITE && (e.ref.url || e.ref.sent) || ['派活', '问'].includes(e.kind) || (e.kind === '备注' && e.text === '重开'));
   return last?.kind === '动手';
 }
 

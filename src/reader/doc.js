@@ -85,4 +85,4 @@ function readPic(file) {
 }
 function dataUrl(b) { const k = kindOf(b); if (!k) throw new Error('这不是图片'); return `data:image/${k};base64,${b.toString('base64')}`; }
 
-module.exports = { build, picsIn, pieceTexts, englishIn, picOf, readPic, dataUrl, MOST };
+module.exports = { build, picsIn, pieceTexts, englishIn, picOf, readPic, dataUrl, kindOf, MOST };

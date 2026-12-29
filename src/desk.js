@@ -17,7 +17,7 @@
   function stageOf(w) {
     const ev = w.events || [], subs = ev.filter(e => e.kind === '提交' && e.ref?.hash && !e.ref?.action), last = subs[subs.length - 1];
     if (!last) return '大纲';
-    if (ev.some(e => e.kind === '动手' && e.ref?.url && e.ref?.platform)) return '已发布';
+    if (ev.some(e => e.kind === '动手' && e.ref?.url && e.ref?.platform && e.ref.platform !== '网站')) return '已发布';
     const mine = [...ev].reverse().find(e => e.who === '你' && e.ref && 'approved' in e.ref);
     return mine?.ref.approved === last.ref.hash ? '已通过' : mine && mine.at >= last.at ? '打回了' : '待你审';
   }

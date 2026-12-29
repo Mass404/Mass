@@ -56,13 +56,14 @@ window.OrbCats = ui => {
     const s = w.s, state = s?.state, step = fn => async () => { const v = (await detail(w)).v; details.delete(w.id); return fn(v.now); };
     const run = state === 'doing' && s.key ? runOf(s.key) : null, base = { id: `w:${w.id}`, face: face(s?.who), text: w.title, call: w.waiting === '你', ring: state === 'doing' ? 'work' : '' }, big = { project: w.projectId, work: w.id };
     // 有稿子的，什么时候都能打开看：正在配图也一样（12-29 用户：「从哪里打开文章查看页」）
-    const look = act('看稿子', async () => { await call(api.reader('open', { work: w.id })); ui.shut(); return 'stay'; }, w.piece !== '已通过'), paper = w.draft ? [look] : [];
+    const look = act('看稿子', async () => { await call(api.reader('open', { work: w.id })); ui.shut(); return 'stay'; }, w.piece !== '已通过'), 
+      toSite = w.site ? [act(w.site, async () => { await call(api.pieceToSite(w.projectId, w.id)); toast('在发了，网站上看得到了再告诉你'); }, w.piece === '已通过')] : [], paper = w.draft ? [...toSite, look] : [];
     if (run) return {
       ...base, top: [run.bot, run.queued ? '在排队' : did(run.at), !run.queued && s.usual ? (Date.now() - new Date(run.at) > s.usual.late ? '比平常久' : usual(s.usual)) : ''], state: s.of > 1 ? `${s.n} / ${s.of}` : '', more: s.text === w.title ? '' : s.text, fresh: true,
       load: async it => { it.more = await lastStep(run) || it.more; }, acts: [...paper, act('停', run.stop)], go: async () => livePage(w.title, run, big, () => { const x = D.now.open.find(y => y.id === w.id); return x && workItem(x).go(); }, paper),
     };
     // 稿子等你审、等你说去配图：看过几遍都还在，点了才走
-    const draft = w.waiting === '你' && ['待你审', '已通过'].includes(w.piece) && [...(w.piece === '已通过' ? [act('去配图', async () => { toast(`交给${await call(api.pieceToEditor(w.projectId, w.id))}了`); }, true)] : []), look, shut(w)];
+    const draft = w.waiting === '你' && ['待你审', '已通过'].includes(w.piece) && [...(w.site ? toSite : w.piece === '已通过' ? [act('去配图', async () => { toast(`交给${await call(api.pieceToEditor(w.projectId, w.id))}了`); }, true)] : []), look, shut(w)];
     const over = !s || state === 'done';   // 每一步都过了，就差整件收掉
     return {
       ...base, top: [s?.who || w.projectName, s?.who && w.projectName, w.lastEventAt && ago(w.lastEventAt)], state: draft ? w.piece : STATE[state] || (over && w.waiting === '你' ? '都做完了' : ''),

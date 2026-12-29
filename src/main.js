@@ -2631,15 +2631,61 @@ const pieceToEditor = (projectId, workId) => {
 handle('pieces:toEditor', pieceToEditor);
 // ---- 桌面上读长文的那一块（reader/）：稿子、长的回话都在那里看，图插在正文里
 const readerDoc = require('./reader/doc');
+// ---------------------------------------------------------------- 长文先发自己的网站（website.js）。只有用户在看稿子的窗口里点，才会上线
+const website = require('./website'), siteConf = () => website.confOf(readJson(path.join(dataDir(), 'brand', 'brand.json'), {}));
+const nearAsked = new Set();
+/** 图是在另一台配的：看稿子时拿过来，拿到了重画。一件一次 */
+function nearPics(id) {
+  if (nearAsked.has(id) || !linkPeers().length) return; nearAsked.add(id);
+  pullMedia(id).then(() => { if (readerDoc.picsIn(edMedia(id)).at.size) reader.changed(); else nearAsked.delete(id); }, () => nearAsked.delete(id));
+}
+function siteActs(w, p, pics) {
+  const on = website.onSite(w), can = siteConf() && p.approved && (pics.at.size || on) && website.stale(w, edMedia(w.id));
+  return [...(can ? [{ op: 'site', t: on ? '更新网站' : '发到网站' }] : []), ...(on && siteConf() && on.url.startsWith(`${siteConf().url}/`) ? [{ op: 'look', t: '看网站' }] : [])];
+}
+async function ghApi(method, url, body) {
+  const ask = t => gh.fetch(gh.apiBase + url, { method, headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Mass', Authorization: `Bearer ${t}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(90e3) });
+  const token = await ghFresh(); if (!token) throw new Error('没登录 GitHub，去「设置」里登录');
+  let r = await ask(token); if (r.status === 401) { const next = await ghFresh(token); if (!next) throw new Error('GitHub 登录过期了，去「设置」里重新登录'); r = await ask(next); }
+  if (r.status === 404 && method === 'GET') return null;
+  if (!r.ok) throw Object.assign(new Error(`GitHub 回了 ${r.status}：${String((await r.json().catch(() => ({}))).message || '').slice(0, 80)}`), { status: r.status });
+  return r.json();
+}
+handle('pieces:site', (projectId, workId) => { toSite(projectId, workId); return true; });
+function toSite(projectId, workId) {
+  const w = edWork(projectId, workId), p = editorial.pieceOf(w), conf = siteConf();
+  if (!conf) throw new Error('还没写是哪个网站');
+  if (!p.approved) throw new Error('通过了才能发');
+  if (edBusy.has(w.id)) throw new Error(`${edBusy.get(w.id)}，等它做完`);
+  const say = t => { edBusy.set(w.id, t); notifyChanged(''); reader.changed(); }, title = editorial.split(p.text).title;
+  say('正在发到网站');
+  (async () => {
+    const hub = website.hub(ghApi, conf.repo), dir = edMedia(w.id); let name = website.nameOf(w);
+    if (!name) {
+      name = website.issueOf(title, conf.columns);
+      for (let i = 0; !name && i < 2; i++) name = website.slugIn(await askWith(edBot())('你给文章起网址里的英文短名。', website.slugPrompt(p.text))) || null;
+      if (!name) throw new Error('网址没起好，再点一次');
+      for (let n = 2, base = name.slug; !website.issueOf(title, conf.columns) && await hub.had(name.slug); n++) name.slug = `${base}-${n}`;   // 别的文章用着的不抢
+      projects.log(dataDir(), projectId, w.id, { who: 'Mass', kind: '备注', text: `网站上的地址：/writing/${name.slug}`, ref: { slug: name.slug, group: name.group } });
+    }
+    const day = new Date(Date.now() + placeOffset() * 1e3).toISOString().slice(0, 10);
+    const made = await require('./webpic').using(async shrink => website.build(w, { dir, ...name, shrink, day, had: await hub.had(name.slug) }));
+    say('推上去了，等网站换好');
+    const sha = await hub.put(made, `文章：${made.meta.zh.title}`), url = await website.live({ look: async u => { const r = await netFetch(u, { signal: AbortSignal.timeout(20e3), cache: 'no-store' }); return { status: r.status, text: await r.text() }; }, failed: hub.failed, holds: hub.holds, url: conf.url, meta: made.meta, sha });
+    projects.log(dataDir(), projectId, w.id, { who: '你', kind: '动手', text: `网站已发布：${url}`, ref: { platform: website.PLATFORM, url, ...made.now } });
+    reader.say(w.id, '网站上看得到了'); notifyUser('网站上看得到了', made.meta.zh.title, () => reader.open({ work: w.id }));
+  })().catch(e => { reader.say(w.id, `没发到网站上：${e.message}`); notifyUser('没发到网站上', e.message, () => reader.open({ work: w.id })); }).finally(() => { edBusy.delete(w.id); notifyChanged(''); send('', { type: 'projects' }); reader.changed(); });
+}
 /** ask：{ work } 看那件稿子；{ title, sub, text, work } 看一段字，它就是那件稿子的正文时直接看稿子 */
 function readerView(ask) {
   const f = ask.work ? (() => { try { return projects.find(dataDir(), String(ask.work)); } catch { return null; } })() : null, w = f?.work, text = String(ask.text || '');
   if (w && editorial.isPiece(w)) {
     const p = editorial.pieceOf(w), title = editorial.split(p.text).title;
     if (!text || editorial.draftIn(text) || (title && text.includes(title) && text.length > 2000)) {   // 标题换过了，从旧的回话点进来也看现在的稿子
-      const pics = readerDoc.picsIn(edMedia(w.id)), you = p.stage === '待你审', busy = /标题/.test(edBusy.get(w.id) || '') ? '' : edBusy.get(w.id) || '';
-      return { id: `w:${w.id}`, name: !busy && w.status !== 'done', max: editorial.TITLE_MAX, project: f.project.id, work: w.id, hash: p.hash, title: title || w.title, stage: p.stage, sub: `第 ${p.version} 版`, you, ask: ['待你审', '已通过'].includes(p.stage) && !busy ? '哪里要改' : '',
-        acts: busy ? [] : you ? [{ op: 'ok', t: '通过' }] : p.stage === '已通过' && !pics.at.size ? [{ op: 'dress', t: '去配图' }] : [], tabs: readerDoc.pieceTexts(w, p.text).map(t => ({ name: t.name, ...readerDoc.build(t.text, { pics: { ...pics, card: ['作者卡片.png', ...(t.name === 'English' ? ['作者卡片_英文.png'] : [])].map(n => path.join(dataDir(), 'brand', 'assets', n)).reverse().find(f => fs.existsSync(f)) } }) })) };
+      const pics = readerDoc.picsIn(edMedia(w.id)), you = p.stage === '待你审'; if (p.approved && !pics.at.size) nearPics(w.id);
+      const busy = /标题/.test(edBusy.get(w.id) || '') ? '' : edBusy.get(w.id) || '';
+      return { id: `w:${w.id}`, name: !busy && w.status !== 'done', max: editorial.TITLE_MAX, project: f.project.id, work: w.id, hash: p.hash, title: title || w.title, stage: p.stage, sub: [`第 ${p.version} 版`, busy].filter(Boolean).join('　'), you, ask: ['待你审', '已通过'].includes(p.stage) && !busy ? '哪里要改' : '',
+        acts: busy ? [] : you ? [{ op: 'ok', t: '通过' }] : [...(p.stage === '已通过' && !pics.at.size && !website.onSite(w) ? [{ op: 'dress', t: '去配图' }] : []), ...siteActs(w, p, pics)], tabs: readerDoc.pieceTexts(w, p.text).map(t => ({ name: t.name, ...readerDoc.build(t.text, { pics: { ...pics, card: ['作者卡片.png', ...(t.name === 'English' ? ['作者卡片_英文.png'] : [])].map(n => path.join(dataDir(), 'brand', 'assets', n)).reverse().find(f => fs.existsSync(f)) } }) })) };
     }
   }
   if (!text.trim()) throw new Error('这里没有字');
@@ -2667,6 +2713,8 @@ function readerDo({ op, hash, text, tab, given, last, hint }) {
     if (tab) { retitleEnglish(v.project, v.work, text); send('', { type: 'projects' }); return '英文标题换了'; }
     retitle(v.project, v.work, text, hash); send('', { type: 'projects' }); return '标题换了，所有平台都用它';
   }
+  if (op === 'site') { toSite(v.project, v.work); return '在发了，网站上看得到了再告诉你'; }
+  if (op === 'look' && v.acts.some(a => a.op === 'look')) { require('electron').shell.openExternal(website.onSite(edWork(v.project, v.work)).url); return ''; }
   if (op === 'dress') return `交给${pieceToEditor(v.project, v.work)}了`;
   if (op === 'back') { const r = rejectPiece(v.project, v.work, text); send('', { type: 'projects' }); return r.sent ? `交给${r.sent}改了` : `记下了${r.why ? `，还没派出去：${r.why}` : ''}`; }
   throw new Error('没有这个操作');
@@ -2767,7 +2815,7 @@ function nowData() {
     for (const w of projects.works(d, p.id)) {
       const events = w.events || [];
       const base = { projectId: p.id, projectName: p.name, id: w.id, title: w.title };
-      if (w.status !== 'done') { const s = nowStep(w, alive), on = editorial.waitsFor(w, s?.state); open.push({ ...base, ...on, draft: editorial.isPiece(w), lastEventAt: events[events.length - 1]?.at || w.updatedAt, idle: !on.piece && steps.idle(w), s }); continue; }
+      if (w.status !== 'done') { const s = nowStep(w, alive), on = editorial.waitsFor(w, s?.state); open.push({ ...base, ...on, draft: editorial.isPiece(w), site: editorial.isPiece(w) && !edBusy.has(w.id) && siteActs(w, editorial.pieceOf(w), readerDoc.picsIn(edMedia(w.id))).find(a => a.op === 'site')?.t || '', lastEventAt: events[events.length - 1]?.at || w.updatedAt, idle: !on.piece && steps.idle(w), s }); continue; }
       const fin = events.findLast(e => e.kind === '完成');
       if (!isToday(fin?.at)) continue;
       const back = events.filter(e => e.kind === '交回');
