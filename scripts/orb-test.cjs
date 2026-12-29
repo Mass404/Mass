@@ -136,6 +136,9 @@ async function cats() {
   const paper = async piece => { st('you'); x.data.now.open[0].piece = piece; await o.full(); return of('now').items().find(i => i.id === 'w:wx'); };
   const p1 = await paper('待你审'); await p1.acts[0].fn(); ok('稿子等你审：看稿子、收掉，不给「做好了」', p1.state === '待你审' && p1.acts.map(a => a.t).join() === '看稿子,收掉' && x.calls.some(c => c[0] === 'reader' && c[1] === 'open' && c[2].work === 'wx'));
   const p2 = await paper('已通过'); await p2.acts[0].fn(); ok('通过了还没配图：一点就去配图', p2.acts.map(a => a.t).join() === '去配图,看稿子,收掉' && x.calls.some(c => c[0] === 'pieceToEditor' && c[2] === 'wx'));
+  { const g = page(); g.data.now.open.find(w => w.id === 'w2').draft = true; await g.o.team(); await g.o.full(); const d = g.o.CATS[0].items().find(i => i.id === 'w:w2'), l = await d.go(); await d.acts[0].fn();
+    ok('稿子正在配图：照样能打开看', d.acts.map(a => a.t).join() === '看稿子,停' && l.acts.map(a => a.t).join() === '看稿子,停' && g.calls.some(c => c[0] === 'reader' && c[2].work === 'w2')); }
+  st('todo', '助理'); x.data.now.open[0].draft = true; await o.full(); ok('没人在做的稿子：在项目里能打开', of('proj').items()[0].level().source().find(i => i.id === 'w:wx').acts[0].t === '看稿子');
   ok('待检查的也能收掉', (await acts('check')).at(-1).t === '收掉');
   ok('不等你、也没人在做的（停着、搁置、等外面 agent）不摆在现在里', !(await acts('broke', 'Claude Code')) && !(await acts('broke', '')) && !(await acts('todo', '')) && o.count() === 1);
   ok('在做的、在问的不给收', !(await acts('doing')).some(a => a.t === '收掉') && !(await acts('ask')).some(a => a.t === '收掉'));

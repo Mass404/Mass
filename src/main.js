@@ -2636,7 +2636,7 @@ function readerView(ask) {
   const f = ask.work ? (() => { try { return projects.find(dataDir(), String(ask.work)); } catch { return null; } })() : null, w = f?.work, text = String(ask.text || '');
   if (w && editorial.isPiece(w)) {
     const p = editorial.pieceOf(w), title = editorial.split(p.text).title;
-    if (!text || (title && text.includes(title) && text.length > 2000)) {
+    if (!text || editorial.draftIn(text) || (title && text.includes(title) && text.length > 2000)) {   // 标题换过了，从旧的回话点进来也看现在的稿子
       const pics = readerDoc.picsIn(edMedia(w.id)), you = p.stage === '待你审', busy = /标题/.test(edBusy.get(w.id) || '') ? '' : edBusy.get(w.id) || '';
       return { id: `w:${w.id}`, name: !busy && w.status !== 'done', project: f.project.id, work: w.id, hash: p.hash, title: title || w.title, stage: p.stage, sub: `第 ${p.version} 版`, you, ask: ['待你审', '已通过'].includes(p.stage) && !busy ? '哪里要改' : '',
         acts: busy ? [] : you ? [{ op: 'ok', t: '通过' }] : p.stage === '已通过' && !pics.at.size ? [{ op: 'dress', t: '去配图' }] : [], tabs: readerDoc.pieceTexts(w, p.text).map(t => ({ name: t.name, ...readerDoc.build(t.text, { pics: { ...pics, card: ['作者卡片.png', ...(t.name === 'English' ? ['作者卡片_英文.png'] : [])].map(n => path.join(dataDir(), 'brand', 'assets', n)).reverse().find(f => fs.existsSync(f)) } }) })) };
@@ -2767,7 +2767,7 @@ function nowData() {
     for (const w of projects.works(d, p.id)) {
       const events = w.events || [];
       const base = { projectId: p.id, projectName: p.name, id: w.id, title: w.title };
-      if (w.status !== 'done') { const s = nowStep(w, alive), on = editorial.waitsFor(w, s?.state); open.push({ ...base, ...on, lastEventAt: events[events.length - 1]?.at || w.updatedAt, idle: !on.piece && steps.idle(w), s }); continue; }
+      if (w.status !== 'done') { const s = nowStep(w, alive), on = editorial.waitsFor(w, s?.state); open.push({ ...base, ...on, draft: editorial.isPiece(w), lastEventAt: events[events.length - 1]?.at || w.updatedAt, idle: !on.piece && steps.idle(w), s }); continue; }
       const fin = events.findLast(e => e.kind === '完成');
       if (!isToday(fin?.at)) continue;
       const back = events.filter(e => e.kind === '交回');
