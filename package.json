@@ -1,7 +1,7 @@
 {
   "name": "mass",
   "productName": "Mass",
-  "version": "0.5.9",
+  "version": "0.6.0",
   "description": "Mass 工作站",
   "private": true,
   "main": "src/main.js",
