@@ -5,7 +5,7 @@ const ms = v => (typeof v === 'number' ? v : Date.parse(v || '')) || 0;
 const TEXT = 6000;   // 一条结果最多带这么长，全文在「完整记录」里
 
 /** talks：[{ at（文件最后改动）, messages }]；runs：收件箱里的样子；activity：[{ at, kind, text }]。返回 { items: 从旧到新, more } */
-function build({ talks = [], runs = [], activity = [], n = 150 }) {
+function build({ talks = [], runs = [], activity = [], mails = [], n = 150 }) {
   const out = [];
   for (const t of talks) {
     let at = ms(t.messages.find(m => m.at)?.at) || ms(t.at);
@@ -13,6 +13,7 @@ function build({ talks = [], runs = [], activity = [], n = 150 }) {
   }
   const said = Math.min(...out.map(x => x.at), Infinity);   // 原文最早到哪
   for (const r of runs) out.push({ at: ms(r.status === 'running' ? r.startedAt || r.updatedAt : r.updatedAt || r.startedAt), run: { ...r, text: clip(r.text) } });
+  for (const m of mails) out.push({ at: ms(m.sentAt || m.at), mail: m });
   for (const a of activity) {
     const text = String(a.text || '').trim(), at = ms(a.at), title = /^「(.+?)」/.exec(text)?.[1];
     if (!text || at >= said || /^「.+?」(问你：|等另一台交回|被重启打断)/.test(text)) continue;   // 半路的状态不算

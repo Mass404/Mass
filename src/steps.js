@@ -93,6 +93,7 @@ function view(w) {
       }
     }
     if (e.kind === '返工' && !key) { const s = steps.findLast(x => x.state === 'check' || x.state === 'done'); if (s) s.state = 'redo'; }
+    if (e.kind === '答' && e.who === ME && r.approved) for (const s of steps) if (s.loose && s.state === 'broke') s.state = 'skip';   // 稿子都通过了，之前断掉的散活不再拦在「现在」（12-29：早上断的封面，图都配好了还挂着）
     if (e.kind === '答' && r.approved) for (const s of steps) if (s.who === ME && !ENDED.has(s.state) && (s.kind === 'review' || (!s.kind && s === steps.find(x => !ENDED.has(x.state))))) s.state = 'done';   // 助理自己列的步骤没写是哪种：轮到用户的那一步就是审稿
     if (e.kind === '动手' && r.platform && (r.url || r.sent)) for (const s of steps) if (s.kind === 'publish' && s.platform === r.platform) s.state = 'done';
     if (e.kind === '完成') for (const s of steps) if (!ENDED.has(s.state)) s.state = s.rounds || s.state === 'you' ? 'done' : 'skip'; else if (s.state === 'check') s.state = 'done';

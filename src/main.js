@@ -83,6 +83,31 @@ const outsideBook = mcpOut.make({ file: () => path.join(app.getPath('userData'),
     secrets: d => (mcpOut.isGitHub(d.url) ? [ghToken(), ghSecret('refresh')] : outAuth.secrets(d.id)),
   },
   seal: s => safeStorage.encryptString(s).toString('base64'), unseal: s => safeStorage.decryptString(Buffer.from(s, 'base64')) });
+const gmail = require('./gmail');
+/** bot 写的草稿摆在对话里等用户点「发送」：只同步编号，信的内容要看时现问 Gmail */
+const mails = gmail.book(() => path.join(dataDir(), 'mails'));
+const mailBusy = new Set();
+async function mailAct(op, a = {}) {
+  const draft = String(a.draft || ''), m = mails.get(draft) || { draft, server: String(a.server || ''), url: '', state: 'draft' };   // 另一台刚写的，编号可能还没同步过来
+  if (!gmail.ID.test(draft)) throw new Error('没有这封信');
+  const keep = patch => { if (!mails.set(draft, patch)) mails.wrote({ draft }, { server: m.server, bot: String(a.bot || ''), at: String(a.at || new Date().toISOString()) }), mails.set(draft, patch); };
+  if (op === 'open') return void await require('electron').shell.openExternal(m.url || 'https://mail.google.com/mail/#drafts');
+  if (op === 'off' || op === 'on') { keep({ state: op === 'off' ? 'off' : 'draft' }); return { state: op === 'off' ? 'off' : 'draft' }; }
+  if (op === 'read') {
+    if (m.state === 'sent' && !m.msg) return { state: 'sent' };
+    const v = await outsideBook.mail(m.server, { op: 'read', draft, msg: m.state === 'sent' ? m.msg : '' });
+    return { ...v, sentAt: m.sentAt || '' };
+  }
+  if (op !== 'send') throw new Error('不认得要做什么');
+  if (m.state === 'sent') throw new Error('已经发出去了');
+  if (mailBusy.has(draft)) throw new Error('正在发');
+  mailBusy.add(draft);
+  try {
+    const r = await outsideBook.mail(m.server, { op: 'send', draft, stamp: String(a.stamp || '') });
+    if (r.state === 'sent') keep({ state: 'sent', msg: r.msg || '', sentAt: new Date().toISOString() });
+    return r;
+  } finally { mailBusy.delete(draft); }
+}
 const outAuthPath = () => path.join(app.getPath('userData'), 'outside-auth.json');
 /** 外面的 MCP 网页登录（src/mcpauth.js）：凭证加了密存这台，不同步 */
 const outAuth = require('./mcpauth').make({
@@ -882,7 +907,10 @@ function hooksFor(botId, by, onAsk, depth = 0, access = null, imageDir = '') {
         const no = perm.pick([ask], permEnv('outside')) && needOk(bot(), ask);
         if (no) return no.reason;
       }
-      return outsideBook.run(a, bot().name);
+      const text = await outsideBook.run(a, bot().name), g = outsideBook.drafted(a), d = g && gmail.draftOf(typeof a.args === 'string' ? {} : a.args, text);
+      if (!d) return text;
+      mails.wrote(d, { server: g, bot: bot().id, at: new Date().toISOString() }); notifyChanged(bot().id);
+      return `${text}\n\n（这封信已经摆在你和用户的对话里，用户看过点「发送」就发出去，不用让用户去 Gmail，也不用再把正文贴一遍。要改就用 update_draft 改这一封，别新建）`;
     } }),
     // 激活码、别人的联系方式不给免费档看：免费档的内容会被拿去改进产品
     ...(advises(has) && !interns.isFree(bot().model) ? { advice: a => relAct(advice, a, bot().name) } : {}),
@@ -1013,6 +1041,7 @@ async function wrapUp(bot, file, { run = null } = {}) {
 
 // 每次 tick：结束闲了 2 小时的对话，收尾没收尾的段，删掉 7 天前的原文
 function sweepChats(now) {
+  try { mails.prune(now - 60 * 864e5); } catch (e) { console.error('清理发信记录失败', e.message); }
   try { attach.sweep(imagesRoot(), now, KEEP_MS); } catch (e) { console.error('清理聊天附图失败', e.message); }
   for (const bot of store.list(dataDir())) {
     const chat = chats.get(bot.id);
@@ -2303,13 +2332,14 @@ handle('bots:remove', id => {
 handle('bots:memory', id => store.memory(dataDir(), id));
 /** 这个 bot 以前的一整段（line.js）：不含正开着的这次对话，那个由 chat:open 给 */
 handle('chat:past', (id, n) => chatPast(id, n));
+handle('chat:mail', (op, a) => mailAct(String(op), a || {}));   // 只有界面的按钮走这里
 function chatPast(id, n) {
   const d = dataDir(), bot = store.get(d, id), open = chats.get(id)?.session.sessionFile, same = (a, b) => !!a && !!b && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
   const talks = chatFiles(bot).filter(f => !same(f.file, open)).map(f => ({ at: f.mtime, messages: simplify(engine.readMessages(f.file), attach.dirFor(imagesRoot(), id)) }));
   const its = x => x === id || (bot.lead && hands.isHand(x)), mine = inboxItems().filter(r => its(r.botId) || its(r.forBot)), had = new Set(mine.map(r => /^job:([a-z0-9]+):/.exec(r.id)?.[1]).filter(Boolean));
   const title = w => { try { const f = w && projects.find(d, w.id); return f ? { project: f.project.id, id: f.work.id, projectName: f.project.name, title: f.work.title } : w; } catch { return w; } };
   const far = line.jobRuns({ list: jobs.list(d).filter(j => !j.unknown && its(j.to?.bot) && j.to.device !== device().id), statusOf: x => jobs.statusOf(d, x), stateOf: x => jobs.readState(d, x), resultOf: x => jobs.readResult(d, x), had, workOf: title });
-  return line.build({ talks, runs: [...mine, ...far], activity: store.activity(bot), n: Math.min(3000, Number(n) || 150) });
+  return line.build({ talks, runs: [...mine, ...far], mails: mails.of(its), activity: store.activity(bot), n: Math.min(3000, Number(n) || 150) });
 }
 handle('bots:recent', id => { const b = store.get(dataDir(), id); return store.recentText(b, 30, b.lead ? handBots() : []); });
 handle('bots:upkeep', id => runUpkeep(store.get(dataDir(), id)));

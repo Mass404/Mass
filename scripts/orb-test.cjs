@@ -201,6 +201,12 @@ async function split() {
   ok('对话里的活：哪种、哪个 AI、用了多久', /画图：r0/.test(h) && /gpt-6，用了 4 分钟/.test(h) && /在排队/.test(h), h);
   await L.send('顺便再画一张'); ok('底下还有别的：打字是说话，不会变成替那件答', L.hint() === '说一句' && x.calls.some(a => a[0] === 'send' && a[1] === 'b2' && a[2] === '顺便再画一张') && !x.calls.some(a => a[0] === 'reply'));
   await L.press('q1', 0); ok('按钮还是答那一件', x.calls.some(a => a[0] === 'reply' && a[1] === 'do-code' && a[2] === 'q1' && a[3] === '行'));
+  x.data.open = { busy: false, messages: [] }; x.data.past = { more: false, items: [{ at: t, mail: { draft: 'r-1', server: 'm-g', bot: 'b2', at: 'x', state: 'draft' } }] }; x.data.mail = { state: 'draft', to: '<b>a@x.com', cc: 'c@x.com', subject: '你好', text: '一\n'.repeat(9), files: [{ name: '甲.pdf' }], stamp: 's1' };
+  const M = T.page(lead); let drawn = 0; M.paint = () => { drawn++; }; await M.load(); await new Promise(r => setTimeout(r, 5)); const mh = T.html(M);
+  ok('信摆在对话里：给谁、抄送、标题、附件都在，长的露开头', drawn === 1 && /给 &lt;b&gt;a@x\.com/.test(mh) && /抄送 c@x\.com/.test(mh) && /你好/.test(mh) && /甲\.pdf/.test(mh) && /yours open long/.test(mh) && /data-post="send"/.test(mh) && /看全文/.test(mh) && M.reading(1).text.startsWith('一'), mh);
+  x.data.mail = { state: 'draft', changed: true, to: 'b@x.com', subject: '改了', text: '二', stamp: 's2' }; ok('草稿改过：不当成发了，换成新的', /改过/.test(await M.post(1, 'send')) && /改了/.test(T.html(M)) && x.calls.some(a => a[0] === 'mail' && a[1] === 'send' && a[2].stamp === 's1'));
+  x.data.mail = { state: 'sent', msg: 'z' }; ok('发了：按钮收掉', await M.post(1, 'send') === '发出去了' && /发出去了/.test(T.html(M)) && !/data-post/.test(T.html(M)), T.html(M));
+  x.data.mail = { state: 'draft', subject: '', text: '三', stamp: 's' }; const M2 = T.page(lead); x.data.past.items[0].mail.state = 'draft'; await M2.load(); await new Promise(r => setTimeout(r, 5)); ok('没写收件人：没有「发送」', /没写收件人/.test(T.html(M2)) && !/data-post="send"/.test(T.html(M2)), T.html(M2));
   const it = o.CATS[0].items().find(i => i.id === 'r:q1'), p = await it.go(); ok('从「现在」点进去：是和助理的对话，停在那一件', p.bot === 'b2' && p.at === 'q1' && it.face === `i${0xE943}`);
 }
 /** 12-25 出过的两个：鼠标一放上去球就跑偏（scale 会把 transform 里的位移一起放大）；点球刚张开又被「点外面」收掉 */

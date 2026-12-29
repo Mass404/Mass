@@ -240,19 +240,20 @@
   async function read(L, what, down) { if (!isOpen || top() !== L) return; try { await L.load(what); } catch (e) { L.fail = e.message; L.ready = true; } say(L, down); }
   /** 刚点开：全读一遍，停在最底下，或者停在点进来的那件上 */
   async function start(L) {
-    say(L, true); await read(L, '', true); const hit = L.at && L.el.querySelector(`[data-run="${CSS.escape(L.at)}"]`); if (hit) { L.opened.add(L.at); say(L); L.el.querySelector(`[data-run="${CSS.escape(L.at)}"]`)?.scrollIntoView({ block: 'center' }); } L.at = '';
+    L.paint = () => say(L); say(L, true); await read(L, '', true); const hit = L.at && L.el.querySelector(`[data-run="${CSS.escape(L.at)}"]`); if (hit) { L.opened.add(L.at); say(L); L.el.querySelector(`[data-run="${CSS.escape(L.at)}"]`)?.scrollIntoView({ block: 'center' }); } L.at = '';
     light().then(dot).catch(() => {});
   }
   async function tapTalk(L, e) {
     const b = e.target.closest('button'), job = e.target.closest('.job');
     const far = e.target.closest('[data-read]'); if (far && !(b && b.dataset.read === undefined) && getSelection().isCollapsed) { e.stopPropagation(); return unroll(L.reading(+far.dataset.read)).catch(x => toast(x.message)); }
-    if (!b) { if (job && getSelection().isCollapsed) { const id = job.dataset.run, p = L.job(id); if (p) return into(p); L.opened.has(id) ? L.opened.delete(id) : L.opened.add(id); say(L); } return; }
+    if (!b) { if (job?.dataset.mail !== undefined) return void job.classList.toggle('open', job.classList.contains('yours') || !job.classList.contains('open')); if (job && getSelection().isCollapsed) { const id = job.dataset.run, p = L.job(id); if (p) return into(p); L.opened.has(id) ? L.opened.delete(id) : L.opened.add(id); say(L); } return; }
     e.stopPropagation(); const box = [...(b.parentNode.querySelectorAll?.('button') || [])]; for (const x of box) x.disabled = true;
     try {
       if (b.dataset.more !== undefined) { L.n += 80; const was = L.el.scrollHeight - L.el.scrollTop; await L.load(); say(L); L.el.scrollTop = L.el.scrollHeight - was; return; }
+      if (b.dataset.post) { if (b.dataset.post === 'send') b.textContent = '正在发'; const t = await L.post(+b.closest('[data-mail]').dataset.mail, b.dataset.post); L.html = ''; say(L); if (t) toast(t); return; }
       if (b.dataset.stop !== undefined) await L.stop(); else if (b.dataset.opt !== undefined) await L.press(job.dataset.run, +b.dataset.opt);
       await read(L, '', true); setTimeout(() => read(L, '', true), 700); later(300);
-    } catch (err) { toast(err.message); for (const x of box) x.disabled = false; }
+    } catch (err) { toast(err.message); for (const x of box) x.disabled = false; if (b.dataset.post === 'send') b.textContent = '发送'; }
   }
   /** 长的拿到桌面上那一块去看，圆收起来 */
   async function unroll(a) { await call(window.mass.reader('open', a)); hide(); return 'stay'; }

@@ -26,7 +26,7 @@ window.OrbTalk = ({ api, call, D, first, live }) => {
       const text = x.m ? x.m.text || (x.m.images?.length ? '（图片）' : x.m.docs?.length ? '（文件）' : '') : '';
       if (x.m && (x.m.kind === 'tool' || x.m.live || !text)) continue;
       const d = x.at ? day(x.at) : ''; if (d && d !== last) out.push({ k: 'day', t: last = d });
-      if (x.run) out.push({ k: 'run', r: x.run }); else if (x.note) out.push({ k: 'note', t: x.note });
+      if (x.run) out.push({ k: 'run', r: x.run }); else if (x.mail) out.push({ k: 'mail', m: x.mail }); else if (x.note) out.push({ k: 'note', t: x.note });
       else out.push({ k: x.m.kind === 'error' ? 'bad' : x.m.kind === 'user' || x.m.role === 'user' ? 'me' : 'it', t: text });
     }
     return out;
@@ -42,16 +42,29 @@ window.OrbTalk = ({ api, call, D, first, live }) => {
     return `<div class="job${ask ? ' yours' : live ? ' live' : ''}${open || ask ? ' open' : ''}${long ? ' long' : ''}" data-run="${esc(r.id)}"${long && !ask ? ` data-read="${i}"` : ''}><div class="job-top"><span>${esc([who, name].filter(Boolean).join('：'))}</span><em>${tag}</em></div>${used ? `<small class="job-ai">${esc(used)}</small>` : ''}`
       + `${body ? `<div class="job-text">${rich(long ? body.slice(0, 700) : body)}</div>${long ? more(i) : ''}` : ''}${ask && r.options?.length ? `<div class="job-acts">${r.options.slice(0, 4).map((o, i) => `<button type="button" data-opt="${i}"${i ? '' : ' class="main"'}>${esc(label(o))}</button>`).join('')}</div>` : ''}</div>`;
   }
-  const html = L => (L.past?.more ? '<button type="button" class="mute" data-more>更早的</button>' : '') + L.rows.map((x, i) => (x.k === 'run' ? runHtml(x.r, L.opened.has(x.r.id), i) : x.k === 'it' && x.t.length > LONG ? `<div class="b long" data-read="${i}"><div class="job-text">${rich(x.t.slice(0, 700))}</div>${more(i)}</div>` : x.k === 'day' || x.k === 'note' ? `<div class="mute">${esc(x.t)}</div>` : `<div class="b ${x.k === 'it' ? '' : x.k}">${rich(x.t)}</div>`)).join('');
+  // ---------------------------------------------------------------- 它写好的信：摆在这里，点「发送」就发
+  function mailHtml(L, m, i) {
+    const got = L.mails.get(m.draft) || {}, v = got.v, state = v?.state || m.state, btn = (op, t, main) => `<button type="button" data-post="${op}"${main ? ' class="main"' : ''}>${t}</button>`;
+    if (state === 'gone') return '<div class="mute">草稿已经不在了：发过了，或者删了</div>';
+    const wrap = (cls, tag, body) => `<div class="job mail ${cls}" data-mail="${i}"><div class="job-top"><span>${v?.to ? `给 ${esc(v.to)}` : '邮件'}</span><em>${tag}</em></div>${body}</div>`;
+    if (!v || got.err) return wrap('open', state === 'sent' ? '发出去了' : '', got.err ? `<div class="job-text">${esc(got.err)}</div><div class="job-acts">${btn('again', '再试一次')}${btn('open', '去 Gmail')}</div>` : '<div class="job-text">…</div>');
+    if (state === 'off') return `<div class="mute">没发：${esc(v.subject || '没写标题')}<button type="button" class="undo" data-post="on" data-mail="${i}">拿回来</button></div>`;
+    const sent = state === 'sent', long = !sent && (v.text?.length > 180 || v.text?.split('\n').length > 5), none = !v.to && !v.cc && !v.bcc;
+    const line = (k, t) => (t ? `<small class="job-ai">${k} ${esc(t)}</small>` : ''), body = v.subject === undefined ? '' : `${line('抄送', v.cc)}${line('密送', v.bcc)}<b class="mail-title">${esc(v.subject || '没写标题')}</b><div class="job-text">${esc((sent ? v.text?.replace(/\n{2,}/g, '\n') : v.text) || '没写正文')}</div>${v.files?.length ? line('附件', v.files.map(f => f.name).join('、')) : ''}`;
+    if (sent) return wrap('', '发出去了', body);
+    return wrap(`yours open${long ? ' long' : ''}`, none ? '没写收件人' : '等你发', `${body}<div class="job-acts">${none ? '' : btn('send', '发送', true)}${long ? `<button type="button" data-read="${i}">看全文</button>` : ''}${btn('open', '去 Gmail')}${btn('off', '不发了')}</div>`);
+  }
+  const html = L => (L.past?.more ? '<button type="button" class="mute" data-more>更早的</button>' : '') + L.rows.map((x, i) => (x.k === 'mail' ? mailHtml(L, x.m, i) : x.k === 'run' ? runHtml(x.r, L.opened.has(x.r.id), i) : x.k === 'it' && x.t.length > LONG ? `<div class="b long" data-read="${i}"><div class="job-text">${rich(x.t.slice(0, 700))}</div>${more(i)}</div>` : x.k === 'day' || x.k === 'note' ? `<div class="mute">${esc(x.t)}</div>` : `<div class="b ${x.k === 'it' ? '' : x.k}">${rich(x.t)}</div>`)).join('');
   /** 会一直变的那一截：刚说出去还没记上的、正在出的字、在用什么工具 */
   const tail = L => L.sent.map(t => `<div class="b me">${rich(t)}</div>`).join('')
     + (L.busy ? `<div class="b">${L.live ? rich(L.live) : ''}<span class="busy">${esc(L.tool || (L.live ? '' : '在想'))}</span><button type="button" data-stop>停</button></div>` : '')
     + (L.fail ? `<div class="b bad">${esc(L.fail)}</div>` : '') + (!L.ready ? '<div class="mute">…</div>' : !L.rows.length && !L.busy && !L.sent.length && !L.fail ? '<div class="mute">还没说过话</div>' : '');
 
+  // 信只露开头几行：收件人、标题、「发送」要一眼看全，免得发错人
   /** 点开一个 bot 的那一页。at：直接停到哪件活 */
   function page(b, at) {
     const far = !b.here, ask = (op, a) => call(api.far(b.id, op, a));
-    const L = { title: b.name, sub: far ? `在 ${b.device}` : '', talk: true, bot: b.id, lead: !!b.lead, far, at, rows: [], sent: [], opened: new Set(), auto: '', n: 40, past: null, now: [], busy: false, live: '', tool: '', fail: '', ready: false };
+    const L = { title: b.name, sub: far ? `在 ${b.device}` : '', talk: true, bot: b.id, lead: !!b.lead, far, at, rows: [], sent: [], mails: new Map(), opened: new Set(), auto: '', n: 40, past: null, now: [], busy: false, live: '', tool: '', fail: '', ready: false };
     // 助理手上可能同时有好几件，停在问题上的不一定是你正要说的：只有最底下那条在问，打的字才算回答它
     const waiting = () => (b.lead ? L.rows.slice(-1) : L.rows).filter(x => x.k === 'run' && x.r.status === 'ask').at(-1)?.r;
     L.hint = () => (waiting() ? '回答' : '说一句');
@@ -63,9 +76,24 @@ window.OrbTalk = ({ api, call, D, first, live }) => {
       L.off = '';
       const ended = await readNow(); if (what !== 'now' || !L.past || ended) await readPast();
       call(api.seen(b.id, `talk:${b.id}`)).catch(() => {});
-      lay(); L.ready = true; if (far && L.off) L.fail = L.off; else if (far) L.fail = '';
+      lay(); L.ready = true; pull(); if (far && L.off) L.fail = L.off; else if (far) L.fail = '';
       for (const x of L.rows) if (x.k === 'run' && !x.r.seen && !doing(x.r) && x.r.status !== 'ask') { x.r.seen = true; (far && !L.off ? ask('seen', { run: x.r.id }) : call(api.seen(x.r.botId, x.r.id))).catch(() => {}); }   // 摆出来就算看过了
       if (far) for (const r of runsOf(b)) if (/^job:.*:end$/.test(r.id) && !r.seen) { r.seen = true; call(api.seen(r.botId, r.id)).catch(() => {}); }
+    };
+    /** 信的内容现问 Gmail，问到了再补画；半分钟内问过、又没改过的不再问 */
+    const one = (m, fresh) => { const h = L.mails.get(m.draft); if (h?.wait || (!fresh && h && h.at === m.at && h.state === m.state && !h.err && Date.now() - h.t < 30e3)) return null;
+      const n = { ...h, wait: true, at: m.at, state: m.state }; L.mails.set(m.draft, n);
+      return call(api.mail('read', m)).then(v => { n.v = v.state === 'draft' && m.state === 'off' ? { ...v, state: 'off' } : v; n.err = ''; }, e => { n.err = e.message; }).then(() => { n.wait = false; n.t = Date.now(); L.paint?.(); }); };
+    const pull = () => { for (const x of L.rows.filter(x => x.k === 'mail').slice(-8)) one(x.m); };
+    /** 点了信上的按钮。返回要说的一句 */
+    L.post = async (i, op) => {
+      const m = L.rows[i]?.m, h = m && L.mails.get(m.draft); if (!h) throw new Error('这一封已经变了，再点一次');
+      if (op === 'again') { await one(m, true); return ''; }
+      if (op === 'open') { await call(api.mail('open', m)); return ''; }
+      const r = await call(api.mail(op, { ...m, stamp: h.v?.stamp }));
+      if (op !== 'send') { m.state = h.state = r.state; h.v = { ...h.v, state: r.state }; return ''; }
+      h.v = r.state === 'sent' ? { ...h.v, state: 'sent' } : r; if (r.state === 'sent') m.state = h.state = 'sent';
+      return r.state === 'sent' ? '发出去了' : r.state === 'gone' ? '草稿已经不在了' : '草稿刚改过，看一眼再发';
     };
     L.reply = (id, text) => { const r = L.rows.find(x => x.r?.id === id)?.r; if (!r) throw new Error('这一问已经过去了'); return far && !L.off ? ask('reply', { run: id, answer: text }) : call(api.reply(r.botId || '', id, text)); };
     L.press = (id, i) => L.reply(id, label(L.rows.find(x => x.r?.id === id).r.options[i]));
@@ -79,7 +107,7 @@ window.OrbTalk = ({ api, call, D, first, live }) => {
     /** 正在做的那件：点开看做到哪一步 */
     L.job = id => { const r = L.rows.find(x => x.r?.id === id)?.r; return r && doing(r) ? live(r) : null; };
     /** 第几行要拿出去看：活的结果带着是哪件事，是稿子的就直接看稿子 */
-    L.reading = i => { const x = L.rows[i], r = x?.r; if (!x) throw new Error('这一条已经变了，再点一次'); return r ? { title: first(r.work?.title || r.title), sub: r.kind || r.via || r.from || '', text: r.status === 'ask' ? bare(r) : r.text, work: r.work?.id } : { title: '', sub: b.name, text: x.t }; };
+    L.reading = i => { const x = L.rows[i], r = x?.r; if (!x) throw new Error('这一条已经变了，再点一次'); if (x.k === 'mail') { const v = L.mails.get(x.m.draft)?.v || {}; return { title: v.subject || '没写标题', sub: v.to ? `给 ${v.to}` : '邮件', text: v.text || '' }; } return r ? { title: first(r.work?.title || r.title), sub: r.kind || r.via || r.from || '', text: r.status === 'ask' ? bare(r) : r.text, work: r.work?.id } : { title: '', sub: b.name, text: x.t }; };
     L.stop = () => (far ? ask('stop') : call(api.abort(b.id)));
     return L;
   }

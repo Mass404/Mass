@@ -51,6 +51,9 @@ try {
   ok(!S.note(again, S.pick(S.view(again).steps, '老克')?.id, '老克').includes('只看'), '同一件事派第二个活，不附上一个活的话');
   const vague = { status: 'open', events: [ev('提出', '你'), ev('步骤', '主管', { op: 'set', steps: [{ id: 'a', text: '配音' }, { id: 'b', text: '剪' }] }), ev('派活', '主管', { run: 'v1', bot: '视频' })] };
   ok(S.view(vague).steps.filter(s => !s.loose).every(s => s.state === 'todo') && S.note(vague, '', '主笔').includes('只做上面派给你的活'), '派的活单独算，不占别的步骤');
+  // 稿子通过之前断掉的散活，通过以后不再拦着
+  const mk = (...l) => ({ title: '稿', status: 'open', events: l.map(([who, kind, ref, x], i) => ({ id: `z${i}`, at: new Date(Date.UTC(2026, 0, 1, i)).toISOString(), who, kind, text: '甲', ref, ...x })) }), off = [['助理', '派活', { run: 'r1', bot: '画图' }], ['画图', '交回', { run: 'r1', bot: '画图' }, { status: 'failed' }]], yes = ['你', '答', { approved: 'h' }], go = [['你', '派活', { run: 'r2', bot: '配图' }], ['配图', '交回', { run: 'r2', bot: '配图' }, { status: 'done' }]];
+  ok(S.view(mk(...off)).now.state === 'broke' && S.view(mk(...off, yes, ...go)).now.who === '配图' && S.view(mk(yes, ...off)).now.state === 'broke' && S.view(mk(...off, ['助理', '答', { approved: 'h' }])).now.state === 'broke', '稿子通过了，之前断掉的不再挂着；之后断的照旧说');
   // 两台各改一条，合起来都在
   const a = ops.work({ id }), ea = S.changeEvents(a, '你', { ops: [{ op: 'add', text: '甲' }] })[0], eb = S.changeEvents(a, '你', { ops: [{ op: 'add', text: '乙' }] })[0];
   ok(S.view({ ...a, events: [...a.events, { ...ea, id: '1', at: '2027' }, { ...eb, id: '2', at: '2027' }] }).brief.filter(b => ['甲', '乙'].includes(b.text)).length === 2, '两台各加的都在');

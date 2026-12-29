@@ -7,12 +7,12 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { cleanUrl } = require('./ais');
-const { challenge } = require('./mcpauth');
+const { challenge } = require('./mcpauth'), gmail = require('./gmail');
 
 const OWN = /^m-[a-z0-9-]{1,40}$/;
 // of：「加一家」里排在哪一组；login：不登录也应门、登录了才有额度的，直接带去登录（12-27 用户：能登录的都可以登录）
 // scopes：登录时顺手要的只读权限（网站、部署、域名），要更多它会说；headers：GitHub 默认不给看 Actions，点名要
-// app：不让程序自己登记，要用户在那家建一个编号，一个编号这几家通用；only：只露这几个工具。Google 走 /v1self，那头就没有发信、回信、转发（发由用户自己在 Gmail 里点）
+// app：不让程序自己登记，要用户在那家建一个编号，一个编号这几家通用；only：只露这几个工具。Google 走 /v1self，那头就没有发信、回信、转发（发由用户自己点，走 gmail.js，bot 够不着）
 const GOOGLE = 'https://www.googleapis.com/auth/';
 const KNOWN = [
   { id: 'gmail', of: '邮箱和日历', name: 'Gmail', what: '找信、读信、写草稿', url: 'https://gmailmcp.googleapis.com/mcp/v1self', app: 'google', scopes: [`${GOOGLE}gmail.readonly`, `${GOOGLE}gmail.compose`], only: ['search_threads', 'get_thread', 'get_message', 'list_labels', 'list_drafts', 'get_draft', 'create_draft', 'update_draft'] },
@@ -300,16 +300,28 @@ function make({ file, conns, fetch, seal, unseal, auth, away = () => null, chang
       return text;
     } finally { put(c.id, { last: { at: now(), who: clip(who, 30), tool: t.name, ok: fine } }); changed(); }
   }
+  const isGmail = c => c.url === KNOWN.find(k => k.id === 'gmail').url;
+  /** 读一封草稿、发一封草稿（gmail.js）。只给界面用，不在给 bot 的工具里 */
+  async function mail(id, q) {
+    const c = conns().find(x => x.id === id && isGmail(x) && x.login);
+    if (!c) throw new Error('Gmail 不在这里了');
+    const p = via(c), a = { op: q?.op, draft: q?.draft, msg: q?.msg, stamp: q?.stamp };
+    if (p) return askFar(c, p, { op: 'mail', q: a }).catch(e => { throw /不认得要做什么/.test(e.message) ? new Error(`${p.name} 上的 Mass 要先更新`) : e; });
+    return gmail.run({ fetch, token: old => auth.token(c, old) }, a);
+  }
   /** 别台来问的。只答网页登录、这台真登着的；让用哪些工具照样看这台的开关。who 写成「谁（哪台）」 */
   async function answer(q, who) {
     const c = conns().find(x => x.login && x.id === q?.id && x.url === q.url);
     if (!c || !auth.view(c).loggedIn) throw new Error('这一家没登录');
     if (q.op === 'tools') { const tools = await look(c), rec = read()[c.id]; return { tools: tools.map(t => ({ ...t, on: isOn(c.id, rec, t) })), last: rec?.last || null }; }
+    if (q.op === 'mail') return mail(c.id, q.q);   // 只有那台界面上的按钮会问到这里，bot 的 outside 没有这一样
     if (q.op === 'call') return run({ action: 'call', server: c.id, tool: q.tool, args: q.args }, who);
     throw new Error('不认得要做什么');
   }
   return {
-    on: () => conns().length > 0, look, run, answer,
+    on: () => conns().length > 0, look, run, answer, mail,
+    /** 刚调的是不是 Gmail 写草稿：是就给这一家的编号 */
+    drafted: a => { if (a?.action !== 'call' || !['create_draft', 'update_draft'].includes(a.tool)) return ''; const c = need(a.server); return isGmail(c) ? c.id : ''; },
     /** 要调的是哪家的哪个工具、会不会改东西（没标只读的都算会改）。没有、没开的返回 null，让 run 自己去报 */
     async which(a = {}) { const c = need(a.server), t = (await toolsOf(c)).find(x => x.name === a.tool); return t && { server: c.name, tool: t.name, read: t.read === true }; },
     /** 这台登着哪几家：登记出去，别台好来问 */

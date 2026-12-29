@@ -79,6 +79,7 @@ contextBridge.exposeInMainWorld('mass', {
   removeBot: id => ipcRenderer.invoke('bots:remove', id),
   memory: id => ipcRenderer.invoke('bots:memory', id),
   past: (id, n) => ipcRenderer.invoke('chat:past', id, n),
+  mail: (op, a) => ipcRenderer.invoke('chat:mail', op, a),   // 对话里那封草稿：看、发、不发了
   recent: id => ipcRenderer.invoke('bots:recent', id),
   upkeep: id => ipcRenderer.invoke('bots:upkeep', id),
   lastUpkeep: id => ipcRenderer.invoke('bots:lastUpkeep', id),
