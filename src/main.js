@@ -2673,11 +2673,11 @@ handle('pieces:toEditor', pieceToEditor);
 const readerDoc = require('./reader/doc');
 // ---------------------------------------------------------------- 长文先发自己的网站（website.js）。只有用户在看稿子的窗口里点，才会上线
 const website = require('./website'), siteConf = () => website.confOf(readJson(path.join(dataDir(), 'brand', 'brand.json'), {}));
-const nearAsked = new Set();
-/** 图是在另一台配的：看稿子时拿过来，拿到了重画。一件一次 */
+const nearAsked = new Map();
+/** 图是在另一台配的：看稿子时去问一遍，那台换过图就跟着换（12-29：换了封面，这台一直显示旧的）。一件一分钟最多问一次 */
 function nearPics(id) {
-  if (nearAsked.has(id) || !linkPeers().length) return; nearAsked.add(id);
-  pullMedia(id).then(() => { if (readerDoc.picsIn(edMedia(id)).at.size) reader.changed(); else nearAsked.delete(id); }, () => nearAsked.delete(id));
+  if (Date.now() - (nearAsked.get(id) || 0) < 60e3 || !linkPeers().length) return; nearAsked.set(id, Date.now());
+  pullMedia(id).then(() => { reader.changed(); kitTray?.changed(); }, () => {});
 }
 function siteActs(w, p, pics) {
   const on = website.onSite(w), can = siteConf() && p.approved && (pics.at.size || on) && website.stale(w, edMedia(w.id));
@@ -2700,6 +2700,7 @@ function toSite(projectId, workId) {
   const say = t => { edBusy.set(w.id, t); notifyChanged(''); reader.changed(); }, title = editorial.split(p.text).title;
   say('正在发到网站');
   (async () => {
+    const cut = await pullMedia(w.id).catch(() => ''); if (/^图从/.test(cut)) throw new Error(cut);   // 发出去之前先对一遍，别把旧图发上去
     const hub = website.hub(ghApi, conf.repo), dir = edMedia(w.id); let name = website.nameOf(w);
     if (!name) {
       name = website.issueOf(title, conf.columns);
@@ -2722,7 +2723,7 @@ function readerView(ask) {
   if (w && editorial.isPiece(w)) {
     const p = editorial.pieceOf(w), title = editorial.split(p.text).title;
     if (!text || editorial.draftIn(text) || (title && text.includes(title) && text.length > 2000)) {   // 标题换过了，从旧的回话点进来也看现在的稿子
-      const pics = readerDoc.picsIn(edMedia(w.id)), you = p.stage === '待你审'; if (p.approved && !pics.at.size) nearPics(w.id);
+      const pics = readerDoc.picsIn(edMedia(w.id)), you = p.stage === '待你审'; if (w.status !== 'done') nearPics(w.id);
       const busy = /标题/.test(edBusy.get(w.id) || '') ? '' : edBusy.get(w.id) || '';
       return { id: `w:${w.id}`, name: !busy && w.status !== 'done', max: editorial.TITLE_MAX, project: f.project.id, work: w.id, hash: p.hash, title: title || w.title, stage: p.stage, sub: [`第 ${p.version} 版`, busy].filter(Boolean).join('　'), you, ask: ['待你审', '已通过'].includes(p.stage) && !busy ? '哪里要改' : '',
         acts: busy ? [] : you ? [{ op: 'ok', t: '通过' }] : [...(p.stage === '已通过' && !pics.at.size && !website.onSite(w) ? [{ op: 'dress', t: '去配图' }] : []), ...siteActs(w, p, pics), ...(p.approved && kitOf(w).length ? [{ op: 'kit', t: '素材' }] : [])], tabs: readerDoc.pieceTexts(w, p.text).map(t => ({ name: t.name, ...readerDoc.build(t.text, { pics: { ...pics, card: ['作者卡片.png', ...(t.name === 'English' ? ['作者卡片_英文.png'] : [])].map(n => path.join(dataDir(), 'brand', 'assets', n)).reverse().find(f => fs.existsSync(f)) } }) })) };
@@ -2784,7 +2785,7 @@ async function kitFor(platform, id) {
 }
 async function openKit(work, tab) {
   let why = ''; if (!trayView({ work }).groups.length) why = await pullMedia(String(work)).catch(e => e.message) || '';
-  try { kitTray.open({ work: String(work), tab }); } catch (e) { throw new Error(why || e.message); }
+  try { kitTray.open({ work: String(work), tab }); nearPics(String(work)); } catch (e) { throw new Error(why || e.message); }
 }
 /** 用户在素材盘上点了「发好了」。各处都发完就自动收尾 */
 function kitSent(name) {

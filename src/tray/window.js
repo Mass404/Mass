@@ -5,13 +5,13 @@ const SIZE = { width: 436, height: 640 }, SHOT = 240;
 
 function make({ preload, file, circle = () => null, read, electron = require('electron') }) {
   const { BrowserWindow, screen, nativeImage } = electron;
-  let win = null, ask = null, now = null, start = null; const thumbs = new Map();
+  let win = null, ask = null, now = null, start = null, seen = ''; const thumbs = new Map();
   const alive = () => !!win && !win.isDestroyed(), load = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
   const keep = () => { if (alive()) try { const { x, y } = win.getBounds(); fs.writeFileSync(file, JSON.stringify({ x, y })); } catch { /* 下次再记 */ } };
   const inside = c => { const b = win.getBounds(); return c && { x: c.x - b.x, y: c.y - b.y, r: c.r }; };
   function open(a) {
     const v = read(a); if (!v.groups.length) throw new Error(v.why || '还没有备好的素材');
-    ask = a; now = v; start = circle();
+    ask = a; now = v; seen = same(v); start = circle();
     if (alive()) { win.show(); return void win.webContents.send('tray', { type: 'kit', asked: true }); }
     const saved = load(), p = Number.isFinite(saved?.x) ? { x: saved.x + 100, y: saved.y + 100 } : start || screen.getCursorScreenPoint(), area = screen.getDisplayNearestPoint({ x: Math.round(p.x), y: Math.round(p.y) }).workArea;
     const w = SIZE.width, h = Math.min(SIZE.height, area.height), at = Number.isFinite(saved?.x) ? saved : { x: area.x + area.width - w - 8, y: area.y + Math.round((area.height - h) / 2) };   // 第一次靠右边：别挡住网页中间的上传框
@@ -22,6 +22,7 @@ function make({ preload, file, circle = () => null, read, electron = require('el
     win.loadFile(path.join(__dirname, 'page.html')); win.on('moved', keep); win.on('closed', () => { win = null; now = ask = null; thumbs.clear(); });
   }
   const group = g => now?.groups.find(x => x.name === g);   // 认名字不认第几个：中途发掉一家，后面的会往前挪
+  const same = v => JSON.stringify([v, v.groups.flatMap(g => g.files.map(f => fs.statSync(f.file, { throwIfNoEntry: false })?.mtimeMs))]);   // 图换了、名字没换也算变了
   const one = (g, i) => { const f = group(g)?.files[i]; if (!f) throw new Error('没有这个文件'); return f.file; };
   const small = async f => { const k = `${f}|${fs.statSync(f).mtimeMs}`; if (!thumbs.has(k)) thumbs.set(k, nativeImage.createThumbnailFromPath(f, { width: SHOT, height: SHOT })); return thumbs.get(k); };   // 视频也是系统给的那张小图
   let icon = null; const plain = () => (icon ||= nativeImage.createFromPath(path.join(__dirname, '..', 'plug', 'icon.png')));
@@ -39,6 +40,6 @@ function make({ preload, file, circle = () => null, read, electron = require('el
     show: ({ g, i }) => { electron.shell.showItemInFolder(one(g, i)); },
   };
   return { open, isOpen: alive, asked: () => ask || {}, act: (op, a) => { if (!Object.hasOwn(ops, op) || !alive()) throw new Error('没有这个操作'); return ops[op](a || {}); },
-    changed: () => { if (!alive() || !ask) return; let v; try { v = read(ask); } catch { return; } if (!v.groups.length) { now = v; return win.webContents.send('tray', { type: 'done' }); } if (JSON.stringify(v) === JSON.stringify(now)) return; now = v; win.webContents.send('tray', { type: 'kit' }); } };
+    changed: () => { if (!alive() || !ask) return; let v; try { v = read(ask); } catch { return; } if (!v.groups.length) { now = v; return win.webContents.send('tray', { type: 'done' }); } const k = same(v); if (k === seen) return; now = v; seen = k; win.webContents.send('tray', { type: 'kit' }); } };
 }
 module.exports = { make, SIZE };

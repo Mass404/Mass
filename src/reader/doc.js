@@ -34,7 +34,8 @@ function build(text, { pics = { at: new Map(), top: null } } = {}) {
   let body = String(text || '').replace(/\r\n?/g, '\n').trim(), title = '';
   const h = /^#\s+(.+)\n?/.exec(body); if (h) { title = h[1].replace(/\*\*|`/g, '').trim(); body = body.slice(h[0].length); }
   const list = [], heads = [], out = []; let mark = 0, own = 0, code = false, buf = [];
-  const figure = (p, what) => { list.push(p); return `<figure data-pic="${list.length - 1}"${p.url ? ' class="far"' : ''}><div class="pic"></div>${what ? `<figcaption>${esc(what)}</figcaption>` : ''}</figure>`; };
+  const figure = (p, what) => { list.push(p); const v = p.file && fs.statSync(p.file, { throwIfNoEntry: false })?.mtimeMs;   // 图换了、名字没换：带上时间，窗口才知道要重画
+    return `<figure data-pic="${list.length - 1}"${v ? ` data-v="${Math.round(v)}"` : ''}${p.url ? ' class="far"' : ''}><div class="pic"></div>${what ? `<figcaption>${esc(what)}</figcaption>` : ''}</figure>`; };
   const flush = () => {
     const t = buf.join('\n'); buf = []; if (!t.trim()) return;
     const got = [], seen = new Set(), add = (raw, alt) => { const p = picOf(raw), k = p && (p.file || p.url).toLowerCase(); if (!p || seen.has(k)) return !!p; seen.add(k); got.push([p, alt]); return true; };

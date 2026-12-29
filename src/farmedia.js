@@ -28,6 +28,8 @@ function shelf(dir) {
   for (const d of new Set([dir, base])) for (const e of fs.readdirSync(d, { withFileTypes: true })) if (e.isFile() && KEEP.test(e.name) && !/^[_.]/.test(e.name)) { const f = path.join(d, e.name); add(inside(dir, f), f); }
   const red = xhsDir(dir); if (red) for (const f of fs.readdirSync(red)) if (PIC.test(f) || /\.txt$/i.test(f)) add(inside(dir, path.join(red, f)), path.join(red, f));
   for (const f of covers(dir)) add(inside(dir, f), f);
+  // 素材盘里要的各种比例（公众号方图、拼合图…），名字以平台开头的
+  for (const d of fs.readdirSync(dir, { withFileTypes: true })) if (d.isDirectory() && /封面/.test(d.name) && !/候选/.test(d.name)) for (const f of fs.readdirSync(path.join(dir, d.name))) if (PIC.test(f) && /^(小红书|小黑盒|公众号|公众号贴图|X)_/.test(f)) add(inside(dir, path.join(dir, d.name, f)), path.join(dir, d.name, f));
   const move = x => {
     if (typeof x !== 'string' || !PIC.test(x)) return x;
     const f = path.resolve(base, x), rel = inside(dir, f) || `别处/${sha(f.toLowerCase()).slice(0, 6)}_${path.basename(f)}`; add(rel, f); return files.has(rel) ? rel : x;

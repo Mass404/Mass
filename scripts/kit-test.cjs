@@ -40,7 +40,8 @@ const file = (...p) => { const f = path.join(dir, ...p); fs.mkdirSync(path.dirna
   const bad = async x => { try { await tray.act('drag', x); return ''; } catch (e) { return e.message; } };
   ok('没列着的、不许一起拖的，拖不出去', /没有/.test(await bad({ g: 'B站', i: 9 })) && /没有/.test(await bad({ g: '抖音', i: 0 })) && /没有/.test(await bad({ g: 'B站' })) && drags.length === 1);
   fs.rmSync(b); ok('文件刚被删了：说出来', /不在了/.test(await bad({ g: 'B站', i: 2 })));
-  tray.changed(); ok('一样的不重画', !sent.length); view = { ...view, groups: view.groups.map(x => ({ ...x, files: x.files.slice(0, 1) })) }; tray.changed(); view = { ...view, groups: [] }; tray.changed(); ok('变了重画，都发完了收起来', sent.join() === 'kit,done', sent.join());
+  tray.changed(); ok('文件没了：重画一次', sent.join() === 'kit'); sent.length = 0; tray.changed(); ok('一样的不重画', !sent.length);
+  fs.utimesSync(a, new Date(), new Date(Date.now() + 5000)); tray.changed(); ok('图换了、名字没换：也重画', sent.join() === 'kit'); sent.length = 0; view = { ...view, groups: view.groups.map(x => ({ ...x, files: x.files.slice(0, 1) })) }; tray.changed(); view = { ...view, groups: [] }; tray.changed(); ok('变了重画，都发完了收起来', sent.join() === 'kit,done', sent.join());
   // ---- 发完清素材：成片在里面的留着
   { const root = path.join(dir, 'local'), m1 = path.join(root, 'editorial-media', 'f1'), m2 = path.join(root, 'editorial-media', 'f2'); fs.mkdirSync(m1, { recursive: true }); fs.mkdirSync(m2, { recursive: true });
     const inside = path.join(m1, '成片.mp4'); fs.writeFileSync(inside, 'x'); V.save(m1, { platforms: { B站: { video: inside } } }); V.save(m2, { platforms: { B站: { video: mp4 } } });

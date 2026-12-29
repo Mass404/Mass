@@ -13,6 +13,9 @@ ok('有图单：第几个标记就换哪张，封面在最前，图下面不写�
   const d = doc.build(text, { pics: doc.picsIn(dir) }); assert.deepEqual(d.pics.map(p => path.basename(p.file)), ['封面.png', 'a.png']); assert.deepEqual([d.wants, d.has], [2, 1]);
   assert.ok(d.html.indexOf('data-pic="0"') < d.html.indexOf('开头一段') && d.html.indexOf('开头一段') < d.html.indexOf('data-pic="1"') && d.html.indexOf('data-pic="1"') < d.html.indexOf('第一节')); assert.match(d.html, /实机 &lt;b&gt;/); assert.ok(!/来源|a\.com/.test(d.html)); assert.equal(doc.picsIn(dir).at.get(3).what, ''); assert.ok(!d.html.includes(dir));
 });
+ok('图换了、名字没换：排出来的不一样，窗口才会重画', () => {
+  const f = path.join(dir, '03', '封面.png'), was = doc.build(text, { pics: doc.picsIn(dir) }).html; assert.equal(doc.build(text, { pics: doc.picsIn(dir) }).html, was); fs.utimesSync(f, new Date(), new Date(Date.now() + 5000)); assert.notEqual(doc.build(text, { pics: doc.picsIn(dir) }).html, was);
+});
 ok('作者卡片没写进图单也放现成的那张', () => { const d = doc.build('一\n\n[配图：作者卡片 x.png]', { pics: { at: new Map(), top: null, card: 'D:\\b\\作者卡片.png' } }); assert.deepEqual([d.wants, d.has, d.pics.length], [1, 1, 1]); });
 ok('图单写坏了：当还没配', () => { const b = path.join(root, 'bad'); fs.mkdirSync(b); fs.writeFileSync(path.join(b, '图单.json'), '{坏'); assert.equal(doc.picsIn(b).at.size, 0); assert.equal(doc.picsIn(path.join(root, '没有')).at.size, 0); });
 ok('游戏卡片留个位置，不算图、不当字', () => { const d = doc.build('一\n\n[游戏卡片：某游戏]\n\n二'); assert.equal(d.wants, 0); assert.match(d.html, /class="want".*游戏卡片：某游戏/); });
