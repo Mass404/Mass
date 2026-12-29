@@ -84,14 +84,19 @@ function keepTitle(w, text) {
   const mine = split(all[i].text).title, t = split(text).title;
   return t !== mine && all.slice(0, i).some(v => split(v.text).title === t) ? withTitle(text, mine) : text;
 }
-/** 用户换了标题，各平台的跟着换：原来和它一样的换成新的，原来是冒号后面那半句的换成新的那半句（小红书最多 20 字）。left：没跟着换的 */
-function moveTitles(map, was, now) {
-  const cut = t => t.replace(/^.*?[：:]\s*/, ''), out = {}, left = [];
-  for (const [k, t] of Object.entries(map || {})) {
-    const to = t === was ? now : t === cut(was) ? cut(now) : '';
-    if (to && !(/小红书|贴图/.test(k) && to.length > 20)) out[k] = to; else { out[k] = t; if (!/英/.test(k)) left.push(k); }
-  }
-  return { titles: out, left, moved: Object.keys(out).some(k => out[k] !== map[k]) };
+/** 一篇只有一个标题，所有平台都用它，不为小红书另起（12-29 用户：「干嘛要起两种标题」「直接全都控制在20字以内」）。标点、栏目名都算字；英文不管 */
+const TITLE_MAX = 20, longTitle = t => [...String(t || '')].length > TITLE_MAX;
+/** 各平台的标题：中文的都是稿子那一个。定这条之前的长标题照主笔当时交的 */
+function titlesFor(map, title) {
+  const out = { ...map }; if (!title || longTitle(title)) return out;
+  for (const k of new Set([...Object.keys(out), '小黑盒', '公众号', 'X 中文', '小红书', '公众号贴图'])) if (!/英/.test(k)) out[k] = title;
+  return out;
+}
+/** 要交的这一版行不行，不行回为什么。was：现在那一版，没有就空 */
+function badSubmit(text, was = '') {
+  const title = split(text).title, old = split(was).title;
+  if (old && !title) return '这件事已经有稿子了，提交只交整篇稿子，第一行是「# 标题」。素材备好了、交付说明用 kind=动手 记';
+  return title !== old && longTitle(title) ? `标题最多 ${TITLE_MAX} 字（标点、栏目名都算），现在 ${[...title].length} 字。一篇只起这一个，所有平台都用它，改短再交` : '';
 }
 const plain = s => String(s || '').replace(/\*\*|`/g, '').replace(/^\s*[-*]\s+/gm, '').trim();
 /** 大纲：一节一张卡 */
@@ -152,15 +157,15 @@ function titlesPrompt(text, { hint = '', used = [], last = [], draft = '', en = 
     `现在的标题：${title || '（没有）'}`,
     draft && draft !== title ? `用户自己写的：${draft}\n在它的意思上改，别丢掉用户的说法。` : '',
     last.length ? `刚才给的：\n${last.map((t, i) => `${i + 1}. ${t}`).join('\n')}` : '',
-    hint ? `用户的意见，三个都要照做：${hint}` : '用户没给意见，只是想换一个。',
+    hint ? `用户的意见，每个都要照做：${hint}` : '用户没给意见，只是想换一个。',
     used.length ? `这些都给过了，不要重复${hint ? '（意见是说其中某一个的，就照意见改那一个）' : '，也不要只换几个字'}：\n${used.map(t => `- ${t}`).join('\n')}` : '',
-    `给 3 个新标题${en ? '，用英文写' : ''}。${hint ? '三个写法要有区别' : '三个的角度要互相不同'}；不超过 ${en ? '90 个字符' : '30 字'}；只说正文里真有的内容，不夸大。`,
+    `给 5 个新标题${en ? '，用英文写' : ''}。${hint ? '写法要有区别' : '角度要互相不同'}；${en ? '不超过 90 个字符' : `每个连标点${prefix ? '和开头的栏目名' : ''}最多 ${TITLE_MAX} 个字，写完数一遍，超了就改短`}；只说正文里真有的内容，不夸大。`,
     prefix ? `每个都以「${prefix}」开头，照原样。` : '',
-    '只回三行，一行一个标题，不要编号、引号和解释。',
+    '只回这几行，一行一个标题，不要编号、引号和解释。',
     `正文：\n${text}`,
   ].filter(Boolean).join('\n\n');
 }
-const parseTitles = (answer, used = [], most = 60) => [...new Set(String(answer || '').split('\n').map(l => l.replace(/^\s*(?:[-*]\s+|\d+[.、)]\s*|#\s+)/, '').replace(/^["“「]|["”」]$/g, '').replace(/\*\*/g, '').trim()).filter(l => l && l.length <= most && !used.includes(l)))].slice(0, 3);
+const parseTitles = (answer, used = [], most = 60) => [...new Set(String(answer || '').split('\n').map(l => l.replace(/^\s*(?:[-*]\s+|\d+[.、)]\s*|#\s+)/, '').replace(/^["“「]|["”」]$/g, '').replace(/\*\*/g, '').trim()).filter(l => l && [...l].length <= most && !used.includes(l)))].slice(0, 3);
 
 function outlinePrompt(topic) {
   return `给下面这篇起大纲，先不写正文，用户改过大纲才写。\n\n${topic}\n\n照这个栏目的结构分节，4～8 节。每节一行，格式：小标题 | 这一节讲什么（一句，说具体） | 配什么图（只写找得到的真图，不写示意图、对比图）\n只回这些行，不要编号和解释。没有把握的事实写 ___。`;
@@ -198,7 +203,7 @@ const mediaDir = (localDir, workId) => path.join(localDir, 'editorial-media', St
 /** 还有哪几处没标已发布。要发哪些看主笔的「平台标题：」、英文稿，和日历上排了没办的 */
 function unsent(w, planned = []) {
   const ev = w.events || [], sent = new Set(projects.sentOn(w));
-  const titles = [...ev].reverse().find(e => e.kind === '备注' && /^平台标题[：:]/.test(e.text || ''));
+  const titles = [...ev].reverse().find(e => e.kind === '备注' && /^平台标题/.test(e.text || ''));
   const want = (titles ? titles.text.split('\n').slice(1) : []).map(l => /^\s*(.{1,14}?)\s*[|｜]/.exec(l)?.[1]).filter(Boolean);
   if (ev.some(e => /^英文稿/.test(e.text || ''))) want.push('X 英文版');
   if (want.includes('公众号')) want.push('公众号贴图');
@@ -278,4 +283,4 @@ async function archive({ dir, transport, works, device = '' }) {
   throw new Error('推不上去：另一台一直在推，过会儿再试');
 }
 
-module.exports = { REPO, isPiece, pieceOf, waitsFor, fileOf, render, mediaDir, unsent, finished, sweep, archive, safe, split, join, outlineOf, withTitle, draftIn, draftOf, keepTitle, moveTitles, plan, rewritePrompt, parseSections, applyPlan, titlesPrompt, parseTitles, outlinePrompt, parseOutline, versionsOf, draftOutline };
+module.exports = { REPO, isPiece, pieceOf, waitsFor, fileOf, render, mediaDir, unsent, finished, sweep, archive, safe, split, join, outlineOf, withTitle, draftIn, draftOf, keepTitle, TITLE_MAX, longTitle, titlesFor, badSubmit, plan, rewritePrompt, parseSections, applyPlan, titlesPrompt, parseTitles, outlinePrompt, parseOutline, versionsOf, draftOutline };

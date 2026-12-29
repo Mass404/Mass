@@ -65,6 +65,9 @@ function make(dataDir, opts = {}) {
       const f = projects.find(d(), String(work));
       // 放行、指纹、用户说的发没发，只由 Mass 自己记，谁报的都不认
       if (r && typeof r === 'object') { r = { ...r }; delete r.approved; delete r.approvedAll; delete r.hash; delete r.sent; delete r.notSent; delete r.auto; }
+      if (kind === '提交' && !r?.action && require('./posts').roomOf(f.project).room === 'editorial') {
+        const E = require('./editorial'), why = E.badSubmit(String(text || ''), E.isPiece(f.work) ? E.pieceOf(f.work).text : ''); if (why) throw new Error(why);
+      }
       return { id: projects.log(d(), f.project.id, f.work.id, { who, kind, text, ref: r }).id };
     },
     done: ({ work, who, text }) => {

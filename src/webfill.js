@@ -32,11 +32,11 @@ function passed(w) {
   const was = ok && subs.find(e => e.ref.hash === ok);
   return was && words(was.text) === words(p.text) ? p : null;
 }
-/** 主笔定的各平台标题：备注「平台标题…」下面一行一个「公众号 | …」 */
+/** 各平台的标题：稿子的标题就是所有平台的；英文的、以前的长标题看备注「平台标题…」下面一行一个「公众号 | …」 */
 function titlesOf(w) {
   const note = [...(w.events || [])].reverse().find(e => e.kind === '备注' && /^平台标题/.test(e.text || '')), out = {};
   for (const l of (note?.text || '').replace(/\r/g, '').split('\n').slice(1)) { const m = /^\s*([^|｜]{1,12}?)\s*[|｜]\s*(.+?)\s*$/.exec(l); if (m && !(m[1] in out)) out[m[1]] = m[2]; }
-  return out;
+  return editorial.titlesFor(out, editorial.isPiece(w) ? editorial.split(editorial.pieceOf(w).text).title : '');
 }
 
 const INK = '#25237a';
@@ -119,6 +119,12 @@ function wordsOf(text) {
   const t = x => got[x].join('\n').trim();
   return { head: t('标题'), body: t('正文'), tags: t('话题').split(/\s*[/、,，\n]\s*|\s+#/).map(x => x.replace(/^#/, '').trim()).filter(Boolean) };
 }
+/** 标题换了：已经备好的「文字.txt」里那一行也换掉，用户在手机上是从那里复制的 */
+function headTo(dir, title) {
+  const at = far.xhsDir(dir), f = at && path.join(at, '文字.txt'); if (!f) return false;
+  const was = fs.readFileSync(f, 'utf8'), now = was.replace(/^(\uFEFF?[#【\s]*标题[】 \t：:]*\r?\n)[\s\S]*?(?=\r?\n(?:\s*\r?\n)*[#【\s]*(?:正文|话题)[】 \t：:]*\r?\n)/, (_, h) => h + title);
+  if (now === was) return false; fs.writeFileSync(f, now); return true;
+}
 function make(d) {
   const all = () => d.works(), find = id => { const x = all().find(x => x.work.id === id); if (!x) throw new Error('这篇不在了'); return x.work; };
   const siteOf = s => { if (!SITES[s]) throw new Error('只管公众号和小黑盒'); return s; };
@@ -139,7 +145,7 @@ function make(d) {
     // 小红书只给素材：文件夹在哪、要复制的字。这里不给任何往网页里填的东西
     xhs: async () => Promise.all(waiting('小红书').map(async w => {
       const why = await near(w.id), at = red(w.id); if (!at) return { id: w.id, title: w.title, why };
-      return { id: w.id, title: w.title, name: path.basename(at), path: at, pics: cardsIn(at).length, ...words(at) };
+      return { id: w.id, title: w.title, name: path.basename(at), path: at, pics: cardsIn(at).length, ...words(at), head: titlesOf(w).小红书 || words(at).head };
     })),
     xhsFolder: ({ id }) => { const at = red(find(String(id)).id); if (!at) throw new Error('文件夹不在了'); d.show(at); return true; },
     // X 也一样：它不许用脚本操作网页，只把要贴的备齐
@@ -148,7 +154,7 @@ function make(d) {
       return { id: w.id, title: w.title, path: d.media(w.id), parts: Object.keys(X).map(lang => { try { const { title, html, text, images, bad } = xPart(w, lang); return { lang, name: X[lang][0], title, html, text, bad, tweet: tw[lang], prev: prevOf(w, X[lang][1], works), images: images.map((g, n) => ({ n, what: g.what, at: g.at, name: path.basename(g.file) })) }; } catch (e) { return { lang, name: X[lang][0], no: e.message }; } }) };
     })),
     xPic: ({ id, lang, n }) => { if (!X[lang]) throw new Error('没有这一篇'); const g = xPart(find(String(id)), lang).images[Number(n)]; if (!g) throw new Error('没有这张图'); return { url: readerDoc.readPic(g.file) }; },
-    // 公众号贴图：图和字用小红书那一套；标题放得下就用小黑盒的（≤20 字），放不下用小红书的
+    // 公众号贴图：图和字用小红书那一套；标题就是稿子的；以前的长标题放不下，用小红书的
     cards: async () => Promise.all(waiting('公众号贴图').map(async w => { const why = await near(w.id), at = red(w.id); return { id: w.id, title: w.title, pics: at ? cardsIn(at).length : 0, bad: 0, ...(at ? {} : { no: why || '小红书的图还没做' }) }; })),
     card: ({ id }) => { const w = find(String(id)), at = red(w.id); if (!passed(w) || !at) throw new Error('小红书的图还没做'); const t = words(at), long = titlesOf(w).小黑盒 || ''; return { title: long && long.length <= 20 ? long : t.head, text: t.body, images: cardsIn(at).map(what => ({ what })), bad: [], todo: todoOf(d.rules(), 'tietu', w.title, null) }; },
     cardPic: ({ id, n }) => { const at = red(find(String(id)).id), f = at && cardsIn(at)[Number(n)]; if (!f) throw new Error('没有这张图'); return { name: f, url: readerDoc.readPic(path.join(at, f)) }; },
@@ -184,4 +190,4 @@ function install(to, { version, port }) {
   return to;
 }
 
-module.exports = { make, serve, install, layout, passed, titlesOf, prevOf, todoOf, wordOf, setOf, wordsOf, tweetsOf, englishOf, norm, SITES, ID, ORIGIN };
+module.exports = { make, serve, install, layout, passed, titlesOf, prevOf, todoOf, wordOf, setOf, wordsOf, headTo, tweetsOf, englishOf, norm, SITES, ID, ORIGIN };

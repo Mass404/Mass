@@ -24,18 +24,19 @@
   const titleNow = () => D.tabs[tab].title || D.title;
   function top() {
     const box = art.querySelector('.top'), h = make('h1', '', titleNow()); if (!D.name) return box.replaceChildren(h);
+    const size = t => [...t.trim()].length, over = t => !tab && size(t) > D.max;
     if (!name) {
-      const pen = make('button', 'pen'); pen.type = 'button'; pen.setAttribute('aria-label', '换标题'); pen.append(make('i', 'ico', '\uE70F')); h.append(pen); h.classList.add('can');
+      const pen = make('button', 'pen'); pen.type = 'button'; pen.setAttribute('aria-label', '换标题'); pen.append(make('i', 'ico', '\uE70F')); h.append(pen); h.classList.add('can'); if (over(titleNow())) h.append(make('span', 'len over', `${size(titleNow())} / ${D.max}`));
       h.onclick = () => { if (String(getSelection()).trim()) return; name = { v: titleNow(), was: titleNow(), ideas: [], given: [], hint: '', busy: '' }; top(); const i = box.querySelector('textarea'); i.focus(); i.select(); };
       return box.replaceChildren(h);
     }
     const my = name, i = make('textarea'), row = make('div', 'row'), btn = (cls, t, fn) => { const b = make('button', cls, t); b.type = 'button'; b.disabled = !!my.busy; b.onclick = fn; return b; }, off = () => { name = null; top(); };
-    const grow = () => { i.style.height = 'auto'; i.style.height = `${i.scrollHeight}px`; };
-    const use = tryIt(async t => { if (!t.trim() || t.trim() === my.was) return off(); my.v = t; my.busy = 'use'; top(); try { const said = await act('do', { op: 'title', tab, hash: D.hash, text: t }); if (name === my) name = null; await again(); toast(said); } finally { my.busy = ''; top(); } });
+    const go = btn('go', '换上', () => use(i.value)), len = make('span', 'len'), grow = () => { i.style.height = 'auto'; i.style.height = `${i.scrollHeight}px`; len.textContent = tab ? '' : `${size(i.value)} / ${D.max}`; len.classList.toggle('over', over(i.value)); go.disabled = !!my.busy || over(i.value); };
+    const use = tryIt(async t => { if (!t.trim() || t.trim() === my.was) return off(); if (over(t)) return; my.v = t; my.busy = 'use'; top(); try { const said = await act('do', { op: 'title', tab, hash: D.hash, text: t }); if (name === my) name = null; await again(); toast(said); } finally { my.busy = ''; top(); } });
     const think = tryIt(async () => { my.busy = 'think'; top(); try { const got = await act('do', { op: 'titles', tab, hash: D.hash, given: my.given, last: my.ideas, hint: my.hint, text: my.v }); my.ideas = got; my.given.push(...got); my.hint = ''; } finally { my.busy = ''; if (name === my) { top(); box.querySelector('.hint input').focus(); } } });
     i.rows = 1; i.value = my.v; i.disabled = !!my.busy; i.spellcheck = false; i.setAttribute('aria-label', '标题'); i.addEventListener('input', () => { my.v = i.value; grow(); });
     i.addEventListener('keydown', e => { if (e.isComposing) return; if (e.key === 'Enter') { e.preventDefault(); use(i.value); } else if (e.key === 'Escape') { e.stopPropagation(); off(); } });
-    row.append(btn('go', '换上', () => use(i.value)), btn('', '不换', off));
+    row.append(go, btn('', '不换', off), len);
     // 给意见：写一句要什么样的，空着就让主笔自己想；上面手写了一半的也带给它
     const say = make('div', 'hint'), h2 = make('input'); h2.placeholder = my.ideas.length ? '哪个好，怎么改' : '想要什么样的'; h2.value = my.hint; h2.disabled = !!my.busy; h2.setAttribute('aria-label', '意见');
     h2.addEventListener('input', () => { my.hint = h2.value; }); h2.addEventListener('keydown', e => { if (e.isComposing) return; if (e.key === 'Enter') { e.preventDefault(); think(); } else if (e.key === 'Escape') { e.stopPropagation(); off(); } });

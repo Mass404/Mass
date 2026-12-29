@@ -2522,24 +2522,24 @@ const askTitles = (projectId, workId, hint, given, { last, draft, en } = {}) => 
   const { w, now } = edNow(projectId, workId), used = [...new Set([...editorial.versionsOf(w).map(v => editorial.split(v.text).title), ...(Array.isArray(given) ? given.map(String) : [])])].filter(Boolean).slice(-30);
   const body = en ? readerDoc.englishIn(w)?.text : now.text; if (!body) throw new Error('没有英文稿');
   return edAsk(w.id, '正在想标题', edBot(), editorial.titlesPrompt(body, { hint: String(hint || '').trim().slice(0, 300), used, last: Array.isArray(last) ? last.map(String).slice(0, 3) : [], draft: String(draft || '').trim().slice(0, 120), en: !!en }), a => {
-    const out = editorial.parseTitles(a, used, en ? 120 : 60);
-    if (!out.length) throw new Error('这次没想出新的，再点一次');
+    const out = editorial.parseTitles(a, used, en ? 120 : editorial.TITLE_MAX);
+    if (!out.length) throw new Error(en ? '这次没想出新的，再点一次' : `这次没有 ${editorial.TITLE_MAX} 字以内的新标题，再点一次`);
     return out;
   });
 };
 handle('pieces:titles', (projectId, workId, hint, given) => askTitles(projectId, workId, hint, given));
-/** 换标题：各平台的标题跟着换，正在给这篇配图的也告诉一声。回没跟着换的平台；没变回 null */
+/** 换标题：所有平台都用它，正在给这篇配图的也告诉一声 */
 function retitle(projectId, workId, title, hash) {
   const { w, now } = edNow(projectId, workId, hash), t = String(title || '').replace(/\s+/g, ' ').trim(), was = editorial.split(now.text).title;
   if (!t) throw new Error('标题不能是空的');
-  if (t === was) return null;
+  if (t === was) return;
+  if (editorial.longTitle(t)) throw new Error(`最多 ${editorial.TITLE_MAX} 字，现在 ${[...t].length} 字`);
   edSubmit(projectId, w.id, '你', editorial.withTitle(now.text, t), '换标题');
-  const { titles, left, moved } = editorial.moveTitles(webfill.titlesOf(w), was, t);
-  if (moved) projects.log(dataDir(), projectId, w.id, { who: '你', kind: '备注', text: `平台标题（跟着新标题换的）：\n${Object.entries(titles).map(([k, v]) => `${k} | ${v}`).join('\n')}` });
+  const map = webfill.titlesOf(edWork(projectId, workId)); try { webfill.headTo(edMedia(w.id), t); } catch { /* 正开着，插件里给的还是新的 */ }
+  if (Object.keys(map).length) projects.log(dataDir(), projectId, w.id, { who: '你', kind: '备注', text: `平台标题：\n${Object.entries(map).map(([k, v]) => `${k} | ${v}`).join('\n')}` });
   for (const s of steps.view(w).steps) if (s.state === 'doing' && s.key) sayTask(s.key, `用户把标题换成了「${t}」，正文没动。用到标题的地方都用新的，以这件事里最新一版提交为准，别的接着做`, '要求').catch(() => { /* 刚好做完了 */ });
-  return left;
 }
-handle('pieces:title', (projectId, workId, title, hash) => !!retitle(projectId, workId, title, hash));
+handle('pieces:title', (projectId, workId, title, hash) => { retitle(projectId, workId, title, hash); return true; });
 /** 英文稿记在备注里：标题换了另记一条，最新的算数 */
 function retitleEnglish(projectId, workId, title) {
   const w = edWork(projectId, workId), en = readerDoc.englishIn(w), t = String(title || '').replace(/\s+/g, ' ').trim();
@@ -2548,7 +2548,7 @@ function retitleEnglish(projectId, workId, title) {
   const was = editorial.split(en.text).title; if (t === was) return;
   projects.log(dataDir(), projectId, w.id, { who: '你', kind: '备注', text: `${en.head}\n${/^#\s/.test(en.text) ? en.text.replace(/^#\s+.*/, () => `# ${t}`) : `# ${t}\n\n${en.text}`}` });
   const map = webfill.titlesOf(w), hit = Object.keys(map).filter(k => map[k] === was);
-  if (hit.length) projects.log(dataDir(), projectId, w.id, { who: '你', kind: '备注', text: `平台标题（跟着新标题换的）：\n${Object.entries(map).map(([k, v]) => `${k} | ${hit.includes(k) ? t : v}`).join('\n')}` });
+  if (hit.length) projects.log(dataDir(), projectId, w.id, { who: '你', kind: '备注', text: `平台标题：\n${Object.entries(map).map(([k, v]) => `${k} | ${hit.includes(k) ? t : v}`).join('\n')}` });
   notifyChanged('');
 }
 /** 主笔把整篇写在回话里、没按「提交」交的，替它交上：不然用户那边没有通过，也换不了标题 */
@@ -2609,7 +2609,7 @@ handle('pieces:write', (projectId, workId, cards) => {
   const who = edSend('editorial-writer', projectId, f.work.id, [
     `照用户定的大纲写「${f.work.title}」的全文。`,
     `大纲（顺序、节数都照它，不加不减）：\n${outline.map((c, i) => `${i + 1}. ${c.h}${c.note ? `：${c.note}` : ''}`).join('\n')}`,
-    `先读 brand 的 writing。第一行是「# 标题」，每节用「### 小标题」。写完用 work_log 记 kind=提交，正文是整篇。`,
+    `先读 brand 的 writing。第一行是「# 标题」，标题连标点、栏目名最多 ${editorial.TITLE_MAX} 字，所有平台都用这一个；每节用「### 小标题」。写完用 work_log 记 kind=提交，正文是整篇。`,
   ].join('\n\n'), `按大纲写稿：${f.work.title}`.slice(0, 40));
   projects.log(dataDir(), projectId, f.work.id, { who: '你', kind: '备注', text: '大纲定了，开始写', ref: { outline } });
   return who;
@@ -2638,7 +2638,7 @@ function readerView(ask) {
     const p = editorial.pieceOf(w), title = editorial.split(p.text).title;
     if (!text || editorial.draftIn(text) || (title && text.includes(title) && text.length > 2000)) {   // 标题换过了，从旧的回话点进来也看现在的稿子
       const pics = readerDoc.picsIn(edMedia(w.id)), you = p.stage === '待你审', busy = /标题/.test(edBusy.get(w.id) || '') ? '' : edBusy.get(w.id) || '';
-      return { id: `w:${w.id}`, name: !busy && w.status !== 'done', project: f.project.id, work: w.id, hash: p.hash, title: title || w.title, stage: p.stage, sub: `第 ${p.version} 版`, you, ask: ['待你审', '已通过'].includes(p.stage) && !busy ? '哪里要改' : '',
+      return { id: `w:${w.id}`, name: !busy && w.status !== 'done', max: editorial.TITLE_MAX, project: f.project.id, work: w.id, hash: p.hash, title: title || w.title, stage: p.stage, sub: `第 ${p.version} 版`, you, ask: ['待你审', '已通过'].includes(p.stage) && !busy ? '哪里要改' : '',
         acts: busy ? [] : you ? [{ op: 'ok', t: '通过' }] : p.stage === '已通过' && !pics.at.size ? [{ op: 'dress', t: '去配图' }] : [], tabs: readerDoc.pieceTexts(w, p.text).map(t => ({ name: t.name, ...readerDoc.build(t.text, { pics: { ...pics, card: ['作者卡片.png', ...(t.name === 'English' ? ['作者卡片_英文.png'] : [])].map(n => path.join(dataDir(), 'brand', 'assets', n)).reverse().find(f => fs.existsSync(f)) } }) })) };
     }
   }
@@ -2665,7 +2665,7 @@ function readerDo({ op, hash, text, tab, given, last, hint }) {
   if (op === 'titles') return askTitles(v.project, v.work, hint, given, { last, draft: text, en: !!tab });
   if (op === 'title') {
     if (tab) { retitleEnglish(v.project, v.work, text); send('', { type: 'projects' }); return '英文标题换了'; }
-    const left = retitle(v.project, v.work, text, hash); send('', { type: 'projects' }); return left?.length ? `标题换了，${left.join('、')}的没动` : '标题换了';
+    retitle(v.project, v.work, text, hash); send('', { type: 'projects' }); return '标题换了，所有平台都用它';
   }
   if (op === 'dress') return `交给${pieceToEditor(v.project, v.work)}了`;
   if (op === 'back') { const r = rejectPiece(v.project, v.work, text); send('', { type: 'projects' }); return r.sent ? `交给${r.sent}改了` : `记下了${r.why ? `，还没派出去：${r.why}` : ''}`; }
