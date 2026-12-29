@@ -6,6 +6,7 @@
   const make = (tag, cls = '', text = '') => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== '') e.textContent = text; return e; };
   const orb = (op, a) => api.orb(op, a);
   const img = f => { const i = make('img'); i.alt = ''; i.src = `${FACE}${f}.png`; return i; }, ico = g => make('i', 'ico', String.fromCharCode(g)), pic = f => (typeof f === 'string' ? ico(+f.slice(1)) : img(f));
+  const mark = (n, it) => { if (it.logo) { n.classList.add('marked'); n.insertAdjacentHTML('afterbegin', MassLogo.logo(it.logo)); } return n; };
   const { D, CATS, T, call, first, face, lookOf, jobs, did, live, count, working, light, full, team, stale } = window.OrbCats({ shut: () => hide(), show: () => show(), refresh: () => refresh(), toast: t => toast(t), open: p => into(p), swap: p => { stack.pop(); into(p); }, big: to => { orb('big', to); hide(); } });
 
   // ---------------------------------------------------------------- 球
@@ -171,12 +172,12 @@
     if (L.rows.has(i)) return L.rows.get(i);
     const it = L.items[i], row = make('div', 'row'), line = make('button', 'line'), card = make('div', 'card'); line.type = 'button'; line.tabIndex = -1;
     const has = it.face !== undefined && it.face !== null;
-    if (it.lead) line.append(make('i', '', it.lead)); line.append(make('span', '', it.text)); if (it.tail) line.append(make('i', '', String(it.tail)));
+    if (it.lead) line.append(make('i', '', it.lead)); line.append(make('span', '', it.text)); mark(line, it); if (it.tail) line.append(make('i', '', String(it.tail)));
     line.addEventListener('click', e => { e.stopPropagation(); go(i); });
     if (it.big) { const b = make('div', 'big'), s = make('span'); s.append(it.big.a, make('b', it.big.call ? 'call' : '', it.big.b || '')); b.append(make('b', '', String(it.big.n)), s); card.append(b); }
     else if (has) { const h = make('div', it.ring === 'work' ? 'hero run' : 'hero'); h.append(pic(it.face)); card.append(h); }
     const t = make('div', 'top'), about = it.top.filter(Boolean); for (const x of has && it.state ? about.slice(0, it.ring === 'work' ? 2 : 1) : about) t.append(make('span', '', x)); if (it.state && !it.big) t.append(make('span', `tag${it.call ? ' call' : ''}`, it.state));
-    const h = make('h2', '', it.text), p = make('p', '', dash(it.more)), acts = make('div', 'acts');
+    const h = mark(make('h2', '', it.text), it), p = make('p', '', dash(it.more)), acts = make('div', 'acts');
     buttons(acts, it.acts, async () => { await again(); refresh(); });
     card.append(t, h, p, acts); p.hidden = !it.more; if (it.go || it.level) { card.style.cursor = 'pointer'; card.addEventListener('click', e => { e.stopPropagation(); enter(i); }); }
     row.append(line, card); L.box.append(row);

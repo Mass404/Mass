@@ -20,9 +20,9 @@ function onSite(w) {
   const e = [...(w.events || [])].reverse().find(x => x.kind === '动手' && x.ref?.platform === PLATFORM && x.ref.url);
   return e ? { url: String(e.ref.url), of: String(e.ref.of || ''), pics: String(e.ref.pics || '') } : null;
 }
-/** 起过的网址：推之前就记下，中间断了再点还是同一个；{ slug, group } */
-function nameOf(w) {
-  const e = [...(w.events || [])].reverse().find(x => x.who === 'Mass' && goodSlug(x.ref?.slug)); return e ? { slug: e.ref.slug, group: String(e.ref.group || 'games') } : null;
+/** 起过的网址：推之前就记下，中间断了再点还是同一个；{ slug, group }。col：标题里写着的栏目，上过网站以后才编进栏目的，网址不变、换到那个栏目下面 */
+function nameOf(w, col = null) {
+  const e = [...(w.events || [])].reverse().find(x => x.who === 'Mass' && goodSlug(x.ref?.slug)); return e ? { slug: e.ref.slug, group: col?.group || String(e.ref.group || 'games') } : null;
 }
 const sha = t => crypto.createHash('sha1').update(t).digest('hex').slice(0, 12);
 /** 现在是哪一版：中文、英文、图各改了都算；图不在这台上时 pics 是空的 */

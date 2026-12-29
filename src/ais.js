@@ -144,7 +144,7 @@ function roster(p) {
   // 外面的 MCP（mcpout.js）：亮着的是让用的工具
   for (const m of p.mcps || []) {
     const a = m.auth, [state, tone] = a?.via ? (m.error ? [m.error, 'bad'] : ['', 'ok']) : a?.login?.active ? ['等浏览器授权', 'off'] : a && !a.loggedIn ? (a.expired ? ['登录过期', 'bad'] : ['没登录', 'off']) : a?.more?.length ? ['要多给权限', 'ok'] : m.error ? [m.error, 'bad'] : m.tools.length ? ['', 'ok'] : ['还没连过', 'off'];
-    out.push({ id: m.id, name: m.name, way: 'mcp', what: m.what || '', app: !!m.app, url: m.url, can: ['工具'], state, tone, ...(a ? { web: true, github: !!a.github, loggedIn: a.loggedIn, via: a.via || '', more: a.via ? [] : a.more || [], login: a.via && a.login?.error ? null : a.login } : {}), tools: m.tools, last: m.last, models: [], lit: [], bots: [], spare: [], elsewhere: [] });
+    out.push({ id: m.id, from: m.from, name: m.name, way: 'mcp', what: m.what || '', app: !!m.app, url: m.url, can: ['工具'], state, tone, ...(a ? { web: true, github: !!a.github, loggedIn: a.loggedIn, via: a.via || '', more: a.via ? [] : a.more || [], login: a.via && a.login?.error ? null : a.login } : {}), tools: m.tools, last: m.last, models: [], lit: [], bots: [], spare: [], elsewhere: [] });
   }
   for (const n of p.notes) out.push({ ...n, way: 'note', state: '自己打开用', tone: 'self', models: [], lit: [], bots: [], spare: [], elsewhere: [] });
   const rank = { ok: 0, '': 0, out: 1, self: 2, bad: 3, off: 4 };

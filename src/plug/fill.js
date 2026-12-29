@@ -7,7 +7,7 @@
   const until = async (fn, sec) => { for (const end = Date.now() + sec * 1000; ;) { const v = fn(); if (v) return v; if (Date.now() > end || (stopped && !mid)) return null; await wait(150); } };
   let stopped = false, mid = false;   // mid：一张图正放到一半，点了停也先放完，不把弹窗、半张图留在页面上
   const halt = () => { if (stopped) throw new Error('停了'); };
-  const call = async (op, a) => { const r = await chrome.runtime.sendMessage(op === 'hook' ? { op, on: a } : { op, a }).catch(() => null); if (!r) throw new Error('插件刚更新过：刷新这一页，再点一次'); if (!r.ok) throw new Error(r.error); return r.value; };
+  const call = async (op, a) => { const r = await Promise.race([Promise.resolve().then(() => chrome.runtime.sendMessage(op === 'hook' ? { op, on: a } : { op, a })).catch(() => null), wait(28e3).then(() => ({ error: 'Mass 没有回话，再试一次' }))]); if (!r) throw new Error('插件刚更新过：刷新这一页，再点一次'); if (!r.ok) throw new Error(r.error); return r.value; };
 
   // ---------------------------------------------------------------- 公众号：作者、封面、原创（12-28 用户要的）
   // 每一步认不出来就请用户点完那个弹窗，不卡住整篇，并把看到的结构记下来（odd）。协议不勾，「确定」不点
@@ -376,16 +376,19 @@ main{overflow:auto;scrollbar-width:none}main::-webkit-scrollbar{display:none}
       const l = await (S.cards ? call('cards') : call('list', { site }));
       if (!l.length) return show(false, el('div', 'big', '没有要填的稿子'), el('div', 'mute', '在 Mass 里点了「通过」的才会出现'), row(btn('再看一次', list), other()));
       show(false, ...l.map(w => { const b = btn('', () => start(w), 'w'); b.append(el('b', '', w.title), el('small', w.bad || w.no ? 'o' : '', w.no || (w.bad ? `${w.pics} 张图，还缺 ${w.bad} 张${w.why ? `，${w.why}` : ''}` : `${w.pics} 张图`))); if (w.no) b.disabled = true; return b; }), row(other()));
-    } catch (e) { oops(e); }
+    } catch (e) { show(true, el('div', 'big', e.message), row(btn('再看一次', list, 'm'), other())); }
   }
-  async function start(w) {
+  async function start(w, old1) {
+    show(false, el('div', 'big', w.title), el('div', 'mute', '在对图'));
     try {
-      if (S.cards) { const p = await call('card', { id: w.id }), n = shelf(), go = () => run(p, w.id); return n && !titled(p) ? show(true, el('div', 'big', `这一页已经有 ${n} 张图，会全部换掉`), row(btn('换掉', () => { p.wipe = true; go(); }, 'm'), btn('不填', list))) : go(); }
-      const p = await call('piece', { id: w.id, site }), s = state(), old = s.t.length || s.out.length, go = () => run(p, w.id);
+      if (S.cards) { const p = await call('card', { id: w.id }); if (p.late && !old1) return late(w); const n = shelf(), go = () => run(p, w.id); return n && !titled(p) ? show(true, el('div', 'big', `这一页已经有 ${n} 张图，会全部换掉`), row(btn('换掉', () => { p.wipe = true; go(); }, 'm'), btn('不填', list))) : go(); }
+      const p = await call('piece', { id: w.id, site }); if (p.late && !old1) return late(w); const s = state(), old = s.t.length || s.out.length, go = () => run(p, w.id);
       if (p.bad.length) return show(true, el('div', 'big', `还缺 ${p.bad.length} 张图`), ...p.bad.slice(0, 6).map(t => el('div', 'mute', t)), row(btn('先填有的', () => (old && !same(p, s) ? sure(go) : go()), 'm'), btn('不填', list)));
       if (old && s.t !== text(p) && !same(p, s)) return sure(go); go();
     } catch (e) { oops(e); }
   }
+  /** 另一台还没把图对完：这台的可能是旧的，让用户定 */
+  const late = w => show(true, el('div', 'big', '图还没和另一台对完'), el('div', 'mute', '这台的图可能是旧的'), row(btn('再等等', () => start(w), 'm'), btn('照这台的填', () => start(w, true))));
   const sure = go => show(true, el('div', 'big', '这一页已经写了东西，会整篇换掉'), row(btn('换掉', go, 'm'), btn('不填', list)));
   async function run(p, id) {
     if (busy) return; busy = true; stopped = false;

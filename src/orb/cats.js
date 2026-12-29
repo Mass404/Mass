@@ -170,7 +170,7 @@ window.OrbCats = ui => {
   const aiItem = e => {
     const q = e.tone === 'ok' && e.quota?.tight, who = [...new Set([...e.bots, ...e.spare])].join('、'), big = { page: 'ai', id: e.id };
     const acts = e.login?.active ? [act('打开登录页', () => call(api.loginOpen(e.id)), true)] : BY[e.id] && e.installed && !e.loggedIn && !e.busy ? [act('登录', () => call(BY[e.id]()), true)] : [];
-    return { id: `ai:${e.id}`, ...(q ? { ring: q.left < 15 ? 'low' : 'left', left: q.left, big: { n: q.left, a: '%', b: q.label } } : { ico: 0xE945 }), top: [e.can.join(' ')], state: e.tone === 'off' && e.elsewhere.length ? `${e.elsewhere[0]} 能用` : e.state, call: e.tone === 'bad', text: e.name, more: who || e.fact || e.note || '',
+    return { id: `ai:${e.id}`, ...(q ? { ring: q.left < 15 ? 'low' : 'left', left: q.left, big: { n: q.left, a: '%', b: q.label } } : { ico: 0xE945 }), top: [e.can.join(' ')], state: e.tone === 'off' && e.elsewhere.length ? `${e.elsewhere[0]} 能用` : e.state, call: e.tone === 'bad', text: e.name, logo: { id: e.id, from: e.from, name: e.name }, more: who || e.fact || e.note || '',
       acts: [...acts, ...(e.url && !['own', 'mcp'].includes(e.way) ? [act('打开网页', () => call(api.ais('open', { id: e.id })))] : [])], go: async () => ui.big(big) };
   };
   /** 填稿子的 Chrome 插件：Chrome 只让用户自己装，地址和文件夹替他复制好 */

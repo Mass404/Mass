@@ -9,9 +9,24 @@ const SCRYPT = { N: 1 << 16, r: 8, p: 1, maxmem: 256 * 1024 * 1024 };
 const b64 = buf => buf.toString('base64url');
 const unb64 = s => Buffer.from(s, 'base64url');
 
+// 口令 + 盐算出来的钥匙：算一次要 0.2～0.4 秒，十几条就把界面卡住 5 秒，而每次同步完都要全部解一遍（12-29 量到的）。
+// 算过的只留在内存里，不落盘；里面不放口令，放的是用这次开机的随机数打过的指纹。
+const made = new Map(), MOST = 200, NONCE = crypto.randomBytes(32);
+const nameOf = (pass, salt) => crypto.createHmac('sha256', NONCE).update(`${b64(salt)}.${pass}`).digest('base64url');
+const keep = (name, key) => { made.delete(name); made.set(name, key); if (made.size > MOST) made.delete(made.keys().next().value); return key; };
+const keyOf = (pass, salt) => { const n = nameOf(String(pass), salt); return made.get(n) || keep(n, crypto.scryptSync(String(pass), salt, 32, SCRYPT)); };
+/** 先在后台线程里把钥匙一把把算好，再调 readAll / write 就不卡 */
+async function warm(dataDir, pass) {
+  for (const s of Object.values(read(dataDir))) {
+    if (typeof s !== 'string' || !/^v1\./.test(s)) continue;
+    const salt = unb64(s.split('.')[1] || ''), n = nameOf(String(pass), salt); if (made.has(n)) continue;
+    keep(n, await new Promise((ok, no) => crypto.scrypt(String(pass), salt, 32, SCRYPT, (e, k) => (e ? no(e) : ok(k)))));
+  }
+}
+
 function seal(pass, plain) {
   const salt = crypto.randomBytes(16), iv = crypto.randomBytes(12);
-  const key = crypto.scryptSync(String(pass), salt, 32, SCRYPT);
+  const key = keyOf(pass, salt);
   const c = crypto.createCipheriv('aes-256-gcm', key, iv);
   const data = Buffer.concat([c.update(String(plain), 'utf8'), c.final()]);
   return ['v1', b64(salt), b64(iv), b64(c.getAuthTag()), b64(data)].join('.');
@@ -21,7 +36,7 @@ function seal(pass, plain) {
 function open(pass, sealed) {
   const [v, salt, iv, tag, data] = String(sealed).split('.');
   if (v !== 'v1' || !data) throw new Error('看不懂的加密数据');
-  const key = crypto.scryptSync(String(pass), unb64(salt), 32, SCRYPT);
+  const key = keyOf(pass, unb64(salt));
   const d = crypto.createDecipheriv('aes-256-gcm', key, unb64(iv));
   d.setAuthTag(unb64(tag));
   return Buffer.concat([d.update(unb64(data)), d.final()]).toString('utf8');
@@ -62,4 +77,4 @@ function readAll(dataDir, pass) {
   return out;
 }
 
-module.exports = { seal, open, providers, write, readAll };
+module.exports = { seal, open, providers, write, readAll, warm };

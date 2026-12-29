@@ -125,11 +125,16 @@ function headTo(dir, title) {
   const was = fs.readFileSync(f, 'utf8'), now = was.replace(/^(\uFEFF?[#【\s]*标题[】 \t：:]*\r?\n)[\s\S]*?(?=\r?\n(?:\s*\r?\n)*[#【\s]*(?:正文|话题)[】 \t：:]*\r?\n)/, (_, h) => h + title);
   if (now === was) return false; fs.writeFileSync(f, now); return true;
 }
+const LATE = '图还在从另一台拿';
 function make(d) {
   const all = () => d.works(), find = id => { const x = all().find(x => x.work.id === id); if (!x) throw new Error('这篇不在了'); return x.work; };
   const siteOf = s => { if (!SITES[s]) throw new Error('只管公众号和小黑盒'); return s; };
   const lay = (w, site) => layout(w, site, { dir: d.media(w.id), card: d.card() });
-  const near = async id => (await d.pull?.(id).catch(e => e.message)) || '';
+  /** 图在另一台时去拿。只等一会儿：拿得慢、那台没反应，列表也要先出来（12-29：插件一直停在「在找稿子」）。拿图的那一趟接着跑 */
+  const near = async (id, ms = 2500) => {
+    if (!d.pull) return ''; let t;
+    try { return await Promise.race([Promise.resolve(d.pull(id)).then(v => v || '', e => e.message), new Promise(r => { t = setTimeout(r, d.wait?.(ms) ?? ms, LATE); })]); } finally { clearTimeout(t); }
+  };
   const red = id => far.xhsDir(d.media(id));
   const waiting = name => all().map(x => x.work).filter(w => w.status !== 'done' && editorial.isPiece(w) && passed(w) && !projects.sentOn(w).includes(name));
   const words = at => wordsOf(fs.readFileSync(path.join(at, '文字.txt'), 'utf8')), cardsIn = far.cardsOf;
@@ -156,12 +161,12 @@ function make(d) {
     xPic: ({ id, lang, n }) => { if (!X[lang]) throw new Error('没有这一篇'); const g = xPart(find(String(id)), lang).images[Number(n)]; if (!g) throw new Error('没有这张图'); return { url: readerDoc.readPic(g.file) }; },
     // 公众号贴图：图和字用小红书那一套；标题就是稿子的；以前的长标题放不下，用小红书的
     cards: async () => Promise.all(waiting('公众号贴图').map(async w => { const why = await near(w.id), at = red(w.id); return { id: w.id, title: w.title, pics: at ? cardsIn(at).length : 0, bad: 0, ...(at ? {} : { no: why || '小红书的图还没做' }) }; })),
-    card: ({ id }) => { const w = find(String(id)), at = red(w.id); if (!passed(w) || !at) throw new Error('小红书的图还没做'); const t = words(at), long = titlesOf(w).小黑盒 || ''; return { title: long && long.length <= 20 ? long : t.head, text: t.body, images: cardsIn(at).map(what => ({ what })), bad: [], todo: todoOf(d.rules(), 'tietu', w.title, null) }; },
+    card: async ({ id }) => { const late = await near(find(String(id)).id, 20e3) === LATE, w = find(String(id)), at = red(w.id); if (!passed(w) || !at) throw new Error('小红书的图还没做'); const t = words(at), long = titlesOf(w).小黑盒 || ''; return { late, title: long && long.length <= 20 ? long : t.head, text: t.body, images: cardsIn(at).map(what => ({ what })), bad: [], todo: todoOf(d.rules(), 'tietu', w.title, null) }; },
     cardPic: ({ id, n }) => { const at = red(find(String(id)).id), f = at && cardsIn(at)[Number(n)]; if (!f) throw new Error('没有这张图'); return { name: f, url: readerDoc.readPic(path.join(at, f)) }; },
     hello: ({ version }) => { d.seen?.(String(version || '').slice(0, 20)); return { version: d.version }; },
     list: async ({ site }) => { siteOf(site); const l = all().map(x => x.work).filter(w => w.status !== 'done' && editorial.isPiece(w) && passed(w) && !projects.sentOn(w).includes(SITES[site]));
       return Promise.all(l.map(async w => { try { lay(w, site); const why = await near(w.id), x = lay(w, site); return { id: w.id, title: x.title, pics: x.images.length, bad: x.bad.length, ...(x.bad.length && why ? { why } : {}) }; } catch (e) { return { id: w.id, title: w.title, no: e.message }; } })); },
-    piece: ({ id, site }) => { const w = find(String(id)), x = lay(w, siteOf(site)), prev = prevOf(w, site, all().map(y => y.work)); return { ...x, images: x.images.map(({ what, at }) => ({ what, at })), todo: [...(site === 'wechat' && onSite(w) ? [{ k: '原文链接', v: [onSite(w).url] }] : []), ...(site === 'heybox' && x.cards.length ? [{ k: '游戏卡片', v: x.cards }] : []), ...todoOf(d.rules(), site, x.title, prev, wordOf(w.title))], set: setOf(d.rules(), site) }; },
+    piece: async ({ id, site }) => { siteOf(site); const late = await near(find(String(id)).id, 20e3) === LATE, w = find(String(id)), x = lay(w, site), prev = prevOf(w, site, all().map(y => y.work)); return { ...x, late, images: x.images.map(({ what, at }) => ({ what, at })), todo: [...(site === 'wechat' && onSite(w) ? [{ k: '原文链接', v: [onSite(w).url] }] : []), ...(site === 'heybox' && x.cards.length ? [{ k: '游戏卡片', v: x.cards }] : []), ...todoOf(d.rules(), site, x.title, prev, wordOf(w.title))], set: setOf(d.rules(), site) }; },
     pic: ({ id, site, n }) => { const g = lay(find(String(id)), siteOf(site)).images[Number(n)]; if (!g) throw new Error('没有这张图'); return { name: path.basename(g.file), url: readerDoc.readPic(g.file) }; },
     /** B站：标题、简介、标签、封面。视频不经过插件 */
     film: a => d.film(String(a.platform || '')),

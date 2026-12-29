@@ -45,12 +45,18 @@ const post = (port, b, h = {}) => new Promise((yes, no) => { const q = http.requ
 
   const red = path.join(media, '小红书_甲'); const none = await ops.xhs(); fs.mkdirSync(red); fs.writeFileSync(path.join(red, '01.jpg'), PNG); fs.writeFileSync(path.join(red, '02.jpg'), PNG); fs.writeFileSync(path.join(red, '文字.txt'), '标题\n短的\n\n正文\n第一段\n\n第二段\n\n话题\n我在做游戏 / 3D建模 / PBR\n');
   const r = await ops.xhs(); ok('小红书：文件夹、张数、标题、正文、一个个话题；没做好的说没有', none.length === 1 && !none[0].path && r.length === 1 && r[0].path === red && r[0].pics === 2 && r[0].head === '甲栏#02：什么是乙' && r[0].body === '第一段\n\n第二段' && r[0].tags.join() === '我在做游戏,3D建模,PBR', JSON.stringify(r));
-  const c = await ops.cards(), k = ops.card({ id: 'w2' }); ok('贴图：图按编号，字用小红书的，标题是稿子的', c.length === 1 && c[0].pics === 2 && k.title === '甲栏#02：什么是乙' && k.images.map(g => g.what).join() === '01.jpg,02.jpg' && ops.cardPic({ id: 'w2', n: 1 }).name === '02.jpg' && k.text === '第一段\n\n第二段', JSON.stringify(k));
+  const c = await ops.cards(), k = await ops.card({ id: 'w2' }); ok('贴图：图按编号，字用小红书的，标题是稿子的', c.length === 1 && c[0].pics === 2 && k.title === '甲栏#02：什么是乙' && k.images.map(g => g.what).join() === '01.jpg,02.jpg' && ops.cardPic({ id: 'w2', n: 1 }).name === '02.jpg' && k.text === '第一段\n\n第二段', JSON.stringify(k));
   w.events.push({ kind: '备注', text: '英文长文全文（X 英文版）：\n# Jargon #02\n\nOne **two**.\n[配图：a]\n\n- p\n- q' }, { kind: '备注', text: '平台标题：\n公众号 | 甲栏#02：公众号的标题\n\nX 短推：\n中文（9/280）：\n一\n\n#a #b\n\n英文：\nOne\n\n#a\n\n别的说明' }); fs.mkdirSync(path.join(media, '封面_甲')); fs.writeFileSync(path.join(media, '封面_甲', 'X英文_5x2.png'), PNG);
   const [xx] = await ops.x(), [zh, en] = xx.parts; ok('X：中英文各一份，列表、加粗、链接在，图写着放哪', en.title === 'Jargon #02' && en.html === '<p>One <strong>two</strong>.</p><ul><li>p</li><li>q</li></ul>' && en.images.map(g => `${g.name} ${g.at}`).join() === 'X英文_5x2.png 封面,a.png 「…One two.」后面' && zh.html.includes('<a href="https://a.com/x">') && !zh.images.some(g => g.name === 'wx.png') && zh.bad[0].includes('封面'), JSON.stringify(xx).slice(0, 900));
   ok('X：短推到标签为止', zh.tweet === '一\n\n#a #b' && en.tweet === 'One\n\n#a' && ops.xPic({ id: 'w2', lang: 'en', n: 0 }).url.startsWith('data:image/png'), JSON.stringify([zh.tweet, en.tweet]));
   w.events.push({ kind: '动手', who: '你', ref: { platform: 'X', sent: true } }); const half = (await ops.x()).length; w.events.push({ kind: '动手', who: '你', ref: { platform: 'X 英文版', url: 'https://x.com/a' } }); ok('X 中英文都发了才不列；没留网址、只说发了的也算', half === 1 && (await ops.x()).length === 0);
   { const f = path.join(red, '文字.txt'), t0 = fs.readFileSync(f, 'utf8'); ok('换标题：文字.txt 里那一行也换，别的不动', W.headTo(media, '新的') && fs.readFileSync(f, 'utf8') === t0.replace('短的', '新的') && !W.headTo(media, '新的')); }
+  { // 那台一直不回话：列表照样出来，挑中了也只等一会儿，并且说图没对完
+    const slow = W.make({ version: '1', works: () => [{ project: 'p', work: { ...w, events: w.events.filter(e => e.kind !== '动手') } }], media: () => media, card: () => card, rules: () => rules, show() {}, pull: () => new Promise(() => {}), wait: () => 30 }), t0 = Date.now();
+    const l = await slow.list({ site: 'wechat' }), p = await slow.piece({ id: w.id, site: 'wechat' }), q = await slow.card({ id: w.id });
+    ok('另一台没反应：列表不等它，挑中了说图没对完', l.length === 1 && l[0].id === w.id && !l[0].no && p.late === true && q.late === true && Date.now() - t0 < 3000, JSON.stringify([l, p.late, q.late]));
+    ok('本机就有的：不提这个', (await ops.piece({ id: w.id, site: 'wechat' })).late === false);
+  }
   await ops.xhsFolder({ id: 'w2' }); ok('小红书：打开的是那个文件夹', shown.at(-1) === red);
   const to = path.join(dir, 'plug'); W.install(to, { version: '1.2.3', port: 5 }); const m = JSON.parse(fs.readFileSync(path.join(to, 'manifest.json'), 'utf8'));
   ok('放到固定的文件夹：版本跟着 Mass，端口写进去', m.version === '1.2.3' && JSON.parse(fs.readFileSync(path.join(to, 'conf.json'), 'utf8')).port === 5 && ['sw.js', 'fill.js', 'side.html', 'side.js', 'side.css', m.icons['64']].every(f => fs.existsSync(path.join(to, f))));

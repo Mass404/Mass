@@ -68,6 +68,7 @@ function fakeHub(files) {
     assert.deepEqual(W.nameOf(w), { slug: 'jia-03', group: 'jia' }); assert.equal(W.stale(w, dir), false); assert.equal(W.stale(w, path.join(root, '没有')), false); assert.equal(editorial.pieceOf(w).stage, '已通过'); assert.equal(editorial.finished(w), false); assert.deepEqual(projects.sentOn(w), ['网站']);
     assert.equal(W.stale({ ...w, events: [...w.events, { who: '你', kind: '备注', text: `英文稿：\n${EN} more` }] }, dir), true); assert.equal(W.stale({ ...w, events: [...w.events, sub(`${TEXT}改`, 'h2'), pass('h2')] }, dir), true);
     fs.writeFileSync(path.join(dir, 'a.png'), Buffer.concat([png, Buffer.from('x')])); assert.equal(W.stale(w, dir), true);
+    assert.deepEqual(W.nameOf(w, { slug: 'yi-05', group: 'yi' }), { slug: 'jia-03', group: 'yi' });
     assert.equal(W.nameOf({ events: [{ who: '某 bot', kind: '备注', ref: { slug: 'evil-page' } }] }), null);
   });
   fs.rmSync(root, { recursive: true, force: true }); console.log(`${n} 项都过`);

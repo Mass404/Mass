@@ -55,7 +55,10 @@ h2, .big, #count, .say textarea { font-family: "Segoe UI Variable Display", "Not
 .row { position: absolute; left: 50%; top: 50%; will-change: transform; }
 .line { position: absolute; left: 0; top: 0; translate: -50% -50%; display: flex; gap: 10px; align-items: baseline; justify-content: center; width: max-content; max-width: 236px; overflow: hidden; white-space: nowrap; font-size: 15px; line-height: 32px; }
 .line { transition: filter .3s; } #globe:not(.rolling) .line { filter: opacity(0); pointer-events: none; }
-.line > span { overflow: hidden; text-overflow: ellipsis; } .line i { flex: none; font-style: normal; font-variant-numeric: tabular-nums; opacity: .7; }
+.line > span { overflow: hidden; text-overflow: ellipsis; }
+/* 手上的 AI：名字前面是它的图标（../logos.js） */
+.logo { flex: none; width: 17px; height: 17px; font-style: normal; } .line .logo { opacity: 1; } i.logo { display: grid; place-items: center; border-radius: 5px; background: rgba(255, 255, 255, .15); font-size: 11px; font-weight: 600; line-height: 1; } .line.marked { align-items: center; }
+.card h2.marked { display: flex; align-items: center; justify-content: center; gap: 12px; } h2 .logo { width: 27px; height: 27px; } h2 i.logo { border-radius: 8px; font-size: 16px; } .line i { flex: none; font-style: normal; font-variant-numeric: tabular-nums; opacity: .7; }
 .card { position: absolute; left: 0; top: 0; translate: -50% -50%; width: 344px; padding: 6px 0; display: flex; flex-direction: column; align-items: center; text-align: center; }
 .hero { position: relative; width: 52px; height: 52px; margin-bottom: 12px; display: grid; place-items: center; } .hero img { width: 44px; height: 44px; } .hero .ico { font-size: 25px; color: var(--ink); } .hero.run::before { inset: -5px; padding: 2px; }
 .card .top { display: flex; gap: 10px; justify-content: center; font-size: 14px; line-height: 20px; color: var(--soft); white-space: nowrap; } .card .top:empty { display: none; } .tag { color: var(--text); } .tag.call { color: var(--you); }

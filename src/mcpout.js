@@ -332,7 +332,7 @@ function make({ file, conns, fetch, seal, unseal, auth, away = () => null, chang
       return conns().map(c => {
         const p = via(c), f = p && far.get(c.id), rec = p ? { tools: f?.tools, last: f?.last } : all[c.id] || {}, tools = rec.tools || [];
         if (p && (f?.from !== p.id || Date.now() - f.at > 60e3)) lookFar(c, p).catch(() => {});   // 先照手上的画，问到了会再画一遍
-        return { id: c.id, name: c.name, url: new URL(c.url).origin, error: err.get(c.id) || '', what: KNOWN.find(k => k.url === c.url)?.what || '', app: !!c.app, auth: c.login ? { ...auth.view(c), github: isGitHub(c.url), via: p?.name || '' } : null, tools: tools.map(({ schema, ...t }) => ({ ...t, on: isOn(c.id, rec, t) })), last: rec.last || null };
+        return { id: c.id, name: c.name, url: new URL(c.url).origin, from: KNOWN.find(k => k.url === c.url)?.id || '', error: err.get(c.id) || '', what: KNOWN.find(k => k.url === c.url)?.what || '', app: !!c.app, auth: c.login ? { ...auth.view(c), github: isGitHub(c.url), via: p?.name || '' } : null, tools: tools.map(({ schema, ...t }) => ({ ...t, on: isOn(c.id, rec, t) })), last: rec.last || null };
       });
     },
     set(id, name, on) {

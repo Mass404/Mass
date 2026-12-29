@@ -2,8 +2,8 @@
 const conf = fetch(chrome.runtime.getURL('conf.json')).then(r => r.json()).catch(() => ({ port: 47821 }));
 async function ask(op, a = {}) {
   let r;
-  try { r = await fetch(`http://127.0.0.1:${(await conf).port}/plug`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...a, op }) }); }
-  catch { throw new Error('连不上 Mass：先打开 Mass'); }
+  try { r = await fetch(`http://127.0.0.1:${(await conf).port}/plug`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...a, op }), signal: AbortSignal.timeout(25e3) }); }   // Chrome 自己 30 秒会把后台停掉，那时页面上就没有回音了
+  catch (e) { throw new Error(e.name === 'TimeoutError' ? 'Mass 没有回话，再试一次' : '连不上 Mass：先打开 Mass'); }
   const v = await r.json(); if (!v.ok) throw new Error(v.error === 'forbidden' ? 'Mass 不认这个插件，从 Mass 里重新装一次' : v.error); return v.value;
 }
 /** Mass 更新了，文件夹里已经是新的：自己重新载入。换不过来（文件还没写好）就先用旧的，不反复载 */

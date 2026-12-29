@@ -23,7 +23,8 @@
   const litOf = e => (e.tools || []).filter(t => t.on).length;
   const leftOf = e => (e.tone !== 'ok' ? esc(stateOf(e)) : e.quota?.tiers?.length ? Q.row({ tiers: [e.quota.tight] }) : e.way === 'mcp' && e.tools.length ? `${litOf(e)} / ${e.tools.length} 个工具` : esc(stateOf(e)));
   // 一家一行：名字、谁在用（没人用就写能干什么）、还剩多少
-  const rowHtml = e => `<button type="button" class="ai-row${e.id === at ? ' on' : ''}" data-act="pick" data-id="${esc(e.id)}" data-t="${e.tone}"><b>${esc(e.name)}</b><small>${esc(who(e) || e.what || e.can.join('、'))}</small><span class="ai-left">${leftOf(e)}</span></button>`;
+  const named = (e, name = e.name) => `${MassLogo.logo(e)}<span>${esc(name)}</span>`;
+  const rowHtml = e => `<button type="button" class="ai-row${e.id === at ? ' on' : ''}" data-act="pick" data-id="${esc(e.id)}" data-t="${e.tone}"><b>${named(e)}</b><small>${esc(who(e) || e.what || e.can.join('、'))}</small><span class="ai-left">${leftOf(e)}</span></button>`;
   const GROUPS = [['模型', e => e.way !== 'mcp' && e.models.length], ['外面的服务', e => e.way === 'mcp'], ['别的', e => e.way !== 'mcp' && !e.models.length]];
   const listHtml = () => GROUPS.map(([name, is]) => { const l = shown().filter(is); return l.length ? `<h4 class="ai-h">${name}</h4>${l.map(rowHtml).join('')}` : ''; }).join('');
   // 加一家：整页摊开选，能搜；网页登录的点一下就去登录，要填 key 的右边才出来填
@@ -31,7 +32,7 @@
   const shelves = () => ['', ...new Set(data.mcps.map(x => x.of)), '模型', '本机', '别的'];
   function tiles() {
     const w = find.trim().toLowerCase(), have = x => data.items.find(e => e.name === x.name || (x.url && e.url === x.url));
-    const sect = (name, list) => { const l = w || !shelf || shelf === name ? list.filter(x => (w || !have(x)) && (!w || `${x.name} ${x.what || ''} ${name}`.toLowerCase().includes(w))) : []; return l.length ? `<section class="ai-shelf">${shelf && !w ? '' : `<h4>${esc(name)}</h4>`}<div>${l.map(x => { const old = have(x); return `<button type="button" class="ai-tile${form.from === x.from ? ' on' : ''}" data-act="${old ? 'pick' : 'from'}" data-id="${esc(old ? old.id : x.from)}"><b>${esc(x.name)}</b><small>${old ? '加过了' : esc(x.what || '')}</small></button>`; }).join('')}</div></section>` : ''; };
+    const sect = (name, list) => { const l = w || !shelf || shelf === name ? list.filter(x => (w || !have(x)) && (!w || `${x.name} ${x.what || ''} ${name}`.toLowerCase().includes(w))) : []; return l.length ? `<section class="ai-shelf">${shelf && !w ? '' : `<h4>${esc(name)}</h4>`}<div>${l.map(x => { const old = have(x); return `<button type="button" class="ai-tile${form.from === x.from ? ' on' : ''}" data-act="${old ? 'pick' : 'from'}" data-id="${esc(old ? old.id : x.from)}"><b>${named({ id: x.from, name: ['-url', '-note'].includes(x.from) ? '+' : x.name }, x.name)}</b><small>${old ? '加过了' : esc(x.what || '')}</small></button>`; }).join('')}</div></section>` : ''; };
     return [...new Set(data.mcps.map(x => x.of))].map(g => sect(g, data.mcps.filter(x => x.of === g).map(x => ({ ...x, from: `-mcp:${x.id}` })))).join('')
       + sect('模型', data.vendors.filter(x => !x.local).map(x => ({ name: x.name, from: x.id })))
       + sect('本机', data.vendors.filter(x => x.local).map(x => ({ name: x.name, from: x.id })))
@@ -61,7 +62,7 @@
   const canTry = e => (e.way === 'mcp' && (!e.web || e.loggedIn || e.via)) || (['ok', 'bad', 'out'].includes(e.tone) && (e.models.length || ['minimax', 'monid'].includes(e.id)));
   function sideHtml(e) {
     const words = e.login?.active ? (e.login.needCode ? '粘贴授权码' : e.login.code ? `网页上填 ${e.login.code}` : '等浏览器授权') : e.login?.error || stateOf(e) || (e.tone === 'ok' ? '能用' : ''), say = said[e.id];
-    return `<h3>${esc(e.name)}</h3><div class="ai-facts">
+    return `<h3>${named(e)}</h3><div class="ai-facts">
       <div class="ai-act"><span class="ai-state" data-t="${e.login?.error ? 'bad' : e.tone}">${esc(words)}</span>${actions(e)}</div>
       ${form?.key === e.id ? `<form class="ai-key" data-form="key"><input name="key" type="password" autocomplete="off" placeholder="贴上 key" aria-label="key"><button class="button primary">存</button><p class="error"></p></form>` : ''}
       ${form?.app === e.id ? `<form class="cal-form ai-key ai-form2" data-form="app">${APP}<button class="button primary">存</button><p class="error"></p></form>` : ''}

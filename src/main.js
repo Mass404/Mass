@@ -1740,7 +1740,7 @@ function runSync() {
       const step = (i, text) => { syncState.step = { i, n: 4, text }; toPages({ type: 'sync-step', step: syncState.step }); };
       const r = await sync.syncUntilPushed(dataDir(), { ...remote, deviceName: device().name, step });
       Object.assign(syncState, { at: new Date().toISOString(), error: null });
-      if (r.pulled) { try { if (autoVault().imported) notifyChanged(''); } catch (e) { console.error('自动同步 key', e.message); } }
+      if (r.pulled) { try { const pass = rememberedPass(); if (pass) await vault.warm(dataDir(), pass); if (autoVault().imported) notifyChanged(''); } catch (e) { console.error('自动同步 key', e.message); } }
       if (r.pulled) plugReady();   // 可能同步来了新插件
       if (r.pulled) toPages({ type: 'synced' });
       return r;
@@ -2701,12 +2701,12 @@ function toSite(projectId, workId) {
   say('正在发到网站');
   (async () => {
     const cut = await pullMedia(w.id).catch(() => ''); if (/^图从/.test(cut)) throw new Error(cut);   // 发出去之前先对一遍，别把旧图发上去
-    const hub = website.hub(ghApi, conf.repo), dir = edMedia(w.id); let name = website.nameOf(w);
+    const hub = website.hub(ghApi, conf.repo), dir = edMedia(w.id), col = website.issueOf(title, conf.columns); let name = website.nameOf(w, col);
     if (!name) {
-      name = website.issueOf(title, conf.columns);
+      name = col;
       for (let i = 0; !name && i < 2; i++) name = website.slugIn(await askWith(edBot())('你给文章起网址里的英文短名。', website.slugPrompt(p.text))) || null;
       if (!name) throw new Error('网址没起好，再点一次');
-      for (let n = 2, base = name.slug; !website.issueOf(title, conf.columns) && await hub.had(name.slug); n++) name.slug = `${base}-${n}`;   // 别的文章用着的不抢
+      for (let n = 2, base = name.slug; !col && await hub.had(name.slug); n++) name.slug = `${base}-${n}`;   // 别的文章用着的不抢
       projects.log(dataDir(), projectId, w.id, { who: 'Mass', kind: '备注', text: `网站上的地址：/writing/${name.slug}`, ref: { slug: name.slug, group: name.group } });
     }
     const day = new Date(Date.now() + placeOffset() * 1e3).toISOString().slice(0, 10);
