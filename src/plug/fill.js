@@ -125,12 +125,19 @@
   // ---------------------------------------------------------------- 公众号贴图：标题、文字、一组图（和小红书同一套）
   // 两种开法：「新的创作 → 贴图」（createType=8），和从文章转过来的（网址不带，图满了也没有加图的格子）
   const SHELF = '.image-selector', isCards = () => /(^|\.)mp\.weixin\.qq\.com$/.test(location.hostname) && (/createType=8\b/.test(location.search) || qa('[class*="image-selector"]').some(seen) || !!counter());
-  /** 大图右下角的「1/19」 */
-  const counter = () => { for (const e of qa('div,span,p,em,i')) if (e.childElementCount < 4 && e.textContent.length < 12 && !e.closest('[data-mass],.ProseMirror')) { const m = /^(\d{1,2})\/(\d{1,2})$/.exec(flat(e)); if (m && +m[1] >= 1 && +m[1] <= +m[2] && seen(e)) return +m[2]; } return 0; };
+  /** 大图右下角的「1/19」。标题、文字旁边的字数（「18/20」）长得一样，跟框在同一行、同一块的不算 */
+  const counter = () => {
+    const near = [cardTitle(), cardBody()].filter(Boolean).map(e => e.getBoundingClientRect());
+    for (const e of qa('div,span,p,em,i')) if (e.childElementCount < 4 && e.textContent.length < 12 && !e.closest(`[data-mass],.ProseMirror,[class*="counter"],[class*="count_"],${DLG}`)) {
+      const m = /^(\d{1,2})\/(\d{1,2})$/.exec(flat(e)), r = m && +m[1] >= 1 && +m[1] <= +m[2] && seen(e) && e.getBoundingClientRect(); if (r && !near.some(t => r.bottom > t.top - 30 && r.top < t.bottom + 30)) return +m[2];
+    }
+    return 0;
+  };
   const boxes = () => qa('textarea,input:not([type]),input[type=text],[contenteditable=true],[contenteditable=""]').filter(e => seen(e) && !e.closest(`[data-mass],${DLG}`)), hintOf = e => `${e.id} ${e.getAttribute('placeholder') || ''} ${e.getAttribute('data-placeholder') || ''} ${e.querySelector('[data-placeholder]')?.getAttribute('data-placeholder') || ''}`;
   const pms = () => boxes().filter(e => e.matches('.ProseMirror')), cardTitle = () => boxes().find(e => /标题|(^|\s)title(\s|$)/i.test(hintOf(e))) || (pms().length > 1 ? pms()[0] : undefined), cardBody = () => { const l = boxes().filter(e => e !== cardTitle()); return l.find(e => /描述|正文|说点|内容|分享/.test(hintOf(e))) || l.find(e => e.isContentEditable) || l.find(e => e.tagName === 'TEXTAREA'); };
   const dels = () => qa(`${SHELF} .comm_del,[class*="image-selector"] .comm_del`);
-  const shelf = () => { const c = counter(); if (c) return c; if (dels().length) return dels().length; return new Set(qa(`${SHELF} *`).filter(e => !e.closest('.image-selector__add') && (e.tagName === 'IMG' ? !!e.src : /url\(["']?(https?|blob|data):/.test(getComputedStyle(e).backgroundImage))).map(e => (e.tagName === 'IMG' ? e.src : getComputedStyle(e).backgroundImage))).size; };
+  /** 页面上有几张图。加图格子里的加号、小图标不是图：只认传上去的地址，而且要有个图的大小 */
+  const shelf = () => dels().length || counter() || new Set(qa(`${SHELF} *`).filter(e => !e.closest('.image-selector__add,[class*="_add"]') && e.getBoundingClientRect().width > 40).map(e => (e.tagName === 'IMG' ? e.src : getComputedStyle(e).backgroundImage)).filter(u => /blob:|mmbiz|qpic|qlogo/.test(u))).size;
   async function put1(e, v) {
     const now = () => norm(e.value ?? e.innerText); if (now() === norm(v)) return true;
     e.scrollIntoView({ block: 'center' }); if (e.matches('.ProseMirror') && !/\n/.test(v)) { await SITES.wechat.write(e, '', v); await wait(400); if (now() === norm(v)) return true; }

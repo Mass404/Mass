@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const editorial = require('./editorial');
+const projects = require('./projects');
 const readerDoc = require('./reader/doc');
 const far = require('./farmedia');
 
@@ -123,7 +124,7 @@ function make(d) {
   const lay = (w, site) => layout(w, site, { dir: d.media(w.id), card: d.card() });
   const near = async id => (await d.pull?.(id).catch(e => e.message)) || '';
   const red = id => far.xhsDir(d.media(id));
-  const waiting = name => all().map(x => x.work).filter(w => w.status !== 'done' && editorial.isPiece(w) && passed(w) && !editorial.pieceOf(w).links.some(l => l.platform === name));
+  const waiting = name => all().map(x => x.work).filter(w => w.status !== 'done' && editorial.isPiece(w) && passed(w) && !projects.sentOn(w).includes(name));
   const words = at => wordsOf(fs.readFileSync(path.join(at, '文字.txt'), 'utf8')), cardsIn = at => fs.readdirSync(at).filter(f => /\.(jpe?g|png|webp)$/i.test(f)).sort();
   const X = { zh: ['中文', 'X'], en: ['英文', 'X 英文版'] };
   /** X 的一篇：封面排第一，后面照稿子的顺序，每张写着放在哪句话后面 */
@@ -151,7 +152,7 @@ function make(d) {
     card: ({ id }) => { const w = find(String(id)), at = red(w.id); if (!passed(w) || !at) throw new Error('小红书的图还没做'); const t = words(at), long = titlesOf(w).小黑盒 || ''; return { title: long && long.length <= 20 ? long : t.head, text: t.body, images: cardsIn(at).map(what => ({ what })), bad: [], todo: todoOf(d.rules(), 'tietu', w.title, null) }; },
     cardPic: ({ id, n }) => { const at = red(find(String(id)).id), f = at && cardsIn(at)[Number(n)]; if (!f) throw new Error('没有这张图'); return { name: f, url: readerDoc.readPic(path.join(at, f)) }; },
     hello: ({ version }) => { d.seen?.(String(version || '').slice(0, 20)); return { version: d.version }; },
-    list: async ({ site }) => { siteOf(site); const l = all().map(x => x.work).filter(w => w.status !== 'done' && editorial.isPiece(w) && passed(w) && !editorial.pieceOf(w).links.some(l => l.platform === SITES[site]));
+    list: async ({ site }) => { siteOf(site); const l = all().map(x => x.work).filter(w => w.status !== 'done' && editorial.isPiece(w) && passed(w) && !projects.sentOn(w).includes(SITES[site]));
       return Promise.all(l.map(async w => { try { lay(w, site); const why = await near(w.id), x = lay(w, site); return { id: w.id, title: x.title, pics: x.images.length, bad: x.bad.length, ...(x.bad.length && why ? { why } : {}) }; } catch (e) { return { id: w.id, title: w.title, no: e.message }; } })); },
     piece: ({ id, site }) => { const w = find(String(id)), x = lay(w, siteOf(site)), prev = prevOf(w, site, all().map(y => y.work)); return { ...x, images: x.images.map(({ what, at }) => ({ what, at })), todo: todoOf(d.rules(), site, x.title, prev, wordOf(w.title)), set: setOf(d.rules(), site) }; },
     pic: ({ id, site, n }) => { const g = lay(find(String(id)), siteOf(site)).images[Number(n)]; if (!g) throw new Error('没有这张图'); return { name: path.basename(g.file), url: readerDoc.readPic(g.file) }; },
