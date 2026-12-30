@@ -37,6 +37,7 @@ const ctx = vm.createContext({
   dataDir: () => tmp, agentDir: () => tmp, device: () => ({ id: 'd' }),
   canRun: () => true, standing: b => b, needRun() {}, notifyChanged() {}, send() {}, closeChat() {},
   chats: new Map(), simplify: () => [],
+  takeup: require(path.join(path.dirname(mainFile), 'takeup.js')),
   attach: require(path.join(path.dirname(mainFile), 'attach.js')), imagesRoot: () => path.join(tmp, 'chat-images'),
   place: { of: () => ({ here: true }) }, app: { getPath: () => tmp }, interns: require(path.join(path.dirname(mainFile), 'interns.js')),
   brain: { list: () => [], idsIn: () => [], logUse() {}, similar: () => [], propose() {} },

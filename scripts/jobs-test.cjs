@@ -179,15 +179,16 @@ const steered = [];   // 干活中途送进会话的话
 function fakeEngine(dev) {
   return {
     runnableModels: () => dev.models || ['ocgo/x'],
-    readMessages: () => [],
+    readMessages: file => (dev.log && fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l).message) : []),   // dev.log：像真引擎一样，会话接得上、读得回
     ask: async () => '{}',
     open: async (bot, opts) => {
       opens++;
       if (openFails === bot.name) throw new Error('会话开不起来');
       let abort;
       const aborted = new Promise(r => { abort = () => r('被掐了'); });
+      const had = dev.log && opts.sessionFile && fs.existsSync(opts.sessionFile), old = had ? fs.readFileSync(opts.sessionFile, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l).message) : [];
       const session = {
-        sessionFile: opts.sessionFile || path.join(dev.userData, `session-${++sessionN}.jsonl`), messages: [], usage: { input: 100, output: 20, cost: 0.5 },
+        sessionFile: opts.sessionFile || path.join(dev.userData, `session-${++sessionN}.jsonl`), messages: old, usage: { input: 100, output: 20, cost: 0.5 },
         isStreaming: false,
         steer: async text => { steered.push({ device: dev.name, bot: bot.name, text }); session.messages.push({ role: 'user', content: [{ type: 'text', text }] }); },
         prompt: async text => {
@@ -198,9 +199,12 @@ function fakeEngine(dev) {
           // 和三个真引擎一样：用户消息先落进会话记录，再「调模型」
           fs.appendFileSync(session.sessionFile, JSON.stringify({ type: 'message', message: { role: 'user', content: [{ type: 'text', text }] } }) + '\n');
           ran.push({ device: dev.name, bot: bot.name, model: bot.model, prompt: text, roots: bot.roots, readRoots: bot.readRoots, sessionFile: session.sessionFile });
+          const note = m => { session.messages.push(m); if (dev.log) fs.appendFileSync(session.sessionFile, JSON.stringify({ type: 'message', message: m }) + '\n'); };
           const said = await (script[bot.name] || (async () => '做完了'))({ bot, hooks: opts.hooks, prompt: text, aborted, file: session.sessionFile });
-          if (said?.error) { session.messages.push(...(said.half ? [{ role: 'assistant', content: [{ type: 'text', text: said.half }] }] : []), { role: 'assistant', content: [], stopReason: 'error', errorMessage: said.error }); return; }
-          session.messages.push({ role: 'assistant', content: [{ type: 'text', text: said || '' }] });
+          if (said?.mute) return;   // 一个字没说就完了
+          if (said?.error) { if (said.half) note({ role: 'assistant', content: [{ type: 'text', text: said.half }] }); note({ role: 'assistant', content: [], stopReason: 'error', errorMessage: said.error }); return; }
+          for (const s of said?.steps || []) note({ role: 'assistant', content: [{ type: 'toolCall', id: s, name: 'read', arguments: { path: s } }] });
+          note({ role: 'assistant', content: [{ type: 'text', text: said?.text || (typeof said === 'string' ? said : '') }] });
         },
         abort() { abort(); }, dispose() {}, subscribe: () => () => {},
       };
@@ -320,7 +324,7 @@ async function makeTemplate() {
 
 async function dispatchTests() {
   // ---- 6e：一张单都没有时照旧
-  ok('登记表里有 jobs: 4', read(path.join(DA.data, 'devices', 'bbbb2222.json')).jobs === 4);
+  ok('登记表里有 jobs: 5', read(path.join(DA.data, 'devices', 'bbbb2222.json')).jobs === 5);
   const at0 = B.syncState.at;
   await sleep(30);
   await B.poll();
@@ -2533,6 +2537,103 @@ async function handsAway() {
   await A.sync(); await B.sync(); ok('定时：固定在那台的那种活，这台不跑、那台跑', !A.dueOf(lead(), later) && B.dueOf(B.store.get(DB.data, 'lead'), later)?.id === v.id);
 }
 
+// ---- 接着以前那件的会话做（task_send 的 resume，src/takeup.js）
+const again = (resume, task = '接着改', more = {}) => A.mcpApi.send({ bot: '近处', task, from: 'Claude Code', resume, ...more });
+const nearRun = id => A.store.getRun(A.store.get(DA.data, 'near'), id);
+const lastRan = who => ran.filter(r => r.device === who).at(-1);
+async function againHere() {
+  DA.log = true;
+  script['近处'] = async () => ({ steps: ['a.txt', 'b.txt'], text: '第一版好了' });
+  const one = await A.mcpApi.send({ bot: '近处', task: '写第一版', from: 'Claude Code', work: W.id }); await idle();
+  const file = nearRun(one.id).sessionFile;
+  script['近处'] = async () => ({ steps: ['c.txt'], text: '第二版好了' });
+  const two = await again(one.id); await idle();
+  const run = nearRun(two.id);
+  ok('接着做：新的一条记录，同一段会话', two.id !== one.id && run.sessionFile === file && lastRan('Mass-PC').sessionFile === file && run.text === '第二版好了', JSON.stringify(run));
+  ok('没写 work：还挂在那次的事上，不另开', two.work === W.id && A.projects.works(DA.data, 'p1').length === 1);
+  const e = events().find(x => x.kind === '派活' && x.ref.run === two.id);
+  ok('事的记录里写着接的是哪次', e.ref.resumes === one.id && e.text === `接着改（接着 ${one.id}）`, JSON.stringify(e));
+  ok('task_status 也看得到', (await A.mcpApi.status(two.id, 0)).resumes === one.id && !('resumes' in await A.mcpApi.status(one.id, 0)));
+  const steps = async id => (await A.ipc('inbox:trace', 'near', id)).steps.map(s => s.text).join('|');
+  ok('两次的步骤各是各的', await steps(one.id) === '读了 a.txt|读了 b.txt' && await steps(two.id) === '读了 c.txt', `${await steps(one.id)} / ${await steps(two.id)}`);
+  script['近处'] = async () => ({ mute: true });
+  const three = await again(one.id, '再来'); await idle();
+  ok('接第一次的，前面做过的都在；它没说话也不拿上次的话当结果', nearRun(three.id).sessionFile === file && !/第.版好了/.test(nearRun(three.id).text), nearRun(three.id).text);
+  // 接不上的都说清楚，不留派活记录、不新开会话
+  const n = ran.length, ev = events().length, no = async (re, name, p) => { const m = await errOf(p); ok(name, re.test(m), m); };
+  await no(/没有这件活/, '编号不对：报错', () => again('nope'));
+  await no(/那次是「近处」做的/, '换了 bot：报错', () => A.mcpApi.send({ bot: '主管', task: 'x', from: 'c', resume: one.id }));
+  const p2 = path.join(DA.data, 'projects.json'); json(p2, [...read(p2), { id: 'p2', name: '别的', dirs: [], scope: null, createdAt: '2026-11-02T00:00:00.000Z' }]);
+  await no(/另一个项目/, '换了项目：报错，也不在那边开事', () => again(one.id, 'x', { project: 'p2' })); ok('那边没多出事', !A.projects.works(DA.data, 'p2').length);
+  DA.models = ['ocgo/x', 'codex/y']; A.store.patch(DA.data, 'near', { model: 'codex/y' });
+  await no(/那次用的是 x，现在换成 y 了/, '换了模型：报错', () => again(one.id));
+  A.store.patch(DA.data, 'near', { model: 'ocgo/x', fallback: 'codex/y' }); DA.models = ['codex/y'];
+  await no(/跑不了它/, '原来的模型现在跑不了：报错，不拿候补顶', () => again(one.id));
+  DA.models = ['ocgo/x', 'codex/y']; fs.renameSync(file, file + '.x');
+  await no(/会话记录没有了/, '会话记录没了：报错', () => again(one.id)); fs.renameSync(file + '.x', file);
+  ok('接不上的一件都没开、没记', ran.length === n && events().length === ev);
+  // 接着做时模型断了：不换候补另开一段
+  script['近处'] = async () => ({ error: '503 overloaded' });
+  const four = await again(one.id); await idle();
+  ok('断了就是没做完，不换候补新开', nearRun(four.id).status === 'failed' && /503/.test(nearRun(four.id).text) && nearRun(four.id).sessionFile === file && ran.length === n + 1, JSON.stringify(nearRun(four.id)));
+  // 还在做、停着问
+  const h = hold(); script['近处'] = async ({ hooks }) => { await h.p; hooks.ask('红的还是蓝的？', ['红', '蓝']); return ''; };
+  const five = await again(four.id);
+  await no(new RegExp(`${five.id}.*还在做，用 task_reply`), '同一段会话还在做：指到正在做的那件，用 task_reply', () => again(one.id));
+  h.go(); await idle();
+  await no(/在等回答，用 task_reply/, '停着在问：让它去答', () => again(five.id));
+  script['近处'] = async () => '蓝的做好了'; await A.mcpApi.reply(five.id, '蓝'); await idle();
+  ok('接着做的也能问、能答', nearRun(five.id).status === 'done' && nearRun(five.id).text === '蓝的做好了' && nearRun(five.id).sessionFile === file, JSON.stringify(nearRun(five.id)));
+  // 接着做到一半重启
+  const k = hold(); script['近处'] = async () => { await k.p; return ''; };
+  const six = await again(five.id, '第六轮'); await until(() => lastRan('Mass-PC').prompt.includes('第六轮'), '开跑'); A.quit(); await sleep(30);
+A = reboot(DA); k.go();
+  ok('还没开口就重启：算断了，不拿上次的对话当做到一半', nearRun(six.id).status === 'failed' && /被打断/.test(nearRun(six.id).text), JSON.stringify(nearRun(six.id)));
+  const q = hold(); script['近处'] = async () => { await q.p; return ''; };
+  const seven = await again(five.id, '第七轮'); await until(() => lastRan('Mass-PC').prompt.includes('第七轮'), '开跑');
+  fs.appendFileSync(file, JSON.stringify({ type: 'message', message: { role: 'assistant', content: [{ type: 'text', text: '做了一半' }] } }) + '\n'); A.quit(); await sleep(30);
+  A = reboot(DA); q.go(); script['近处'] = async () => '第七轮做完'; A.pumpResume(); await idle();
+  ok('做到一半重启：回到同一段会话接着做', nearRun(seven.id).text === '第七轮做完' && lastRan('Mass-PC').sessionFile === file && lastRan('Mass-PC').prompt.includes('Mass 重启过'), JSON.stringify(nearRun(seven.id)));
+}
+async function againQueue() {
+  DA.log = true; const g = await hands([['画图', '一'], ['画图', '二'], ['画图', '三']]), all = hold();
+  script['画图'] = async () => '第一版'; const send = (task, more) => A.mcpApi.send({ bot: '画图', task, from: 'Claude Code', ...more });
+  const one = await send('画封面', { project: 'p1' }); await idle(); const run = id => g.runs('do-draw').find(r => r.id === id);
+  script['画图'] = async ({ prompt }) => { await all.p; return /要红的/.test(prompt) ? '红的' : '好了'; };
+  await g.say('都做了'); await until(() => g.runs('do-draw').filter(r => r.status === 'running').length === 3, '占满');
+  const two = await send('改一版', { resume: one.id });
+  ok('分工做不下：排着', two.status === 'waiting' && two.work === one.work, JSON.stringify(two));
+  const m = await errOf(() => send('再改', { resume: one.id })); ok('排着的也算占着：指到排着的那件', m.includes(two.id) && /还排着.*task_reply/.test(m), m);
+  ok('排着的收 task_reply', (await A.mcpApi.reply(two.id, '要红的')).status === 'said');
+  all.go(); await until(() => run(two.id).status === 'done', '轮到它'); await idle();
+  ok('轮到了还是接同一段会话', run(two.id).sessionFile === run(one.id).sessionFile && run(two.id).text === '红的', JSON.stringify(run(two.id)));
+}
+async function againAway() {
+  DA.log = DB.log = true; const far = (resume, more = {}) => A.mcpApi.send({ bot: '远程', task: '接着改', from: 'Claude Code', resume, ...more });
+  const go = async () => { await A.sync(); await B.sync(); await B.work(); await A.sync(); await A.poll(); };
+  script['远程'] = async () => ({ steps: ['a.txt'], text: '第一版好了' });
+  const one = await send('写第一版');
+  let m = await errOf(() => far(one)); ok('那张单还没领：让它用 task_reply', m.includes(one) && /task_reply/.test(m), m);
+  await go(); const file = farRun(one).sessionFile; const reg = path.join(DA.data, 'devices', `${DB.id}.json`), cap = jobs => json(reg, { ...read(reg), jobs });
+  cap(4); m = await errOf(() => far(one)); ok('那台的 Mass 太旧：先更新', /Laptop.*还不会接着以前的会话做.*更新/.test(m), m); cap(5);
+  script['远程'] = async () => ({ steps: ['b.txt'], text: '第二版好了' });
+  const two = await far(one); ok('派到原来那台，还挂在那件事上', two.status === 'queued' && two.work === W.id && A.jobs.read(DA.data, two.id).resumes === one, JSON.stringify(two));
+  m = await errOf(() => far(one)); ok('同一段已经有一张在做：指到那张', m.includes(two.id), m);
+  await go();
+  ok('那台接的是同一段会话', farRun(two.id).sessionFile === file && farRun(two.id).resumes === one && resultB(two.id) === '第二版好了\n', JSON.stringify(farRun(two.id)));
+  ok('带回来的步骤只有这次的', read(path.join(DB.data, 'jobs', two.id, 'steps.json')).map(s => s.text).join() === '读了 b.txt');
+  ok('事的记录里写着接的是哪张', events().find(e => e.ref?.job === two.id && e.kind === '派活').ref.resumes === one && (await A.mcpApi.status(two.id, 0)).resumes === one);
+  const three = await far(two.id); await go(); ok('接了又接，还是那一段', farRun(three.id).sessionFile === file);
+  // 坐在那台上接着做：填单号也行，直接在本机开
+  const here = await B.mcpApi.send({ bot: '远程', task: '在这台接着', from: 'Claude Code', resume: three.id }); await until(() => !B.active.size, 'B 跑完'); await B.settle();
+  ok('在那台上拿单号接：就在那台开，不走单', here.status === 'running' && B.store.getRun(B.store.get(DB.data, 'far'), here.id).sessionFile === file && jobIds(DB.data).length === 3, JSON.stringify(here));
+  const n = runsOf('Laptop', '远程'); fs.rmSync(file);
+  const four = await far(one); await go();
+  ok('那台的会话记录没了：交回原因，不新开', stateB(four.id).state === 'failed' && /会话记录没有了/.test(resultB(four.id)) && runsOf('Laptop', '远程') === n, resultB(four.id));
+  const five = await send('没开就撤'); await A.mcpApi.stop(five); m = await errOf(() => far(five)); ok('撤回的没做过：接不上', /撤回/.test(m), m);
+  json(path.join(DA.data, 'bots', 'far', 'place.json'), { device: DA.id, name: DA.name }); m = await errOf(() => far(one)); ok('改绑到别的电脑：报错', /那次在 Laptop 上做/.test(m), m);
+}
+
 // 顺序就是输出的顺序。几组之间不共享任何状态
 const PARTS = {
   dispatchTests, doneTests, pushTests, crashTests, claimTests, rollbackTests, askTests, badJobTests,
@@ -2543,6 +2644,7 @@ const PARTS = {
   resumeFar, resumeNear, restNear, standInTests,
   waitRemind, progressBeat, beatClaimed, silentTests, jobRunRules,
   handsHere, handsQueue, handsAway,
+  againHere, againQueue, againAway,
 };
 
 if (PART) {

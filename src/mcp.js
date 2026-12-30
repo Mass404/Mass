@@ -24,7 +24,7 @@ const TOOLS = [
   },
   {
     name: 'task_send',
-    description: '给一个 bot 派一件活。派活前先 work_start 开一件事，task_send 带上 work；不带时 Mass 会按任务文字和 bot 的工作目录猜项目。它在后台开新的一段去做，马上返回活的编号；用 task_status 看进度和结果。bot 正在跑别的活时会被拒。',
+    description: '给一个 bot 派一件活。派活前先 work_start 开一件事，task_send 带上 work；不带时 Mass 会按任务文字和 bot 的工作目录猜项目。它在后台开新的一段去做（带上 resume 就在以前那件活的同一段会话里接着做），马上返回活的编号；用 task_status 看进度和结果。bot 正在跑别的活时会被拒。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -34,6 +34,7 @@ const TOOLS = [
         project: { type: 'string', description: '属于哪个项目（项目名，projects 能看到）；没带 work 时会在这个项目里新开一件事' },
         work: { type: 'string', description: '挂在哪件事上（work_start 返回的 id）；带了就记一条「派活」，bot 做完、提问都会记进这件事' },
         step: { type: 'string', description: '做这件事的哪一步（步骤编号，work 的 now 里有）；不填就按这个 bot 名下没做的那一步算' },
+        resume: { type: 'string', description: '接着以前哪件活的会话做：填 task_send 当时返回的编号，它记得前面做过什么。只能是同一个 bot，在原来那台、用原来的模型接；接不上会报原因，不会另开一段。那件还在做就用 task_reply 补一句。不写 work 就还挂在那次的事上' },
       },
       required: ['bot', 'task'],
     },
