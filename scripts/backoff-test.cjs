@@ -133,6 +133,14 @@ async function ticks(n, fn) {
     at = await ticks(5, T.sweepChats);
     check(at.length === 1 && T.isWrapped(bot, file), '收尾：成功后标成已收尾，不再调模型');
 
+    // ---- 清旧的运行记录
+    const dirIn = path.join(bot.runsDir, 'cover02'), oldRun = path.join(bot.runsDir, 'old.jsonl'), ages = new Date(now - 30 * 864e5);
+    fs.mkdirSync(dirIn, { recursive: true }); fs.writeFileSync(path.join(dirIn, '成品.png'), 'x'); fs.writeFileSync(oldRun, '{}');
+    for (const f of [dirIn, oldRun]) fs.utimesSync(f, ages, ages);
+    let threw = ''; try { T.sweepChats(now); } catch (e) { threw = e.message; }
+    check(!threw, `清理：运行记录里有个放久了的文件夹，不报错${threw && `（${threw}）`}`);
+    check(fs.existsSync(path.join(dirIn, '成品.png')) && !fs.existsSync(oldRun), '清理：文件夹里的东西留着，旧记录照删');
+
     // ---- 退避本身
     let backoff = null;
     try { backoff = require('../src/backoff'); } catch { /* 改前没有这个模块 */ }

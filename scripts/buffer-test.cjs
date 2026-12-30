@@ -1,5 +1,6 @@
 // 短推存进 Buffer 草稿：假的 Buffer，照它 12-30 的工具说明和真的回话写
-const path = require('path'), S = f => require(path.join(__dirname, '..', 'src', f)), B = S('buffer'), W = S('webfill'), M = S('mcpout');
+const path = require('path');
+const S = f => require(path.join(__dirname, '..', 'src', f)), B = S('buffer'), W = S('webfill'), M = S('mcpout');
 let bad = 0; const ok = (n, c, more = '') => { console.log(`${c ? 'ok  ' : 'FAIL'} ${n}${c ? '' : ` ${more}`}`); if (!c) bad++; };
 const err = async f => { try { await f(); return ''; } catch (e) { return e.message; } };
 const LIMIT = '\n{"rateLimit":[{"remaining":149,"resetSeconds":900}]}';

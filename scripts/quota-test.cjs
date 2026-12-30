@@ -61,7 +61,7 @@ const errOf = async fn => { try { await fn(); return ''; } catch (e) { return e.
   {   // 接到 main.js：官方不给查的不进底层排查，也不留旧套餐的数；真出错的照报
     const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8').replace(/\r\n/g, '\n'), cut = n => src.match(new RegExp(`^function ${n}\\([\\s\\S]*?^}`, 'm'))[0];
     let reply;
-    const c = { engine: { quotaAsks: () => ({ minimax: () => Q.askMiniMax('x', reply) }) }, readKey: () => '', redact: s => s, notifyChanged() {}, readJson: () => ({}), githubPath: () => '', gh: {}, syncTarget: () => null, syncState: {}, vaultView: () => ({}), PROVIDERS: [] };
+    const c = { engine: { quotaAsks: () => ({ minimax: () => Q.askMiniMax('x', reply) }) }, readKey: () => '', redact: s => s, notifyChanged() {}, readJson: () => ({}), githubPath: () => '', gh: {}, syncTarget: () => null, syncState: {}, vaultView: () => ({}), PROVIDERS: [], faults: { last: () => null } };
     require('vm').runInNewContext(`const quotas = {}; let quotaBusy = null, quotaAt = 0;\n${cut('refreshQuota')}\n${cut('healthOf')}\nthis.quotas = quotas; this.refreshQuota = refreshQuota; this.healthOf = healthOf;`, c);
     const round = async f => { reply = f; await c.refreshQuota(-1); return c.healthOf().quotaErrors.minimax; };
     ok('底层排查：查到额度时没问题', await round(net(200, mm())) === undefined && c.quotas.minimax.tiers.length === 2);

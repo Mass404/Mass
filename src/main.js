@@ -13,6 +13,7 @@ const boundary = require('./boundary');
 const chrome = require('./chrome');
 const offlimits = require('./offlimits');
 const perm = require('./perm');   // 权限按动作问
+const faults = require('./faults');
 const calendar = require('./calendar');
 const steamkeys = require('./steamkeys');
 const contacts = require('./contacts');
@@ -399,6 +400,7 @@ function healthOf() {
   out.sync = { on: !!syncTarget(), at: syncState.at, error: syncState.error || null };
   try { const v = vaultView(); out.keys = { has: Object.fromEntries(PROVIDERS.map(p => [p, !!readKey(p)])), vault: v.inRepo, auto: v.auto, stale: v.stale }; } catch {}
   out.quotaErrors = Object.fromEntries(Object.entries(quotas).filter(([, q]) => q.error && !q.none).map(([k, q]) => [k, String(q.error).slice(0, 120) + (q.shape ? `；它回的是：${q.shape}` : '')]));
+  if (faults.last()) out.fault = faults.last();
   return out;
 }
 function registerDevice() {
@@ -1045,7 +1047,7 @@ async function wrapUp(bot, file, { run = null } = {}) {
 function sweepChats(now) {
   try { mails.prune(now - 60 * 864e5); } catch (e) { console.error('清理发信记录失败', e.message); }
   try { attach.sweep(imagesRoot(), now, KEEP_MS); } catch (e) { console.error('清理聊天附图失败', e.message); }
-  for (const bot of store.list(dataDir())) {
+  for (const bot of store.list(dataDir())) try {   // 一个 bot 的文件有问题，不耽误别的
     const chat = chats.get(bot.id);
     if (chat && !chat.session.isStreaming && now - chat.lastAt > IDLE_MS) {
       closeChat(bot.id);
@@ -1064,10 +1066,12 @@ function sweepChats(now) {
       const keep = new Set(store.runs(bot).filter(r => ['ask', 'running', 'waiting', 'remote'].includes(r.status) || r.delivery).map(r => r.sessionFile));
       for (const f of fs.readdirSync(bot.runsDir)) {
         const file = path.join(bot.runsDir, f);
-        if (!keep.has(file) && now - fs.statSync(file).mtimeMs > KEEP_MS) fs.rmSync(file, { force: true });
+        const st = fs.statSync(file, { throwIfNoEntry: false });
+        // 只清会话记录这种文件。文件夹是 bot 做活时自己放的，里面可能有成品，不动
+        if (st?.isFile() && !keep.has(file) && now - st.mtimeMs > KEEP_MS) fs.rmSync(file, { force: true });
       }
     }
-  }
+  } catch (e) { console.error('清理旧对话失败', bot.name, e.message); }
 }
 
 // 记忆整理：每天 3 点后（Mass 开着就跑，没开就等打开后）对记忆变过的 bot 做一次；也可以手动点。
@@ -1802,12 +1806,13 @@ async function claimAndRun(botId, scheduleId, waiting) {
 }
 /** 到点了、该这台跑的那条定时：写死在哪台的、那种活固定在别台的，都不归这台 */
 const dueOf = (bot, now) => store.schedules(bot).find(s => !s.off && (!s.device || s.device === device().id) && (!s.do || doerOf(bot, s).here) && store.nextRun(s, new Date(s.lastRun || s.createdAt)) <= now);
+const faultFile = () => path.join(app.getPath('userData'), 'faults.log');
 function tick() {
   const now = new Date();
   freshClaude();
   if (now - lastRegister > 10 * 60 * 1000) { lastRegister = +now; refreshQuota().catch(() => {}).then(registerDevice).catch(e => console.error('登记设备失败', e.message)); }
-  sweepChats(+now);
-  sweepUpkeep(+now);
+  // 清理和整理出错，不能挡住后面的同步、派活、定时
+  for (const f of [sweepChats, sweepUpkeep]) try { f(+now); } catch (e) { faults.note(faultFile(), e); }
   if (Date.now() - lastSync > 60 * 1000) runSync().then(() => { rooms.pump(); return pollJobs(); }, () => {});   // 刚拉下来的可能就有派给这台的
   pollJobs();   // 一张单都没有时什么也不做
   pumpResume(); pumpLine(); pumpBack(); pumpTries();
@@ -4825,6 +4830,7 @@ app.whenReady().then(async () => {
     tray.on('click', () => showWindow(false));
     updateTray();
   }
+  faults.install(faultFile());
   setTimeout(tick, 5000);
   setInterval(tick, 30000);
   const sweepSoon = () => { try { wrapAll(); sweepMedia(); } catch (e) { console.error('素材没清掉', e.message); } };

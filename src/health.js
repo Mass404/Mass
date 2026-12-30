@@ -47,6 +47,7 @@ function check(dataDir, now = Date.now()) {
       if (k.stale) p.push('密钥箱里有更新的 key 还没取下来（口令可能在别台换过，要重输）');
       if (!miss.length && !k.stale) ok.push('key 齐全');
     }
+    if (h.fault) p.push(`程序自己出过错（${span(ago(h.fault.at, now))}，${h.fault.n} 次）：${h.fault.text}。详细的在那台的 local\\faults.log`);
     for (const [svc, e] of Object.entries(h.quotaErrors || {})) p.push(`${svc} 额度查不到：${e}`);
     return { name: d.name, id: d.id, app: d.app, lastSeen: d.lastSeen, problems: p, ok };
   });
