@@ -4090,11 +4090,19 @@ function pullMedia(id) {
   return pulling.get(id);
 }
 const plugDir = () => path.join(app.getPath('userData'), 'chrome-plugin'), plugSeen = () => readJson(path.join(app.getPath('userData'), 'plug.json'), null);
+const bufferAt = () => ownMcps().find(c => mcpOut.isBuffer(c.url));
 const plugOps = webfill.make({
   version: app.getVersion(), media: edMedia, pull: pullMedia, show: p => { fs.mkdirSync(p, { recursive: true }); reveal(p); },
   works: () => projects.projects(dataDir()).flatMap(p => projects.works(dataDir(), p.id).map(work => ({ project: p.id, work }))),
   card: () => path.join(dataDir(), 'brand', 'assets', '作者卡片.png'), rules: () => readJson(path.join(dataDir(), 'gear', 'dress-article', '发布规则.json'), {}),
   kit: (platform, id) => kitFor(platform, id), film: filmFor,
+  tweet: {
+    on: () => !!bufferAt(), call: (tool, args) => outsideBook.run({ action: 'call', server: bufferAt()?.id, tool, args }, '边栏'),
+    done(id, platform, url, draft) {
+      const f = projects.find(dataDir(), id); projects.log(dataDir(), f.project.id, id, { who: '你', kind: '动手', text: `${platform} 已发布：${url}，短推存进 Buffer 草稿`, ref: { platform, url, draft } });
+      wrapSent([{ project: f.project.id, work: projects.find(dataDir(), id).work }]); notifyChanged(''); send('', { type: 'projects' });
+    },
+  },
   seen: version => { fs.writeFileSync(path.join(app.getPath('userData'), 'plug.json'), JSON.stringify({ version, at: new Date().toISOString() })); send('', { type: 'toolbox' }); },
 });
 function plugSide(port) {

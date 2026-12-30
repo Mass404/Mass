@@ -22,12 +22,16 @@ W(dir('fffff6', 'upkeep.json'), [{ id: 'u1' }]);
 W(dir('bb', 'at', 'bbbb2222.json'), { workdir: '', allow: ['D:/brand'] });
 W(dir('ccc', 'schedules.json'), [{ id: 's1', name: '每天找', what: '找机会', every: 'day', at: '10:00' }]);
 W(dir('a', 'schedules.json'), [{ id: 's0', name: '体检', what: '看一遍', every: 'day', at: '09:00' }]);
-ok('建出八种', H.adopt(d) === H.KINDS.length && H.KINDS.length === 8);
+ok('建出九种', H.adopt(d) === H.KINDS.length && H.KINDS.length === 9);
 const text = J(dir('do-text', 'bot.json')), misc = J(dir('do-misc', 'bot.json'));
 ok('做那一行的人的模型、规矩、技能、记忆、路径都抄过来', text.model === 'cmdcode/gemini' && text.effort === 'medium' && text.fallback === 'ocgo/ds' && text.rules === '不改标题' && text.skills.join() === 'devlog' && /记过的一条/.test(fs.readFileSync(dir('do-text', 'MEMORY.md'), 'utf8')) && J(dir('do-text', 'at', 'bbbb2222.json')).allow[0] === 'D:/brand');
 ok('没人做的那一行：用助理的模型，按种类给技能', J(dir('do-draw', 'bot.json')).model === 'ocgo/ds' && J(dir('do-draw', 'bot.json')).skills.includes('draw-image') && misc.skills.length && /密码/.test(misc.rules));
 ok('主管改名助理，别的停用，一个都没删', J(dir('a', 'bot.json')).name === '助理' && !J(dir('a', 'bot.json')).paused && ['bb', 'ccc', 'dddd'].every(id => J(dir(id, 'bot.json')).paused) && J(dir('bb', 'bot.json')).rules === '不改标题');
 ok('做视频的留在原来那台（别的电脑不一定能渲染），别的种类不绑', J(dir('do-video', 'place.json')).device === 'aaaa1111' && J(dir('do-text', 'place.json')).device === '*' && J(dir('do-release', 'place.json')).device === '*');
+{ const e = fs.mkdtempSync(path.join(os.tmpdir(), 'mass-hands-')), put = (id, v) => { fs.mkdirSync(path.join(e, 'bots', id), { recursive: true }); fs.writeFileSync(path.join(e, 'bots', id, 'bot.json'), JSON.stringify({ id, name: id, createdAt: '2026-12-01', ...v })); };
+  put('lead1', { lead: true, model: 'ocgo/ds' }); put('do-draw', { hand: true, model: 'codex/gpt-6' }); H.adopt(e); const b = J(path.join(e, 'bots', 'do-build', 'bot.json'));
+  ok('做项目：有 Codex 就用 Codex，规矩写着不碰别人的改动、不自己提交', b.model === 'codex/gpt-6' && b.effort === 'high' && /不是这件活的不碰/.test(b.rules) && /不提交/.test(b.rules) && b.skills.includes('fix-bug'), JSON.stringify(b));
+  fs.rmSync(e, { recursive: true, force: true }); }
 ok('整理过的记忆不再整理一遍', J(dir('do-video', 'upkeep.json'))[0].id === 'u1' && !fs.existsSync(dir('do-text', 'upkeep.json')));
 const plan = J(dir('a', 'schedules.json'));
 ok('定时挂到助理名下：写着由哪种活做、还在原来那台', plan.map(s => s.id).join() === 's0,s1' && plan[1].do === 'do-release' && plan[1].device === 'bbbb2222' && !plan[0].do && !J(dir('ccc', 'schedules.json')).length);
@@ -49,7 +53,7 @@ ok('分工不能删', /不能删/.test(errOf(() => store.remove(d, 'do-text'))))
 // ---- 新装的：建了助理才有，不停用别人
 const n = path.join(root, 'new'); posts.ensure(n);
 const other = store.create(n, { name: '自己建的', model: 'ocgo/x' }); ok('没有助理就先不建', H.adopt(n, { move: false }) === 0);
-store.create(n, { name: '管家', model: 'ocgo/x', lead: true }); ok('有了助理就建，名字和别的 bot 不动', H.adopt(n, { move: false }) === 8 && !store.get(n, other.id).paused && store.list(n).some(b => b.lead && b.name === '管家'));
+store.create(n, { name: '管家', model: 'ocgo/x', lead: true }); ok('有了助理就建，名字和别的 bot 不动', H.adopt(n, { move: false }) === 9 && store.get(n, 'do-build').model === 'ocgo/x' && !store.get(n, other.id).paused && store.list(n).some(b => b.lead && b.name === '管家'));
 
 // ---- 哪台、哪个
 const devs = [{ id: 'me', name: '这台', on: true, models: ['g/a', 'o/x'] }, { id: 'far', name: '那台', on: true, models: ['c/opus', 'o/x'] }], at = (b, x = {}) => { const r = H.where({ bot: b, me: 'me', devices: devs, ...x }); return r && `${r.name} ${r.model}`; }, code = { model: 'c/opus', fallback: 'o/x' };

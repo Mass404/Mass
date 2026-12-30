@@ -12,11 +12,14 @@ const KINDS = [
   { id: 'do-text', name: '写文字', ico: 0xE70F, label: '主笔', line: 'editorial-writer', what: '给读者、玩家看的字：稿子、短帖、标题、商店文案、更新公告、翻译' },
   { id: 'do-draw', name: '画图', ico: 0xE790, label: '美术', line: 'art-artist', what: '画图、改图、图标、封面、线稿上色' },
   { id: 'do-video', name: '做视频', ico: 0xE714, label: '视频', line: 'editorial-video', keep: true, what: '剪视频、配音' },   // keep：旧 bot 绑在哪台就还在哪台做（有的电脑不能渲染）
-  { id: 'do-code', name: '难的程序', ico: 0xE943, label: '主程', line: 'code-lead', what: '新功能、查不出原因的问题、要动好几处的改动、发版' },
+  { id: 'do-code', name: '难的程序', ico: 0xE943, label: '主程', line: 'code-lead', what: 'Mass 自己和工具的代码、查不出原因的问题、发版' },
   { id: 'do-fix', name: '简单的程序', ico: 0xE90F, label: '程序', line: 'code-coder', what: '改一两处、跑测试、改数值再导出' },
   { id: 'do-dress', name: '配图排版', ico: 0xE8B9, label: '编辑', line: 'editorial-editor', what: '给写好的稿子找图、放图、排成各平台的版本' },
   { id: 'do-release', name: '发行', ico: 0xE789, label: '发行', line: 'publishing-release', what: '游戏节、主播和媒体、商店页、激活码、同类游戏、销量' },
   { id: 'do-misc', name: '零活', ico: 0xE8FD, label: '', line: '', what: '查资料、比较方案、整理文件、装软件，别的都算这一种' },
+  // 12-30 用户：「现在mass缺一个codex写代码做项目的bot」。ai：建的时候别的 bot 有用这一家的就用它的模型
+  { id: 'do-build', name: '做项目', ico: 0xE7FC, label: '开发', line: 'code-coder', ai: 'codex', effort: 'high', what: '在游戏、网站这些项目里写代码：新功能、玩法、界面，要动好几处的改动',
+    rules: ['先读项目里的 AGENTS.md、CLAUDE.md，照它做。', '开工先看有哪些没提交的改动，不是这件活的不碰。', '不提交、不推送、不发版，用户点了名才做。', '做完跑项目自己的测试，写清改了哪些文件、怎么验证的、什么没验证。', '不输入、不保存任何密码；要登录就交给用户。', '回答简短，用中文。'] },
 ];
 const MISC = { rules: ['不输入、不保存任何密码；要登录就交给用户。', '用中文。'], skills: ['research', 'compare-options', 'find-library', 'install-software', 'free-disk'] };
 const CAP = 3;   // 同一种活一台电脑上同时最多做几件
@@ -40,8 +43,8 @@ function adopt(dataDir, { move = true } = {}) {
   let made = 0;
   for (const [i, k] of KINDS.entries()) {
     if (have.has(k.id)) continue;
-    const from = src(k), of = from || lead, words = skillWords(k);
-    const raw = { id: k.id, name: k.name, label: k.label, rules: from ? from.rules || '' : MISC.rules.join('\n'), skills: from?.skills || words, workdir: '', allow: from?.allow || [], model: of.model, ...(of.effort ? { effort: of.effort } : {}), ...(from?.fallback ? { fallback: from.fallback } : {}), hand: true, createdAt: `2026-12-27T00:00:0${i}.000Z` };
+    const from = k.ai ? null : src(k), mate = k.ai && all.find(b => !b.paused && String(b.model).startsWith(`${k.ai}/`)), of = from || (mate ? { model: mate.model, effort: k.effort } : lead), words = skillWords(k);
+    const raw = { id: k.id, name: k.name, label: k.label, rules: from ? from.rules || '' : (k.rules || MISC.rules).join('\n'), skills: from?.skills || words, workdir: '', allow: from?.allow || [], model: of.model, ...(of.effort ? { effort: of.effort } : {}), ...(from?.fallback ? { fallback: from.fallback } : {}), hand: true, createdAt: `2026-12-27T00:00:0${i}.000Z` };
     if (from && fs.existsSync(path.join(dir(from.id), 'at'))) for (const f of fs.readdirSync(path.join(dir(from.id), 'at'))) W(path.join(dir(k.id), 'at', f), J(path.join(dir(from.id), 'at', f), {}));
     fs.mkdirSync(path.join(dir(k.id), 'sessions'), { recursive: true });
     const at = k.keep && from ? J(path.join(dir(from.id), 'place.json'), null) : null;
@@ -68,7 +71,7 @@ function adopt(dataDir, { move = true } = {}) {
 }
 /** 没有旧 bot 可抄的：按职业表给几个常用的技能 */
 function skillWords(k) {
-  const job = { 'do-text': 'writer', 'do-draw': 'artist', 'do-video': 'video', 'do-code': 'coder', 'do-fix': 'coder', 'do-dress': 'editor', 'do-release': 'publisher' }[k.id];
+  const job = { 'do-text': 'writer', 'do-draw': 'artist', 'do-video': 'video', 'do-code': 'coder', 'do-fix': 'coder', 'do-build': 'coder', 'do-dress': 'editor', 'do-release': 'publisher' }[k.id];
   return job ? require('./skills-seed').JOBS.find(j => j.id === job)?.gear || [] : MISC.skills;
 }
 

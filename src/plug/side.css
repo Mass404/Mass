@@ -31,3 +31,10 @@ h1{font-size:15px;font-weight:600;line-height:1.4}
 .next button:hover{background:#e4e4e8}
 .next button[hidden]{display:none}
 .next .mute{min-height:19px;margin-top:8px}
+.q{display:flex;flex-wrap:wrap;align-items:center;gap:0 6px}
+.q input{all:unset;box-sizing:border-box;flex:1;min-width:120px;padding:3px 11px;margin-bottom:5px;border-radius:99px;background:#1a1a1d;font-size:12px;line-height:20px}
+.q input:focus-visible{outline:2px solid #ff7a47;outline-offset:2px}
+.q .mute{margin:0 4px 5px 0}
+.q .o{flex-basis:100%;font-size:12px}
+.q .o:empty{display:none}
+a.c{text-decoration:none}

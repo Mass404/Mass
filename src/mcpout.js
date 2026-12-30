@@ -347,4 +347,4 @@ function make({ file, conns, fetch, seal, unseal, auth, away = () => null, chang
 /** 存之前试一下：通了返回工具单 */
 const probe = ({ url, key, fetch }) => connect({ url, key, fetch }).tools();
 
-module.exports = { OWN, KNOWN, APPS, appOf, TOOL, isGitHub, draftOnly, address, pack, unpack, newId, probe, make };
+module.exports = { OWN, KNOWN, APPS, appOf, TOOL, isGitHub, isBuffer, draftOnly, address, pack, unpack, newId, probe, make };

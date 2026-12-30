@@ -7,6 +7,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const editorial = require('./editorial');
 const projects = require('./projects');
+const buffer = require('./buffer');
 const readerDoc = require('./reader/doc'), { onSite } = require('./website');
 const far = require('./farmedia');
 
@@ -103,6 +104,8 @@ function tweetsOf(w) {
   const line = k => (new RegExp(`(?:^|\\n)${k}\\s*[|｜]\\s*([^\\n]+)`).exec(t)?.[1] || '').trim().replace(/\s*((?:#[^\s#]+\s*)+)$/, (_, tags) => `\n${tags.trim()}`);   // 也有写成一行「中文 | …」的
   return { zh: got('中文') || line('中文'), en: got('英文') || line('英文') };
 }
+/** 这一处的短推存过草稿没有 */
+const drafted = (w, platform) => (w.events || []).some(e => e.kind === '动手' && e.ref?.platform === platform && e.ref.draft);
 function prevOf(w, site, works) {
   const m = /^(.*?)#(\d+)/.exec(w.title || ''); if (!m || +m[2] < 2) return null;
   const name = m[1].trim(), no = String(+m[2] - 1).padStart(m[2].length, '0');
@@ -159,6 +162,7 @@ function make(d) {
     const at = n => { let k = 0, last = ''; for (const b of p.blocks) { if (k >= n) break; k += b.t.length; last = b.s; } return last; };
     return { ...p, bad: [...(top ? [] : ['还没有 5:2 的封面']), ...(lang === 'en' && p.images.length && !p.images.some(g => g.cap) ? ['还没有英文图注'] : []), ...p.bad], images: [...(top ? [{ file: top, what: '封面', at: '封面' }] : []), ...p.images.map(g => { const s = at(g.at), card = d.card().replace(/(\.\w+)$/, '_英文$1'), mine = lang === 'en' && /作者卡片/.test(`${g.what}${path.basename(g.file)}`) && fs.existsSync(card); return { ...g, ...(mine ? { file: card } : {}), at: g.cap ? `「${g.cap.slice(0, lang === 'en' ? 28 : 14)}…」上面` : s ? `「…${s.slice(/[\u4e00-\u9fff]/.test(s) ? -14 : -28)}」后面` : '放在最前面' }; })] };
   };
+  const saving = new Set();
   const ops = {
     // 小红书只给素材：文件夹在哪、要复制的字。这里不给任何往网页里填的东西
     xhs: async () => Promise.all(waiting('小红书').map(async w => {
@@ -169,8 +173,15 @@ function make(d) {
     // X 也一样：它不许用脚本操作网页，只把要贴的备齐
     x: async () => Promise.all([...new Map(['X', 'X 英文版'].flatMap(waiting).map(w => [w.id, w])).values()].map(async w => {
       await near(w.id); const tw = tweetsOf(w), works = all().map(y => y.work);
-      return { id: w.id, title: w.title, path: d.media(w.id), parts: Object.keys(X).map(lang => { try { const { title, html, text, images, bad } = xPart(w, lang); return { lang, name: X[lang][0], title, html, text, bad, tweet: tw[lang], home: onSite(w)?.url && `${onSite(w).url}${lang === 'en' ? '/en' : ''}`, prev: prevOf(w, X[lang][1], works), images: images.map((g, n) => ({ n, what: g.what, at: g.at, name: path.basename(g.file) })) }; } catch (e) { return { lang, name: X[lang][0], no: e.message }; } }) };
+      return { id: w.id, title: w.title, path: d.media(w.id), parts: Object.keys(X).map(lang => { try { const { title, html, text, images, bad } = xPart(w, lang); return { lang, name: X[lang][0], title, html, text, bad, tweet: tw[lang], ...(d.tweet?.on() && tw[lang] ? { buffer: true, kept: drafted(w, X[lang][1]) } : {}), home: onSite(w)?.url && `${onSite(w).url}${lang === 'en' ? '/en' : ''}`, prev: prevOf(w, X[lang][1], works), images: images.map((g, n) => ({ n, what: g.what, at: g.at, name: path.basename(g.file) })) }; } catch (e) { return { lang, name: X[lang][0], no: e.message }; } }) };
     })),
+    /** 短推引用长文，存进 Buffer 的草稿。用户贴了长文的链接、点了才来；链接顺便记下，下一期开头要用 */
+    xTweet: async ({ id, lang, url }) => {
+      if (!X[lang]) throw new Error('没有这一篇'); const w = find(String(id)), name = X[lang][1], link = buffer.linkOf(url), text = tweetsOf(w)[lang], key = `${w.id} ${lang}`;
+      if (!passed(w) || !text) throw new Error('没有短推'); if (drafted(w, name)) throw new Error('已经存过了'); if (saving.has(key)) throw new Error('正在存');
+      saving.add(key); try { const draft = await buffer.quote(d.tweet.call, { text, link }); d.tweet.done(w.id, name, link.url, draft || true); } finally { saving.delete(key); }
+      return true;
+    },
     xPic: ({ id, lang, n }) => { if (!X[lang]) throw new Error('没有这一篇'); const g = xPart(find(String(id)), lang).images[Number(n)]; if (!g) throw new Error('没有这张图'); return { url: readerDoc.readPic(g.file) }; },
     // 公众号贴图：图和字用小红书那一套；标题就是稿子的；以前的长标题放不下，用小红书的
     cards: async () => Promise.all(waiting('公众号贴图').map(async w => { const why = await near(w.id), at = red(w.id); return { id: w.id, title: w.title, pics: at ? cardsIn(at).length : 0, bad: 0, ...(at ? {} : { no: why || '小红书的图还没做' }) }; })),

@@ -35,6 +35,14 @@ function inOrder(l) {
   l.forEach((s, k) => s.b.addEventListener('copied', () => { i = k + 1; was.textContent = `${s.k.replace(/(\d)$/, '$1 ')}复制了，贴${s.at}${i >= l.length ? '。都齐了' : ''}`; look(); })); look();
   return el('div', 'next', b, was);
 }
+/** 短推：长文发了，把它的链接贴进来，点一下，引用长文的短推存进 Buffer 草稿 */
+function tweetTo(id, lang, v) {
+  const open = () => { const a = el('a', 'c', '打开 Buffer'); a.href = 'https://publish.buffer.com/'; a.target = '_blank'; return a; }, box = el('div', 'q');
+  const kept = () => box.replaceChildren(el('span', 'mute', '在 Buffer 草稿里'), open()); if (v.kept) { kept(); return box; }
+  const url = el('input'), why = el('div', 'o'); url.placeholder = '贴长文的链接'; url.spellcheck = false;
+  const b = btn('存到 Buffer', async () => { if (b.disabled) return; b.disabled = true; why.textContent = ''; b.textContent = '在存'; try { await call('xTweet', { id, lang, url: url.value }); v.kept = true; kept(); } catch (e) { why.textContent = e.message; b.disabled = false; b.textContent = '存到 Buffer'; } }, 'c');
+  box.append(url, b, why); return box;
+}
 function x(p) {
   const body = el('div'), tabs = el('div', 'two');
   const show = k => {
@@ -42,7 +50,7 @@ function x(p) {
     if (v.no) return body.replaceChildren(el('div', 'o', v.no));
     const T = copy(v.title, v.title, 'c'), B = rich('复制正文', v.html, v.text, 'c'), pics = v.images.map(g => pic(p.id, v.lang, g)); let no = 0;
     const todo = [{ k: '标题', at: '到标题那一行', b: T }, { k: '正文', at: '到正文', b: B }, ...v.images.map((g, i) => (g.what === '封面' ? { k: '封面', at: '到最上面的封面格', b: pics[i] } : { k: `图 ${++no}`, at: `到${g.at.replace(/^放在/, '')}`, b: pics[i] }))];
-    body.replaceChildren(...[...v.bad.map(t => el('div', 'o', t)), inOrder(todo), row('标题', T), row('正文', B), v.home && row('网站', copy(v.home, v.home, 'c')), v.prev && row('上一期', copy(v.prev.url, v.prev.url, 'c')), row('短推', v.tweet && copy(v.tweet.replace(/\s+/g, ' '), v.tweet, 'c')), el('div', 'l', ...pics)].filter(Boolean));
+    body.replaceChildren(...[...v.bad.map(t => el('div', 'o', t)), inOrder(todo), row('标题', T), row('正文', B), v.home && row('网站', copy(v.home, v.home, 'c')), v.prev && row('上一期', copy(v.prev.url, v.prev.url, 'c')), row('短推', v.tweet && copy(v.tweet.replace(/\s+/g, ' '), v.tweet, 'c'), v.buffer && tweetTo(p.id, v.lang, v)), el('div', 'l', ...pics)].filter(Boolean));
   };
   tabs.append(...p.parts.map((v, i) => btn(v.name, () => show(i)))); show(0);
   return el('section', '', el('h1', '', p.title), top2('folder', p), tabs, body);
