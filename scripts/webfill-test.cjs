@@ -68,5 +68,12 @@ const post = (port, b, h = {}) => new Promise((yes, no) => { const q = http.requ
   const did = [], box = { URL, fetch: async () => ({ json: async () => ({}) }), chrome: { runtime: { getURL: x => x, getManifest: () => ({ version: '1' }), onMessage: { addListener() {} }, reload() {} }, action: { onClicked: { addListener(f) { box.click = f; } }, setBadgeText() {} }, scripting: { executeScript: async x => did.push(`放 ${x.files}`) }, sidePanel: { setOptions: x => did.push(x.path), open: async () => did.push('开') }, windows: { create: async () => did.push('窗') } } };
   vm.createContext(box); vm.runInContext(sw, box); const hit = async url => { did.length = 0; await box.click({ id: 1, url }); return did.join(); };
   ok('小红书、X 的网页里不放东西，只开边栏；公众号、小黑盒照旧', await hit('https://creator.xiaohongshu.com/publish') === 'side.html?site=xhs,开' && await hit('https://x.com/compose/articles') === 'side.html?site=x,开' && await hit('https://mp.weixin.qq.com/a') === '放 fill.js' && await hit('https://notx.com/') === '放 fill.js' && !/executeScript|scripting|chrome\.tabs/.test(bar));
+  {   // 有新版时：手上有事、面板开着都不换，关了才换（12-30：点的那一下叫醒后台，后台立刻重载，面板永远停在「在找稿子」）
+    let loads = 0, panel = true, now = 0, turn = null, heard; const c2 = { URL, AbortSignal, Date: { now: () => now }, setTimeout: f => { turn = f; }, fetch: async (u, o) => ({ json: async () => (o?.body ? { ok: true, value: { version: '2' } } : { port: 1, version: '2' }) }),
+      chrome: { runtime: { id: 'me', getURL: x => `x/${x}`, getManifest: () => ({ version: '1' }), getContexts: async () => [], onMessage: { addListener: f => { heard = f; } }, reload() { loads++; } }, tabs: { sendMessage: async () => panel }, action: { onClicked: { addListener(f) { c2.click = f; } }, setBadgeText() {} }, scripting: { executeScript: async () => {} } } };
+    vm.createContext(c2); vm.runInContext(sw, c2); await c2.click({ id: 7, url: 'https://mp.weixin.qq.com/a' }); const later = async () => { await new Promise(r => setTimeout(r, 20)); now += 5000; const f = turn; turn = null; await f?.(); };
+    await later(); const first = loads; await later(); const open = loads; panel = false; heard({ op: 'bye' }, { id: 'me', tab: { id: 7 } }, () => {}); await later(); await later();
+    ok('插件换新版：点的当口不换，面板开着不换，关了才换', first === 0 && open === 0 && loads === 1);
+  }
   fs.rmSync(dir, { recursive: true, force: true }); console.log(fail ? `${fail} 个没过` : '全过'); process.exit(fail ? 1 : 0);
 })();

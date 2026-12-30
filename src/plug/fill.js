@@ -2,12 +2,16 @@
 // 找位置靠「图前面有多少个字」，不靠网页的结构：正文先整篇填好、一个字一个字对过，再从后往前放图，前面的位置就不会跑。
 (() => {
   if (window.__mass) { window.__mass.toggle(); return; }
+  document.querySelectorAll('[data-mass]').forEach(e => e.remove());   // 插件换新以前留下的面板，点了也没人应
   const wait = ms => new Promise(r => setTimeout(r, ms)), norm = s => String(s || '').replace(/[\s\u200b\ufeff]+/g, ''), qa = (q, e = document) => [...e.querySelectorAll(q)];
   const seen = e => { const r = e.getBoundingClientRect(); return r.width > 4 && r.height > 4; };
   const until = async (fn, sec) => { for (const end = Date.now() + sec * 1000; ;) { const v = fn(); if (v) return v; if (Date.now() > end || (stopped && !mid)) return null; await wait(150); } };
   let stopped = false, mid = false;   // mid：一张图正放到一半，点了停也先放完，不把弹窗、半张图留在页面上
   const halt = () => { if (stopped) throw new Error('停了'); };
-  const call = async (op, a) => { const r = await Promise.race([Promise.resolve().then(() => chrome.runtime.sendMessage(op === 'hook' ? { op, on: a } : { op, a })).catch(() => null), wait(28e3).then(() => ({ error: 'Mass 没有回话，再试一次' }))]); if (!r) throw new Error('插件刚更新过：刷新这一页，再点一次'); if (!r.ok) throw new Error(r.error); return r.value; };
+  /** 插件被换掉了，这一页就和它断了，发出去的话永远没有回音：看到断了马上说 */
+  const cut = new Promise(r => { const t = setInterval(() => { if (!chrome.runtime?.id) { clearInterval(t); r(null); } }, 300); });
+  const bye = () => { try { chrome.runtime.sendMessage({ op: 'bye' }).catch(() => {}); } catch { /* 已经断了 */ } };
+  const call = async (op, a) => { const r = await Promise.race([Promise.resolve().then(() => chrome.runtime.sendMessage(op === 'hook' ? { op, on: a } : { op, a })).catch(() => null), wait(28e3).then(() => ({ error: 'Mass 没有回话，再试一次' })), cut]); if (!r) throw new Error('插件刚更新过：刷新这一页，再点一次'); if (!r.ok) throw new Error(r.error); return r.value; };
 
   // ---------------------------------------------------------------- 公众号：作者、封面、原创（12-28 用户要的）
   // 每一步认不出来就请用户点完那个弹窗，不卡住整篇，并把看到的结构记下来（odd）。协议不勾，「确定」不点
@@ -360,7 +364,7 @@ main{overflow:auto;scrollbar-width:none}main::-webkit-scrollbar{display:none}
   const host = document.createElement('div'); host.dataset.mass = '1'; const root = host.attachShadow({ mode: 'open' }), sheet = new CSSStyleSheet(); sheet.replaceSync(css); root.adoptedStyleSheets = [sheet];
   const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids.filter(k => k !== null && k !== undefined && k !== '')); return e; };
   const btn = (t, fn, cls = '') => { const b = el('button', cls, t); b.type = 'button'; b.addEventListener('click', fn); return b; };
-  const panel = el('section', 'p'), main = el('main'), foot = el('div', 'b'), sub = el('span'), head = el('header', '', el('b', '', 'Mass', sub), btn('×', () => (busy ? null : host.remove()), 'x')); panel.append(head, main, foot); root.append(panel);
+  const panel = el('section', 'p'), main = el('main'), foot = el('div', 'b'), sub = el('span'), head = el('header', '', el('b', '', 'Mass', sub), btn('×', () => { if (!busy) { host.remove(); bye(); } }, 'x')); panel.append(head, main, foot); root.append(panel);
   let busy = false, tick = 0;
   const show = (you, ...kids) => { clearInterval(tick); panel.classList.toggle('you', !!you); const l = kids.filter(Boolean), b = l.at(-1)?.foot ? l.pop().foot : []; main.replaceChildren(...l); foot.replaceChildren(...b); };
   const row = (...b) => ({ foot: b.filter(Boolean) });   // 按钮留在底下，不跟着滚
@@ -405,6 +409,7 @@ main{overflow:auto;scrollbar-width:none}main::-webkit-scrollbar{display:none}
     show(true, el('div', 'big', p.bad.length ? `填好了，还缺 ${p.bad.length} 张图` : '填好了'), el('div', 'mute', `标题、正文、${p.images.length} 张图都对过`), ...warn.map(x => el('div', 'o', x)), el('div', 'l', ...rows.map(x => x.e)), row(warn.some(w => /要你自己来/.test(w)) && odd.length && btn('复制给 Claude', async e => { try { await navigator.clipboard.writeText(`${S.name}插件 ${warn.join('；')}\n${odd.join('\n')}`); e.target.textContent = '复制了'; } catch { /* 没给剪贴板就算了 */ } }), btn('素材文件夹', () => call('folder', { id }).catch(oops)), btn('换一篇', list)));
     look(); tick = setInterval(() => (host.isConnected ? look() : clearInterval(tick)), 1500);
   }
-  window.__mass = { toggle: () => { if (host.isConnected) { if (!busy) host.remove(); } else { document.documentElement.append(host); if (!main.querySelector('.l')) list(); } } };
+  window.__mass = { toggle: () => { if (host.isConnected) { if (!busy) { host.remove(); bye(); } } else { document.documentElement.append(host); if (!main.querySelector('.l')) list(); } } };
+  chrome.runtime.onMessage.addListener((m, _, reply) => { if (m === 'open') reply(host.isConnected); }); addEventListener('pagehide', bye);
   document.documentElement.append(host); list();
 })();

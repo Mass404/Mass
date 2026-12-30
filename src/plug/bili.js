@@ -3,7 +3,8 @@
 (() => {
   if (window.__massBili) return window.__massBili();
   const wait = ms => new Promise(r => setTimeout(r, ms)), qa = (q, e = document) => [...e.querySelectorAll(q)], norm = s => String(s || '').replace(/[\s\u200b\ufeff]+/g, ''), seen = e => { const r = e.getBoundingClientRect(); return r.width > 4 && r.height > 4; };
-  const call = async (op, a) => { const r = await chrome.runtime.sendMessage({ op, a }).catch(() => null); if (!r) throw new Error('插件刚更新过：刷新这一页，再点一次'); if (!r.ok) throw new Error(r.error); return r.value; };
+  const cut = new Promise(r => { const t = setInterval(() => { if (!chrome.runtime?.id) { clearInterval(t); r(null); } }, 300); });   // 插件被换掉，这一页就和它断了，不会再有回音
+  const call = async (op, a) => { const r = await Promise.race([Promise.resolve().then(() => chrome.runtime.sendMessage({ op, a })).catch(() => null), cut]); if (!r) throw new Error('插件刚更新过：刷新这一页，再点一次'); if (!r.ok) throw new Error(r.error); return r.value; };
   let turn = 0, busy = false; const guard = my => { if (my !== turn) throw new Error('停了'); if (qa('.geetest_panel,.geetest_box,[class*=captcha i]').some(e => seen(e) && getComputedStyle(e).visibility !== 'hidden')) throw new Error('弹了验证，你过一下再点插件'); };
   const until = async (fn, sec, my) => { for (const end = Date.now() + sec * 1000; ;) { guard(my); const v = fn(); if (v) return v; if (Date.now() > end) return null; await wait(200); } };
 
@@ -50,7 +51,8 @@
       const miss = await tags(p.tags, my); if (miss.length) bad.push(`标签 ${miss.join('、')}`);
       const pic = await cover(p, my).catch(e => { guard(my); return false; });
       say([bad.length ? `没填上：${bad.join('；')}。从素材盘复制` : '填好了', did === 'mine' ? '简介你写过，没动' : '', pic ? `封面 ${p.covers[0]} 传上了，框好点确认${p.covers.length > 1 ? `，${p.covers.slice(1).join('、')} 从素材盘拖` : ''}` : '封面从素材盘拖', '分区、声明你选，看过再投稿'].filter(Boolean).join('\n'), bad.length);
-    } catch (e) { if (my === turn) say(e.message, true); } finally { busy = false; }
+    } catch (e) { if (my === turn) say(e.message, true); } finally { busy = false; try { chrome.runtime.sendMessage({ op: 'bye' }).catch(() => {}); } catch { /* 已经断了 */ } }
   }
+  chrome.runtime.onMessage.addListener((m, _, reply) => { if (m === 'open') reply(busy); });
   window.__massBili = go; go();
 })();
