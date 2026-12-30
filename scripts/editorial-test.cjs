@@ -176,6 +176,8 @@ ok('起大纲的回答：带图、不带图、表头线', JSON.stringify(ed.pars
     ok('打回了没派出去：等你；派了就不等', who([go, sub, back], 'redo') === '你,打回了' && who([sub, back, go], 'broke') === '助理,');
     ok('有人在做、在问：照原来的', who([go, sub], 'doing') === '助理,' && who([go, sub], 'ask') === '助理,');
     ok('不是稿子：轮到你的等你，别的照原来的', who([go], 'you') === '你,' && who([go], 'check') === '助理,');
+    { const plan = { kind: '步骤', who: 'Claude Code', ref: { op: 'set' } }, q = { kind: '问', who: 'Claude Code' }, w0 = { waiting: '' }, okd = { kind: '步骤', who: '你', ref: { op: 'ok', ids: ['a'] } };
+      ok('只列了计划、没人动过手：第一步写着你也不叫你；动过手就叫', who([plan, q], 'you', w0) === ',' && who([plan, go], 'you', w0) === '你,' && who([plan, okd], 'you', w0) === '你,'); }
     ok('搁置的、做完的：谁也不等', who([sub], 'you', { stage: '搁置' }) === ',' && who([sub], 'you', { status: 'done' }) === ',');
   }
   // 还有哪几处没发

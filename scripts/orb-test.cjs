@@ -140,6 +140,7 @@ async function cats() {
     ok('稿子正在配图：照样能打开看', d.acts.map(a => a.t).join() === '看稿子,停' && l.acts.map(a => a.t).join() === '看稿子,停' && g.calls.some(c => c[0] === 'reader' && c[2].work === 'w2')); }
   st('todo', '助理'); x.data.now.open[0].draft = true; await o.full(); ok('没人在做的稿子：在项目里能打开', of('proj').items()[0].level().source().find(i => i.id === 'w:wx').acts[0].t === '看稿子');
   ok('待检查的也能收掉', (await acts('check')).at(-1).t === '收掉');
+  st('you'); x.data.now.open[0].s.text = '选一个剪影'; await o.full(); { const it = of('now').items().find(i => i.id === 'w:wx'); ok('轮到你：写明是哪一步，读完详情也还在', it.more === '选一个剪影' && (await it.load(it), it.more === '选一个剪影'), it.more); }
   ok('不等你、也没人在做的（停着、搁置、等外面 agent）不摆在现在里', !(await acts('broke', 'Claude Code')) && !(await acts('broke', '')) && !(await acts('todo', '')) && o.count() === 1);
   ok('在做的、在问的不给收', !(await acts('doing')).some(a => a.t === '收掉') && !(await acts('ask')).some(a => a.t === '收掉'));
 }

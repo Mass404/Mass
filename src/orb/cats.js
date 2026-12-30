@@ -65,10 +65,11 @@ window.OrbCats = ui => {
     };
     // 稿子等你审、等你说去配图：看过几遍都还在，点了才走
     const draft = w.waiting === '你' && (['待你审', '已通过'].includes(w.piece) || w.site && state === 'check') && [...(w.site ? toSite : w.piece === '已通过' ? [act('去配图', async () => { toast(`交给${await call(api.pieceToEditor(w.projectId, w.id))}了`); }, true)] : []), look, ...kit, shut(w)];
+    const todo = state === 'you' && s.text && s.text !== w.title ? s.text : '';   // 轮到你做哪一步
     const over = !s || state === 'done';   // 每一步都过了，就差整件收掉
     return {
       ...base, top: [s?.who || w.projectName, s?.who && w.projectName, w.lastEventAt && ago(w.lastEventAt)], state: draft ? w.piece || '图配好了' : STATE[state] || (over && w.waiting === '你' ? '都做完了' : ''),
-      load: async it => { it.more = first((await detail(w)).v.now?.out); },
+      more: todo, load: async it => { it.more = todo || first((await detail(w)).v.now?.out); },
       acts: draft || [...(over && w.waiting === '你' ? [] : paper), ...(w.waiting !== '你' ? [] : state === 'check' ? [act('没问题', step(x => call(api.stepPlan(w.id, { op: 'ok', ids: [x.id] }))), true), act('重做', step(x => call(api.stepGo(w.id, x.id))))] : state === 'you' ? w.kit && !w.draft ? [] : [act('做好了', step(x => call(api.stepPlan(w.id, { op: 'ok', ids: [x.id] }))), true)] : ['broke', 'redo'].includes(state) ? [act('重派', step(x => call(api.stepGo(w.id, x.id))), true)] : !over ? [] : w.draft ? [look] : [shut(w, true)]), ...(over && w.waiting === '你' || ['doing', 'ask'].includes(state) ? [] : [shut(w)])],
       go: async () => {
         const x = await detail(w), n = x.v.now, piece = D.projects.find(p => p.id === w.projectId)?.room === 'editorial' ? await call(api.piece(w.projectId, w.id)).catch(() => null) : null;

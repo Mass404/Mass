@@ -41,7 +41,9 @@ function waitsFor(w, step) {
   const ev = w.events || [], stage = isPiece(w) ? pieceOf(w).stage : '';
   const mine = ev.findLastIndex(e => e.who === '你' && e.ref && 'approved' in e.ref), sent = ev.slice(mine + 1).some(e => e.kind === '派活');
   const piece = stage === '待你审' || (['已通过', '打回了'].includes(stage) && !sent) ? stage : '';
-  return { waiting: piece || step === 'you' ? '你' : w.waiting || '', piece };
+  // 只列了计划、谁都没动过手的，第一步写着「你」也不算轮到你（12-30：「都还没开始做」就弹了出来）
+  const begun = ev.some(e => ['派活', '交回', '动手', '提交', '完成'].includes(e.kind) || (e.kind === '步骤' && e.ref?.op === 'ok'));
+  return { waiting: piece || (step === 'you' && begun) ? '你' : w.waiting || '', piece };
 }
 
 // ---------------------------------------------------------------- 审稿桌（12-21 用户定）：换标题、按大纲改稿
