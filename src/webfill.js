@@ -40,6 +40,11 @@ function titlesOf(w) {
 }
 
 const INK = '#25237a';
+/** 图下面那行图注（12-30 用户：「以后文章的图的图注也要一起发」）。公众号居中的灰色小字；小黑盒留不住字号，前面加个 ▲；X 用斜体 */
+const CAP = {
+  wechat: t => `<p style="margin:-6px 0 24px;font-size:13px;line-height:1.6;color:#8a8794;text-align:center;"><span style="font-size:13px;color:#8a8794;">${esc(t)}</span></p>`,
+  heybox: t => `<p>${esc(t)}</p>`, x: t => `<p><em>${esc(t)}</em></p>`,
+};
 /** 公众号排版：大标题 20 号带橙线、小标题 17 号、正文 16 号、栏目说明小一号灰字（12-22 用户：「排版一塌糊度主次不分」） */
 const LOOK = {
   wechat: (l, lv, early) => {
@@ -58,9 +63,9 @@ const LOOK = {
 };
 
 /** 稿子 → 某个平台上的样子：{ title, html, blocks, images, bad }。images[i].at 是图前面有多少个字，插件照它找位置；blocks 是一段段的字，填完拿来对 */
-function layout(w, site, { dir, card, text } = {}) {
+function layout(w, site, { dir, card, text, en = false } = {}) {
   const p = passed(w); if (!p) throw new Error('这篇还没点「通过」');
-  const lines = (text || p.text).replace(/\r/g, '').split('\n').map(l => l.trim()).filter(Boolean), pics = readerDoc.picsIn(dir);
+  const lines = (text || p.text).replace(/\r/g, '').split('\n').map(l => l.trim()).filter(Boolean), pics = en ? readerDoc.inEnglish(readerDoc.picsIn(dir), w) : readerDoc.picsIn(dir);
   const head = /^#\s/.test(lines[0]) ? lines.shift().replace(/^#\s+/, '').replace(/\*\*|`/g, '') : '', title = (text ? '' : titlesOf(w)[site === 'x' ? 'X 中文' : SITES[site]]) || head || w.title;
   if (lines.some(l => /^\|.*\|$/.test(l))) throw new Error('稿子里有表格，平台上会变成一串竖线，先让助理改成一段一段的');
   const blocks = [], html = [], images = [], bad = [], cards = []; let n = 0, mark = 0, early = true;
@@ -71,7 +76,9 @@ function layout(w, site, { dir, card, text } = {}) {
     const want = MARK.exec(l);
     if (want) {
       const g = pics.at.get(++mark) || (card && /作者卡片|author card/i.test(want[1]) ? { file: card, what: '作者卡片' } : null);
-      if (g) images.push({ file: g.file, what: g.what || want[1], at: n }); else bad.push(`还没有图：${want[1].slice(0, 40)}`);
+      const own = g && (g.file === card || /作者卡片/.test(`${g.what}${path.basename(g.file)}`)), cap = g && !own && fs.existsSync(g.file) ? `${site === 'heybox' ? '▲ ' : ''}${g.what}`.replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim() : '';
+      if (g) images.push({ file: g.file, what: g.what || want[1], at: n, ...(g.what && cap ? { cap: g.what } : {}) }); else bad.push(`还没有图：${want[1].slice(0, 40)}`);
+      if (g?.what && cap) { html.push(CAP[site](cap)); const t = norm(cap); blocks.push({ t, lv: 0, s: cap }); n += t.length; }
       continue;
     }
     const lv = level(l), t = norm(bare(l)); if (!t) continue;
@@ -148,9 +155,9 @@ function make(d) {
   /** X 的一篇：封面排第一，后面照稿子的顺序，每张写着放在哪句话后面 */
   const xPart = (w, lang) => {
     const text = lang === 'en' ? englishOf(w) : ''; if (lang === 'en' && !text) throw new Error('没有英文稿');
-    const p = layout(w, 'x', { dir: d.media(w.id), card: d.card(), text }), top = far.covers(d.media(w.id)).find(f => /^X英文/.test(path.basename(f)) === (lang === 'en'));
+    const p = layout(w, 'x', { dir: d.media(w.id), card: d.card(), text, en: lang === 'en' }), top = far.covers(d.media(w.id)).find(f => /^X英文/.test(path.basename(f)) === (lang === 'en'));
     const at = n => { let k = 0, last = ''; for (const b of p.blocks) { if (k >= n) break; k += b.t.length; last = b.s; } return last; };
-    return { ...p, bad: [...(top ? [] : ['还没有 5:2 的封面']), ...p.bad], images: [...(top ? [{ file: top, what: '封面', at: '封面' }] : []), ...p.images.map(g => { const s = at(g.at), card = d.card().replace(/(\.\w+)$/, '_英文$1'), mine = lang === 'en' && /作者卡片/.test(`${g.what}${path.basename(g.file)}`) && fs.existsSync(card); return { ...g, ...(mine ? { file: card } : {}), at: s ? `「…${s.slice(/[\u4e00-\u9fff]/.test(s) ? -14 : -28)}」后面` : '放在最前面' }; })] };
+    return { ...p, bad: [...(top ? [] : ['还没有 5:2 的封面']), ...(lang === 'en' && p.images.length && !p.images.some(g => g.cap) ? ['还没有英文图注'] : []), ...p.bad], images: [...(top ? [{ file: top, what: '封面', at: '封面' }] : []), ...p.images.map(g => { const s = at(g.at), card = d.card().replace(/(\.\w+)$/, '_英文$1'), mine = lang === 'en' && /作者卡片/.test(`${g.what}${path.basename(g.file)}`) && fs.existsSync(card); return { ...g, ...(mine ? { file: card } : {}), at: g.cap ? `「${g.cap.slice(0, lang === 'en' ? 28 : 14)}…」上面` : s ? `「…${s.slice(/[\u4e00-\u9fff]/.test(s) ? -14 : -28)}」后面` : '放在最前面' }; })] };
   };
   const ops = {
     // 小红书只给素材：文件夹在哪、要复制的字。这里不给任何往网页里填的东西

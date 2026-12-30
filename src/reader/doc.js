@@ -61,6 +61,13 @@ function build(text, { pics = { at: new Map(), top: null } } = {}) {
 /** 列表中间空了行，会被拆成好几个只有一条的：接回去 */
 const join = out => out.join('').replace(/<\/ul><ul>/g, '').replace(/<\/ol><ol(?: start="\d+")?>/g, '');
 
+/** 英文图注：备注「英文图注：」下面一行一个「标记号 | 一句」，最新的那条算数。返回 标记号 → 一句 */
+function capsIn(w) {
+  const t = [...(w?.events || [])].reverse().find(e => /^(备注|写文字)$/.test(e.kind) && /^英文图注/.test(e.text || ''))?.text || '';
+  return new Map(t.split(/\r?\n/).slice(1).map(l => /^\s*(\d+)\s*[|｜]\s*(.+?)\s*$/.exec(l)).filter(Boolean).map(m => [Number(m[1]), m[2]]));
+}
+/** 同一批图换成英文图注；没写英文的那张就不带，不把中文放进英文稿 */
+const inEnglish = (pics, w) => { const c = capsIn(w); return { ...pics, at: new Map([...pics.at].map(([n, g]) => [n, { ...g, what: g.what && c.get(n) || '' }])) }; };
 /** 主笔另记的英文稿：{ head 第一行说明, text }，没有是 null */
 function englishIn(w) {
   const en = [...(w.events || [])].reverse().find(e => e.kind === '备注' && /^英文(?:稿|长文)/.test(e.text || '')); if (!en) return null;
@@ -86,4 +93,4 @@ function readPic(file) {
 }
 function dataUrl(b) { const k = kindOf(b); if (!k) throw new Error('这不是图片'); return `data:image/${k};base64,${b.toString('base64')}`; }
 
-module.exports = { build, picsIn, pieceTexts, englishIn, picOf, readPic, dataUrl, kindOf, MOST };
+module.exports = { build, picsIn, pieceTexts, englishIn, capsIn, inEnglish, picOf, readPic, dataUrl, kindOf, MOST };

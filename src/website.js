@@ -26,7 +26,7 @@ function nameOf(w, col = null) {
 }
 const sha = t => crypto.createHash('sha1').update(t).digest('hex').slice(0, 12);
 /** 现在是哪一版：中文、英文、图各改了都算；图不在这台上时 pics 是空的 */
-const nowOf = (w, dir) => { const p = readerDoc.picsIn(dir), size = f => fs.statSync(f, { throwIfNoEntry: false })?.size || 0; return { of: sha(`${editorial.pieceOf(w).hash}\n${readerDoc.englishIn(w)?.text || ''}`), pics: p.at.size ? sha(JSON.stringify([...p.at, ['封面', p.top || {}]].map(([n, g]) => [n, path.relative(dir, g.file || ''), g.what, size(g.file || '')]))) : '' }; };
+const nowOf = (w, dir) => { const p = readerDoc.picsIn(dir), size = f => fs.statSync(f, { throwIfNoEntry: false })?.size || 0; return { of: sha(`${editorial.pieceOf(w).hash}\n${readerDoc.englishIn(w)?.text || ''}${[...readerDoc.capsIn(w)].join('\n')}`), pics: p.at.size ? sha(JSON.stringify([...p.at, ['封面', p.top || {}]].map(([n, g]) => [n, path.relative(dir, g.file || ''), g.what, size(g.file || '')]))) : '' }; };
 /** 网站上的比现在旧，或者还没上过 */
 function stale(w, dir) { const on = onSite(w), now = nowOf(w, dir); return !on || on.of !== now.of || !!(now.pics && on.pics !== now.pics); }
 /** 栏目的稿子（「某某#03：…」）网址跟着期号走；别的要现起一个 */
@@ -57,7 +57,7 @@ function mdOf(text, has) {
 
 /** shrink(文件, { cover }) → { data: Buffer, w, h, ext }。had 是网站上已有的那份 { meta, zh }：本机的图清掉了就接着用它的 */
 async function build(w, { dir, slug, group, shrink, day, had = null }) {
-  const p = editorial.pieceOf(w), en = readerDoc.englishIn(w)?.text || '', pics = readerDoc.picsIn(dir), files = new Map(), images = {}, made = new Map();
+  const p = editorial.pieceOf(w), en = readerDoc.englishIn(w)?.text || '', caps = readerDoc.capsIn(w), pics = readerDoc.picsIn(dir), files = new Map(), images = {}, made = new Map();
   if (!goodSlug(slug)) throw new Error('网址没起好，再点一次');
   if (p.text.replace(/\s/g, '').length < LONG) throw new Error(`网站只放长文，这篇不到 ${LONG} 字`);
   if (/^\|.*\|\s*$/m.test(p.text)) throw new Error('稿子里有表格，先让助理改成一段一段的');
@@ -74,7 +74,7 @@ async function build(w, { dir, slug, group, shrink, day, had = null }) {
   let cover = had?.meta.cover || '';
   if (pics.top && fs.existsSync(pics.top.file)) { const c = await shrink(pics.top.file, { cover: true }); cover = `cover.${c.ext}`; files.set(at + cover, c.data); }
   if (!cover) throw new Error('还没有横版封面');
-  const E = en.length > 200 ? mdOf(en, n => { const g = has(n); return g && { ...g, what: '' }; }) : null, useEn = E && E.title && !E.none.length;   // 图注是中文的，英文版不带
+  const E = en.length > 200 ? mdOf(en, n => { const g = has(n); return g && { ...g, what: caps.get(n) || '' }; }) : null, useEn = E && E.title && !E.none.length;   // 英文版只用英文图注，没写就不带
   const used = new Set([...`${zh.body}${useEn ? E.body : ''}`.matchAll(/\]\((\d+\.\w+)\)/g)].map(m => m[1]));
   for (const f of Object.keys(images)) if (!used.has(f)) { delete images[f]; files.delete(at + f); }
   const meta = { slug, date: had?.meta.date || day, ...(had ? { updated: day } : {}), group, cover, zh: { title: zh.title, say: sayOf(zh.body, 110) }, ...(useEn ? { en: { title: E.title, say: sayOf(E.body, 180) } } : {}), images };

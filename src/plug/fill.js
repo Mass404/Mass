@@ -89,16 +89,18 @@
     const b = qa(OK).find(seen); if (b && !byHand) { tap(b); if (await until(() => !dlg(), 2)) return; }
     if (dlg()) await handOver(say, '点弹窗里的「确认」');
   }
+  /** 封面那一栏：开了「创作计划」才有（12-30 用户） */
+  const coverRow = () => qa('.creator-editor__form-item').find(e => seen(e) && /封面/.test(flat(e.querySelector('.creator-editor__form-label')))) || (e => e && seen(e) ? e : null)(document.querySelector('.form-thumb')?.parentElement);
   async function heyCover(id, say) {
     if (thumb()) return '';
-    const item = qa('.creator-editor__form-item').find(e => /封面/.test(flat(e.querySelector('.creator-editor__form-label')))) || document.querySelector('.form-thumb')?.parentElement; if (!item) return '没找到封面那一栏';
+    const item = coverRow(); if (!item) return '没找到封面那一栏';
     item.scrollIntoView({ block: 'center' }); await wait(300); const f = await fileOf(id, 0), came = () => thumb() || dlg();
     const spots = [...qa('[class*=upload i],[class*=thumb i]', item).filter(seen), item].slice(0, 4), input = qa('input[type=file]', item)[0];
     if (input) { give(input, f); await until(came, 5); }
     for (const e of spots) { if (came()) break; const r = e.getBoundingClientRect(); for (const t of ['dragenter', 'dragover', 'drop']) e.dispatchEvent(new DragEvent(t, { dataTransfer: files(f), bubbles: true, cancelable: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 })); await until(came, 2.5); }
     if (!came()) {   // 拖不进去：点它，接住它造的传图框
       await call('hook', true);
-      try { tap(spots[0]); const i = await until(() => document.querySelector('input[data-mass-file]') || dlg(), 4), box = i && i.tagName !== 'INPUT' && (qa('[class*=upload i]', i).find(seen) || null); if (box) tap(box); const x = await until(() => document.querySelector('input[data-mass-file]'), box ? 4 : 0.2); if (x) { give(x, f); await until(() => thumb() || qa('img,canvas', dlg() || item).some(seen), 15); } } finally { await call('hook', false); }
+      try { tap(hand(vis(/^(修改|上传|添加|选择|更换)封面$/, item)) || spots[0]); const i = await until(() => document.querySelector('input[data-mass-file]') || dlg(), 4), box = i && i.tagName !== 'INPUT' && (qa('[class*=upload i]', i).find(seen) || null); if (box) tap(box); const x = await until(() => document.querySelector('input[data-mass-file]'), box ? 4 : 0.2); if (x) { give(x, f); await until(() => thumb() || qa('img,canvas', dlg() || item).some(seen), 15); } } finally { await call('hook', false); }
     }
     halt(); if (!came()) { note1('封面', item); return '传不上去'; }
     if (dlg()) { note1('封面弹窗', dlg()); await wait(1200); await yes(say); }
@@ -120,7 +122,8 @@
   }
   async function moreHeybox(p, say, warn, id) {
     const set = p.set || {}, list = k => p.todo.find(x => x.k === k)?.v || [], step = await steps(say, warn, n => n === '封面' && thumb());
-    if (set.cover && p.images[0]?.what === '封面') await step('封面', () => { say('传封面'); return heyCover(id, say); });
+    p.later = !!set.cover && p.images[0]?.what === '封面' && !coverRow() && !thumb();
+    if (!p.later && set.cover && p.images[0]?.what === '封面') await step('封面', () => { say('传封面'); return heyCover(id, say); });
     if (set.groups && list('关联社区').length) await step('关联社区', () => { say('选社区'); return pick('社区', GROUPS, list('关联社区'), say); });
     if (set.tags && list('话题').length) await step('话题', () => { say('选话题'); return pick('话题', TAGS, list('话题'), say); });
   }
@@ -140,8 +143,11 @@
   const boxes = () => qa('textarea,input:not([type]),input[type=text],[contenteditable=true],[contenteditable=""]').filter(e => seen(e) && !e.closest(`[data-mass],${DLG}`)), hintOf = e => `${e.id} ${e.getAttribute('placeholder') || ''} ${e.getAttribute('data-placeholder') || ''} ${e.querySelector('[data-placeholder]')?.getAttribute('data-placeholder') || ''}`;
   const pms = () => boxes().filter(e => e.matches('.ProseMirror')), cardTitle = () => boxes().find(e => /标题|(^|\s)title(\s|$)/i.test(hintOf(e))) || (pms().length > 1 ? pms()[0] : undefined), cardBody = () => { const l = boxes().filter(e => e !== cardTitle()); return l.find(e => /描述|正文|说点|内容|分享/.test(hintOf(e))) || l.find(e => e.isContentEditable) || l.find(e => e.tagName === 'TEXTAREA'); };
   const dels = () => qa(`${SHELF} .comm_del,[class*="image-selector"] .comm_del`);
+  /** 下面那排小图，一张一格。每张图不止一个删除钮（大图工具条、弹出菜单、小图上各一个），数删除钮会把 1 张数成 3 张（12-30：「卡在第四张」） */
+  const thumbs = () => qa('.image-selector__bottom-list-item').filter(e => !e.closest('.image-selector__add') && !e.querySelector('.image-selector__add,input[type=file]'));
+  const landed = e => [e, ...qa('*', e)].some(x => /^https?:/.test(x.tagName === 'IMG' ? x.src : '') || /url\(["']?https?:[^)]*(mmbiz|qpic|qlogo)/.test(getComputedStyle(x).backgroundImage));
   /** 页面上有几张图。加图格子里的加号、小图标不是图：只认传上去的地址，而且要有个图的大小 */
-  const shelf = () => dels().length || counter() || new Set(qa(`${SHELF} *`).filter(e => !e.closest('.image-selector__add,[class*="_add"]') && e.getBoundingClientRect().width > 40).map(e => (e.tagName === 'IMG' ? e.src : getComputedStyle(e).backgroundImage)).filter(u => /blob:|mmbiz|qpic|qlogo/.test(u))).size;
+  const shelf = () => thumbs().length || counter() || dels().length || new Set(qa(`${SHELF} *`).filter(e => !e.closest('.image-selector__add,[class*="_add"]') && e.getBoundingClientRect().width > 40).map(e => (e.tagName === 'IMG' ? e.src : getComputedStyle(e).backgroundImage)).filter(u => /blob:|mmbiz|qpic|qlogo/.test(u))).size;
   async function put1(e, v) {
     const now = () => norm(e.value ?? e.innerText); if (now() === norm(v)) return true;
     e.scrollIntoView({ block: 'center' }); if (e.matches('.ProseMirror') && !/\n/.test(v)) { await SITES.wechat.write(e, '', v); await wait(400); if (now() === norm(v)) return true; }
@@ -153,7 +159,7 @@
   /** 用户点了「换掉」：原来的图从后往前一张张删 */
   async function wipe(say) {
     for (let n = shelf(); n > 0; n = shelf()) {
-      halt(); guard(); say(`删原来的图，还有 ${n} 张`); const l = dels(), x = l.at(-1); if (!x) throw new Error('没找到删图的地方：从「新的创作 → 贴图」开一条新的');
+      halt(); guard(); say(`删原来的图，还有 ${n} 张`); const x = thumbs().at(-1)?.querySelector('.comm_del') || dels().at(-1); if (!x) throw new Error('没找到删图的地方：从「新的创作 → 贴图」开一条新的');
       tap(x); if (!await until(() => shelf() < n || dlg(), 3)) throw new Error('图删不掉：从「新的创作 → 贴图」开一条新的');
       if (dlg()) { await handOver(say, '点弹窗里的「删除」'); await until(() => shelf() < n, 3); } await wait(150);
     }
@@ -170,14 +176,14 @@
     guard(); const T = cardTitle(); if (!T || !cardBody()) { throw new Error('没认出标题和文字的框'); }
     const n = p.images.length; if (shelf() && !titled(p)) { if (!p.wipe) throw new Error(`这一页已经有 ${shelf()} 张图`); await wipe(say); }
     const had = shelf(); if (had > n) throw new Error(`这一页有 ${had} 张图，比要传的 ${n} 张多：删掉多的，再接着填`);
-    const door = () => qa('.image-selector__add input[type=file],[class*="image-selector"] input[type=file]')[0];
+    const door = () => qa('.image-selector__add input[type=file]')[0] || qa('[class*="image-selector"] input[type=file]')[0]; let slow = false;
     if (had < n && !await until(door, 6)) throw new Error('没找到传图的地方，标题和文字都没动');   // 先看能不能传，再动字
     say('填标题'); if (!await put1(cardTitle(), p.title)) throw new Error('标题没填进去');
     say('填正文'); if (!await put1(cardBody(), p.text)) throw new Error('文字没填进去');
     for (let i = had; i < n; i++) {   // 一张张传，顺序才不会乱；断了从断的那张接着
       halt(); guard(); say(`放图 ${i + 1} / ${n}`); const f = await fileOf(id, i, 'cardPic');
       const input = await until(door, 6); if (!input) throw new Error('没找到传图的地方');
-      mid = true; try { give(input, f); if (!await until(() => shelf() > i, 60)) throw new Error(`第 ${i + 1} 张没传上去`); await wait(300); } finally { mid = false; }   // 点了「停」也先把手上这张传完，不然接着填会重一张
+      mid = true; try { give(input, f); if (!await until(() => shelf() > i, 60)) throw new Error(`第 ${i + 1} 张没传上去`); if (!slow && thumbs().length) slow = !await until(() => landed(thumbs().at(-1)), 15); await wait(500); } finally { mid = false; }   // 点了「停」也先把手上这张传完，不然接着填会重一张
       if (shelf() !== i + 1) throw new Error(`传完第 ${i + 1} 张，页面上是 ${shelf()} 张`);
     }
     if (norm(cardTitle().value ?? cardTitle().innerText) !== norm(p.title) || norm(cardBody().value ?? cardBody().innerText) !== norm(p.text)) throw new Error('填完核对没过：标题或文字变了');
@@ -406,8 +412,13 @@ main{overflow:auto;scrollbar-width:none}main::-webkit-scrollbar{display:none}
     // 页面上看得出来的自己变灰；看不出来的，点前面的圈自己划掉
     const rows = p.todo.map(x => { const o = { ...x, mine: false }, dot = btn('', () => { o.mine = !o.mine; look(); }); dot.title = '好了'; o.e = el('div', 't', dot, el('div', '', x.k), el('div', '', ...x.v.map(chip))); return o; });
     const look = () => { const can = S.check(); let left = 0; for (const x of rows) { const c = can[x.k], ok = x.mine || (typeof c === 'function' ? c(x.v) : !!c); x.e.classList.toggle('ok', ok); if (!ok) left++; } panel.classList.toggle('you', left > 0); };
-    show(true, el('div', 'big', p.bad.length ? `填好了，还缺 ${p.bad.length} 张图` : '填好了'), el('div', 'mute', `标题、正文、${p.images.length} 张图都对过`), ...warn.map(x => el('div', 'o', x)), el('div', 'l', ...rows.map(x => x.e)), row(warn.some(w => /要你自己来/.test(w)) && odd.length && btn('复制给 Claude', async e => { try { await navigator.clipboard.writeText(`${S.name}插件 ${warn.join('；')}\n${odd.join('\n')}`); e.target.textContent = '复制了'; } catch { /* 没给剪贴板就算了 */ } }), btn('素材文件夹', () => call('folder', { id }).catch(oops)), btn('换一篇', list)));
-    look(); tick = setInterval(() => (host.isConnected ? look() : clearInterval(tick)), 1500);
+    show(true, el('div', 'big', p.bad.length ? `填好了，还缺 ${p.bad.length} 张图` : '填好了'), el('div', 'mute', `标题、正文、${p.images.length} 张图都对过`), ...warn.map(x => el('div', 'o', x)), p.later && el('div', 'o', '打开「创作计划」，封面自动传'), el('div', 'l', ...rows.map(x => x.e)), row(warn.some(w => /要你自己来/.test(w)) && odd.length && btn('复制给 Claude', async e => { try { await navigator.clipboard.writeText(`${S.name}插件 ${warn.join('；')}\n${odd.join('\n')}`); e.target.textContent = '复制了'; } catch { /* 没给剪贴板就算了 */ } }), btn('素材文件夹', () => call('folder', { id }).catch(oops)), btn('换一篇', list)));
+    // 封面那一栏后来才出来：看到了就接着传，传完回到这里
+    const more = async () => {
+      p.later = false; clearInterval(tick); busy = true; stopped = false; const t = el('div', 'big', '传封面'), hint = el('div', 'mute', '填的时候别动这一页'); show(false, t, hint, row(btn('停', () => { stopped = true; }))); let no = '';
+      try { no = await heyCover(id, (x, you) => { t.textContent = x; hint.textContent = you ? '' : '填的时候别动这一页'; panel.classList.toggle('you', !!you); }); } catch (e) { no = e.message; } busy = false; done(p, id, [...warn, ...(no ? [`封面要你自己来：${no}`] : [])]);
+    };
+    look(); tick = setInterval(() => { if (!host.isConnected) return clearInterval(tick); if (p.later && !busy && coverRow()) more(); else look(); }, 1500);
   }
   window.__mass = { toggle: () => { if (host.isConnected) { if (!busy) { host.remove(); bye(); } } else { document.documentElement.append(host); if (!main.querySelector('.l')) list(); } } };
   chrome.runtime.onMessage.addListener((m, _, reply) => { if (m === 'open') reply(host.isConnected); }); addEventListener('pagehide', bye);

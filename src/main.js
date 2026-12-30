@@ -2746,7 +2746,7 @@ function readerView(ask) {
       const pics = readerDoc.picsIn(edMedia(w.id)), you = p.stage === '待你审'; if (w.status !== 'done') nearPics(w.id);
       const busy = /标题/.test(edBusy.get(w.id) || '') ? '' : edBusy.get(w.id) || '';
       return { id: `w:${w.id}`, name: !busy && w.status !== 'done', max: editorial.TITLE_MAX, project: f.project.id, work: w.id, hash: p.hash, title: title || w.title, stage: p.stage, sub: [`第 ${p.version} 版`, busy].filter(Boolean).join('　'), you, ask: ['待你审', '已通过'].includes(p.stage) && !busy ? '哪里要改' : '',
-        acts: busy ? [] : you ? [{ op: 'ok', t: '通过' }] : [...(p.stage === '已通过' && !pics.at.size && !website.onSite(w) ? [{ op: 'dress', t: '去配图' }] : []), ...siteActs(w, p, pics), ...(p.approved && kitOf(w).length ? [{ op: 'kit', t: '素材' }] : [])], tabs: readerDoc.pieceTexts(w, p.text).map(t => ({ name: t.name, ...readerDoc.build(t.text, { pics: { ...pics, card: ['作者卡片.png', ...(t.name === 'English' ? ['作者卡片_英文.png'] : [])].map(n => path.join(dataDir(), 'brand', 'assets', n)).reverse().find(f => fs.existsSync(f)) } }) })) };
+        acts: busy ? [] : you ? [{ op: 'ok', t: '通过' }] : [...(p.stage === '已通过' && !pics.at.size && !website.onSite(w) ? [{ op: 'dress', t: '去配图' }] : []), ...siteActs(w, p, pics), ...(p.approved && kitOf(w).length ? [{ op: 'kit', t: '素材' }] : [])], tabs: readerDoc.pieceTexts(w, p.text).map(t => ({ name: t.name, ...readerDoc.build(t.text, { pics: { ...(t.name === 'English' ? readerDoc.inEnglish(pics, w) : pics), card: ['作者卡片.png', ...(t.name === 'English' ? ['作者卡片_英文.png'] : [])].map(n => path.join(dataDir(), 'brand', 'assets', n)).reverse().find(f => fs.existsSync(f)) } }) })) };
     }
   }
   if (!text.trim()) throw new Error('这里没有字');
