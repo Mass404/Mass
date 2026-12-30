@@ -46,6 +46,12 @@ function limitOf(model, error, now = Date.now()) {
   return { until: now + (/per.?minute/i.test(s) ? 65e3 : 3600e3), day: false };
 }
 
+/** 付费套餐的额度用完了，报错里写着几点恢复（「resets at 2026-…Z」）：返回那个时刻（毫秒）。没写、或者要等的比 most 还久，返回 0 */
+function resetAt(error, now = Date.now(), most = 6 * 3600e3) {
+  const s = String(error || ''), m = /\b429\b|rate.?limit|usage limit|quota/i.test(s) && /resets?\s+at\s+["']?(\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d))/i.exec(s), t = m ? Date.parse(m[1]) + 30e3 : 0;
+  return t > now && t - now < most ? t : 0;
+}
+
 /** 每家的下班牌和今天做了几件，记在本机（限额是这台的 key 的，不同步） */
 function desk(file) {
   const read = () => { try { const v = JSON.parse(fs.readFileSync(file, 'utf8')); return v && typeof v === 'object' ? v : {}; } catch { return {}; } };
@@ -107,4 +113,4 @@ function sweep(root, keepDays = 30, now = Date.now()) {
   }
 }
 
-module.exports = { FREE, setOwn, isFree, isIntern, MARK, mark, fits, refuseTask, pacificMidnight, limitOf, desk, systemText, webBudget, EMPTY, NOTHING, AGAIN, sweep };
+module.exports = { FREE, setOwn, isFree, isIntern, MARK, mark, fits, refuseTask, pacificMidnight, limitOf, resetAt, desk, systemText, webBudget, EMPTY, NOTHING, AGAIN, sweep };

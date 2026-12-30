@@ -85,10 +85,16 @@ function layout(w, site, { dir, card, text } = {}) {
 /** 同一个栏目的上一期在这个平台上的网址：标题里「…#03」→ 找「…#02」 */
 /** X 的两篇：英文稿在备注「英文长文全文」里；短推在「X 短推：」下面，中文、英文各一条 */
 const lastNote = (w, re) => [...(w.events || [])].reverse().find(e => /^(备注|写文字)$/.test(e.kind) && re.test(e.text || ''))?.text.replace(/\r/g, '') || '';
-const englishOf = w => lastNote(w, /^英文长文全文/).split('\n').slice(1).join('\n').trim();
+/** 一条放不下时写手会拆成几条，头一行写着（2/8）：从最近的第一条起，照号接上（第一条常常不写号） */
+const englishOf = w => {
+  const l = (w.events || []).filter(e => /^(备注|写文字)$/.test(e.kind) && /^英文长文全文/.test(e.text || '')).map(e => { const t = e.text.replace(/\r/g, ''), m = /[（(](\d+)\s*[/／]\s*(\d+)[）)]/.exec(t.split('\n')[0]); return { n: m ? +m[1] : 1, t: t.split('\n').slice(1).join('\n').trim() }; });
+  const from = l.findLastIndex(x => x.n === 1); if (from < 0) return ''; const got = [l[from].t]; for (const x of l.slice(from + 1)) if (x.n === got.length + 1) got.push(x.t);
+  return got.join('\n\n');
+};
 function tweetsOf(w) {
   const t = /(?:^|\n)X 短推[：:]\n([^]*)$/.exec(lastNote(w, /(?:^|\n)X 短推[：:]\n/))?.[1] || '', got = k => new RegExp(`(?:^|\\n)${k}(?:（[^）]*）)?[：:]\\n([^]*?)(?=\\n(?:中文|英文)(?:（[^）]*）)?[：:]\\n|$)`).exec(t)?.[1].trim().replace(/(\n#[^\n]*)\n[^]*$/, '$1') || '';   // 标签那行后面是别的说明
-  return { zh: got('中文'), en: got('英文') };
+  const line = k => (new RegExp(`(?:^|\\n)${k}\\s*[|｜]\\s*([^\\n]+)`).exec(t)?.[1] || '').trim().replace(/\s*((?:#[^\s#]+\s*)+)$/, (_, tags) => `\n${tags.trim()}`);   // 也有写成一行「中文 | …」的
+  return { zh: got('中文') || line('中文'), en: got('英文') || line('英文') };
 }
 function prevOf(w, site, works) {
   const m = /^(.*?)#(\d+)/.exec(w.title || ''); if (!m || +m[2] < 2) return null;

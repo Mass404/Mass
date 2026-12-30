@@ -1465,7 +1465,8 @@ async function execRun(bot, run, prompt, { fresh }) {
   run.updatedAt = new Date().toISOString();
   store.saveRun(bot, run);
   notifyChanged(bot.id);
-  let session = null, cast = castFor(bot, run, prompt, fresh);
+  delete run.off; delete run.tell;
+  let session = null, cast = castFor(bot, run, prompt, fresh), rest = null;
   const intern = interns.isIntern(bot), first = cast;
   if (intern) duty.began(bot.model);
   // 主模型断了就换候补接着做，一次活里最多换一回
@@ -1548,6 +1549,11 @@ async function execRun(bot, run, prompt, { fresh }) {
     continue;
   }
   const other = broke && !swapped && !entry.stopped && !leaving && standin.next(bot, using.model, casting());
+  // 付费套餐的额度用完、又没有候补：说人话，写清几点恢复；不是别人在等的就到点自己接着做（12-30 用户圈了「429 限流」）
+  const back = !other && broke && !entry.stopped && !leaving && !intern && interns.resetAt(broke);
+  if (back) { run.text = `「${bot.name}」的额度用完了，大约 ${clock(back)} 恢复，这件还没做完`; rest = { at: back, say: interns.AGAIN }; const up = run.parent && running.get(run.parent.run); if (up) (up.short ||= new Map()).set(bot.name, back); }
+  else if (!other && broke && !entry.stopped && !intern && interns.resetAt(broke, Date.now(), Infinity)) run.text = `「${bot.name}」的额度用完了，要到 ${clock(interns.resetAt(broke, Date.now(), Infinity))} 才恢复。这件没做完`;   // 周额度这种要等很久的，不挂着
+  else if (run.status === 'done' && run.parent) running.get(run.parent.run)?.short?.delete(bot.name);
   if (!other) break;
   const said = run.sessionFile ? engine.readMessages(run.sessionFile) : [], why = broke.split('\n')[0];
   // 正在往外填、往外发的时候断了：不自动接，免得发两遍。问一句，答了再由候补接（castFor 看 run.handoff）
@@ -1560,6 +1566,9 @@ async function execRun(bot, run, prompt, { fresh }) {
   store.addActivity(bot, 'run', `「${run.title}」${standin.short(using.model)} 断了，换 ${standin.short(other.model)} 接着做：${why}`);
   cast = { bot: other, why: other.model === bot.model ? '' : why, fresh: true, prompt: standin.handover(said, { from: using.model, why, prompt: cast.prompt, file: run.sessionFile }) };
   }
+  // 找的同事额度用完了，自己这部分先做完了：也等它恢复，再接着把缺的要齐，不半路交回
+  if (!rest && run.status === 'done' && entry.short?.size && !entry.stopped && !leaving) rest = { at: Math.max(...entry.short.values()), say: `「${[...entry.short.keys()].join('」「')}」的额度恢复了，刚才没拿到的现在能要了。把缺的要齐、没做完的接着做完，做好的不要重做，最后把整件活重新交回。` };
+  if (rest && (run.from || jobRun || !run.sessionFile || (run.rests || 0) >= 3)) rest = null;
   delegation.end(entry);
   active.delete(bot.id, run.id);
   refreshQuota().catch(() => {});
@@ -1567,6 +1576,12 @@ async function execRun(bot, run, prompt, { fresh }) {
   if (run.status === 'done' && run.standIn) run.text = `${run.text}\n\n${standin.doneNote(bot.model, run.standIn.model, run.standIn.why)}`;
   // Mass 正在退出：会话是跟着掐掉的，不是出错。盘上留着 running，下次打开接着做
   if (leaving && !entry.stopped) return new Promise(() => {});
+  if (rest) {   // 到点由 pumpResume 接着跑；这段时间不占着这个 bot，停得掉，重启也不丢
+    Object.assign(run, { status: 'running', off: rest.at, tell: rest.say, rests: (run.rests || 0) + 1, resume: { pending: true, n: 1, at: Date.now() }, updatedAt: new Date().toISOString() });
+    store.saveRun(bot, run); store.addActivity(bot, 'run', `「${run.title}」等额度，大约 ${clock(rest.at)} 接着做`); notifyChanged(bot.id);
+    setImmediate(pumpJobs); setImmediate(pumpLine); setImmediate(pumpBack); setImmediate(pumpTries);
+    return run;
+  }
   // 派到别台的活：记下结果送到没有；还欠着结果、又没在问你的，这一轮记成 remote 等着被叫醒
   let unsent = false;
   try { ({ unsent } = jobQueue.settle(bot, run, entry.stopped)); } catch (e) { console.error('记跨设备投递出错', run.id, e.message); }
@@ -1822,14 +1837,19 @@ function inboxItems() {
   const items = [];
   // 挂在事上的运行带上项目名和事的标题（同一项目的事只读一次）
   const byId = new Map(projects.projects(dataDir()).flatMap(p => [p.id, ...(p.aliases || [])].map(id => [id, p])));   // 旧编号也认，点过去用现用编号
-  const titles = new Map();
+  const titles = new Map(), workAt = w => { if (!titles.has(w.project)) titles.set(w.project, new Map(projects.works(dataDir(), w.project).map(x => [x.id, x]))); return titles.get(w.project).get(w.id); };
+  // 交回以后同一件事又派给它一次、已经做完了：前一条过时了，不再等你点（12-30：素材补齐了，「还缺」那条还挂着）
+  const over = (r, name) => {
+    if (r.seen || !r.work || !['done', 'failed'].includes(r.status)) return false;
+    const ev = workAt(r.work)?.events || [], ref = e => e.ref?.run || e.ref?.job, again = new Set(ev.filter(e => e.kind === '派活' && e.ref?.bot === name && e.at > r.updatedAt).map(ref));
+    return ev.some(e => e.kind === '交回' && e.who === name && again.has(ref(e)) && !/^出错/.test(e.text || ''));
+  };
   const workInfo = w => {
-    if (!titles.has(w.project)) titles.set(w.project, new Map(projects.works(dataDir(), w.project).map(x => [x.id, x.title])));
-    const title = titles.get(w.project).get(w.id), p = byId.get(w.project);
+    const title = workAt(w)?.title, p = byId.get(w.project);
     return title && p ? { project: p.id, id: w.id, projectName: p.name, title } : w;
   };
   for (const bot of store.list(dataDir())) {
-    for (const r of store.runs(bot)) items.push({ ...r, ...(r.status === 'ask' && r.access ? { via: undefined, seen: false } : { seen: r.seen || !!r.via }), grant: undefined, grants: undefined, refused: undefined, said: undefined, line: undefined, botId: bot.id, botName: bot.name, ...hands.face(bot.id, bot.name, modelName(r.model || bot.model)), sessionFile: undefined, ...(r.work ? { work: workInfo(r.work) } : {}) });
+    for (const r of store.runs(bot)) items.push({ ...r, ...(r.status === 'ask' && r.access ? { via: undefined, seen: false } : { seen: r.seen || !!r.via || over(r, bot.name) }), grant: undefined, grants: undefined, refused: undefined, said: undefined, line: undefined, botId: bot.id, botName: bot.name, ...hands.face(bot.id, bot.name, modelName(r.model || bot.model)), sessionFile: undefined, ...(r.work ? { work: workInfo(r.work) } : {}) });
   }
   items.push(...chatNews.items());
   for (const [id, a] of chatAsks) { const b = store.list(dataDir()).find(x => x.id === id); if (b) items.push({ id: a.id, status: 'ask', botId: id, botName: b.name, title: '停在一步上', question: a.question, options: a.options, access: a.access, updatedAt: a.updatedAt, seen: false }); }
@@ -1844,7 +1864,7 @@ function inboxItems() {
   for (const r of jobQueue.userResults()) {
     items.push({
       id: `job:${r.job.id}:end`, status: r.status === 'done' ? 'done' : 'failed', botId: '', forBot: r.job.to.bot, botName: r.who, title: firstLineOf(r.job.task).replace(/^用户把这件事派给你：/, ''),
-      text: r.text, ...(r.usage ? { usage: r.usage } : {}), updatedAt: r.at, seen: r.seen, work: workInfo(r.job.work),
+      text: r.text, ...(r.usage ? { usage: r.usage } : {}), updatedAt: r.at, seen: r.seen || over({ status: r.status === 'done' ? 'done' : 'failed', updatedAt: r.at, work: r.job.work }, r.who.split('@')[0]), work: workInfo(r.job.work),
     });
   }
   return items.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
@@ -2913,11 +2933,11 @@ function nowData() {
       if (isToday(r.updatedAt) && r.usage) { today.input += r.usage.input || 0; today.output += r.usage.output || 0; today.cost += r.usage.cost || 0; }
       const queued = r.status === 'waiting' && !!r.line;
       if (r.status !== 'running' && r.status !== 'remote' && !queued) continue;
-      const item = { id: r.id, botId: bot.id, botName: bot.name, title: r.title || '', startedAt: r.startedAt, ...hands.face(bot.id, bot.name, modelName(r.model || bot.model)), ...(queued ? { queued } : {}) };
+      const item = { id: r.id, botId: bot.id, botName: bot.name, title: r.title || '', startedAt: r.startedAt, ...hands.face(bot.id, bot.name, modelName(r.model || bot.model)), ...(queued ? { queued } : {}), ...(r.status === 'running' && r.off > Date.now() ? { rest: clock(r.off) } : {}) };
       // 挂在进行中的事上的：「停」放在那件事的行上（同事的子活随派它的那次一起停，不单列）
       const onWork = r.work && open.find(w => w.id === r.work.id);
       if (onWork && !r.parent) stops.push({ ...item, work: onWork.id });
-      if (r.status === 'running') busy[bot.id] = (onWork?.s && onWork.s.key === r.id && onWork.s.text) || r.title || '';
+      if (r.status === 'running' && !(r.off > Date.now())) busy[bot.id] = (onWork?.s && onWork.s.key === r.id && onWork.s.text) || r.title || '';
       if (r.status === 'running' || queued ? !r.work : !onWork && !r.parent) loose.push(item);
     }
   }
@@ -3492,7 +3512,7 @@ function canResume(bot, run, n) {
   if (!run.sessionFile || run.delivery || n > 3 || jobQueue.owes(bot, run) || (!run.job && !run.back && (run.from || run.jobRoot || run.parent))) return false;
   try {
     if (Date.now() - fs.statSync(run.sessionFile).mtimeMs > RESUME_DAYS * 86400e3) return false;
-    return engine.readMessages(run.sessionFile).some(m => m.role === 'assistant');   // 还没开口就断的，没有可接的对话
+    return !!run.tell || engine.readMessages(run.sessionFile).some(m => m.role === 'assistant');   // 还没开口就断的，没有可接的对话
   } catch { return false; }
 }
 
@@ -3500,6 +3520,7 @@ function canResume(bot, run, n) {
 function pumpResume() {
   for (const bot of store.list(dataDir())) {
     for (const run of store.runs(bot).filter(r => r.status === 'running' && r.resume?.pending && !r.job && r.device === device().id)) {
+      if (run.off > Date.now()) continue;   // 在等额度
       if (active.has(bot.id)) break;
       if (running.has(run.id)) continue;
       const why = !bot.here ? `${bot.name} 改绑到别的电脑了` : !canRun(bot) ? `这台电脑跑不了 ${bot.model}` : '';
@@ -3520,7 +3541,7 @@ function dropResume(bot, run, text) {
 /** 答了问题之后接着那次运行跑。越界请求要放行的路径只取本机这条运行记录里那次申请的 access */
 function resumeRun(bot, run, { text, allowFolder, restart }) {
   if (!run.sessionFile) throw new Error('这次运行没有记录，接不上');
-  if (restart) return execRun(store.get(dataDir(), bot.id), run, RESUME_TEXT, { fresh: false });
+  if (restart) return execRun(store.get(dataDir(), bot.id), run, run.tell || RESUME_TEXT, { fresh: false });
   let prompt = `用户回复：${text}`;
   if (run.grant) { prompt = settleGrant(run.grant, text, run); run.grant = run.access = null; }
   if (run.access) {   // 0.3.9 以前问的
@@ -3707,7 +3728,7 @@ function runView(bot, run) {
   const v = { id: run.id, bot: bot.name, title: run.title, status: run.status, startedAt: run.startedAt, updatedAt: run.updatedAt };
   if (run.status === 'ask') Object.assign(v, { question: run.question, options: run.options, needsUser: !!run.access });
   else if (run.status === 'done' || run.status === 'failed' || run.status === 'remote') v.text = run.text;
-  if (run.status === 'running' && run.off > Date.now()) v.note = `免费额度用完了，在等恢复，大约 ${clock(run.off)} 接着做`;
+  if (run.status === 'running' && run.off > Date.now()) v.note = `额度用完了，在等恢复，大约 ${clock(run.off)} 接着做`;
   if (run.usage) v.usage = run.usage;
   if (run.children?.length) v.children = run.children.map(c => {
     const kid = childRun(c);
@@ -3793,6 +3814,11 @@ async function sayTask(id, text, who) {
     run.line += `\n\n${who || '用户'}后来又补了一句：${String(text).trim()}`;
     store.saveRun(bot, run);
     return { id: run.id, status: 'said', note: '还排着，开的时候一起带上' };
+  }
+  if (run.off && run.tell && run.resume?.pending) {   // 在等额度：到点接着做的时候一起带上
+    run.tell += `\n\n${who || '用户'}后来又补了一句：${String(text).trim()}`;
+    store.saveRun(bot, run);
+    return { id: run.id, status: 'said', note: `在等额度恢复，大约 ${clock(run.off)} 接着做的时候一起带上` };
   }
   if (run.status !== 'running') throw new Error(`这件活没在跑（${run.status}），插不了话`);
   const s = await delegation.say(run.id, { text, who });

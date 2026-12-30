@@ -227,7 +227,7 @@ function boot(dev) {
   const req = Module.createRequire(MAIN);
   const mod = { exports: {} };
   const src = fs.readFileSync(MAIN, 'utf8') + `
-;module.exports = { setEngine: e => { engine = e; }, setWin: w => { win = w; }, store, place, projects, mcpApi, startRun, active, running, jobQueue, pollJobs, pumpJobs, recoverRuns, pumpResume, stopTask, quit: () => { leaving = true; }, abortAll: () => { for (const x of live.values()) x.abort(); }, replyRun, sweepChats, runSync, registerDevice, inSyncChain, pumpBack, pumpLine, dueOf, chain: () => syncChain, syncState, dataDir, inboxItems, pendingCount, nowData };`;
+;module.exports = { setEngine: e => { engine = e; }, setWin: w => { win = w; }, store, place, projects, mcpApi, startRun, active, running, jobQueue, pollJobs, pumpJobs, recoverRuns, pumpResume, sayTask, stopTask, quit: () => { leaving = true; }, abortAll: () => { for (const x of live.values()) x.abort(); }, replyRun, sweepChats, runSync, registerDevice, inSyncChain, pumpBack, pumpLine, dueOf, chain: () => syncChain, syncState, dataDir, inboxItems, pendingCount, nowData };`;
   const fakeProcess = { env: { MASS_DEV_SYNC: '1', ...dev.env }, argv: [], platform: process.platform, pid: process.pid };
   const quiet = { log() {}, error() {} };
   vm.compileFunction(src, ['require', 'module', 'exports', '__filename', '__dirname', 'process', 'console'], { filename: MAIN })(
@@ -2342,6 +2342,36 @@ async function resumeNear() {
   ok('跑了很久才又断：重新数', run(r.id).resume?.pending && run(r.id).resume.n === 1);
 }
 
+/** 套餐的 5 小时额度用完（12-30）：报错里写着几点恢复，就等到那时自己接着做；找的同事断了也一样 */
+async function restNear() {
+  const bot = () => A.store.get(DA.data, 'near'), run = id => A.store.getRun(bot(), id), idle = () => until(() => !A.active.size, '跑完');
+  const spent = () => ({ error: `429: {"message":"You've reached your 5-hour usage limit for your plan. Your limit resets at ${new Date(Date.now() + 3600e3).toISOString()}."}` });
+  const later = async (b, id) => { const x = A.store.getRun(b, id); x.off = Date.now() - 1; A.store.saveRun(b, x); const n = ran.length; A.pumpResume(); await until(() => ran.length > n, '到点接上'); await idle(); };
+  let full = true; script['近处'] = async ({ prompt }) => (full ? spent() : prompt.includes('额度恢复了') ? '写完了' : '从头写的');
+  A.startRun(bot(), { what: '写一份东西', name: '活' }); await idle(); const r = A.store.runs(bot()).at(-1);
+  ok('自己的额度用完：不算失败，等着', r.status === 'running' && r.off > Date.now() + 3500e3 && r.resume?.pending && !A.active.size, JSON.stringify(r));
+  let n = ran.length; A.pumpResume(); await sleep(80); ok('没到点不接', ran.length === n);
+  A = reboot(DA); A.pumpResume(); await sleep(80); ok('重启过还是等到点', ran.length === n && run(r.id).off === r.off);
+  full = false; await later(bot(), r.id); ok('到点接着做完', run(r.id).status === 'done' && run(r.id).text === '写完了' && !run(r.id).off && !run(r.id).tell, JSON.stringify(run(r.id)));
+
+  full = true; let heard = ''; script['主管'] = async ({ hooks, prompt }) => { heard = await hooks.askBot('近处', '写英文版').catch(e => e.message); return /额度恢复了/.test(prompt) ? '都齐了' : '图好了，字还缺'; };
+  A.startRun(leadBot(), { what: '备素材' }); await idle(); const p = A.store.runs(leadBot()).at(-1);
+  ok('同事的额度用完：告诉它几点恢复，不把报错原样丢过去', /额度用完了，大约 .*\d\d:\d\d 恢复/.test(heard) && !/429/.test(heard), heard);
+  ok('它先做完自己那部分，不交回，等着', p.status === 'running' && p.off > Date.now() && /近处/.test(p.tell), JSON.stringify(p));
+  await A.sayTask(p.id, '封面换蓝的'); ok('等的时候补一句：到点一起带上', /封面换蓝的/.test(runA(p.id).tell));
+  full = false; await later(leadBot(), p.id); ok('恢复了接着把缺的要齐，交回一次', runA(p.id).status === 'done' && runA(p.id).text === '都齐了', JSON.stringify(runA(p.id)));
+
+  full = true; A.startRun(bot(), { what: '写', name: '停' }); await idle(); const s = A.store.runs(bot()).at(-1); await A.stopTask(s.id); ok('等的时候能停掉', run(s.id).status === 'failed' && !run(s.id).resume);
+
+  // 交回以后同一件事又派了一次、做完了：前一条自己收掉
+  const at = d => new Date(Date.now() + d).toISOString(), log = (kind, who, ref, text) => A.projects.log(DA.data, 'p1', W.id, { who, kind, text, ref }), left = id => A.inboxItems().find(x => x.id === id).seen;
+  A.store.saveRun(bot(), { id: 'oldone', title: '备素材', status: 'done', text: '还缺字', work: { project: 'p1', id: W.id }, startedAt: at(-9000), updatedAt: at(-8000), seen: false });
+  ok('没人再派：留着等你看', left('oldone') === false);
+  log('派活', 'Claude Code', { run: 'newone', bot: '近处' }, '把缺的补完'); ok('又派了还没做完：也留着', left('oldone') === false);
+  log('交回', '近处', { run: 'newone', bot: '近处' }, '出错：断网'); ok('那一次出错了：也留着', left('oldone') === false);
+  log('派活', 'Claude Code', { run: 'third', bot: '近处' }, '再补'); log('交回', '近处', { run: 'third', bot: '近处' }, '都齐了'); ok('补齐了：旧的那条收掉', left('oldone') === true);
+}
+
 // ---------------------------------------------------------------- 候补模型：主模型断了换别家的接着做
 async function standInTests() {
   const two = { runnableModels: () => ['ocgo/x', 'cmdcode/y'], knownModels: () => ['ocgo/x', 'ocgo/z', 'cmdcode/y'] };
@@ -2510,7 +2540,7 @@ const PARTS = {
   fileTests, fileLimitTests, fileReadTests,
   stopQueued, stopRace, stopRunning, stopAbandon, stopLead,
   askFlow, askEarly, askTrust, askStops, askRestart, sayFlow,
-  resumeFar, resumeNear, standInTests,
+  resumeFar, resumeNear, restNear, standInTests,
   waitRemind, progressBeat, beatClaimed, silentTests, jobRunRules,
   handsHere, handsQueue, handsAway,
 };

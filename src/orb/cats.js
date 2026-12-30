@@ -19,7 +19,7 @@ window.OrbCats = ui => {
   const count = () => asks().length + mine().length;
   const working = () => [...new Set([...Object.keys(D.now.busy), ...D.now.away.filter(j => j.state === 'running').map(j => j.bot)].map(face))].filter(f => f !== null);
   /** 助理派到后台、还没做完的活 */
-  const jobs = () => [...[...D.now.stops, ...D.now.loose].filter(r => r.kind).map(r => ({ id: r.id, kind: r.kind, title: first(D.now.open.find(w => w.id === r.work)?.title || r.title), at: r.startedAt, queued: r.queued })),
+  const jobs = () => [...[...D.now.stops, ...D.now.loose].filter(r => r.kind).map(r => ({ id: r.id, kind: r.kind, title: first(D.now.open.find(w => w.id === r.work)?.title || r.title), at: r.startedAt, queued: r.queued, rest: r.rest })),
     ...D.now.away.filter(j => D.team.bots.some(b => b.hand && b.name === j.bot)).map(j => ({ id: j.id, kind: j.bot, title: first(D.now.open.find(w => w.id === j.work?.id)?.title || j.title), at: j.at, queued: j.state === 'queued' }))];
   /** 收着的时候只读这两样，够写数字、摆头像 */
   async function light() { const [now, inbox] = await Promise.all([call(api.now()), call(api.inbox())]); Object.assign(D, { now, inbox }); }
@@ -42,12 +42,13 @@ window.OrbCats = ui => {
     const here = [...D.now.stops, ...D.now.loose].find(r => r.id === key), away = D.now.away.find(j => j.id === key);
     if (!here && !away) return null;
     const read = async () => { const r = here ? (await call(api.runTrace(here.botId, here.id))).steps : await call(api.jobTrace(away.id)); return (r || []).map(s => ({ text: s.text, who: s.who, sub: (s.child?.steps || []).map(k => k.text) })); };
-    return { id: key, bot: here?.botName || away.bot, at: here?.startedAt || away.at, queued: here ? !!here.queued : away.state === 'queued', ai: here?.ai || '', read, stop: () => call(here ? api.stopTask(here.id) : api.jobAct(away.id, 'stop')), say: t => call(api.sayTask(key, t)) };
+    return { id: key, bot: here?.botName || away.bot, at: here?.startedAt || away.at, queued: here ? !!here.queued : away.state === 'queued', rest: here?.rest || '', ai: here?.ai || '', read, stop: () => call(here ? api.stopTask(here.id) : api.jobAct(away.id, 'stop')), say: t => call(api.sayTask(key, t)) };
   }
+  const how = r => (r.queued ? '在排队' : r.rest ? `等额度，${r.rest} 接着做` : did(r.at || r.startedAt));   // 排着、等额度恢复、做了多久
   const usual = u => { const m = x => Math.max(1, Math.round(x / 60e3)); return u.hi < 90 * 60e3 ? (m(u.lo) === m(u.hi) ? `平常 ${m(u.lo)} 分钟` : `平常 ${m(u.lo)}～${m(u.hi)} 分钟`) : `平常 ${Math.max(1, Math.round(u.lo / 36e5))}～${Math.round(u.hi / 36e5)} 小时`; };
   const lastStep = async run => { const s = (await run.read()).at(-1); return s ? first(s.text) : ''; };
   /** after：这次跑完了，这一页换成什么 */
-  const livePage = (title, run, big, after, more = []) => ({ live: () => !!runOf(run.id), after, title, sub: [run.bot, run.ai, run.queued ? '在排队' : did(run.at)].filter(Boolean).join(' '), steps: run.read, big, ask: '插一句', send: async t => { await run.say(t); toast('送过去了'); }, stay: true, acts: [...more, act('停', async () => { await run.stop(); toast('停了'); })] });
+  const livePage = (title, run, big, after, more = []) => ({ live: () => !!runOf(run.id), after, title, sub: [run.bot, run.ai, how(run)].filter(Boolean).join(' '), steps: run.read, big, ask: '插一句', send: async t => { await run.say(t); toast('送过去了'); }, stay: true, acts: [...more, act('停', async () => { await run.stop(); toast('停了'); })] });
 
   // ---------------------------------------------------------------- 一件事
   const STATE = { check: '待检查', broke: '断了', ask: '问你', you: '轮到你', redo: '要重做', doing: '在做', todo: '没开始' };
@@ -59,7 +60,7 @@ window.OrbCats = ui => {
     const look = act('看稿子', async () => { await call(api.reader('open', { work: w.id })); ui.shut(); return 'stay'; }, w.piece !== '已通过' && !w.site), 
       toSite = w.site ? [act(w.site, async () => { await call(api.pieceToSite(w.projectId, w.id)); toast('在发了，网站上看得到了再告诉你'); }, true)] : [], kit = w.kit ? [act('素材', async () => { await call(api.tray('open', { work: w.id })); ui.shut(); return 'stay'; }, !w.draft)] : [], paper = w.draft ? [...toSite, look, ...kit] : kit;
     if (run) return {
-      ...base, top: [run.bot, run.queued ? '在排队' : did(run.at), !run.queued && s.usual ? (Date.now() - new Date(run.at) > s.usual.late ? '比平常久' : usual(s.usual)) : ''], state: s.of > 1 ? `${s.n} / ${s.of}` : '', more: s.text === w.title ? '' : s.text, fresh: true,
+      ...base, top: [run.bot, how(run), !run.queued && !run.rest && s.usual ? (Date.now() - new Date(run.at) > s.usual.late ? '比平常久' : usual(s.usual)) : ''], state: s.of > 1 ? `${s.n} / ${s.of}` : '', more: s.text === w.title ? '' : s.text, fresh: true,
       load: async it => { it.more = await lastStep(run) || it.more; }, acts: [...paper, act('停', run.stop)], go: async () => livePage(w.title, run, big, () => { const x = D.now.open.find(y => y.id === w.id); return x && workItem(x).go(); }, paper),
     };
     // 稿子等你审、等你说去配图：看过几遍都还在，点了才走
@@ -87,7 +88,7 @@ window.OrbCats = ui => {
       go: async () => T.page(botOf(r) || { id: r.botId, name: r.botName, model: '', here: true }, r.id),   // 就是那个 bot 的对话，停在这一条
     };
   };
-  const doingItem = r => { const run = runOf(r.id); return { id: `d:${r.id}`, face: face(r.botName), ring: r.queued ? '' : 'work', top: [r.botName, r.queued ? '在排队' : did(r.startedAt)], text: r.title || '在做', more: '', fresh: true, load: async it => { it.more = await lastStep(run); }, acts: [act('停', run.stop)], go: async () => livePage(r.title || '在做', run, null, () => { const x = D.inbox.find(y => y.id === r.id); return x && runItem(x).go(); }) }; };
+  const doingItem = r => { const run = runOf(r.id); return { id: `d:${r.id}`, face: face(r.botName), ring: r.queued || r.rest ? '' : 'work', top: [r.botName, how(r)], text: r.title || '在做', more: '', fresh: true, load: async it => { it.more = await lastStep(run); }, acts: [act('停', run.stop)], go: async () => livePage(r.title || '在做', run, null, () => { const x = D.inbox.find(y => y.id === r.id); return x && runItem(x).go(); }) }; };
 
   // ---------------------------------------------------------------- 日历
   const today = () => D.cal?.date || '', days = d => Math.round((Date.parse(d) - Date.parse(today())) / 864e5), gap = d => { const n = days(d); return n < 0 ? `过了 ${-n} 天` : n === 0 ? '今天' : n === 1 ? '明天' : `${n} 天后`; };

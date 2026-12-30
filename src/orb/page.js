@@ -314,8 +314,8 @@
     const rows = bots.filter(b => b !== lead && !b.hand && !b.paused).slice(0, 12).map(b => { const x = make('button'), s = make('span'); x.type = 'button'; s.append(pic(lookOf(b))); x.append(s, make('em', '', b.name)); x.addEventListener('click', () => talkTo(b)); who.append(x); return [b, x]; });
     const going = make('div', 'going'); let was = null;
     const doing = () => {
-      const l = jobs(), key = JSON.stringify(l.map(j => [j.id, j.title, j.queued ? 0 : did(j.at)])); if (key === was) return; was = key;
-      going.replaceChildren(...l.slice(0, 4).map(j => { const x = make('button'); x.type = 'button'; x.append(pic(face(j.kind) ?? 0), make('span', '', j.title || j.kind), make('em', '', j.queued ? '在排队' : did(j.at).replace(/^做了 /, ''))); x.setAttribute('aria-label', `${j.kind}：${j.title}`); x.addEventListener('click', () => { const p = live(j.id); if (p) into(p); else toast('刚做完'); }); return x; }), ...(l.length > 4 ? [make('small', '', `还有 ${l.length - 4} 件`)] : []));
+      const l = jobs(), key = JSON.stringify(l.map(j => [j.id, j.title, j.queued ? 0 : j.rest || did(j.at)])); if (key === was) return; was = key;
+      going.replaceChildren(...l.slice(0, 4).map(j => { const x = make('button'); x.type = 'button'; x.append(pic(face(j.kind) ?? 0), make('span', '', j.title || j.kind), make('em', '', j.queued ? '在排队' : j.rest ? `等到 ${j.rest}` : did(j.at).replace(/^做了 /, ''))); x.setAttribute('aria-label', `${j.kind}：${j.title}`); x.addEventListener('click', () => { const p = live(j.id); if (p) into(p); else toast('刚做完'); }); return x; }), ...(l.length > 4 ? [make('small', '', `还有 ${l.length - 4} 件`)] : []));
     };
     L.mark = () => { for (const [b, x] of [...rows, ...(lead ? [[lead, big]] : [])]) { const s = T.stateOf(b); x.dataset.s = s.k; x.title = [T.WORD[s.k], s.text].filter(Boolean).join('：'); x.setAttribute('aria-label', [b.name, T.WORD[s.k]].filter(Boolean).join('，')); } doing(); }; L.mark();
     t.addEventListener('keydown', e => { if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return; e.preventDefault(); const v = t.value.trim(); if (!v || !lead) return; L.text = ''; talkTo(lead, v); });

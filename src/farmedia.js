@@ -19,7 +19,7 @@ function cardsOf(dir) {
   return fs.readdirSync(dir).filter(f => PIC.test(f)).sort((a, b) => at(a) - at(b) || a.localeCompare(b, 'zh', { numeric: true }));
 }
 /** X 的 5:2 封面，在「封面_<稿名>」文件夹里：X_5x2.png、X英文_5x2.png */
-const covers = dir => (fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory() && /^封面_/.test(e.name)).flatMap(e => fs.readdirSync(path.join(dir, e.name)).filter(f => /^X(英文)?_5x2\.(png|jpe?g)$/i.test(f)).map(f => path.join(dir, e.name, f))) : []);
+const covers = dir => (fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory() && /^(封面_|_封面制作$)/.test(e.name)).sort((a, b) => a.name.startsWith('_') - b.name.startsWith('_')).flatMap(e => fs.readdirSync(path.join(dir, e.name)).filter(f => /^X(英文)?_5x2\.(png|jpe?g)$/i.test(f)).map(f => path.join(dir, e.name, f))) : []);
 /** 有图单的那台：这篇有哪些文件。图单里的路径换成这个文件夹里的相对路径，指到别处的图（作者卡片这些）放进「别处」 */
 function shelf(dir) {
   const at = listOf(dir), list = at && json(at); if (!list) return null;

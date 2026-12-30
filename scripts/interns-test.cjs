@@ -45,6 +45,8 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mass-interns-'));
   ok('每分钟的，没说几秒：一分钟出头', L('429 PerMinute quota')?.until === now + 65e3);
   ok('等也没用的不算：没钱、免费档没有、key 不对、断网', !L('429 insufficient balance') && !L('429 quota limit: 0, model: x') && !L('API key not valid 400') && !L('fetch failed'));
   ok('换夏令时那两天也对', interns.pacificMidnight(Date.parse('2026-03-08T09:30:00Z')) === Date.parse('2026-03-09T07:00:00Z') && interns.pacificMidnight(Date.parse('2026-11-01T08:30:00Z')) === Date.parse('2026-11-02T08:00:00Z'));
+  const R = e => interns.resetAt(e, now);
+  ok('付费套餐写了几点恢复：照它说的；没写、过了、要等大半天的不等', R(`429: {"message":"You've reached your 5-hour usage limit for your plan. Your limit resets at 2026-12-22T13:48:31.670Z. Please wait"}`) === Date.parse('2026-12-22T13:49:01.670Z') && !R('429 rate limit') && !R('429 resets at 2026-12-22T10:00:00Z') && !R('429 weekly limit resets at 2026-12-25T10:00:00Z') && !R('meeting resets at 2026-12-22T13:00:00Z'));
   const D = interns.desk(path.join(tmp, 'desk.json'));
   D.began('gemini/a', now); D.began('gemini/b', now); D.hit('gemini/a', now + 1000, now);
   ok('下班牌：一家一块，到点自己摘', D.off('gemini/z', now) === now + 1000 && !D.off('gemini/z', now + 1001) && !D.off('other/z', now) && D.view(now).gemini.n === 2 && D.view(now + 48 * 3600e3).gemini.n === 0);
