@@ -195,6 +195,11 @@ function make(d) {
     /** B站：标题、简介、标签、封面。视频不经过插件 */
     film: a => d.film(String(a.platform || '')),
     filmPic: ({ id, platform, n }) => { const f = d.film(String(platform || ''), String(id)).files[Number(n)]; if (!f) throw new Error('没有这张图'); return { name: path.basename(f), url: readerDoc.readPic(f) }; },
+    /** 视频平台的边栏：等着发的每条视频，要复制的字、文件在哪。网页上的事都由用户做 */
+    films: ({ platform }) => d.films(String(platform || '')),
+    filmFolder: async ({ id, platform }) => { const f = (await d.films(String(platform || ''))).find(x => x.id === String(id)); if (!f?.video) throw new Error('视频不在这台'); d.show(f.video.path); return true; },
+    /** 用户在边栏上点了「发好了」 */
+    filmSent: ({ id, platform }) => { if (!d.filmSent(String(platform || ''), String(id))) throw new Error('没记上'); return true; },
     /** 素材盘弹出来，停在这个平台：视频平台不写 id，就开最近备好的那条 */
     kit: ({ id, platform }) => d.kit(String(platform || ''), id && String(id)),
     folder: async ({ id }) => { await near(find(String(id)).id); d.show(d.media(find(String(id)).id)); return true; },

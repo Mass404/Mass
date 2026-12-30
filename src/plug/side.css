@@ -38,3 +38,6 @@ h1{font-size:15px;font-weight:600;line-height:1.4}
 .q .o{flex-basis:100%;font-size:12px}
 .q .o:empty{display:none}
 a.c{text-decoration:none}
+.tip{line-height:26px;font-size:12px;color:#c9cad0}
+.end{margin-top:16px}
+.end .c{padding:7px 17px;font-size:14px}

@@ -11,7 +11,7 @@ const interns = require('./interns');
 const KINDS = [
   { id: 'do-text', name: '写文字', ico: 0xE70F, label: '主笔', line: 'editorial-writer', what: '给读者、玩家看的字：稿子、短帖、标题、商店文案、更新公告、翻译' },
   { id: 'do-draw', name: '画图', ico: 0xE790, label: '美术', line: 'art-artist', what: '画图、改图、图标、封面、线稿上色' },
-  { id: 'do-video', name: '做视频', ico: 0xE714, label: '视频', line: 'editorial-video', keep: true, what: '剪视频、配音' },   // keep：旧 bot 绑在哪台就还在哪台做（有的电脑不能渲染）
+  { id: 'do-video', name: '做视频', ico: 0xE714, label: '视频', line: 'editorial-video', keep: true, what: '剪视频、配音；一条现成的视频要发，把各平台的封面和字备齐' },   // keep：旧 bot 绑在哪台就还在哪台做（有的电脑不能渲染）
   { id: 'do-code', name: '难的程序', ico: 0xE943, label: '主程', line: 'code-lead', what: 'Mass 自己和工具的代码、查不出原因的问题、发版' },
   { id: 'do-fix', name: '简单的程序', ico: 0xE90F, label: '程序', line: 'code-coder', what: '改一两处、跑测试、改数值再导出' },
   { id: 'do-dress', name: '配图排版', ico: 0xE8B9, label: '编辑', line: 'editorial-editor', what: '给写好的稿子找图、放图、排成各平台的版本' },

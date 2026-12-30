@@ -35,6 +35,13 @@ function check(a = {}) {
 }
 const save = (dir, kit) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, LIST), JSON.stringify(kit, null, 2)); };
 function read(dir) { try { const k = JSON.parse(fs.readFileSync(path.join(dir, LIST), 'utf8')); return k?.platforms && typeof k.platforms === 'object' ? k : null; } catch { return null; } }
+// 标签写在正文里、打 # 的那几家：复制正文时一起带上
+const INSIDE = ['抖音', '视频号', 'TikTok'], hash = t => `#${t.replace(/\s+/g, '')}`;
+/** 插件边栏要的：body 是贴进正文框的整段，tags 是一个个贴的，line 是一次贴完的（YouTube 认逗号） */
+function sheet(name, p) {
+  const list = p.tags.map(t => (['B站', 'YouTube'].includes(name) ? t : hash(t)));
+  return { video: { name: path.basename(p.video), path: p.video }, head: p.title, body: INSIDE.includes(name) && list.length ? [p.text, list.join(' ')].filter(Boolean).join('\n') : p.text, bodyName: name === 'B站' ? '简介' : name === 'YouTube' ? '说明' : '正文', tags: list, line: name === 'YouTube' ? p.tags.join(',') : '', tips: p.tips };
+}
 /** 素材盘里怎么摆 */
 function groups(_w, dir) {
   const k = read(dir); if (!k) return [];
@@ -43,11 +50,11 @@ function groups(_w, dir) {
 }
 const TOOL = {
   name: 'video_kit',
-  description: `一条视频做好了，把发布要的东西交给 Mass：每个平台用哪个视频、封面、标题、正文、标签。用户在 Mass 的素材盘里直接拖文件、点一下复制，或者用 Chrome 插件填，自己点发布。你不要打开任何平台的发布页。视频留在原来的文件夹，写完整路径，要在这台电脑上。缺封面、字数超了会退回。平台：${Object.entries(SITES).map(([n, s]) => `${n}（${s.title ? `标题 ≤${s.title}，` : ''}标签 ≤${s.tags}${s.covers.length ? `，封面 ${s.covers.join('、')}` : ''}）`).join('；')}。视频标题和封面大字用同一句话。`,
+  description: `一条视频做好了，把发布要的东西交给 Mass：每个平台用哪个视频、封面、标题、正文、标签。用户在发布页上点 Chrome 插件，边栏里就有；也能从素材盘拖文件。他自己点发布，你不要打开任何平台的发布页。视频留在原来的文件夹，写完整路径，要在你这台电脑上；用户在另一台发，Mass 会自己拿过去。缺封面、字数超了会退回。平台：${Object.entries(SITES).map(([n, s]) => `${n}（${s.title ? `标题 ≤${s.title}，` : ''}标签 ≤${s.tags}${s.covers.length ? `，封面 ${s.covers.join('、')}` : ''}）`).join('；')}。视频标题和封面大字用同一句话。`,
   inputSchema: { type: 'object', properties: {
     title: { type: 'string', description: '这件事叫什么，比如「《沙海滑翔》实机视频」；补到已有的事里就写 work' }, work: { type: 'string', description: '已有的事的编号；再交一次就是换成新的' },
     platforms: { type: 'object', description: '{ "B站": { "video": "D:/…/横版.mp4", "covers": { "16:10": "D:/…png", "4:3": "D:/…png" }, "title": "…", "text": "简介", "tags": ["独立游戏"], "tips": ["分区：游戏 单机游戏"] }, "抖音": { … } }', additionalProperties: true },
     who: { type: 'string', description: '你是谁' },
   }, required: ['platforms'] },
 };
-module.exports = { SITES, LIST, FILM, check, save, read, groups, TOOL };
+module.exports = { SITES, LIST, FILM, check, save, read, groups, sheet, TOOL };

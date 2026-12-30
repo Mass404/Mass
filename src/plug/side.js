@@ -1,5 +1,5 @@
-// 小红书、X：只是插件自己的边栏，给素材文件夹、要复制的字和图。不往网页里放任何东西，不读、不填、不点
-// （小红书警告过账号；X 不许用脚本操作它的网页，会封号）。
+// 小红书、X、视频平台：只是插件自己的边栏，给素材文件夹、要复制的字和图。不往网页里放任何东西，不读、不填、不点
+// （小红书警告过账号；X 不许用脚本操作它的网页，会封号；抖音、视频号、YouTube、TikTok 的条款也不许）。
 const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids.filter(k => k || k === 0)); return e; };
 const call = async (op, a) => { const r = await chrome.runtime.sendMessage({ op, a }); if (!r?.ok) throw new Error(r?.error || '连不上 Mass'); return r.value; };
 const btn = (t, fn, cls) => { const b = el('button', cls, t); b.type = 'button'; b.addEventListener('click', () => fn(b)); return b; };
@@ -30,6 +30,7 @@ function pic(id, lang, g) {
 }
 /** 从上往下一样样来：点一下复制一样，写着贴在哪；贴好了回来再点（12-30 用户：「x填写能不能再自动化一点」。网页不能替他操作，只能让手上少几步） */
 function inOrder(l) {
+  if (!l.length) return '';
   let i = 0; const was = el('div', 'mute'), b = btn('', async () => { const s = l[i]; if (!s || busy) return; busy = true; was.textContent = `在复制${s.k}`; if (!await s.b.go()) was.textContent = '没复制上，再点一次'; busy = false; }, 'm'); let busy = false;
   const look = () => { b.hidden = i >= l.length; b.textContent = i < l.length ? `复制${l[i].k}` : ''; l[i]?.b.warm?.().catch(() => {}); };   // 大图转格式要一秒多，提前转好
   l.forEach((s, k) => s.b.addEventListener('copied', () => { i = k + 1; was.textContent = `${s.k.replace(/(\d)$/, '$1 ')}复制了，贴${s.at}${i >= l.length ? '。都齐了' : ''}`; look(); })); look();
@@ -56,6 +57,36 @@ function x(p) {
   return el('section', '', el('h1', '', p.title), top2('folder', p), tabs, body);
 }
 
-const site = new URLSearchParams(location.search).get('site') === 'x' ? 'x' : 'xhs', make = { x, xhs }[site];
-say('在找');
-call(site).then(l => (l.length ? main.replaceChildren(...l.map(make)) : say('没有等着发的')), e => say(e.message, 'o'));
+/** 发好了：几秒里还能撤，过了才记下；这时候把边栏关了也记 */
+function sentTo(f) {
+  const b = btn('发好了', async () => {
+    if (t) { clearTimeout(t); t = 0; b.textContent = '发好了'; return; } if (b.disabled) return;
+    b.textContent = '撤回'; t = setTimeout(save, 5000);
+  }, 'c'), why = el('div', 'o'); let t = 0;
+  const save = async () => { t = 0; b.disabled = true; why.textContent = ''; try { await call('filmSent', { id: f.id, platform: f.platform }); load(); } catch (e) { b.disabled = false; b.textContent = '发好了'; why.textContent = e.message; } };
+  addEventListener('pagehide', () => { if (t) chrome.runtime.sendMessage({ op: 'filmSent', a: { id: f.id, platform: f.platform } }); });
+  return el('div', 'end', b, why);
+}
+/** 一张封面：点一下复制它的路径，选文件的窗口里贴上、回车 */
+function cover(f, c) {
+  const face = el('i'), name = el('b', '', `封面 ${c.what}`), b = copies('', () => navigator.clipboard.writeText(c.path), 'g', (_, __, t) => { if (t.startsWith('复制了')) b.classList.add('did'); name.textContent = t; setTimeout(() => { name.textContent = `封面 ${c.what}`; }, 900); });
+  call('filmPic', { id: f.id, platform: f.platform, n: c.n }).then(p => { face.style.backgroundImage = `url("${p.url}")`; }, () => {}); b.title = c.path; b.append(face, el('div', '', name, el('small', 'mute', c.name))); return b;
+}
+/** 一条视频。B站的字由 bili.js 填，这里只排文件；别家从头排到尾 */
+function film(f) {
+  if (!f.video) return el('section', '', el('h1', '', f.title), el('div', f.coming ? 'mute' : 'o', f.why));
+  const bili = f.platform === 'B站', why = el('div', 'o'), go = (op, a) => async () => { why.textContent = ''; try { await call(op, { id: f.id, platform: f.platform, ...a }); } catch (e) { why.textContent = e.message; } };
+  const V = copy(f.video.name, f.video.path, 'c'), T = f.head && copy(f.head, f.head, 'c'), B = f.body && copy(f.body.replace(/\s+/g, ' '), f.body, 'c'), L = f.line && copy('复制全部', f.line, 'c'), C = f.covers.map(c => cover(f, c));
+  const file = '到选文件的窗口，回车', todo = [{ k: '视频路径', at: file, b: V }, ...(bili ? [] : [T && { k: '标题', at: '到标题', b: T }, B && { k: f.bodyName, at: `到${f.bodyName}`, b: B }, L && { k: '标签', at: '到标签', b: L }].filter(Boolean)), ...f.covers.map((c, i) => ({ k: `封面 ${c.what}`, at: file, b: C[i] })).slice(bili ? 1 : 0)];
+  return el('section', '', el('h1', '', f.title), el('div', 'b', btn('拖视频和封面', go('kit'), 'm'), btn('打开文件夹', go('filmFolder'))), why, inOrder(todo), row('视频', V), row('标题', T), row(f.bodyName, B), row('标签', L, ...f.tags.map(t => copy(t, t, 'c'))), row('要选的', ...f.tips.map(t => el('div', 'tip', t))), el('div', 'l', ...C), sentTo(f));
+}
+
+const q = new URLSearchParams(location.search), site = ['x', 'film'].includes(q.get('site')) ? q.get('site') : 'xhs', none = () => (site === 'film' ? `没有等着发的${q.get('film')}视频` : '没有等着发的');
+async function load() {
+  try {
+    const films = site === 'x' ? [] : await call('films', { platform: site === 'film' ? q.get('film') : '小红书' }).catch(e => { if (site === 'film') throw e; return []; }), l = site === 'film' ? [] : await call(site);
+    if (!l.length && !films.length) say(none()); else main.replaceChildren(...films.map(film), ...l.map({ x, xhs, film }[site]));
+    if (films.some(f => f.coming)) setTimeout(load, 1500);
+  } catch (e) { say(e.message, 'o'); }
+}
+say('在找'); load();

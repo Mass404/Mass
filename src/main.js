@@ -1172,6 +1172,7 @@ function linkPush(body) {
 function askedFrom(q) {
   if (q?.type === 'bot') return farChat.answer(q);
   if (q?.type === 'media') return farMedia.answer(edMedia(String(q.id || '-')), q);
+  if (q?.type === 'film') { const to = devices().find(d => d.id === String(q.from) && d.lan && d.inbox); if (!to) throw new Error('没登记过那台电脑'); return filmHaul.give(edMedia(String(q.id || '-')), String(q.id || '-'), { to: to.id, have: Array.isArray(q.have) ? q.have.map(String) : [], again: !!q.again, box: outbox() }); }
   if (q?.type !== 'outside') throw new Error('不认得要做什么');
   return outsideBook.answer(q, `${String(q.who || '').slice(0, 14)}（${deviceText(String(q.from || '')).slice(0, 12)}）`);
 }
@@ -2791,6 +2792,15 @@ reader = require('./reader/window').make({ preload: path.join(__dirname, 'preloa
 const kit = require('./kit'), videoKit = require('./videokit');
 const kitOf = w => { try { return kit.groupsOf(w, { dir: edMedia(w.id), card: path.join(dataDir(), 'brand', 'assets', '作者卡片.png'), rules: readJson(path.join(dataDir(), 'gear', 'dress-article', '发布规则.json'), {}) }); } catch { return []; } };
 const kitHome = w => (w.events || []).findLast(e => e.ref?.kit)?.ref.kit;   // 视频留在做它的那台电脑上
+// 在别台做的视频，这台要发：拿一份过来（filmhaul.js）
+const filmHaul = require('./filmhaul');
+const hauls = filmHaul.make({ dir: edMedia, inbox: inboxDir, name: id => deviceText(id), ask: (home, q) => { const p = linkPeers().find(d => d.id === home); if (!p) throw Object.assign(new Error('连不上'), { off: true }); return link.ask(p, { ...q, type: 'film', from: device().id }, { wait: 60000 }); } });
+/** 没有要拿的就是 null；等一小会儿，多半只是问一句有没有新的 */
+async function haulFilm(w, ms = 2500) {
+  const home = kitHome(w); if (!home || home === device().id) return null;
+  const s = hauls.state(w.id, home); await Promise.race([s.done, new Promise(r => { setTimeout(r, ms); })]); return s;
+}
+const haulText = s => s.why || (s.end ? '' : `视频正从另一台拿过来${s.all ? `，${Math.floor(s.got / s.all * 100)}%` : ''}`);
 function trayView({ work }) {
   const w = projects.find(dataDir(), String(work)).work, groups = kitOf(w), at = kitHome(w);
   return { id: w.id, title: editorial.isPiece(w) ? editorial.split(editorial.pieceOf(w).text).title || w.title : w.title, groups, why: at && at !== device().id ? `素材在 ${deviceText(at)} 上` : '' };
@@ -2802,6 +2812,15 @@ function filmFor(platform, id) {
   const l = clipsFor(platform), w = l.find(x => x.id === (id || kitTray.asked().work)) || (!id && l[0]), p = w && videoKit.read(edMedia(w.id))?.platforms[platform]; if (!p) throw new Error(`没有等着发的 ${platform} 视频`);
   const v = { id: w.id, platform, title: p.title, text: p.text, tags: p.tags, covers: p.covers.map(c => c.what) }; Object.defineProperty(v, 'files', { value: p.covers.map(c => c.file) }); return v;
 }
+/** 插件边栏：这个平台等着发的视频，一条一份。路径给用户贴进选文件的窗口 */
+async function filmsFor(platform) {
+  if (!videoKit.SITES[platform]) throw new Error('没有这个平台');
+  return Promise.all(clipsFor(platform).map(async w => {
+    const s = await haulFilm(w), p = videoKit.read(edMedia(w.id))?.platforms[platform], is = f => !!fs.statSync(f, { throwIfNoEntry: false })?.isFile();
+    if (!p || !is(p.video)) return { id: w.id, title: w.title, coming: !!s && !s.end, why: (s && haulText(s)) || '视频不在原来的地方了' };
+    return { id: w.id, title: w.title, platform, ...videoKit.sheet(platform, p), covers: p.covers.map((c, n) => ({ ...c, n })).filter(c => is(c.file)).map(c => ({ n: c.n, what: c.what, name: path.basename(c.file), path: c.file })) };
+  }));
+}
 /** 插件在发布页上点的：开最近备好、这个平台还没发的那一条 */
 async function kitFor(platform, id) {
   const l = id ? [id] : clipsFor(platform).map(w => w.id);
@@ -2809,12 +2828,13 @@ async function kitFor(platform, id) {
   try { await openKit(l[0], platform); } catch (e) { if (!id) notifyUser('素材盘没打开', e.message, () => {}); throw e; } return true;
 }
 async function openKit(work, tab) {
-  let why = ''; if (!trayView({ work }).groups.length) why = await pullMedia(String(work)).catch(e => e.message) || '';
+  const w = projects.find(dataDir(), String(work)).work, s = await haulFilm(w).catch(() => null);
+  let why = (s && haulText(s)) || ''; if (!why && !trayView({ work }).groups.length) why = await pullMedia(String(work)).catch(e => e.message) || '';
   try { kitTray.open({ work: String(work), tab }); nearPics(String(work)); } catch (e) { throw new Error(why || e.message); }
 }
 /** 用户在素材盘上点了「发好了」。各处都发完就自动收尾 */
-function kitSent(name) {
-  const f = projects.find(dataDir(), kitTray.asked().work), w = f.work; if (!kitOf(w).some(g => g.name === name)) return false;
+function kitSent(name, work = kitTray.asked().work) {
+  const f = projects.find(dataDir(), String(work)), w = f.work; if (!kitOf(w).some(g => g.name === name)) return false;
   projects.log(dataDir(), f.project.id, w.id, { who: '你', kind: '动手', text: `${name} 发出去了，链接还没记`, ref: { platform: name, sent: true } });
   wrapSent([{ project: f.project.id, work: projects.find(dataDir(), w.id).work }]); send('', { type: 'projects' }); return true;
 }
@@ -2861,6 +2881,7 @@ const wrapAll = () => wrapSent(projects.projects(dataDir()).flatMap(p => project
 /** 用户点了做完的稿子，清掉本机这份素材。每台各清各的，关着的开机后补上 */
 function sweepMedia() {
   const all = projects.projects(dataDir()).flatMap(p => projects.works(dataDir(), p.id));
+  try { filmHaul.tidy(inboxDir(), all); } catch (e) { console.error('发完的视频副本没清掉', e.message); }
   editorial.sweep(app.getPath('userData'), { works: all, busy: id => [...running.values()].some(e => e.run.work?.id === id) });
 }
 handle('pieces:open', url => { if (/^https:\/\//.test(String(url))) require('electron').shell.openExternal(String(url)); return true; });
@@ -4100,7 +4121,7 @@ const plugOps = webfill.make({
   version: app.getVersion(), media: edMedia, pull: pullMedia, show: p => { fs.mkdirSync(p, { recursive: true }); reveal(p); },
   works: () => projects.projects(dataDir()).flatMap(p => projects.works(dataDir(), p.id).map(work => ({ project: p.id, work }))),
   card: () => path.join(dataDir(), 'brand', 'assets', '作者卡片.png'), rules: () => readJson(path.join(dataDir(), 'gear', 'dress-article', '发布规则.json'), {}),
-  kit: (platform, id) => kitFor(platform, id), film: filmFor,
+  kit: (platform, id) => kitFor(platform, id), film: filmFor, films: filmsFor, filmSent: (platform, id) => kitSent(platform, id),
   tweet: {
     on: () => !!bufferAt(), call: (tool, args) => outsideBook.run({ action: 'call', server: bufferAt()?.id, tool, args }, '边栏'),
     done(id, platform, url, draft) {

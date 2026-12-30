@@ -1,5 +1,5 @@
 // B站投稿页：用户点了插件才放进来。视频由用户自己拖；拖进去以后把标题、简介、标签填好，封面传到裁剪那一步，停住。
-// 不点投稿、不存草稿、不选分区和声明、不收集页面上的东西；弹了验证码就停。认不出来的说一声，让用户从素材盘里拖、复制。
+// 不点投稿、不存草稿、不选分区和声明、不收集页面上的东西；弹了验证码就停。认不出来的说一声，让用户从边栏里拿。
 (() => {
   if (window.__massBili) return window.__massBili();
   const wait = ms => new Promise(r => setTimeout(r, ms)), qa = (q, e = document) => [...e.querySelectorAll(q)], norm = s => String(s || '').replace(/[\s\u200b\ufeff]+/g, ''), seen = e => { const r = e.getBoundingClientRect(); return r.width > 4 && r.height > 4; };
@@ -50,7 +50,7 @@
       if (!await title(p.title)) bad.push('标题'); guard(my); const did = !p.text || await intro(p.text); if (!did) bad.push('简介'); guard(my);
       const miss = await tags(p.tags, my); if (miss.length) bad.push(`标签 ${miss.join('、')}`);
       const pic = await cover(p, my).catch(e => { guard(my); return false; });
-      say([bad.length ? `没填上：${bad.join('；')}。从素材盘复制` : '填好了', did === 'mine' ? '简介你写过，没动' : '', pic ? `封面 ${p.covers[0]} 传上了，框好点确认${p.covers.length > 1 ? `，${p.covers.slice(1).join('、')} 从素材盘拖` : ''}` : '封面从素材盘拖', '分区、声明你选，看过再投稿'].filter(Boolean).join('\n'), bad.length);
+      say([bad.length ? `没填上：${bad.join('；')}。从边栏复制` : '填好了', did === 'mine' ? '简介你写过，没动' : '', pic ? `封面 ${p.covers[0]} 传上了，框好点确认${p.covers.length > 1 ? `，${p.covers.slice(1).join('、')} 从边栏拿` : ''}` : '封面从边栏拿', '分区、声明你选，看过再投稿'].filter(Boolean).join('\n'), bad.length);
     } catch (e) { if (my === turn) say(e.message, true); } finally { busy = false; try { chrome.runtime.sendMessage({ op: 'bye' }).catch(() => {}); } catch { /* 已经断了 */ } }
   }
   chrome.runtime.onMessage.addListener((m, _, reply) => { if (m === 'open') reply(busy); });
