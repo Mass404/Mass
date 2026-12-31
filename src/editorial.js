@@ -100,6 +100,8 @@ function titlesFor(map, title) {
 function badSubmit(text, was = '') {
   const title = split(text).title, old = split(was).title;
   if (old && !title) return '这件事已经有稿子了，提交只交整篇稿子，第一行是「# 标题」。素材备好了、交付说明用 kind=动手 记';
+  // 12-31：交上来的是「标题：… 素材路径：…」的清单，用户看不到新闻，插件也认不出标题
+  if (!title && /^\s*(?:【[^】]{1,12}】\s*)?标题\s*[：:]/.test(text) && /^\s*正文\s*[：:]/m.test(text)) return '提交只交成稿：第一行「# 标题」，下面直接是正文，图的位置写「[配图：…]」。素材路径、话题这些用 kind=动手 记';
   return title !== old && longTitle(title) ? `标题最多 ${TITLE_MAX} 字（标点、栏目名都算），现在 ${[...title].length} 字。一篇只起这一个，所有平台都用它，改短再交` : '';
 }
 const plain = s => String(s || '').replace(/\*\*|`/g, '').replace(/^\s*[-*]\s+/gm, '').trim();
@@ -237,6 +239,10 @@ function finished(w, planned = []) {
 function keepsFilm(dir) {
   try { return Object.values(JSON.parse(fs.readFileSync(path.join(dir, '视频单.json'), 'utf8')).platforms).some(p => { const r = path.relative(dir, p.video); return r && !r.startsWith('..') && !path.isAbsolute(r); }); } catch { return false; }
 }
+/** 视频还有平台没发就收掉了：视频单先留三天，边栏里还能接着发 */
+function unsentFilm(dir, w, age) {
+  const { read, LATE } = require('./videokit'), k = age < LATE && read(dir); return !!k && projects.readyOn(w).some(p => k.platforms[p]);
+}
 const GRACE = 10 * 60e3;   // 点错了还来得及重开
 /** 清掉本机里已经做完的稿子的素材。只认用户自己点的完成，和各处都发完后 Mass 自动收的尾（ref.auto）：bot、外部 agent 标的不算。查不到是哪件事的、正有人做的不动。返回清了哪几件 */
 function sweep(localDir, { works, busy = () => false, now = Date.now() }) {
@@ -250,7 +256,7 @@ function sweep(localDir, { works, busy = () => false, now = Date.now() }) {
     if (!w || w.status !== 'done' || busy(w.id)) continue;
     const end = [...w.events].reverse().find(e => e.kind === '完成');
     if (!(end?.who === '你' || end?.ref?.auto) || !(now - Date.parse(end.at) >= GRACE)) continue;
-    if (keepsFilm(path.join(root, name))) continue;
+    if (keepsFilm(path.join(root, name)) || unsentFilm(path.join(root, name), w, now - Date.parse(end.at))) continue;
     fs.rmSync(path.join(root, name), { recursive: true, force: true });
     gone.push(w.id);
   }

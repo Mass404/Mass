@@ -13,6 +13,13 @@ const SITES = {
 };
 const len = t => [...String(t || '')].length, clean = t => String(t || '').replace(/\r\n/g, '\n').trim(), is = f => path.isAbsolute(f) && !!fs.statSync(f, { throwIfNoEntry: false })?.isFile();
 
+const LATE = 3 * 864e5;
+const endOf = w => (w.status === 'done' && Date.parse((w.events || []).findLast(e => e.kind === '完成')?.at)) || 0;
+/** 收掉了、这个平台还没发的（12-31：B站 发完点了「收掉」，小红书那份跟着不见了）。三天里还列得出来；同一条视频另开过一件的不算 */
+function dropped(works, platform, { ready, sheet, now = Date.now() }) {
+  const film = w => path.basename(sheet(w)?.platforms[platform]?.video || ''), has = w => (w.events || []).some(e => e.ref?.platform === platform);
+  return works.filter(w => endOf(w) && now - endOf(w) < LATE && ready(w).includes(platform) && film(w) && !works.some(o => o.id !== w.id && has(o) && o.createdAt > w.createdAt && (o.title.startsWith(w.title) || film(o) === film(w))));
+}
 const native = f => (clean(f) ? path.normalize(clean(f)) : '');   // 系统的缩略图、拖文件只认反斜杠
 /** 交上来的 → 存的样子；哪里不对一次说全 */
 function check(a = {}) {
@@ -57,4 +64,4 @@ const TOOL = {
     who: { type: 'string', description: '你是谁' },
   }, required: ['platforms'] },
 };
-module.exports = { SITES, LIST, FILM, check, save, read, groups, sheet, TOOL };
+module.exports = { SITES, LIST, LATE, dropped, FILM, check, save, read, groups, sheet, TOOL };

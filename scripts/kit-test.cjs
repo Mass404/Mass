@@ -47,6 +47,14 @@ const file = (...p) => { const f = path.join(dir, ...p); fs.mkdirSync(path.dirna
     const inside = path.join(m1, '成片.mp4'); fs.writeFileSync(inside, 'x'); V.save(m1, { platforms: { B站: { video: inside } } }); V.save(m2, { platforms: { B站: { video: mp4 } } });
     const end = [{ kind: '完成', who: 'Mass', at: '2026-01-01T00:00:00Z', ref: { auto: true } }], out = E.sweep(root, { works: ['f1', 'f2'].map(id => ({ id, status: 'done', events: end })) });
     ok('发完清素材：成片放在里面的不清', out.join() === 'f2' && fs.existsSync(inside) && !fs.existsSync(m2) && fs.existsSync(mp4), out.join()); }
+  // ---- B站 发完就收掉了，小红书还没发：三天里还找得到
+  { const root = path.join(dir, 'late'), at = id => path.join(root, 'editorial-media', id), t = Date.parse('2026-12-31T13:31:00Z'), ready = require('../src/projects').readyOn, sheet = w => V.read(at(w.id));
+    const mk = (id, more = [], o = {}) => { V.save(at(id), { platforms: { B站: { video: mp4 }, 小红书: { video: mp4 } } }); return { id, title: '宣传片', status: 'done', createdAt: '2026-12-31T13:27:00Z', events: [{ kind: '动手', ref: { platform: '小红书', ready: true } }, ...more, { kind: '完成', who: '你', at: new Date(t).toISOString() }], ...o }; };
+    const w = mk('d1'), names = (l, now = t + 36e5) => V.dropped(l, '小红书', { ready, sheet, now }).map(x => x.id).join();
+    ok('收掉了没发的：还列得出来，过三天不列', names([w]) === 'd1' && names([w], t + 4 * 864e5) === '');
+    ok('发过的、说不发了的不列', !names([mk('d2', [{ kind: '动手', ref: { platform: '小红书', sent: true } }]), mk('d3', [{ kind: '动手', ref: { platform: '小红书', notSent: true } }])]));
+    ok('同一条视频另开了一件：旧的不列', !names([w, { ...mk('d4'), title: '宣传片（小红书）', status: 'open', createdAt: '2026-12-31T13:34:00Z' }]));
+    const sweep = now => E.sweep(root, { works: [w], now }).join(); ok('没发完的：视频单留三天再清', sweep(t + 36e5) === '' && !!sheet(w) && sweep(t + 4 * 864e5) === 'd1'); }
   // ---- 退回来的话给谁
   ok('只说封面、配图的给画图、配图，不撤正文的通过', E.aboutPics('封面换一下，和字体没什么关系') === 'cover' && E.aboutPics('第三张图换掉') === 'pics');
   ok('带着字的照旧给写稿的', ['标题换一下', '封面和标题都要改', '这一段写得不对', '太长了'].every(t => !E.aboutPics(t)));

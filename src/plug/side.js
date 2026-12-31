@@ -74,6 +74,10 @@ function cover(f, c) {
 }
 /** 一条视频。B站的字由 bili.js 填，这里只排文件；别家从头排到尾 */
 function film(f) {
+  if (f.dropped) {
+    const why = el('div', 'o'), go = again => async () => { try { await call('filmBack', { id: f.id, platform: f.platform, again }); load(); } catch (e) { why.textContent = e.message; } };
+    return el('section', '', el('h1', '', f.title), el('div', 'mute', f.why), el('div', 'b', btn('还要发', go(true), 'm'), btn('不发了', go(false))), why);
+  }
   if (!f.video) return el('section', '', el('h1', '', f.title), el('div', f.coming ? 'mute' : 'o', f.why));
   const bili = f.platform === 'B站', why = el('div', 'o'), go = (op, a) => async () => { why.textContent = ''; try { await call(op, { id: f.id, platform: f.platform, ...a }); } catch (e) { why.textContent = e.message; } };
   const V = copy(f.video.name, f.video.path, 'c'), T = f.head && copy(f.head, f.head, 'c'), B = f.body && copy(f.body.replace(/\s+/g, ' '), f.body, 'c'), L = f.line && copy('复制全部', f.line, 'c'), C = f.covers.map(c => cover(f, c));
@@ -82,11 +86,15 @@ function film(f) {
 }
 
 const q = new URLSearchParams(location.search), site = ['x', 'film'].includes(q.get('site')) ? q.get('site') : 'xhs', none = () => (site === 'film' ? `没有等着发的${q.get('film')}视频` : '没有等着发的');
+/** 空着的时候隔几秒自己再看：刚备好的，从另一台同步过来要一两分钟（12-31：先打开了边栏，一直写着没有） */
+let again = 0;
 async function load() {
+  clearTimeout(again);
   try {
-    const films = site === 'x' ? [] : await call('films', { platform: site === 'film' ? q.get('film') : '小红书' }).catch(e => { if (site === 'film') throw e; return []; }), l = site === 'film' ? [] : await call(site);
-    if (!l.length && !films.length) say(none()); else main.replaceChildren(...films.map(film), ...l.map({ x, xhs, film }[site]));
+    let why = ''; const films = site === 'x' ? [] : await call('films', { platform: site === 'film' ? q.get('film') : '小红书' }).catch(e => { if (site === 'film') throw e; why = e.message; return []; }), l = site === 'film' ? [] : await call(site);
+    if (!l.length && !films.length) { say(why ? `视频没取到：${why}` : none(), why ? 'o' : 'mute'); again = setTimeout(load, 5000); }
+    else main.replaceChildren(...[why && el('div', 'o', `视频没取到：${why}`), ...films.map(film), ...l.map({ x, xhs, film }[site])].filter(Boolean));
     if (films.some(f => f.coming)) setTimeout(load, 1500);
-  } catch (e) { say(e.message, 'o'); }
+  } catch (e) { say(e.message, 'o'); again = setTimeout(load, 5000); }
 }
 say('在找'); load();

@@ -2858,14 +2858,22 @@ function filmFor(platform, id) {
   const l = clipsFor(platform), w = l.find(x => x.id === (id || kitTray.asked().work)) || (!id && l[0]), p = w && videoKit.read(edMedia(w.id))?.platforms[platform]; if (!p) throw new Error(`没有等着发的 ${platform} 视频`);
   const v = { id: w.id, platform, title: p.title, text: p.text, tags: p.tags, covers: p.covers.map(c => c.what) }; Object.defineProperty(v, 'files', { value: p.covers.map(c => c.file) }); return v;
 }
-/** 插件边栏：这个平台等着发的视频，一条一份。路径给用户贴进选文件的窗口 */
+/** 插件边栏：这个平台等着发的视频，一条一份；收掉了但这里没发的排在后面。路径给用户贴进选文件的窗口 */
 async function filmsFor(platform) {
   if (!videoKit.SITES[platform]) throw new Error('没有这个平台');
-  return Promise.all(clipsFor(platform).map(async w => {
+  const all = projects.projects(dataDir()).flatMap(p => projects.works(dataDir(), p.id)), late = videoKit.dropped(all.filter(kitHome), platform, { ready: projects.readyOn, sheet: w => videoKit.read(edMedia(w.id)) });
+  const live = await Promise.all(clipsFor(platform).map(async w => {
     const s = await haulFilm(w), p = videoKit.read(edMedia(w.id))?.platforms[platform], is = f => !!fs.statSync(f, { throwIfNoEntry: false })?.isFile();
     if (!p || !is(p.video)) return { id: w.id, title: w.title, coming: !!s && !s.end, why: (s && haulText(s)) || '视频不在原来的地方了' };
     return { id: w.id, title: w.title, platform, ...videoKit.sheet(platform, p), covers: p.covers.map((c, n) => ({ ...c, n })).filter(c => is(c.file)).map(c => ({ n: c.n, what: c.what, name: path.basename(c.file), path: c.file })) };
   }));
+  return [...live, ...late.map(w => ({ id: w.id, title: w.title, platform, dropped: true, why: '收掉了，这里还没发' }))];
+}
+/** 用户在边栏上点的：收掉了的，还要发就重开，不发了就不再列 */
+function filmBack(platform, id, again) {
+  const f = projects.find(dataDir(), id), w = f.work; if (w.status !== 'done' || !projects.readyOn(w).includes(platform)) return false;
+  if (again) projects.reopen(dataDir(), f.project.id, id, { who: '你' }); else projects.log(dataDir(), f.project.id, id, { who: '你', kind: '动手', text: `${platform} 不发了`, ref: { platform, notSent: true } });
+  notifyChanged(''); send('', { type: 'projects' }); return true;
 }
 /** 插件在发布页上点的：开最近备好、这个平台还没发的那一条 */
 async function kitFor(platform, id) {
@@ -2910,7 +2918,7 @@ handle('works:left', workId => {
   const w = projects.find(dataDir(), String(workId)).work;
   if (!editorial.isPiece(w) && !hasFiles(edMedia(w.id))) return { piece: false, left: [] };
   const planned = calendar.entries(dataDir(), { offset: placeOffset() }).filter(e => e.work === w.id && e.kind === '发布' && e.platform && !e.done).map(e => e.platform);
-  return { piece: true, left: editorial.unsent(w, planned) };
+  return { piece: true, left: [...new Set([...editorial.unsent(w, planned), ...projects.readyOn(w)])] };
 });
 /** 要发的平台都发了、手上也没人在做的，自动收尾，不再挂着等谁。quiet：最后一条记录至少过了这么久，免得抢在编辑交回之前 */
 function wrapSent(list, quiet = 0) {
@@ -4213,7 +4221,7 @@ const plugOps = webfill.make({
   version: app.getVersion(), media: edMedia, pull: pullMedia, show: p => { fs.mkdirSync(p, { recursive: true }); reveal(p); },
   works: () => projects.projects(dataDir()).flatMap(p => projects.works(dataDir(), p.id).map(work => ({ project: p.id, work }))),
   card: () => path.join(dataDir(), 'brand', 'assets', '作者卡片.png'), rules: () => readJson(path.join(dataDir(), 'gear', 'dress-article', '发布规则.json'), {}),
-  kit: (platform, id) => kitFor(platform, id), film: filmFor, films: filmsFor, filmSent: (platform, id) => kitSent(platform, id),
+  kit: (platform, id) => kitFor(platform, id), film: filmFor, films: filmsFor, filmSent: (platform, id) => kitSent(platform, id), filmBack,
   tweet: {
     on: () => !!bufferAt(), call: (tool, args) => outsideBook.run({ action: 'call', server: bufferAt()?.id, tool, args }, '边栏'),
     done(id, platform, url, draft) {

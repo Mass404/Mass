@@ -52,7 +52,7 @@ window.OrbCats = ui => {
 
   // ---------------------------------------------------------------- 一件事
   const STATE = { check: '待检查', broke: '断了', ask: '问你', you: '轮到你', redo: '要重做', doing: '在做', todo: '没开始' };
-  const shut = (w, main) => act('收掉', async () => { await call(api.doneWork(w.projectId, w.id, { who: '你' })); toast('收掉了'); }, main);   // 不做了、不用管了
+  const shut = (w, main) => act('收掉', async () => { const { left = [] } = await call(api.workLeft(w.id)).catch(() => ({})) || {}; await call(api.doneWork(w.projectId, w.id, { who: '你' })); toast(left.length ? `收掉了。还没标已发布：${left.join('、')}` : '收掉了'); }, main);   // 不做了、不用管了
   function workItem(w) {
     const s = w.s, state = s?.state, step = fn => async () => { const v = (await detail(w)).v; details.delete(w.id); return fn(v.now); };
     const run = state === 'doing' && s.key ? runOf(s.key) : null, base = { id: `w:${w.id}`, face: face(s?.who), text: w.title, call: w.waiting === '你', ring: state === 'doing' ? 'work' : '' }, big = { project: w.projectId, work: w.id };

@@ -29,6 +29,7 @@ const get = () => projects.find(data, w.id).work;
   ok('以前的长标题照当时交的', ed.titlesFor({ 小红书: '短的' }, L).小红书 === '短的' && !ed.longTitle('长'.repeat(20)) && ed.longTitle(L));
   ok('标题超过 20 字交不上，说现在几个字；原来就长的再交不拦', /最多 20 字.*现在 21 字/.test(ed.badSubmit(`# ${L}\n\n文`)) && !ed.badSubmit(`# ${L}\n\n改`, `# ${L}\n\n文`) && !ed.badSubmit(want));
   ok('已经有稿子了，交付清单不能当稿子交', /kind=动手/.test(ed.badSubmit('【小黑盒】\n标题：甲', want)) && !ed.badSubmit('X：第一版') && !ed.badSubmit('X：第二版', 'X：第一版'));
+  ok('第一次交就是清单的也不收，说该怎么写', /第一行「# 标题」/.test(ed.badSubmit('【小黑盒】\n标题：甲\n正文：\n乙\n素材路径：D:/x')) && !ed.badSubmit('标题：甲'));
 }
 { const q = ed.titlesPrompt('# 旧的\n\n正文', { hint: '第二个再短一点', used: ['甲', '乙'], last: ['甲', '乙'], draft: '我写的' }), z = ed.titlesPrompt('# 旧的\n\n正文');
   ok('换标题：意见、刚给的几个、自己写了一半的都带上', /第二个再短一点/.test(q) && /2\. 乙/.test(q) && /用户自己写的：我写的/.test(q) && !/用户自己写的|刚才给的/.test(z) && /没给意见/.test(z));

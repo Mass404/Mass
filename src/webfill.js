@@ -200,6 +200,8 @@ function make(d) {
     filmFolder: async ({ id, platform }) => { const f = (await d.films(String(platform || ''))).find(x => x.id === String(id)); if (!f?.video) throw new Error('视频不在这台'); d.show(f.video.path); return true; },
     /** 用户在边栏上点了「发好了」 */
     filmSent: ({ id, platform }) => { if (!d.filmSent(String(platform || ''), String(id))) throw new Error('没记上'); return true; },
+    /** 收掉了、这里没发的：again 是还要发，不然就是不发了 */
+    filmBack: ({ id, platform, again }) => { if (!d.filmBack(String(platform || ''), String(id), !!again)) throw new Error('刚变了，关掉边栏再打开看看'); return true; },
     /** 素材盘弹出来，停在这个平台：视频平台不写 id，就开最近备好的那条 */
     kit: ({ id, platform }) => d.kit(String(platform || ''), id && String(id)),
     folder: async ({ id }) => { await near(find(String(id)).id); d.show(d.media(find(String(id)).id)); return true; },

@@ -96,6 +96,7 @@ async function cats() {
   ok('现在：问你的最前，等你的、在做的、零活依次', items.map(i => i.id).join() === 'r:r3,w:w1,w:w5,w:w2,d:r9', items.map(i => i.id).join());
   ok('绕着转的：这台在忙的和另一台在跑的', o.working().join() === '0,3');
   const [ask, check, over, doing] = items; await over.acts[0].fn(); ok('每一步都过了的：能整件收掉', over.state === '都做完了' && over.acts[0].t === '收掉' && x.calls.some(c => c[0] === 'doneWork' && c[1] === 'p1' && c[2] === 'w5')); await ask.acts[1].fn(); ok('问你的：选项一点就答', x.calls.some(c => c[0] === 'reply' && c[1] === 'b2' && c[2] === 'r3' && c[3] === '乙'));
+  { const y = page(); y.data.workLeft = { piece: true, left: ['小红书'] }; await y.o.team(); await y.o.full(); await y.o.CATS[0].items().find(i => i.id === 'w:w5').acts[0].fn(); ok('收掉时还有平台没发：说出是哪个，不多问一次', y.said.at(-1) === '收掉了。还没标已发布：小红书' && y.calls.some(c => c[0] === 'doneWork'), y.said.at(-1)); }
   await check.acts[0].fn(); ok('没问题：点到那一步', x.calls.some(c => c[0] === 'stepPlan' && c[1] === 'w1' && c[2].op === 'ok' && c[2].ids[0] === 's1'));
   ok('在做的：做了多久、平常多久、第几步', doing.top.includes('做了 4 分钟') && doing.top.includes('平常 5～9 分钟') && doing.state === '2 / 3', JSON.stringify(doing.top)); await doing.load(doing); ok('在做的：现读最近一步', doing.more === '改文件 b');
   const live = await doing.go(); await live.send('字再大点'); ok('在做的：插话送到那次运行', x.calls.some(c => c[0] === 'sayTask' && c[1] === 'r2' && c[2] === '字再大点') && live.live()); x.data.now = { ...x.data.now, stops: [] }; await o.full(); ok('跑完了：认得出来', !live.live());
