@@ -17,6 +17,8 @@ const USES = {   // 能不能进游戏，从宽到严
   不可商用: 'NC、仅研究、个人用：不能进要卖的游戏',
   要核对: '没写许可证或认不出：用之前自己看条款',
 };
+// 架子上只摆在用、好用、想试的；只是看到过的、试了不行的，和手动收的（off）都在「收起来的」里，搜得到（12-31 用户：「工具箱整理精简一下」）
+const tucked = i => !!i.off || ['看到了', '不行'].includes(i.status);
 const RANK = { 在用: 0, 好用: 1, 想试: 2, 看到了: 3, 不行: 4 };
 const boxDir = dir => path.join(dir, 'toolbox'), plugFile = dir => path.join(dir, 'plugins.json');
 const newId = () => crypto.randomBytes(5).toString('hex');
@@ -76,7 +78,7 @@ function write(dir, i) {
 function clean(i) {
   const r = i.repo || null, o = {
     id: i.id || '', name: str(i.name), url: str(i.url), summary: str(i.summary), kind: OLD_KIND[str(i.kind)] || str(i.kind) || '其他', why: str(i.why), status: str(i.status) || '看到了', verdict: str(i.verdict),
-    projects: list(i.projects), license: str(i.license), use: str(i.use), useSet: !!i.useSet, tags: list(i.tags), notes: str(i.notes), addedBy: str(i.addedBy), repo: r, createdAt: i.createdAt || '', updatedAt: i.updatedAt || '', version: i.version || 0,
+    projects: list(i.projects), license: str(i.license), use: str(i.use), useSet: !!i.useSet, tags: list(i.tags), notes: str(i.notes), addedBy: str(i.addedBy), repo: r, createdAt: i.createdAt || '', updatedAt: i.updatedAt || '', version: i.version || 0, ...(i.off ? { off: true } : {}),
   };
   o.name ||= r?.fullName?.split('/').pop() || ''; o.summary ||= r?.description || ''; o.license ||= r?.license || '';
   if (!(o.use && o.useSet)) { o.useSet = false; o.use = useOf(o.license); }
@@ -89,7 +91,7 @@ function clean(i) {
   return o;
 }
 const get = (dir, id) => { const i = read(dir).find(x => x.id === id); if (!i) throw new Error('工具箱里没有这个'); return i; };
-const EDIT = ['name', 'url', 'summary', 'kind', 'why', 'status', 'verdict', 'projects', 'license', 'tags', 'notes', 'use'];
+const EDIT = ['name', 'url', 'summary', 'kind', 'why', 'status', 'verdict', 'projects', 'license', 'tags', 'notes', 'use', 'off'];
 const picked = a => { const o = {}; for (const k of EDIT) if (a[k] !== undefined && a[k] !== null) o[k] = a[k]; if (o.use !== undefined) o.useSet = !!str(o.use); return o; };
 
 /** 记一样。同一个链接已经有了：不另建，只补空着的项，「为什么」和备注接在后面 */
@@ -167,14 +169,14 @@ function dropPlugin(dir, id) { const all = plugins(dir); if (!all.some(p => p.id
 // ---------------------------------------------------------------- 给 bot 和外部 agent
 const hit = (texts, q) => { const h = texts.join('\n').toLowerCase(); return str(q).toLowerCase().split(/[\s,，]+/).filter(Boolean).every(w => h.includes(w)); };
 const boxText = i => [i.name, i.summary, i.why, i.verdict, i.notes, i.kind, i.license, i.url, ...i.tags, ...i.projects, i.repo?.description], plugText = p => [p.id, p.name, p.group, p.what, p.how];
-const line = i => `${i.id}  ${i.name}  [${i.kind} · ${i.status} · ${i.use}]  ${i.summary.slice(0, 90)}${i.url ? `  ${i.url}` : ''}`;
+const line = i => `${i.id}  ${i.name}  [${i.kind} · ${i.status} · ${i.use}${i.off ? ' · 收起来了' : ''}]  ${i.summary.slice(0, 90)}${i.url ? `  ${i.url}` : ''}`;
 const plugLine = p => `${p.id}  ${p.name}  [插件 · ${p.own ? (p.own.state === '好了' ? '这台电脑能用' : `这台电脑${p.own.state}`) : p.here ? '这台电脑有' : '这台电脑没有'}]  ${p.what.slice(0, 90)}`;
 async function act(dir, a, { who, device, fetch, own = () => null }) {
   const action = a.action || 'find';
   if (action === 'find') {
-    const ps = plugins(dir).map(p => placed(p, device, own(p.id))).filter(p => hit(plugText(p), a.q)), is = read(dir).filter(i => hit(boxText(i), a.q) && (!a.kind || i.kind === a.kind) && (!a.status || i.status === a.status));
-    const rows = [...(a.kind || a.status ? [] : ps.map(plugLine)), ...is.map(line)], page = Math.max(1, Number(a.page) || 1), per = 15;
-    return rows.length ? `${rows.slice((page - 1) * per, page * per).join('\n')}${rows.length > page * per ? `\n还有 ${rows.length - page * per} 样，page 填 ${page + 1}` : ''}` : '没有对得上的。少写几个词再试；真没有就去外面找，找到了记进来';
+    const ps = plugins(dir).map(p => placed(p, device, own(p.id))).filter(p => hit(plugText(p), a.q)), is = read(dir).filter(i => hit(boxText(i), a.q) && (!a.kind || i.kind === a.kind) && (!a.status || i.status === a.status)).sort((x, y) => tucked(x) - tucked(y)), all = str(a.q) || a.kind || a.status, away = all ? 0 : is.filter(tucked).length;   // 什么都没搜：只列架子上的
+    const rows = [...(a.kind || a.status ? [] : ps.map(plugLine)), ...is.filter(i => all || !tucked(i)).map(line)], page = Math.max(1, Number(a.page) || 1), per = 15;
+    return rows.length ? `${rows.slice((page - 1) * per, page * per).join('\n')}${rows.length > page * per ? `\n还有 ${rows.length - page * per} 样，page 填 ${page + 1}` : ''}${away ? `\n收起来的 ${away} 样没列，写关键词搜得到` : ''}` : '没有对得上的。少写几个词再试；真没有就去外面找，找到了记进来';
   }
   if (action === 'get') {
     const p = plugins(dir).find(x => x.id === a.id);
@@ -193,8 +195,8 @@ const TOOL = {
   inputSchema: { type: 'object', required: ['action'], properties: {
     action: { type: 'string', enum: ['find', 'get', 'add', 'edit'] }, q: s('find：关键词，空格隔开，都要有'), page: { type: 'integer', description: 'find：第几页' }, id: s('get / edit：哪一个'),
     url: s('主页，GitHub 的会自己补名字、简介、许可证'), name: s('名字'), summary: s('一句话，它是干什么的'), why: s('想拿它干什么'), kind: { type: 'string', enum: KINDS }, status: { type: 'string', enum: STATUSES },
-    license: s('许可证原文写法，如 MIT、CC BY 4.0、仅研究'), verdict: s('试过以后的心得；标「不行」必须写'), projects: { type: 'array', items: { type: 'string' }, description: '用在哪几个项目' }, tags: { type: 'array', items: { type: 'string' } }, notes: s('入口、版本、注意事项'),
+    license: s('许可证原文写法，如 MIT、CC BY 4.0、仅研究'), verdict: s('试过以后的心得；标「不行」必须写'), projects: { type: 'array', items: { type: 'string' }, description: '用在哪几个项目' }, tags: { type: 'array', items: { type: 'string' } }, notes: s('入口、版本、注意事项'), off: { type: 'boolean', description: 'edit：不用了收起来填 true，放回架子填 false。收起来的还搜得到' },
   } },
 };
 
-module.exports = { STATUSES, KINDS, GROUPS, USES, TOOL, read, get, add, addFilled, edit, remove, fetchRepo, githubOf, useOf, urlKey, staleOf, plugins, placed, savePlugin, plugFrom, dropPlugin, act, boxDir, plugFile };
+module.exports = { STATUSES, KINDS, GROUPS, USES, TOOL, tucked, read, get, add, addFilled, edit, remove, fetchRepo, githubOf, useOf, urlKey, staleOf, plugins, placed, savePlugin, plugFrom, dropPlugin, act, boxDir, plugFile };

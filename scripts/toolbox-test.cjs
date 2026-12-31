@@ -49,6 +49,11 @@ const reply = (status, body) => async () => ({ ok: status < 300, status, json: a
   ok('bot 看插件：给文件夹和先读哪个文件', /README\.md/.test(await T.act(dir, { action: 'get', id: p.id }, me)) && /没有装/.test(await T.act(dir, { action: 'get', id: p.id }, { ...me, device: 'pc3' })));
   ok('bot 记一样、改一样', /记下了/.test(await T.act(dir, { action: 'add', name: '丁', url: 'https://d.example', license: 'CC0' }, me)) && T.read(dir).find(i => i.name === '丁').addedBy === '编辑' && /改好了/.test(await T.act(dir, { action: 'edit', id: a.item.id, notes: 'v2' }, me)));
   ok('没有 remove 给 bot', /action/.test(await T.act(dir, { action: 'remove', id: a.item.id }, me).catch(e => e.message)));
+  // 架子上只摆在用、好用、想试的；别的收起来，搜得到
+  { const id = T.add(dir, { name: '戊', summary: '收起来试试', status: '在用' }).item.id, all = await T.act(dir, { action: 'find' }, me); T.edit(dir, id, { off: true }); const none = await T.act(dir, { action: 'find' }, me), hit = await T.act(dir, { action: 'find', q: '收起来试试' }, me);
+    ok('收起来的：不搜就不列，说还有几样；搜得到，标明收起来了', /戊/.test(all) && !/戊/.test(none) && /收起来的 \d+ 样没列/.test(none) && /戊.*收起来了/.test(hit), none + hit);
+    ok('只是看到过的、不行的算收起来的，在用的不算', T.tucked({ status: '看到了' }) && T.tucked({ status: '不行' }) && !T.tucked({ status: '想试' }) && T.tucked({ status: '在用', off: true }));
+    ok('放回来：文件里不留记号', T.edit(dir, id, { off: false }).off === undefined && !T.tucked(T.get(dir, id))); T.remove(dir, id); }
   T.dropPlugin(dir, p.id); ok('移出架子，文件夹还在', !T.plugins(dir).length && fs.existsSync(tool));
   fs.writeFileSync(T.plugFile(dir), '{坏的');
   ok('名单坏了报错，不当成空的盖掉', /读不出来/.test(err(() => T.savePlugin(dir, { name: 'x', path: tool }, 'pc1'))) && fs.readFileSync(T.plugFile(dir), 'utf8') === '{坏的');

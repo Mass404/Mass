@@ -110,9 +110,9 @@ async function cats() {
   x.data.toolbox = { kinds: ['声音', '其他'], items: [{ id: 'i1', name: '音效库', kind: '声音', summary: '' }], plugins: [
     { id: 'motion', name: '动作制作', group: '画面', what: '做动作', how: '跑 motion.py', here: true, path: 'D:/x', own: { state: '好了' } }, { id: 'live2d', name: '立绘转 Live2D', group: '画面', what: '立绘会动', here: false, own: { state: '没装', setup: true } }] };
   const none = { bots: [], spare: [], elsewhere: [], can: ['文字'], state: '' };
-  x.data.ais = new Error('读不出来'); await of('box').load(); ok('AI 读不出来：工具照样打得开', of('box').items().map(i => i.id).join() === 'k:plugins,k:声音');
+  x.data.ais = new Error('读不出来'); await of('box').load(); ok('AI 读不出来：工具照样打得开', of('box').items().map(i => i.id).join() === 'k:plugins,k:box');
   x.data.ais = { items: [{ ...none, id: 'ocgo', name: 'OpenCode Go', tone: 'ok', url: 'https://a.example/', bots: ['小桔'], quota: { tight: { label: '每周', left: 9 } } }, { ...none, id: 'codex', name: 'Codex', tone: 'off', state: '没登录', installed: true, loggedIn: false }, { ...none, id: 'claude', name: 'Claude Code', tone: 'off', state: '没装', elsewhere: ['那台'] }] };
-  o.stale('ais'); await of('box').load(); const box = of('box').items(), ai = box[0].level().source(), shelf = box[1].level().source(); ok('工具：AI 和自己的插件排最前，没东西的类不列', box.map(i => i.id).join() === 'k:ais,k:plugins,k:声音' && box[0].tail === 1 && box[1].tail === 2, box.map(i => i.id).join());
+  o.stale('ais'); await of('box').load(); const box = of('box').items(), ai = box[0].level().source(), shelf = box[1].level().source(); ok('工具：AI 和自己的插件排最前，外面找来的只占一格', box.map(i => i.id).join() === 'k:ais,k:plugins,k:box' && box[0].tail === 1 && box[1].tail === 2, box.map(i => i.id).join());
   ok('AI：剩多少、谁在用；没登录的能登录；别的电脑有的说在哪', ai[0].big.n === 9 && ai[0].ring === 'low' && ai[0].more === '小桔' && ai[1].acts[0].t === '登录' && ai[2].state === '那台 能用' && ai.at(-1).text === '加一家');
   await ai[1].acts[0].fn(); ok('AI：点登录就去登', x.calls.some(c => c[0] === 'loginCodex'));
   const how = await shelf[0].go(); ok('插件：能用的打开文件夹，点进去看怎么用', shelf[0].acts.map(a => a.t).join() === '打开文件夹' && shelf[0].state === '' && /motion\.py/.test(how.text) && how.big.tab === 'plugins');
@@ -120,6 +120,14 @@ async function cats() {
   x.data.toolbox = { ...x.data.toolbox, plugins: [{ ...x.data.toolbox.plugins[1], own: { state: '没装', setup: true, job: { busy: true, step: '在下载' } } }] };
   const lv = box[1].level(); o.stale('toolbox'); ok('插件：报进度时列表不变空', lv.source().length === 2); await lv.load(); ok('插件：读到新的再换，显示在装', lv.source().length === 1 && lv.source()[0].state === '在装' && lv.source()[0].acts.length === 0);
   for (const [seen, at] of [[null, 0], [{ version: '1.0.0' }, 2]]) { x.data.plug = { dir: 'D:/x', on: true, seen }; o.stale('toolbox'); await of('box').load(); const l = of('box').items().map(i => i.id); ok(seen ? 'Chrome 插件：装好了就排到后面' : 'Chrome 插件：没装排最前面，一眼看得到', l.indexOf('k:chrome') === at && l.filter(i => i === 'k:chrome').length === 1, l.join()); }
+  { const keep = x.data.toolbox, it = (id, more) => ({ id, name: id, kind: '声音', summary: '', status: '在用', url: 'https://a.example', ...more });   // 外面找来的都在「工具箱」一格里
+    x.data.toolbox = { ...keep, items: [it('i1'), it('i2', { off: true, status: '看到了' }), it('i3', { kind: '其他' })], plugins: [...keep.plugins, { id: 'py', name: 'Python', group: '环境', what: '', here: true, own: { state: '好了' } }] }; o.stale('toolbox'); await of('box').load();
+    const top = of('box').items(), tb = top.find(i => i.id === 'k:box'), lv = tb.level(), rows = lv.source();
+    ok('工具箱：一格，只数架子上的；底子装好了不占插件的位置', tb.tail === 2 && !top.some(i => i.id === 'k:声音') && top.find(i => i.id === 'k:plugins').tail === keep.plugins.length, JSON.stringify(top.map(i => [i.id, i.tail])));
+    ok('工具箱：按用途分，收起来的在最后', rows.map(i => `${i.text}${i.tail}`).join() === '声音1,其他1,收起来的1', rows.map(i => `${i.text}${i.tail}`).join());
+    const a = rows[0].level().source()[0], b = rows[2].level().source()[0]; await a.acts[1].fn(); await b.acts[1].fn(); await a.acts[0].fn(); const said = (op, id) => x.calls.find(c => c[0] === 'toolbox' && c[1] === op && c[2].id === id)?.[2];
+    ok('收起来、放回来、打开网页都认得是哪一样', a.acts[1].t === '收起来' && said('save', 'i1').off === true && b.acts[1].t === '放回来' && said('save', 'i2').off === false && said('save', 'i2').status === '想试' && !!said('open', 'i1'));
+    x.data.toolbox = keep; o.stale('toolbox'); await of('box').load(); }
   await x.opened.at(-1).submit({ to: '老王', note: '' }); ok('再点才给', x.clip.length === 2); 
   // 记忆：新交的不来烦人，只列非用户定不可的
   const E1 = { id: 'e1', title: '价格定 15 元', body: '', scope: 'hvz' }, E2 = { id: 'e2', title: '价格定 10 元', body: '', scope: 'hvz' };

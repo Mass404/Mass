@@ -3278,7 +3278,7 @@ const plugReady = () => { try { plug.prepare(); } catch (e) { console.error('插
 const boxAct = async (a, who) => { const r = await toolbox.act(dataDir(), a || {}, { who, device: device().id, fetch: boxFetch, own: plug.one }); if (['add', 'edit'].includes(a?.action)) boxChanged(); return r; };
 const boxOps = {
   view: () => ({
-    items: toolbox.read(dataDir()).map(i => ({ ...i, stale: toolbox.staleOf(i.repo), github: !!toolbox.githubOf(i.url) })), statuses: toolbox.STATUSES, kinds: toolbox.KINDS, groups: toolbox.GROUPS, uses: toolbox.USES,
+    items: toolbox.read(dataDir()).map(i => ({ ...i, off: toolbox.tucked(i), stale: toolbox.staleOf(i.repo), github: !!toolbox.githubOf(i.url) })), statuses: toolbox.STATUSES, kinds: toolbox.KINDS, groups: toolbox.GROUPS, uses: toolbox.USES,
     plugins: toolbox.plugins(dataDir()).map(p => ({ ...toolbox.placed(p, device().id, plug.one(p.id)), others: Object.keys(p.at || {}).filter(id => id !== device().id).map(id => place.latestPerName(dataDir()).find(d => d.id === id)?.name || '另一台') })),
   }),
   save: async a => { if (a.id) return { id: toolbox.edit(dataDir(), a.id, a).id }; const r = await toolbox.addFilled(dataDir(), a, { by: '你', fetch: boxFetch }); return { id: r.item.id, existed: r.existed, note: r.note }; },

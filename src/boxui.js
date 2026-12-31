@@ -2,6 +2,7 @@
 (() => {
   const page = $('#box'), run = (op, a) => call(window.mass.toolbox(op, a));
   let data = null, tab = 'skills', at = '', form = null, pageNo = { main: 0, text: 0 }, q = '', kind = '', busy = false, armed = false;
+  const OFF = '收起来的';
   const opt = (v, t, cur) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(t)}</option>`;
   const input = (name, label, value = '', more = '') => `<label>${label}<input name="${name}" autocomplete="off" value="${esc(value)}" ${more}></label>`;
   const select = (name, label, list, cur) => `<label>${label}<select name="${name}">${list.map(x => (Array.isArray(x) ? opt(x[0], x[1], cur) : opt(x, x, cur))).join('')}</select></label>`;
@@ -17,7 +18,7 @@
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     if (tab === 'skills') return data.skills.filter(s => (!kind || s.group === kind) && has([s.name, s.group, s.in, s.out, ...usersOf(s.id).map(b => b.name)], words));
     if (tab === 'plugins') return data.plugins.filter(p => (!kind || p.group === kind) && has([p.name, p.group, p.what, p.how], words));
-    return data.items.filter(i => (!kind || i.kind === kind) && has([i.name, i.summary, i.why, i.verdict, i.notes, i.kind, i.license, i.url, ...i.tags, ...i.projects.map(projName), i.repo?.description], words));
+    return data.items.filter(i => (kind === OFF ? i.off : words.length && !kind ? true : !i.off && (!kind || i.kind === kind)) && has([i.name, i.summary, i.why, i.verdict, i.notes, i.kind, i.license, i.url, ...i.tags, ...i.projects.map(projName), i.repo?.description], words));
   }
   const row = (x, sub, right, u = '') => `<button type="button" class="cal-row rel-row${x.id === at ? ' on' : ''}${x.status === '不行' ? ' off' : ''}" data-act="pick" data-id="${esc(x.id)}"><span class="cal-dot"></span><span class="cal-t"><b>${esc(x.name)}</b><small>${esc(sub)}</small></span><span class="rel-n" data-u="${u}">${esc(right)}</span></button>`;
   const rowOf = x => (tab === 'skills' ? row(x, x.out || x.in, usersOf(x.id).map(b => b.name).join('、')) : tab === 'items' ? row(x, x.summary || x.kind, x.use, tone(x.use)) : row(x, x.what, x.own ? (x.own.job?.busy ? '在装' : x.own.state === '好了' ? '' : x.own.state) : x.here ? '' : x.others.length ? `在 ${x.others.join('、')}` : '找不到文件夹', x.here || x.others.length ? '' : 'bad'));
@@ -38,7 +39,7 @@
     }
     box.querySelector('.rel-tabs').innerHTML = [['skills', '技能'], ['items', '工具箱'], ['plugins', '插件']].map(([k, name]) => `<button type="button" class="mem-kind ${k === tab ? 'on' : ''}" data-act="tab" data-tab="${k}">${name}</button>`).join('');
     const all = data[tab], of = x => (tab === 'items' ? x.kind : x.group), chip = (k, name, c) => `<button type="button" class="mem-kind ${k === kind ? 'on' : ''}" data-act="kind" data-k="${esc(k)}"${c ? '' : ' disabled'}>${esc(name)}<b>${c}</b></button>`;
-    box.querySelector('.box-kinds').innerHTML = chip('', '全部', all.length) + (tab === 'items' ? data.kinds : tab === 'skills' ? data.skillGroups : data.groups).map(k => chip(k, k, all.filter(x => of(x) === k).length)).join(''); asPick(box.querySelector('.box-kinds'), '哪一类');
+    box.querySelector('.box-kinds').innerHTML = chip('', '全部', all.filter(x => !x.off).length) + (tab === 'items' ? data.kinds : tab === 'skills' ? data.skillGroups : data.groups).map(k => chip(k, k, all.filter(x => !x.off && of(x) === k).length)).join('') + (tab === 'items' ? chip(OFF, OFF, all.filter(x => x.off).length) : ''); asPick(box.querySelector('.box-kinds'), '哪一类');
     box.querySelector('.box-n').textContent = q ? `找到 ${n} 样` : '';
     drawList();
   }
@@ -48,7 +49,7 @@
     const r = i.repo;
     return `<h3 class="box-title" title="${esc(i.name)}">${esc(i.name)}</h3><div class="box-sts">${data.statuses.map(s => `<button type="button" class="mem-kind ${s === i.status ? 'on' : ''}" data-act="status" data-s="${s}">${s}</button>`).join('')}</div>
       <div class="box-text">${para('', i.stale, 'bad')}${para('', i.summary)}${para('为什么记', i.why)}${para('心得', i.verdict)}${para('能不能进游戏', i.useSet ? i.use : `${i.use}。${data.uses[i.use]}`)}${para('许可证', i.license || '没写')}${para('用在', i.projects.map(projName).join('、'))}${para('备注', i.notes)}${r ? para('GitHub', [`${r.stars.toLocaleString()} 星`, r.language, r.pushedAt && `${r.pushedAt} 更新`].filter(Boolean).join('，')) : ''}${para('标签', i.tags.join('、'))}${para('', `${[i.addedBy, i.createdAt.slice(0, 10)].filter(Boolean).join('，')} 记的`)}</div>
-      <footer>${i.url ? '<button type="button" class="button primary" data-act="open">打开网页</button>' : ''}<button type="button" class="link-quiet" data-act="edit">改</button>${i.github ? '<button type="button" class="link-quiet" data-act="refresh" title="重新看星数、许可证、还更不更新">刷新</button>' : ''}<button type="button" class="link-quiet danger" data-act="del">${armed ? '再点一次删除' : '删除'}</button>${pager('text')}</footer>`;
+      <footer>${i.url ? '<button type="button" class="button primary" data-act="open">打开网页</button>' : ''}<button type="button" class="link-quiet" data-act="edit">改</button><button type="button" class="link-quiet" data-act="tuck">${i.off ? '放回来' : '收起来'}</button>${i.github ? '<button type="button" class="link-quiet" data-act="refresh" title="重新看星数、许可证、还更不更新">刷新</button>' : ''}<button type="button" class="link-quiet danger" data-act="del">${armed ? '再点一次删除' : '删除'}</button>${pager('text')}</footer>`;
   }
   const plugState = o => (o.job?.busy ? para('在装', o.job.step) : para('', o.job?.error, 'bad') + para('这台电脑', o.state === '好了' ? '能用' : `${o.state}${o.setup && o.size ? `，要下 ${o.size}` : ''}`, o.state === '好了' ? '' : 'bad'));
   const plugHtml = p => `<h3 class="box-title" title="${esc(p.name)}">${esc(p.name)}</h3>
@@ -59,7 +60,7 @@
       <footer>${pager('text')}</footer>`;
   const formEnd = ok => `<p class="error"></p><menu><i class="hr-gap"></i><button type="button" class="button subtle" data-act="back">取消</button><button class="button primary">${ok}</button></menu>`;
   const formHtml = f => (tab === 'items' ? `<form class="cal-form" data-op="save"><h3>${f.id ? `改 ${esc(f.name)}` : '记一样'}</h3>${f.id ? '<div class="box-cols"><div>' : ''}${input('url', '链接', f.url, 'placeholder="https://…"')}${input('name', f.id ? '名字' : '名字（GitHub 的不用填）', f.name)}${input('summary', '一句话：干什么用的', f.summary)}
-      <div class="cal-two">${select('kind', '类别', data.kinds, f.kind || kind || '其他')}${select('status', '状态', data.statuses, f.status || '看到了')}</div><div class="cal-two">${input('license', '许可证', f.license, 'placeholder="MIT、CC BY 4.0…"')}${select('use', '能不能进游戏', [['', '按许可证判断'], ...Object.keys(data.uses)], f.useSet ? f.use : '')}</div>${f.id ? '</div><div>' : ''}
+      <div class="cal-two">${select('kind', '类别', data.kinds, f.kind || (kind !== OFF && kind) || '其他')}${select('status', '状态', data.statuses, f.status || '想试')}</div><div class="cal-two">${input('license', '许可证', f.license, 'placeholder="MIT、CC BY 4.0…"')}${select('use', '能不能进游戏', [['', '按许可证判断'], ...Object.keys(data.uses)], f.useSet ? f.use : '')}</div>${f.id ? '</div><div>' : ''}
       ${area('why', '为什么记', f.why, '想拿它干什么')}${f.id ? `${area('verdict', '心得', f.verdict, '试过以后写；标「不行」要写为什么')}${area('notes', '备注', f.notes)}</div></div>` : ''}${formEnd(f.id ? '存' : '记下')}</form>`
     : `<form class="cal-form" data-op="plugin"><h3>${f.id ? '改插件' : '加插件'}</h3><label>文件夹<span class="box-dir"><input name="path" readonly value="${esc(f.path || '')}"><button type="button" class="button subtle" data-act="folder">选</button></span></label><div class="cal-two">${input('name', '名字', f.name)}${select('group', '类别', data.groups, f.group || '画面')}</div>${area('what', '干什么用的', f.what)}${area('how', '怎么用', f.how, '命令、先读哪个文件')}${formEnd(f.id ? '存' : '加上')}</form>`);
   function drawText() {
@@ -117,6 +118,7 @@
       if (act === 'open') return await run('open', tab === 'items' ? { id: x.id } : { plugin: x.id });
       if (act === 'install' || act === 'install-stop') { await run(act, { id: x.id }); return await load(); }
       if (act === 'refresh') { b.disabled = true; await run('refresh', { id: x.id }); await load(); return toast('刷新了'); }
+      if (act === 'tuck') { await run('save', { id: x.id, off: !x.off, ...(x.off && ['看到了', '不行'].includes(x.status) ? { status: '想试' } : {}) }); return await load(); }
       if (act === 'status') {
         if (b.dataset.s === '不行' && !x.verdict) { go({ ...x, status: '不行' }); page.querySelector('[name=verdict]').focus(); page.querySelector('.cal-side .error').textContent = '写一句为什么不行'; return; }
         await run('save', { id: x.id, status: b.dataset.s }); return await load();
