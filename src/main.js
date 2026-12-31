@@ -2861,7 +2861,7 @@ function filmFor(platform, id) {
 /** 插件边栏：这个平台等着发的视频，一条一份；收掉了但这里没发的排在后面。路径给用户贴进选文件的窗口 */
 async function filmsFor(platform) {
   if (!videoKit.SITES[platform]) throw new Error('没有这个平台');
-  const all = projects.projects(dataDir()).flatMap(p => projects.works(dataDir(), p.id)), late = videoKit.dropped(all.filter(kitHome), platform, { ready: projects.readyOn, sheet: w => videoKit.read(edMedia(w.id)) });
+  const all = projects.projects(dataDir()).flatMap(p => projects.works(dataDir(), p.id)), late = videoKit.dropped(all.filter(kitHome), platform, { ready: projects.readyOn, sheet: w => videoKit.read(edMedia(w.id)), far: w => kitHome(w) !== device().id });
   const live = await Promise.all(clipsFor(platform).map(async w => {
     const s = await haulFilm(w), p = videoKit.read(edMedia(w.id))?.platforms[platform], is = f => !!fs.statSync(f, { throwIfNoEntry: false })?.isFile();
     if (!p || !is(p.video)) return { id: w.id, title: w.title, coming: !!s && !s.end, why: (s && haulText(s)) || '视频不在原来的地方了' };
@@ -2879,12 +2879,12 @@ function filmBack(platform, id, again) {
 async function kitFor(platform, id) {
   const l = id ? [id] : clipsFor(platform).map(w => w.id);
   if (!l.length) { notifyUser(`没有等着发的 ${platform} 视频`, '', () => {}); throw new Error('没有等着发的'); }
-  try { await openKit(l[0], platform); } catch (e) { if (!id) notifyUser('素材盘没打开', e.message, () => {}); throw e; } return true;
+  try { await openKit(l[0], platform, true); } catch (e) { if (!id) notifyUser('素材盘没打开', e.message, () => {}); throw e; } return true;
 }
-async function openKit(work, tab) {
+async function openKit(work, tab, beside) {
   const w = projects.find(dataDir(), String(work)).work, s = await haulFilm(w).catch(() => null);
   let why = (s && haulText(s)) || ''; if (!why && !trayView({ work }).groups.length) why = await pullMedia(String(work)).catch(e => e.message) || '';
-  try { kitTray.open({ work: String(work), tab }); nearPics(String(work)); } catch (e) { throw new Error(why || e.message); }
+  try { kitTray.open({ work: String(work), tab, beside }); nearPics(String(work)); } catch (e) { throw new Error(why || e.message); }
 }
 /** 用户在素材盘上点了「发好了」。各处都发完就自动收尾 */
 function kitSent(name, work = kitTray.asked().work) {

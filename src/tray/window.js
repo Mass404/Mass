@@ -3,6 +3,7 @@
 const fs = require('node:fs'), path = require('node:path'), { PAD } = require('../reader/window');
 const SIZE = { width: 436, height: 640 }, SHOT = 240;
 
+const PANEL = 380;   // Chrome 边栏的宽
 function make({ preload, file, circle = () => null, read, electron = require('electron') }) {
   const { BrowserWindow, screen, nativeImage } = electron;
   let win = null, ask = null, now = null, start = null, seen = ''; const thumbs = new Map();
@@ -14,7 +15,7 @@ function make({ preload, file, circle = () => null, read, electron = require('el
     ask = a; now = v; seen = same(v); start = circle();
     if (alive()) { win.show(); return void win.webContents.send('tray', { type: 'kit', asked: true }); }
     const saved = load(), p = Number.isFinite(saved?.x) ? { x: saved.x + 100, y: saved.y + 100 } : start || screen.getCursorScreenPoint(), area = screen.getDisplayNearestPoint({ x: Math.round(p.x), y: Math.round(p.y) }).workArea;
-    const w = SIZE.width, h = Math.min(SIZE.height, area.height), at = Number.isFinite(saved?.x) ? saved : { x: area.x + area.width - w - 8, y: area.y + Math.round((area.height - h) / 2) };   // 第一次靠右边：别挡住网页中间的上传框
+    const w = SIZE.width, h = Math.min(SIZE.height, area.height), at = Number.isFinite(saved?.x) ? saved : { x: area.x + area.width - w - 8 - (a.beside ? PANEL : 0), y: area.y + Math.round((area.height - h) / 2) };   // 第一次靠右边：别挡住网页中间的上传框
     const x = Math.max(area.x, Math.min(area.x + area.width - w, at.x)), y = Math.max(area.y, Math.min(area.y + area.height - h, at.y));
     win = new BrowserWindow({ x, y, width: w, height: h, show: false, frame: false, transparent: true, resizable: false, maximizable: false, minimizable: false, fullscreenable: false, hasShadow: false, skipTaskbar: true, alwaysOnTop: true, title: '素材', backgroundColor: '#00000000',
       webPreferences: { preload, contextIsolation: true, nodeIntegration: false, sandbox: true } });

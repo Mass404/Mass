@@ -35,6 +35,7 @@ const file = (...p) => { const f = path.join(dir, ...p); fs.mkdirSync(path.dirna
   const tray = T.make({ preload: 'p', file: path.join(dir, 'tray.json'), read: a => (a.work === 'none' ? { groups: [], why: '素材在 乙 上' } : view), electron });
   ok('没素材的不开窗口，说在哪台', no(() => tray.open({ work: 'none' })) === '素材在 乙 上' && !tray.isOpen());
   tray.open({ work: 'v1' }); ok('浮在最上面，靠屏幕右边', one.o.alwaysOnTop && one.b.x + one.b.width > 1500 && one.b.height <= 900);
+  { const was = one, x = was.b.x, side = T.make({ preload: 'p', file: path.join(dir, 'tray2.json'), read: () => view, electron }); side.open({ work: 'v1', beside: true }); ok('从插件边栏开的：往左让开边栏', one.b.x === x - 380, String(one.b.x)); one.destroy(); one = was; }
   ok('页面拿不到完整路径', !JSON.stringify(tray.act('get')).includes(path.dirname(mp4).replace(/\\/g, '\\\\')));
   await tray.act('drag', { g: 'B站', i: 1 }); ok('拖一张：交给系统的就是那个文件', drags.length === 1 && drags[0].files.join() === a);
   const bad = async x => { try { await tray.act('drag', x); return ''; } catch (e) { return e.message; } };
@@ -54,6 +55,7 @@ const file = (...p) => { const f = path.join(dir, ...p); fs.mkdirSync(path.dirna
     ok('收掉了没发的：还列得出来，过三天不列', names([w]) === 'd1' && names([w], t + 4 * 864e5) === '');
     ok('发过的、说不发了的不列', !names([mk('d2', [{ kind: '动手', ref: { platform: '小红书', sent: true } }]), mk('d3', [{ kind: '动手', ref: { platform: '小红书', notSent: true } }])]));
     ok('同一条视频另开了一件：旧的不列', !names([w, { ...mk('d4'), title: '宣传片（小红书）', status: 'open', createdAt: '2026-12-31T13:34:00Z' }]));
+    const bare = { ...w, id: 'd5' }; ok('视频在另一台做的，这台没有视频单：也列；就在这台却没了的不列', V.dropped([bare], '小红书', { ready, sheet, far: () => true, now: t + 36e5 }).length === 1 && !names([bare]));
     const sweep = now => E.sweep(root, { works: [w], now }).join(); ok('没发完的：视频单留三天再清', sweep(t + 36e5) === '' && !!sheet(w) && sweep(t + 4 * 864e5) === 'd1'); }
   // ---- 退回来的话给谁
   ok('只说封面、配图的给画图、配图，不撤正文的通过', E.aboutPics('封面换一下，和字体没什么关系') === 'cover' && E.aboutPics('第三张图换掉') === 'pics');

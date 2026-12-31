@@ -72,7 +72,9 @@ function cover(f, c) {
   const face = el('i'), name = el('b', '', `封面 ${c.what}`), b = copies('', () => navigator.clipboard.writeText(c.path), 'g', (_, __, t) => { if (t.startsWith('复制了')) b.classList.add('did'); name.textContent = t; setTimeout(() => { name.textContent = `封面 ${c.what}`; }, 900); });
   call('filmPic', { id: f.id, platform: f.platform, n: c.n }).then(p => { face.style.backgroundImage = `url("${p.url}")`; }, () => {}); b.title = c.path; b.append(face, el('div', '', name, el('small', 'mute', c.name))); return b;
 }
-/** 一条视频。B站的字由 bili.js 填，这里只排文件；别家从头排到尾 */
+/** 一条视频。文件不用贴路径：边栏一开，素材盘就跟着出来，视频和封面按住拖进网页（12-31 用户：「视频默认就让我拖拽视频和封面吧」）。
+    网页拖不了本机的文件，只能由 Mass 来拖。大钮只管字，B站的字由 bili.js 填 */
+let out = false;
 function film(f) {
   if (f.dropped) {
     const why = el('div', 'o'), go = again => async () => { try { await call('filmBack', { id: f.id, platform: f.platform, again }); load(); } catch (e) { why.textContent = e.message; } };
@@ -81,7 +83,8 @@ function film(f) {
   if (!f.video) return el('section', '', el('h1', '', f.title), el('div', f.coming ? 'mute' : 'o', f.why));
   const bili = f.platform === 'B站', why = el('div', 'o'), go = (op, a) => async () => { why.textContent = ''; try { await call(op, { id: f.id, platform: f.platform, ...a }); } catch (e) { why.textContent = e.message; } };
   const V = copy(f.video.name, f.video.path, 'c'), T = f.head && copy(f.head, f.head, 'c'), B = f.body && copy(f.body.replace(/\s+/g, ' '), f.body, 'c'), L = f.line && copy('复制全部', f.line, 'c'), C = f.covers.map(c => cover(f, c));
-  const file = '到选文件的窗口，回车', todo = [{ k: '视频路径', at: file, b: V }, ...(bili ? [] : [T && { k: '标题', at: '到标题', b: T }, B && { k: f.bodyName, at: `到${f.bodyName}`, b: B }, L && { k: '标签', at: '到标签', b: L }].filter(Boolean)), ...f.covers.map((c, i) => ({ k: `封面 ${c.what}`, at: file, b: C[i] })).slice(bili ? 1 : 0)];
+  const todo = [...(bili ? [] : [T && { k: '标题', at: '到标题', b: T }, B && { k: f.bodyName, at: `到${f.bodyName}`, b: B }, L && { k: '标签', at: '到标签', b: L }].filter(Boolean))];
+  if (!out) { out = true; go('kit')(); }
   return el('section', '', el('h1', '', f.title), el('div', 'b', btn('拖视频和封面', go('kit'), 'm'), btn('打开文件夹', go('filmFolder'))), why, inOrder(todo), row('视频', V), row('标题', T), row(f.bodyName, B), row('标签', L, ...f.tags.map(t => copy(t, t, 'c'))), row('要选的', ...f.tips.map(t => el('div', 'tip', t))), el('div', 'l', ...C), sentTo(f));
 }
 
