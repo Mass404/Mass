@@ -2625,6 +2625,33 @@ async function handsPick() {
   far({ jobs: 3 }); await no(/Laptop 的 Mass 太旧/, '那台太旧：报错', () => send('画图', 'Laptop')); json(reg, was);
   await no(/「近处」在 .* 上做，不能派到 Laptop。能挑电脑的只有分工/, '不是分工的挑不了电脑', () => send('近处', 'Laptop'));
 }
+// 主模型的额度用完了，候补只有另一台跑得了（12-31：写文字停在那，候补装在另一台）
+async function handsMove() {
+  DA.log = DB.log = true; const plan = [], g = await hands(plan), week = Date.now() + 4 * 864e5;
+  DA.models = ['cmdcode/g', 'ocgo/x']; DB.models = ['cmdcode/g', 'ocgo/x', 'agy/g']; B.registerDevice(); A.store.patch(DA.data, 'do-text', { model: 'cmdcode/g', fallback: 'agy/g' });
+  const go = async () => { await A.sync(); await B.sync(); await B.work(); await A.sync(); await A.poll(); }, texts = (who, m) => ran.filter(r => r.device === who && r.bot === '写文字' && r.model === m).length;
+  await go(); let full = true;
+  script['写文字'] = async ({ bot }) => (full && bot.model === 'cmdcode/g' ? { error: `429: {"message":"You've reached your weekly usage limit for your plan. Your limit resets at ${new Date(week).toISOString()}."}` } : `写好了 ${bot.model}`);
+  plan.push(['写文字', '小黑盒短文']); await g.say('写条新闻'); await idle();
+  const r = g.runs('do-text').at(-1), id = jobIds(DA.data)[0], j = id && A.jobs.read(DA.data, id);
+  ok('额度用完、候补在另一台：自己转过去，不停在那', r.status === 'done' && r.moved === id && r.told && /转到 Laptop/.test(r.text) && j?.to.device === DB.id && j.back === 'lead' && /写条新闻/.test(j.said) && /小黑盒短文/.test(j.task), JSON.stringify([r, j]));
+  ok('没做成的那次不去叫助理', !g.woke.length);
+  const w = A.projects.find(DA.data, r.work.id).work, v = require('../src/steps').view(w); ok('事上还是那一步，在做，没有断', v.steps.length === 1 && v.steps[0].state === 'doing' && /Laptop/.test(w.waiting), JSON.stringify([v.steps, w.waiting]));
+  await go(); await until(() => g.woke.length === 1, '结果回来');
+  ok('那台直接用候补，不再撞一次', texts('Laptop', 'agy/g') === 1 && texts('Laptop', 'cmdcode/g') === 0 && /写好了 agy\/g/.test(g.woke[0]), JSON.stringify(ran.filter(x => x.bot === '写文字').map(x => [x.device, x.model])));
+  const st = await A.mcpApi.status(r.id, 0); ok('拿原来的编号问，也问得到结果', st.status === 'done' && /写好了/.test(st.text), JSON.stringify(st));
+  const send = more => A.mcpApi.send({ bot: '写文字', task: '再写一条', from: 'Claude Code', project: 'p1', ...more }), two = await send();
+  ok('下一件一开始就派到那台', two.device === 'Laptop' && two.model === 'agy/g' && texts('Mass-PC', 'cmdcode/g') === 1, JSON.stringify(two)); await go();
+  const m = await errOf(() => send({ device: 'Mass-PC' })); ok('点名用完了的那台：说用完了，也说哪台能做', /额度用完了/.test(m) && /会到 Laptop 用 g 做/.test(m), m);
+  ok('那台撞到的，这台也知道', !!read(path.join(DB.data, 'devices', `${DA.id}.json`)).spent?.cmdcode?.until && /anti|g/.test(B.mcpApi.bots().find(b => b.name === '写文字').ai));
+  // 那台关了：两个都用不了，说清楚
+  const reg = path.join(DA.data, 'devices', `${DB.id}.json`), was = read(reg); json(reg, { ...was, lastSeen: '2026-01-01T00:00:00.000Z' });
+  const three = await send(); await idle(); const t = g.runs('do-text').find(x => x.id === three.id);
+  ok('那台没开着：写明几点恢复、候补在哪台', t?.status === 'failed' && /才恢复/.test(t.text) && /候补 g 只有 Laptop 跑得了，那台现在没开着/.test(t.text), JSON.stringify(t)); json(reg, was);
+  // 过了几小时再试一件，好了就换回来
+  const f = path.join(DA.userData, 'spent.json'), old = read(f); old.cmdcode.at -= 4 * 3600e3; json(f, old); full = false;
+  const four = await send(); await idle(); ok('隔几小时试一次主模型，好了就换回来', four.here && g.runs('do-text').find(x => x.id === four.id).text === '写好了 cmdcode/g' && read(f).cmdcode.until === 0, JSON.stringify([four, read(f)]));
+}
 async function againQueue() {
   DA.log = true; const g = await hands([['画图', '一'], ['画图', '二'], ['画图', '三']]), all = hold();
   script['画图'] = async () => '第一版'; const send = (task, more) => A.mcpApi.send({ bot: '画图', task, from: 'Claude Code', ...more });
@@ -2674,7 +2701,7 @@ const PARTS = {
   resumeFar, resumeNear, restNear, standInTests,
   waitRemind, progressBeat, beatClaimed, silentTests, jobRunRules,
   handsHere, handsQueue, handsAway,
-  againHere, againStandIn, againQueue, againAway, handsPick,
+  againHere, againStandIn, againQueue, againAway, handsPick, handsMove,
 };
 
 if (PART) {

@@ -46,6 +46,7 @@ const line = require('./line');   // 一个 bot 的一整段
 const link = require('./link');
 const skills = require('./skills');
 const quotaView = require('./quotaview');
+const spentMod = require('./spent');
 const roomMem = require('./roommem');
 const colabMod = require('./colab');
 const kb = require('./kb');
@@ -409,7 +410,7 @@ function registerDevice() {
   const dir = path.join(dataDir(), 'devices');
   fs.mkdirSync(dir, { recursive: true });
   gitVer = gitVer || sync.gitVersion();
-  fs.writeFileSync(path.join(dir, `${d.id}.json`), JSON.stringify({ id: d.id, name: d.name, app: app.getVersion(), jobs: jobs.CAP, claude: engine.claudeVersion?.() || '', tz: -new Date().getTimezoneOffset() * 60, git: gitVer, models: engine.runnableModels(), tools: d.tools || {}, notes: d.notes || [], health: healthOf(), quota: Object.fromEntries(Object.entries(quotas).filter(([, q]) => q.tiers || q.ids).map(([k, { error, ...q }]) => [k, q])), lastSeen: new Date().toISOString(), outside: outsideBook.mine(), ...(linkServer?.port ? { inbox: inboxDir(), lan: { ips: process.env.MASS_LINK_IPS ? process.env.MASS_LINK_IPS.split(',') : link.lanAddresses(), port: linkServer.port, key: linkKey() } } : {}) }, null, 2));
+  fs.writeFileSync(path.join(dir, `${d.id}.json`), JSON.stringify({ id: d.id, name: d.name, app: app.getVersion(), jobs: jobs.CAP, claude: engine.claudeVersion?.() || '', tz: -new Date().getTimezoneOffset() * 60, git: gitVer, models: engine.runnableModels(), tools: d.tools || {}, notes: d.notes || [], health: healthOf(), quota: Object.fromEntries(Object.entries(quotas).filter(([, q]) => q.tiers || q.ids).map(([k, { error, ...q }]) => [k, q])), lastSeen: new Date().toISOString(), spent: spentBook.all(), outside: outsideBook.mine(), ...(linkServer?.port ? { inbox: inboxDir(), lan: { ips: process.env.MASS_LINK_IPS ? process.env.MASS_LINK_IPS.split(',') : link.lanAddresses(), port: linkServer.port, key: linkKey() } } : {}) }, null, 2));
 }
 
 // 这台电脑上装了什么：在 bot 跑命令的那个 shell 里真跑一下 --version，跑得通才算有（Windows 的 python3 占位程序跑不通）
@@ -600,10 +601,16 @@ function devices() {
 
 const canRun = bot => { const can = engine.runnableModels(); return can.includes(bot.model) || (!!bot.fallback && can.includes(bot.fallback)); };
 /** 额度见底了没有（还有备用点数的不算）；见底返回哪一档 */
-function spentOf(bot) {
+function emptyOf(bot) {
   const q = quotaOf(bot);
   return q?.tight && q.tight.left <= 0 && !q.credits ? `${q.service} ${q.tight.label}的额度用完了` : '';
 }
+// 查不到、只在报错里说过的（spent.js）
+const spentBook = spentMod.make(path.join(app.getPath('userData'), 'spent.json'));
+const spentTill = (model, on = device().id) => spentMod.until(standin.service(model), on, { me: device().id, mine: spentBook.all(), devices: devices() });
+const spentOf = bot => { const no = emptyOf(bot), t = no ? 0 : spentTill(bot.model, bot.here === false ? bot.device : undefined); return no || (t ? `${quotaView.SERVICES[standin.service(bot.model)] || standin.service(bot.model)} 的额度用完了，${clock(t)} 才恢复` : ''); };
+/** 又能用了（做成了一件）：记着的划掉，另一台也跟着知道 */
+const spentGone = service => { if (spentBook.clear(service, spentTill(`${service}/`))) registerDevice(); };
 const casting = () => ({ runnable: engine.runnableModels(), efforts: engine.modelEfforts?.() || {}, spent: spentOf });
 /** 聊天、整理记忆这类临时用一下的：主模型用不了就拿候补 */
 const standing = bot => standin.choose(bot, casting()).bot;
@@ -1457,6 +1464,28 @@ function castFor(bot, run, prompt, fresh) {
   return { bot: to, why: to.model === bot.model ? '' : why, fresh: true, prompt: standin.handover(engine.readMessages(run.sessionFile), { from: was, why, prompt, file: run.sessionFile }) };
 }
 
+/** 主模型的额度用完了，候补这台跑不了、另一台跑得了：还没动手的转过去做。转成了 run.moved 是那张单 */
+function moveOn(bot, run, prompt, jobRun) {
+  if (!bot.hand || !run.work || run.resumes || run.scheduleId || jobRun || (run.from && !run.back)) return false;
+  const said = run.sessionFile ? engine.readMessages(run.sessionFile) : [];
+  if (said.some(m => m.role === 'assistant' && !m.errorMessage && (m.content || []).length)) return false;
+  try {
+    const to = store.get(dataDir(), bot.id), go = placeHand(to, run.work);
+    if (!go || go.here || go.tight) return false;
+    const more = said.filter(m => m.role === 'user').slice(1).map(m => textOf(m.content)), text = [run.back ? `${run.title}\n\n${prompt}` : prompt, ...more].join('\n\n');
+    const step = steps.view(projects.find(dataDir(), run.work.id).work).steps.find(s => s.key === run.id)?.id || '';
+    const { job } = jobQueue.dispatch({ target: to, goto: go, from: { bot: '', name: run.back ? run.from : run.via || '你', run: '' }, depth: run.back ? 1 : 0, via: run.via, back: run.back, said: run.said, prep: () => ({ work: run.work, task: text, step, first: run.title }) });
+    Object.assign(run, { status: 'done', moved: job.id, text: `${modelName(to.model)} 的额度用完了，转到 ${go.name} 用 ${modelName(go.model)} 做，编号 ${job.id}` });
+    return true;
+  } catch (e) { console.error('没转到另一台', run.id, e.message); return false; }
+}
+/** 候补只有另一台跑得了、那台又没开着：说一声 */
+function standAway(bot) {
+  if (!bot.fallback || engine.runnableModels().includes(bot.fallback)) return '';
+  const d = handDevices().find(x => x.id !== device().id && x.models.includes(bot.fallback));
+  return !d ? '' : d.on ? `。候补 ${modelName(bot.fallback)} 在 ${d.name} 上，再派一次会到那台做` : `。候补 ${modelName(bot.fallback)} 只有 ${d.name} 跑得了，那台现在没开着 Mass`;
+}
+
 async function execRun(bot, run, prompt, { fresh }) {
   bot = atRun(bot, run);
   active.set(bot.id, run.id);
@@ -1563,10 +1592,13 @@ async function execRun(bot, run, prompt, { fresh }) {
   }
   const other = broke && !swapped && !entry.stopped && !leaving && standin.next(bot, using.model, casting());
   // 付费套餐的额度用完、又没有候补：说人话，写清几点恢复；不是别人在等的就到点自己接着做（12-30 用户圈了「429 限流」）
+  const till = broke && !intern ? interns.resetAt(broke, Date.now(), Infinity) : 0;
+  if (till) { spentBook.hit(standin.service(using.model), till); registerDevice(); }
+  if (till && !other && !swapped && fresh && !entry.stopped && !leaving && moveOn(bot, run, prompt, jobRun)) break;
   const back = !other && broke && !entry.stopped && !leaving && !intern && interns.resetAt(broke);
   if (back) { run.text = `「${bot.name}」的额度用完了，大约 ${clock(back)} 恢复，这件还没做完`; rest = { at: back, say: interns.AGAIN }; const up = run.parent && running.get(run.parent.run); if (up) (up.short ||= new Map()).set(bot.name, back); }
-  else if (!other && broke && !entry.stopped && !intern && interns.resetAt(broke, Date.now(), Infinity)) run.text = `「${bot.name}」的额度用完了，要到 ${clock(interns.resetAt(broke, Date.now(), Infinity))} 才恢复。这件没做完`;   // 周额度这种要等很久的，不挂着
-  else if (run.status === 'done' && run.parent) running.get(run.parent.run)?.short?.delete(bot.name);
+  else if (!other && broke && !entry.stopped && !intern && interns.resetAt(broke, Date.now(), Infinity)) run.text = `「${bot.name}」的额度用完了，要到 ${clock(interns.resetAt(broke, Date.now(), Infinity))} 才恢复。这件没做完${standAway(bot)}`;   // 周额度这种要等很久的，不挂着
+  else if (run.status === 'done' && !intern) { spentGone(standin.service(using.model)); if (run.parent) running.get(run.parent.run)?.short?.delete(bot.name); }
   if (!other) break;
   const said = run.sessionFile ? engine.readMessages(run.sessionFile) : [], why = broke.split('\n')[0];
   // 正在往外填、往外发的时候断了：不自动接，免得发两遍。问一句，答了再由候补接（castFor 看 run.handoff）
@@ -1592,6 +1624,12 @@ async function execRun(bot, run, prompt, { fresh }) {
   if (rest) {   // 到点由 pumpResume 接着跑；这段时间不占着这个 bot，停得掉，重启也不丢
     Object.assign(run, { status: 'running', off: rest.at, tell: rest.say, rests: (run.rests || 0) + 1, resume: { pending: true, n: 1, at: Date.now() }, updatedAt: new Date().toISOString() });
     store.saveRun(bot, run); store.addActivity(bot, 'run', `「${run.title}」等额度，大约 ${clock(rest.at)} 接着做`); notifyChanged(bot.id);
+    setImmediate(pumpJobs); setImmediate(pumpLine); setImmediate(pumpBack); setImmediate(pumpTries);
+    return run;
+  }
+  if (run.moved) {   // 转到另一台做了：结果由那张单交回，这条只留个去向
+    Object.assign(run, { seen: true, told: true, updatedAt: new Date().toISOString() });
+    store.saveRun(bot, run); store.addActivity(bot, 'run', `「${run.title}」${run.text}`); notifyChanged(bot.id);
     setImmediate(pumpJobs); setImmediate(pumpLine); setImmediate(pumpBack); setImmediate(pumpTries);
     return run;
   }
@@ -3666,6 +3704,8 @@ function findRun(runId) {
   throw new Error(`没有这件活：${runId}`);
 }
 
+/** 转到另一台做了的：之后问的、停的、补话的都找那张单 */
+const movedTo = id => { try { return findRun(id).run.moved || id; } catch { return id; } };
 function childRun(c) {
   try { const bot = store.get(dataDir(), c.bot); return { bot, run: store.getRun(bot, c.run) }; } catch { return null; }
 }
@@ -3800,6 +3840,7 @@ async function stopLive(who, session) {
 
 /** 停一件活（运行编号或单号）。MCP 的 task_stop 和界面上的「停」都走这里 */
 async function stopTask(id) {
+  id = movedTo(id);
   if (jobQueue.view(id)) {   // 派到别台的：没领的当场撤回，领了的发停、等那台回话
     const r = jobQueue.stopJob(String(id));
     notifyChanged('');
@@ -3838,6 +3879,7 @@ handle('task:stop', id => stopTask(String(id)));
 /** 给正在跑的活补一句话（运行编号或单号）。界面上的「插话」和 MCP 的 task_reply 都走这里；who 空着 = 用户自己 */
 const outsider = who => (who && who !== '你' ? String(who) : '外面的 AI');   // 从 MCP 进来的回答：名字不能是「你」
 async function sayTask(id, text, who) {
+  id = movedTo(id);
   if (jobQueue.view(id)) {
     jobQueue.say(String(id), text, who);
     notifyChanged('');
@@ -3879,7 +3921,7 @@ function handDevices() {
   const list = devices().filter(x => x.id !== me && sync).map(x => ({ id: x.id, name: x.name, on: x.jobs >= 4 && Date.now() - Date.parse(x.lastSeen || 0) < 30 * 60e3, up: x.jobs >= 4, seen: x.lastSeen ? clock(x.lastSeen) : '', models: x.models || [] }));
   return [{ id: me, name: device().name, on: true, up: true, models: engine.runnableModels() }, ...list];
 }
-const handOn = (bot, d) => { const at = place.of(dataDir(), bot.id); return hands.reach({ bot, me: device().id, d, only: at.everywhere ? '' : at.device, onlyName: at.name, spent: m => !!spentOf({ ...bot, model: m }), nameOf: modelName }); };
+const handOn = (bot, d) => { const at = place.of(dataDir(), bot.id); return hands.reach({ bot, me: device().id, d, only: at.everywhere ? '' : at.device, onlyName: at.name, spent: m => !!emptyOf({ ...bot, model: m }) || !!spentTill(m, d.id), nameOf: modelName }); };
 /** task_send 的 device：点名在这台做。做不了就说为什么，不换电脑 */
 function placeOn(bot, want) {
   const all = handDevices(), d = hands.pickDevice(all, want), me = device().id;
@@ -3888,20 +3930,23 @@ function placeOn(bot, want) {
     if (on !== d.id) throw new Error(`「${bot.name}」在 ${at.everywhere ? device().name : at.name} 上做，不能派到 ${d.name}。能挑电脑的只有分工：${handBots().map(b => b.name).join('、')}`);
     return null;
   }
-  const { why, model, note } = handOn(bot, d); if (why) throw new Error(`${why}。没有派出去`);
+  const { why, model, note } = handOn(bot, d), can = why && placeHand(bot, null); if (why) throw new Error(`${why}。没有派出去${can && !can.tight && can.device !== d.id ? `；不写 device 会到 ${can.name} 用 ${modelName(can.model)} 做` : ''}`);
   return { device: d.id, name: d.name, here: d.id === me, model, note };
 }
 /** 这一件在哪台做、用哪个：{ device, name, here, model }；哪台都跑不了是 null */
 function placeHand(bot, at) {
   const d = dataDir(), me = device().id, list = handDevices(), at0 = place.of(d, bot.id);
   const p = at && projects.projects(d).find(x => x.id === at.project || x.aliases?.includes(at.project)), has = p && posts.isPro(bot.post?.room) && (id => projects.dirsOn(d, p, id).length > 0), need = has && list.some(x => has(x.id));
-  return hands.where({ bot, me, devices: list, only: at0.everywhere ? '' : at0.device, has: need ? has : null, last: at && (need || mediaProject(at.project)) ? lastPlace(at) : '', spent: m => !!spentOf({ ...bot, model: m }) });   // 素材、没提交的改动都留在上次做的那台
+  const on = { bot, me, devices: list, only: at0.everywhere ? '' : at0.device, has: need ? has : null, last: at && (need || mediaProject(at.project)) ? lastPlace(at) : '' }, empty = m => !!emptyOf({ ...bot, model: m });   // 素材、没提交的改动都留在上次做的那台
+  const go = hands.where({ ...on, spent: (m, id) => empty(m) || !!spentTill(m, id) }); if (go) return go;
+  const hard = hands.where({ ...on, spent: empty }); return hard && { ...hard, tight: true };   // 都说用完了：还是派给它，由它说几点恢复，或者等到点
 }
 const takeup = require('./takeup');
 /** 接这台上的那次运行（takeup.js）：返回要写进新运行记录的几样，接不上就 throw */
 const takeUp = (bot, run, id, project) => takeup.take({ bot: atRun(bot, run), run, id, runs: store.runs(bot), models: engine.runnableModels(), project, readMessages: engine.readMessages, owes: jobQueue.owes(bot, run) });
 /** task_send 的 resume：那次在哪台、挂在哪件事上、怎么接。project(work) 给出这次挂在哪个项目 */
 function findPrev(bot, id, projectOf) {
+  id = movedTo(id);
   const far = jobQueue.prev(id), hit = far && !far.run ? null : far ? { bot: far.bot, run: far.run } : findRun(id), who = far ? far.job.to : { bot: hit.bot.id, name: hit.bot.name };
   if (who.bot !== bot.id) throw new Error(`那次是「${who.name}」做的，接着做也要派给它`);
   const at = place.of(dataDir(), bot.id), on = far ? far.job.to.device : device().id, name = devices().find(d => d.id === on)?.name || on;
@@ -4061,6 +4106,7 @@ const mcpApi = {
     });
   },
   status: async (id, wait) => {
+    id = movedTo(id);
     let job = jobQueue.view(id);
     if (job) {
       const start = job.status;
@@ -4072,13 +4118,16 @@ const mcpApi = {
     }
     let { bot, run } = findRun(id);
     const start = run.status;
-    for (let t = 0; t < wait * 2 && run.status === start && (run.status === 'running' || run.status === 'remote' || active.is(bot.id, run.id)); t++) {
+    let t = 0;
+    for (; t < wait * 2 && run.status === start && (run.status === 'running' || run.status === 'remote' || active.is(bot.id, run.id)); t++) {
       await new Promise(r => setTimeout(r, 500));
       ({ bot, run } = findRun(id));
     }
+    if (run.moved) return mcpApi.status(run.moved, Math.max(0, wait - t / 2));
     return runView(bot, run);
   },
   reply: (id, answer) => {
+    id = movedTo(id);
     const job = jobQueue.view(id);
     if (job) {
       if (['queued', 'claimed', 'running'].includes(job.status)) return sayTask(job.id, String(answer || ''), job.from || '派活的人');

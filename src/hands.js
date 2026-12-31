@@ -88,13 +88,13 @@ function find(list, name) {
 
 /**
  * 这一件在哪台做、用哪个：先要主模型，再要候补；要动项目文件的先挑有那个项目的电脑。同样能做就回这件事上次做的那台，再是本机，再是别台。
- * only：固定在哪台做（团队页里定的），那台没开着也派过去等它开。devices：[{ id, name, on 开着, up 新版, models: [] }]；has(设备编号) 那台有没有这个项目的文件夹，不要文件夹的活不给；spent(模型) 额度用完了
+ * only：固定在哪台做（团队页里定的），那台没开着也派过去等它开。devices：[{ id, name, on 开着, up 新版, models: [] }]；has(设备编号) 那台有没有这个项目的文件夹，不要文件夹的活不给；spent(模型, 设备编号) 额度用完了
  * 返回 { device, name, here, model } 或 null（哪台都跑不了）
  */
 function where({ bot, me, devices, only = '', has = null, last = '', spent = () => false }) {
   const models = [bot.model, bot.fallback].filter(Boolean), on = devices.filter(d => (only ? d.id === only && (d.up || d.id === me) : d.on || d.id === me));
   for (const need of has ? [true, false] : [false]) for (const model of models) {
-    const can = on.filter(d => d.models.includes(model) && !spent(model) && (!need || has(d.id)));
+    const can = on.filter(d => d.models.includes(model) && !spent(model, d.id) && (!need || has(d.id)));
     const hit = can.find(d => d.id === last) || can.find(d => d.id === me) || can[0];
     if (hit) return { device: hit.id, name: hit.name, here: hit.id === me, model };
   }
