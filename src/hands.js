@@ -101,6 +101,25 @@ function where({ bot, me, devices, only = '', has = null, last = '', spent = () 
   return null;
 }
 
+/**
+ * 点名在哪台做（12-31 用户：「不能用masspc的deepseek？」）：{ model, note } 或 { why }。先要主模型，跑不了、额度用完才用配好的候补（note 写明）；不换电脑
+ * d 是 devices 里的一台，seen 最后报到的时间；only、spent 同 where；nameOf(模型) 给人看的名字
+ */
+function reach({ bot, me, d, only = '', onlyName = '', spent = () => false, nameOf = m => m }) {
+  if (only && only !== d.id) return { why: `「${bot.name}」固定在 ${onlyName || only} 做，不能派到 ${d.name}` };
+  if (d.id !== me && !d.up) return { why: `${d.name} 的 Mass 太旧，先更新` };
+  if (d.id !== me && !d.on) return { why: `${d.name} 现在没开着 Mass${d.seen ? `（上次报到 ${d.seen}）` : ''}` };
+  const cant = m => (!d.models.includes(m) ? `${d.name} 跑不了 ${nameOf(m)}（那台没登录、没填 key，或者没有这个模型）` : spent(m) ? `${nameOf(m)} 的额度用完了` : ''), why = cant(bot.model);
+  if (!why) return { model: bot.model, note: '' };
+  return bot.fallback && !cant(bot.fallback) ? { model: bot.fallback, note: `${why}，由候补 ${nameOf(bot.fallback)} 做` } : { why };
+}
+/** 按名字或编号找电脑；大小写不管 */
+function pickDevice(devices, want) {
+  const w = String(want).trim().toLowerCase(), d = devices.find(x => x.id.toLowerCase() === w) || devices.find(x => String(x.name).toLowerCase() === w);
+  if (!d) throw new Error(`没有叫「${String(want).trim()}」的电脑，现在有：${devices.map(x => x.name).join('、')}`);
+  return d;
+}
+
 /** 谁手上有活：平常的 bot 一次一件，分工能同时几件。has = 接不了新的了。样子和 Map 差不多，用的地方不用改 */
 function desk() {
   const m = new Map(), of = id => m.get(id) || [];
@@ -126,4 +145,4 @@ function backText(items) {
 /** 界面上这一件写成什么：哪种活、哪个 AI */
 const face = (id, name, model) => (isHand(id) ? { kind: name, ai: model || '' } : {});
 
-module.exports = { face, KINDS, CAP, isHand, kindOf, adopt, find, where, desk, table, backText };
+module.exports = { face, KINDS, CAP, isHand, kindOf, adopt, find, where, reach, pickDevice, desk, table, backText };

@@ -2572,10 +2572,11 @@ async function againHere() {
   DA.models = ['ocgo/x', 'codex/y']; fs.renameSync(file, file + '.x');
   await no(/会话记录没有了/, '会话记录没了：报错', () => again(one.id)); fs.renameSync(file + '.x', file);
   ok('接不上的一件都没开、没记', ran.length === n && events().length === ev);
-  // 接着做时模型断了：不换候补另开一段
+  // 接着做时模型断了：没配候补就停在没做完，还是那段会话
+  A.store.patch(DA.data, 'near', { fallback: '' });
   script['近处'] = async () => ({ error: '503 overloaded' });
   const four = await again(one.id); await idle();
-  ok('断了就是没做完，不换候补新开', nearRun(four.id).status === 'failed' && /503/.test(nearRun(four.id).text) && nearRun(four.id).sessionFile === file && ran.length === n + 1, JSON.stringify(nearRun(four.id)));
+  ok('没配候补：断了就是没做完，不新开', nearRun(four.id).status === 'failed' && /503/.test(nearRun(four.id).text) && nearRun(four.id).sessionFile === file && ran.length === n + 1, JSON.stringify(nearRun(four.id)));
   // 还在做、停着问
   const h = hold(); script['近处'] = async ({ hooks }) => { await h.p; hooks.ask('红的还是蓝的？', ['红', '蓝']); return ''; };
   const five = await again(four.id);
@@ -2594,6 +2595,35 @@ A = reboot(DA); k.go();
   fs.appendFileSync(file, JSON.stringify({ type: 'message', message: { role: 'assistant', content: [{ type: 'text', text: '做了一半' }] } }) + '\n'); A.quit(); await sleep(30);
   A = reboot(DA); q.go(); script['近处'] = async () => '第七轮做完'; A.pumpResume(); await idle();
   ok('做到一半重启：回到同一段会话接着做', nearRun(seven.id).text === '第七轮做完' && lastRan('Mass-PC').sessionFile === file && lastRan('Mass-PC').prompt.includes('Mass 重启过'), JSON.stringify(nearRun(seven.id)));
+}
+// 接着做的时候额度用完：配了候补就由它接手，前面的话交代给它
+async function againStandIn() {
+  DA.log = true; DA.models = ['ocgo/x', 'cmdcode/y']; A.store.patch(DA.data, 'near', { fallback: 'cmdcode/y' });
+  script['近处'] = async () => '第一版好了'; const one = await A.mcpApi.send({ bot: '近处', task: '写第一版', from: 'Claude Code', work: W.id }); await idle();
+  const file = nearRun(one.id).sessionFile, n = ran.length;
+  script['近处'] = async ({ bot }) => (bot.model === 'ocgo/x' ? { error: '429 额度用完了' } : '候补发好了');
+  const two = await again(one.id, '把第一版发出去'); await idle(); const r = ran.slice(n), done = nearRun(two.id);
+  ok('接着做时额度用完：候补接手，不停在那', r.map(x => x.model).join() === 'ocgo/x,cmdcode/y' && done.status === 'done' && /候补发好了[\s\S]*候补 y 做的/.test(done.text), JSON.stringify(done));
+  ok('交代了前面做过什么、这次只做哪一段', /以前那件的要求（只当背景）[\s\S]*写第一版/.test(r[1].prompt) && /这次要做的 ───\n把第一版发出去/.test(r[1].prompt), r[1].prompt);
+  ok('候补另开一段，原来那段不动', done.sessionFile !== file && fs.existsSync(file) && !done.skip);
+  script['近处'] = async () => '又改好了'; const three = await again(two.id, '再改一下'); await idle();
+  ok('再接着做：接候补那一段', nearRun(three.id).sessionFile === done.sessionFile && ran.at(-1).model === 'cmdcode/y' && nearRun(three.id).text === '又改好了', JSON.stringify(nearRun(three.id)));
+}
+// task_send 的 device：点名在哪台做
+async function handsPick() {
+  const plan = [], g = await hands(plan), reg = path.join(DA.data, 'devices', `${DB.id}.json`), was = read(reg), far = more => json(reg, { ...was, ...more });
+  const send = (bot, device, more) => A.mcpApi.send({ bot, task: '查一下', from: 'Claude Code', project: 'p1', device, ...more });
+  script['画图'] = async () => '查好了'; const kind = A.mcpApi.bots().find(b => b.name === '画图'); ok('bots 里写着每台能不能做', /^能做，用 /.test(kind.devices['Mass-PC']) && /^能做，用 /.test(kind.devices.Laptop), JSON.stringify(kind));
+  const here = await send('画图', 'mass-pc'); await idle(); ok('点名本机：就在这台，大小写不管', here.here === true && here.status === 'running', JSON.stringify(here));
+  const one = await send('画图', 'Laptop'); ok('本机也能做，点了名就派到那台', one.device === 'Laptop' && one.here === false && one.status === 'queued' && !!one.model, JSON.stringify(one));
+  await A.sync(); await B.sync(); await B.work(); await A.sync(); await A.poll(); const got = await A.mcpApi.status(one.id, 0); ok('那台做完，结果回得来', got.status === 'done' && /查好了/.test(got.text) && runsOf('Laptop', '画图') === 1, JSON.stringify(got));
+  const jobs0 = jobIds(DA.data).length, no = async (re, name, p) => { const m = await errOf(p); ok(name, re.test(m) && jobIds(DA.data).length === jobs0, m); };
+  await no(/那次在 Laptop 上做.*不能换到 Mass-PC/, '接着做又点了别的电脑：报错', () => send('画图', 'Mass-PC', { resume: one.id }));
+  await no(/没有叫「书房」的电脑，现在有：Mass-PC、Laptop/, '没有这台：报错，说有哪几台', () => send('画图', '书房'));
+  far({ lastSeen: '2026-01-01T00:00:00.000Z' }); await no(/Laptop 现在没开着 Mass（上次报到/, '那台没开：报错，不换回本机', () => send('画图', 'Laptop'));
+  far({ models: [] }); await no(/Laptop 跑不了 .*没登录/, '那台没登录：报错，不换电脑', () => send('画图', 'Laptop'));
+  far({ jobs: 3 }); await no(/Laptop 的 Mass 太旧/, '那台太旧：报错', () => send('画图', 'Laptop')); json(reg, was);
+  await no(/「近处」在 .* 上做，不能派到 Laptop。能挑电脑的只有分工/, '不是分工的挑不了电脑', () => send('近处', 'Laptop'));
 }
 async function againQueue() {
   DA.log = true; const g = await hands([['画图', '一'], ['画图', '二'], ['画图', '三']]), all = hold();
@@ -2644,7 +2674,7 @@ const PARTS = {
   resumeFar, resumeNear, restNear, standInTests,
   waitRemind, progressBeat, beatClaimed, silentTests, jobRunRules,
   handsHere, handsQueue, handsAway,
-  againHere, againQueue, againAway,
+  againHere, againStandIn, againQueue, againAway, handsPick,
 };
 
 if (PART) {

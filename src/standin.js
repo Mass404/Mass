@@ -39,17 +39,17 @@ const OUT = /agent-browser[^\n]*\b(click|dblclick|fill|type|press|keyboard|uploa
 const sending = messages => calls(messages).some(c => OUT.test(Object.values(c.arguments || {}).filter(v => typeof v === 'string').join('\n')));
 
 /** 交给接手那个模型的话。prompt 是原来要做的事，一个字不删（交回的结果也在里面） */
-function handover(messages, { from, why, prompt, file }) {
+function handover(messages, { from, why, prompt, file, again = false }) {   // again：接着以前那件的会话做，前面的活已经交回了，只当背景
   const did = calls(messages).map(c => `- ${c.name} ${JSON.stringify(c.arguments || {}).slice(0, 220)}`);
   const said = messages.filter(m => m.role === 'assistant').map(m => textOf(m.content).trim()).filter(Boolean);
   const first = textOf(messages.find(m => m.role === 'user')?.content || '').trim();
   if (!did.length && !said.length) return !first || first.includes(prompt.trim()) ? prompt : `${first}\n\n${prompt}`;
   return [
-    `你来接手一件做到一半的活：原来用的模型 ${short(from)} 断了（${String(why).slice(0, 200)}）。要求和前面一样，做完再交回。`,
+    `你来接手一件做到一半的活：原来用的模型 ${short(from)} 断了（${String(why).slice(0, 200)}）。${again ? '前面的活已经交回了，下面写着的只当背景；只做「这次要做的」那一段，做完交回。' : '要求和前面一样，做完再交回。'}`,
     '先看清现状再接着做：写到一半的文件、停在半路的网页先读一遍，做好的不要重做；发送、提交、付款、删除这类收不回的，先查上次有没有生效，查不清就问。',
     /^codex\//.test(from) ? '原来那个模型会画图，你不会：要出图的部分停下，写明在等 Codex，不要拿代码画的顶。' : '',
-    first && first !== prompt.trim() ? `─── 这件活的要求 ───\n${first}` : '',
-    `─── ${first && first !== prompt.trim() ? '断之前最后收到的话' : '这件活的要求'} ───\n${prompt}`,
+    first && first !== prompt.trim() ? `─── ${again ? '以前那件的要求（只当背景）' : '这件活的要求'} ───\n${first}` : '',
+    `─── ${again ? '这次要做的' : first && first !== prompt.trim() ? '断之前最后收到的话' : '这件活的要求'} ───\n${prompt}`,
     did.length ? `─── 已经做过的步骤${did.length > 60 ? `（一共 ${did.length} 步，只列最后 60 步）` : ''} ───\n${did.slice(-60).join('\n')}` : '',
     said.length ? `─── 它最后说的 ───\n${said.slice(-3).join('\n\n').slice(-3000)}` : '',
     file ? `完整记录在 ${file}，上面不够再去翻。` : '',

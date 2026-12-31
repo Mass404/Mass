@@ -63,6 +63,8 @@ ok('要动项目文件的：先找有那个项目的电脑，用得上候补就�
 ok('那台没开、额度用完：换候补；没有候补就是跑不了', at(code, { devices: [devs[0], { ...devs[1], on: false }] }) === '这台 o/x' && at(code, { spent: m => m === 'c/opus' }) === '这台 o/x' && at({ model: 'c/opus' }, { spent: () => true }) === null);
 
 ok('固定在一台的：只在那台做，没开着也派过去等它；那台跑不了就是跑不了', at({ model: 'o/x' }, { only: 'far', devices: [devs[0], { ...devs[1], on: false, up: true }] }) === '那台 o/x' && at({ model: 'g/a' }, { only: 'far', devices: [devs[0], { ...devs[1], up: true }] }) === null && at({ model: 'o/x' }, { only: 'me' }) === '这台 o/x');
+{ const R = (b, x = {}, more = {}) => H.reach({ bot: { name: '甲', ...b }, me: 'me', d: { ...devs[1], up: true, ...x }, ...more });
+  ok('点名一台：能做就用主模型；额度用完用候补并写明；都不行、固定在别处就说原因', R(code).model === 'c/opus' && R(code, {}, { spent: m => m === 'c/opus' }).model === 'o/x' && /额度用完了，由候补 o\/x 做/.test(R(code, {}, { spent: m => m === 'c/opus' }).note) && /额度用完/.test(R({ model: 'o/x' }, {}, { spent: () => true }).why) && /跑不了 g\/a/.test(R({ model: 'g/a' }).why) && /没开着/.test(R(code, { on: false }).why) && /固定在/.test(R(code, {}, { only: 'me' }).why)); }
 ok('团队页里能固定在一台，也能放回自动', (store.patch(d, 'do-misc', { device: '*' }), J(dir('do-misc', 'place.json')).device === '*'));
 
 // ---- 手上的活
