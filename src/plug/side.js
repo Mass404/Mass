@@ -82,10 +82,10 @@ function film(f) {
   }
   if (!f.video) return el('section', '', el('h1', '', f.title), el('div', f.coming ? 'mute' : 'o', f.why));
   const bili = f.platform === 'B站', why = el('div', 'o'), go = (op, a) => async () => { why.textContent = ''; try { await call(op, { id: f.id, platform: f.platform, ...a }); } catch (e) { why.textContent = e.message; } };
-  const V = copy(f.video.name, f.video.path, 'c'), T = f.head && copy(f.head, f.head, 'c'), B = f.body && copy(f.body.replace(/\s+/g, ' '), f.body, 'c'), L = f.line && copy('复制全部', f.line, 'c'), C = f.covers.map(c => cover(f, c));
+  const V = copy(f.video.name, f.video.path, 'c'), T = f.head && copy(f.head, f.head, 'c'), B = f.body && copy(f.body.replace(/\s+/g, ' '), f.body, 'c'), U = f.link && copy(f.link, f.link, 'c'), L = f.line && copy('复制全部', f.line, 'c'), C = f.covers.map(c => cover(f, c));
   const todo = [...(bili ? [] : [T && { k: '标题', at: '到标题', b: T }, B && { k: f.bodyName, at: `到${f.bodyName}`, b: B }, L && { k: '标签', at: '到标签', b: L }].filter(Boolean))];
   if (!out) { out = true; go('kit')(); }
-  return el('section', '', el('h1', '', f.title), el('div', 'b', btn('拖视频和封面', go('kit'), 'm'), btn('打开文件夹', go('filmFolder'))), why, inOrder(todo), row('视频', V), row('标题', T), row(f.bodyName, B), row('标签', L, ...f.tags.map(t => copy(t, t, 'c'))), row('要选的', ...f.tips.map(t => el('div', 'tip', t))), el('div', 'l', ...C), sentTo(f));
+  return el('section', '', el('h1', '', f.title), el('div', 'b', btn(C.length ? '拖视频和封面' : '拖视频', go('kit'), 'm'), btn('打开文件夹', go('filmFolder'))), why, inOrder(todo), row('视频', V), row('标题', T), row(f.bodyName, B), row('网址', U), row('标签', L, ...f.tags.map(t => copy(t, t, 'c'))), row('要选的', ...f.tips.map(t => el('div', 'tip', t))), el('div', 'l', ...C), sentTo(f));
 }
 
 const q = new URLSearchParams(location.search), site = ['x', 'film'].includes(q.get('site')) ? q.get('site') : 'xhs', none = () => (site === 'film' ? `没有等着发的${q.get('film')}视频` : '没有等着发的');
@@ -94,7 +94,7 @@ let again = 0;
 async function load() {
   clearTimeout(again);
   try {
-    let why = ''; const films = site === 'x' ? [] : await call('films', { platform: site === 'film' ? q.get('film') : '小红书' }).catch(e => { if (site === 'film') throw e; why = e.message; return []; }), l = site === 'film' ? [] : await call(site);
+    let why = ''; const films = await call('films', { platform: site === 'film' ? q.get('film') : site === 'x' ? 'X' : '小红书' }).catch(e => { if (site === 'film') throw e; why = e.message; return []; }), l = site === 'film' ? [] : await call(site);
     if (!l.length && !films.length) { say(why ? `视频没取到：${why}` : none(), why ? 'o' : 'mute'); again = setTimeout(load, 5000); }
     else main.replaceChildren(...[why && el('div', 'o', `视频没取到：${why}`), ...films.map(film), ...l.map({ x, xhs, film }[site])].filter(Boolean));
     if (films.some(f => f.coming)) setTimeout(load, 1500);
