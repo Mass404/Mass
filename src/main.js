@@ -2579,13 +2579,13 @@ handle('pieces:approve', approvePiece);
 const rejectPiece = (projectId, workId, note) => {
   const w = edWork(projectId, workId), text = String(note || '').trim();
   if (!text) throw new Error('写一句要怎么改');
-  const pic = editorial.aboutPics(text), all = store.list(dataDir()), subs = (w.events || []).filter(e => e.kind === '提交').map(e => e.who).reverse();
+  const about = editorial.aboutPics(text), pic = about === 'cover' && readerDoc.picsIn(edMedia(w.id)).face && !/狗|开头|logo/i.test(text) ? 'face' : about, all = store.list(dataDir()), subs = (w.events || []).filter(e => e.kind === '提交').map(e => e.who).reverse();
   projects.log(dataDir(), projectId, w.id, { who: '你', kind: pic ? '备注' : '返工', text, ...(pic ? {} : { ref: { approved: '' } }) });
   if (pic) {
     const bot = hands.find(all, pic === 'cover' ? '画图' : '配图排版'); if (!bot) return { sent: '', why: '没有能画图的' };
-    const task = pic === 'cover' ? `「${w.title}」的封面，用户看了说：${text}\n\n先看现在的封面和稿子讲什么，想好新的再画，不要在旧图上凑合。每个平台的封面都换，文件名和尺寸不变，放回原来的位置；旧的挪到「_旧封面」里留着。别的文件夹里拷过去的封面也一起换。正文和别的配图不动。`
+    const task = pic === 'face' ? `「${w.title}」的封面，用户看了说：${text}\n\n封面是正文里的一张游戏图，图单的 face 写着第几张。另挑一张，改 face；小红书的封面跟着重出。正文和别的图不动。` : pic === 'cover' ? `「${w.title}」的封面，用户看了说：${text}\n\n先看现在的封面和稿子讲什么，想好新的再画，不要在旧图上凑合。每个平台的封面都换，文件名和尺寸不变，放回原来的位置；旧的挪到「_旧封面」里留着。别的文件夹里拷过去的封面也一起换。正文和别的配图不动。`
       : `「${w.title}」的配图，用户看了说：${text}\n\n只改用户说的那几张，图单跟着更新，正文不动。`;
-    try { dispatchTask(bot, { task, who: '你', first: `${pic === 'cover' ? '换封面' : '改配图'}：${text.slice(0, 30)}`, title: `${pic === 'cover' ? '换封面' : '改配图'}：${w.title}`.slice(0, 40), workFor: () => ({ project: projectId, id: w.id }) }); return { sent: bot.name }; } catch (e) { return { sent: '', why: e.message }; }
+    try { dispatchTask(bot, { task, who: '你', first: `${pic !== 'pics' ? '换封面' : '改配图'}：${text.slice(0, 30)}`, title: `${pic !== 'pics' ? '换封面' : '改配图'}：${w.title}`.slice(0, 40), workFor: () => ({ project: projectId, id: w.id }) }); return { sent: bot.name }; } catch (e) { return { sent: '', why: e.message }; }
   }
   // 最后一版可能是用户自己换的标题、外部 agent 交的：往前找真正写它的 bot，都不是就交给写文字的
   const bot = subs.map(n => n !== '你' && hands.find(all, n)).find(Boolean) || hands.find(all, '写文字');
@@ -2774,7 +2774,7 @@ function toSite(projectId, workId) {
   say('正在发到网站');
   (async () => {
     const cut = await pullMedia(w.id).catch(() => ''); if (/^图从/.test(cut)) throw new Error(cut);   // 发出去之前先对一遍，别把旧图发上去
-    const hub = website.hub(ghApi, conf.repo), dir = edMedia(w.id), col = website.issueOf(title, conf.columns); let name = website.nameOf(w, col);
+    const hub = website.hub(ghApi, conf.repo), dir = edMedia(w.id), col = website.issueOf(title, conf.columns) || website.issueOf(w.title, conf.columns); let name = website.nameOf(w, col);
     if (!name) {
       name = col;
       for (let i = 0; !name && i < 2; i++) name = website.slugIn(await askWith(edBot())('你给文章起网址里的英文短名。', website.slugPrompt(p.text))) || null;

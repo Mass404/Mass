@@ -26,7 +26,7 @@ function nameOf(w, col = null) {
 }
 const sha = t => crypto.createHash('sha1').update(t).digest('hex').slice(0, 12);
 /** 现在是哪一版：中文、英文、图各改了都算；图不在这台上时 pics 是空的 */
-const nowOf = (w, dir) => { const p = readerDoc.picsIn(dir), size = f => fs.statSync(f, { throwIfNoEntry: false })?.size || 0; return { of: sha(`${editorial.pieceOf(w).hash}\n${readerDoc.englishIn(w)?.text || ''}${[...readerDoc.capsIn(w)].join('\n')}`), pics: p.at.size ? sha(JSON.stringify([...p.at, ['封面', p.top || {}]].map(([n, g]) => [n, path.relative(dir, g.file || ''), g.what, size(g.file || '')]))) : '' }; };
+const nowOf = (w, dir) => { const p = readerDoc.picsIn(dir), size = f => fs.statSync(f, { throwIfNoEntry: false })?.size || 0; return { of: sha(`${editorial.pieceOf(w).hash}\n${readerDoc.englishIn(w)?.text || ''}${[...readerDoc.capsIn(w)].join('\n')}`), pics: p.at.size ? sha(JSON.stringify([...p.at, ['封面', p.top || {}], ...(p.face ? [['脸', { file: p.face }]] : [])].map(([n, g]) => [n, path.relative(dir, g.file || ''), g.what, size(g.file || '')]))) : '' }; };
 /** 网站上的比现在旧，或者还没上过 */
 function stale(w, dir) { const on = onSite(w), now = nowOf(w, dir); return !on || on.of !== now.of || !!(now.pics && on.pics !== now.pics); }
 /** 栏目的稿子（「某某#03：…」）网址跟着期号走；别的要现起一个 */
@@ -71,16 +71,18 @@ async function build(w, { dir, slug, group, shrink, day, had = null }) {
   const has = n => made.get(n) || old.get(n), zh = mdOf(p.text, has);
   if (!zh.title) throw new Error('稿子第一行不是标题');
   if (zh.none.length) throw new Error(`还缺 ${zh.none.length} 张图：第 ${zh.none.slice(0, 5).join('、')} 处`);
-  let cover = had?.meta.cover || '';
-  if (pics.top && fs.existsSync(pics.top.file)) { const c = await shrink(pics.top.file, { cover: true }); cover = `cover.${c.ext}`; files.set(at + cover, c.data); }
+  // 列表和分享用 cover；另挑了封面的，画的那张是 lead，只放文章开头
+  let cover = had?.meta.cover || '', lead = had?.meta.lead || '';
+  if (pics.face && fs.existsSync(pics.face)) { const c = await shrink(pics.face, { cover: true }); cover = `face.${c.ext}`; files.set(at + cover, c.data); }
+  if (pics.top && fs.existsSync(pics.top.file)) { const c = await shrink(pics.top.file, { cover: true }); const f = `cover.${c.ext}`; files.set(at + f, c.data); if (pics.face) lead = f; else { cover = f; lead = ''; } }
   if (!cover) throw new Error('还没有横版封面');
   const E = en.length > 200 ? mdOf(en, n => { const g = has(n); return g && { ...g, what: caps.get(n) || '' }; }) : null, useEn = E && E.title && !E.none.length;   // 英文版只用英文图注，没写就不带
   const used = new Set([...`${zh.body}${useEn ? E.body : ''}`.matchAll(/\]\((\d+\.\w+)\)/g)].map(m => m[1]));
   for (const f of Object.keys(images)) if (!used.has(f)) { delete images[f]; files.delete(at + f); }
-  const meta = { slug, date: had?.meta.date || day, ...(had ? { updated: day } : {}), group, cover, zh: { title: zh.title, say: sayOf(zh.body, 110) }, ...(useEn ? { en: { title: E.title, say: sayOf(E.body, 180) } } : {}), images };
+  const meta = { slug, date: had?.meta.date || day, ...(had ? { updated: day } : {}), group, cover, ...(lead ? { lead } : {}), zh: { title: zh.title, say: sayOf(zh.body, 110) }, ...(useEn ? { en: { title: E.title, say: sayOf(E.body, 180) } } : {}), images };
   const text = `content/articles/${slug}/`;
   files.set(`${text}meta.json`, `${JSON.stringify(meta, null, 2)}\n`); files.set(`${text}zh.md`, zh.body); if (useEn) files.set(`${text}en.md`, E.body);
-  return { files, meta, keep: new Set([...Object.keys(images), cover].map(f => at + f)), folders: [at, text], now: nowOf(w, dir) };
+  return { files, meta, keep: new Set([...Object.keys(images), cover, ...(lead ? [lead] : [])].map(f => at + f)), folders: [at, text], now: nowOf(w, dir) };
 }
 
 /** api(方法, 路径, 内容) → GitHub 的回答；没有这个东西回 null */

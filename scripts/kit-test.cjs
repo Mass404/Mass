@@ -26,6 +26,8 @@ const file = (...p) => { const f = path.join(dir, ...p); fs.mkdirSync(path.dirna
   ok('稿子：每个平台一组', ['小红书', '小黑盒', '公众号', '公众号贴图', 'X'].every(by), l.map(x => x.name).join());
   ok('公众号：两种封面、不重复，后面按稿子的顺序', by('公众号').files.map(f => f.what).join() === '2.35:1,方形,1,2', by('公众号').files.map(f => f.what).join());
   ok('小红书：封面排第一、尾页最后、中间按号，能一起拖', by('小红书').all && !by('公众号').all && by('小红书').files.map(f => path.basename(f.file, '.jpg').slice(4)).join() === '封面,01,2,10,尾页_作者卡片', by('小红书').files.map(f => path.basename(f.file)).join());
+  { const g = path.join(dir, 'art2'); for (const f of ['1.png', '2.png', 'dog.png']) file('art2', f); fs.writeFileSync(path.join(g, '图单.json'), JSON.stringify({ face: 2, images: [{ mark: 1, file: '1.png', what: '街' }, { mark: 2, file: '2.png', what: '河' }], top: { heybox: 'dog.png' } }));
+    const l2 = K.groupsOf(w, { dir: g }); ok('封面用正文里的图：单独摆第一个，正文那一处照样有', ['小黑盒', '公众号', 'X'].every(n => { const f = l2.find(x => x.name === n).files; return f.map(x => x.what).join() === '封面,开头图,1,2' && path.basename(f[0].file) === '2.png' && path.basename(f[3].file) === '2.png'; }), JSON.stringify(l2.map(x => x.files.map(f => f.what)))); }
   ok('没通过的稿子不摆', !K.groupsOf({ ...w, events: w.events.slice(0, 1) }, { dir: art }).length);
   // ---- 窗口
   const drags = [], sent = []; let view = { id: 'v1', title: '实机视频', groups: K.groupsOf(clip, { dir: media }) };

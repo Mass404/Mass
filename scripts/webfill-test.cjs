@@ -22,6 +22,12 @@ const post = (port, b, h = {}) => new Promise((yes, no) => { const q = http.requ
   ok('图：封面在最前面，按平台各用各的；位置是前面有几个字', x.images.map(g => [path.basename(g.file), g.at].join()).join(' ') === `wx.png,0 a.png,${'《甲栏》每期讲一个词。'.length} b.png,${all.indexOf('老1.小标题')} card.png,${all.length}` && path.basename(y.images[0].file) === 'hb.png', JSON.stringify(x.images));
   ok('没找到的图说出来，不拦', x.bad.length === 1 && x.bad[0].includes('没找到的'));
   ok('公众号有层次；小黑盒小标题用 h2；稿子里的尖括号当字', /font-size:20px[^>]*>从哪来/.test(x.html) && /font-size:17px[^>]*>1\. 小标题/.test(x.html) && y.html.includes('<h2>从哪来</h2>') && y.html.includes('<strong>重点</strong>') && x.html.includes('&lt;b&gt;') && !/<b>|https:\/\/a\.com/.test(x.html + y.html));
+  ok('没另挑封面：开头那张就是封面', x.face === 0 && y.face === 0);
+  { const m2 = path.join(dir, 'media2'); fs.mkdirSync(m2); for (const f of ['a.png', 'b.png', 'dog.png']) fs.writeFileSync(path.join(m2, f), PNG);
+    fs.writeFileSync(path.join(m2, '图单.json'), JSON.stringify({ face: 2, images: [{ mark: 1, file: 'a.png', what: '街' }, { mark: 2, file: 'b.png', what: '老' }], top: { heybox: 'dog.png' } }));
+    const of = (s, o) => W.layout(w, s, { dir: m2, card, ...o }), names = v => v.images.map(g => path.basename(g.file)).join(), a = of('wechat'), b = of('heybox'), c = of('x'), e = of('x', { text: TEXT, en: true });
+    ok('另挑了封面：画的那张一版，三家都放开头；封面是正文里那张；英文版不放中文字的', [a, b, c].every(v => names(v) === 'dog.png,a.png,b.png,card.png' && v.images[0].what === '开头图' && v.face === 2) && names(e) === 'a.png,b.png,card.png' && e.face === 1, [a, b, c, e].map(v => names(v) + v.face).join(' ')); }
+  { const o = { ...w, events: [sub(TEXT.replace(/^# .*/, '# 一句带钩子的'), 'h7'), pass('h7')] }; ok('标题里没有期号：上一期、这期的词照这件事的名字', W.layout(o, 'heybox', { dir: media, card }).title === '一句带钩子的' && !!W.prevOf(o, 'wechat', [o, old]) && W.wordOf(o.title) === '什么是乙'); }
   const no = f => { try { f(); return ''; } catch (e) { return e.message; } };
   { const g = W.layout({ ...w, events: [sub(TEXT + '\n\n[游戏卡片：某游戏]', 'h1'), pass('h1')] }, 'heybox', { dir: media, card }); ok('游戏卡片不当字贴上去，列出来让用户插', g.cards[0] === '某游戏' && !/游戏卡片/.test(g.html + g.text)); }
   ok('没通过的不给填', /通过/.test(no(() => W.layout({ ...w, events: [sub(TEXT, 'h1')] }, 'wechat'))) && /通过/.test(no(() => W.layout({ ...w, events: [sub(TEXT, 'h1'), pass('h1'), sub(TEXT + '\n\n多一句', 'h3')] }, 'wechat'))));

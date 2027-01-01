@@ -15,23 +15,24 @@ const face = f => path.basename(f).replace(/\.\w+$/, '').replace(/^[^_]+_/, '').
 /** → [{ name, files: [{ file, what }], all: 能不能一起拖, words: [{ k, v: [] }] }]，发过的平台不列 */
 function groupsOf(w, { dir, card = '', rules = {} }) {
   const out = [], sent = projects.sentOn(w), put = (name, files, words, all = false) => {
-    const seen = new Set(), l = files.filter(f => has(f.file) && !seen.has(f.file.toLowerCase()) && seen.add(f.file.toLowerCase()));
+    const seen = new Set(), l = files.filter(f => has(f.file) && (f.face || !seen.has(f.file.toLowerCase()) && seen.add(f.file.toLowerCase())));
     if (l.length && !sent.includes(name)) out.push({ name, files: l, all, words: words.map(x => ({ k: x.k, v: x.v.map(v => String(v || '').trim()).filter(Boolean) })).filter(x => x.v.length) });
   };
   for (const g of video.groups(w, dir)) put(g.name, g.files, g.words);
   if (!editorial.isPiece(w) || !webfill.passed(w)) return out;
   const titles = webfill.titlesOf(w), lay = site => { try { return webfill.layout(w, site, { dir, card }); } catch { return { title: '', images: [] }; } };
-  const nth = l => { let n = 0; return l.map(g => ({ file: g.file, what: g.what === '封面' ? '封面' : String(++n) })); };
+  const nth = l => { let n = 0; return l.map(g => ({ file: g.file, what: /^(封面|开头图)$/.test(g.what) ? g.what : String(++n) })); };
   const red = far.xhsDir(dir), cards = red ? far.cardsOf(red).map((f, i) => ({ file: path.join(red, f), what: i ? String(i + 1) : '封面' })) : [];
   const t = red ? webfill.wordsOf(fs.readFileSync(path.join(red, '文字.txt'), 'utf8')) : null, tags = t ? t.tags.map(x => `#${x}`) : [];
   if (cards.length) put('小红书', cards, [{ k: '标题', v: [titles.小红书 || t.head] }, { k: '正文', v: [t.body] }, { k: '话题', v: tags }], true);
+  const own = require('./reader/doc').picsIn(dir).face, faceOf = x => (own && x.face >= 0 ? [{ file: x.images[x.face].file, what: '封面', face: true }] : null);
   for (const site of ['heybox', 'wechat']) {
-    const name = webfill.SITES[site], x = lay(site), top = coversOf(dir, name).map(f => ({ file: f, what: face(f) }));
+    const name = webfill.SITES[site], x = lay(site), top = faceOf(x) || coversOf(dir, name).map(f => ({ file: f, what: face(f) }));
     put(name, [...top, ...nth(x.images).filter(g => !(top.length && g.what === '封面'))], [{ k: '标题', v: [x.title] }, ...(site === 'wechat' && onSite(w) ? [{ k: '原文链接', v: [onSite(w).url] }] : []), ...webfill.todoOf(rules, site, w.title, null, webfill.wordOf(w.title)).filter(k => /话题|社区|标签/.test(k.k))]);
   }
   if (cards.length) put('公众号贴图', cards, [{ k: '标题', v: [titles.小红书 || t.head] }, { k: '正文', v: [t.body] }], true);
   const x = lay('x'), wide = far.covers(dir).filter(f => !/^X英文/.test(path.basename(f)));
-  put('X', [...wide.map(f => ({ file: f, what: '封面' })), ...nth(x.images)], [{ k: '标题', v: [x.title] }, ...(onSite(w) ? [{ k: '网站', v: [onSite(w).url] }] : [])]);
+  put('X', [...(faceOf(x) || wide.map(f => ({ file: f, what: '封面' }))), ...nth(x.images)], [{ k: '标题', v: [x.title] }, ...(onSite(w) ? [{ k: '网站', v: [onSite(w).url] }] : [])]);
   return out;
 }
 module.exports = { groupsOf, coversOf };

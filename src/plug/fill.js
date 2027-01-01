@@ -35,7 +35,7 @@
     for (const t of ['keydown', 'keyup']) e.dispatchEvent(new KeyboardEvent(t, { key: v.at(-1), bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); await wait(200); e.blur(); await wait(200); return e.value === v;
   }
   const idOf = u => String(u).replace(/^https?:\/\/[^/]+/, '').split(/[?#]/)[0].split('/').sort((a, b) => b.length - a.length)[0];
-  async function pickCover(say) {
+  async function pickCover(say, n = 0) {
     if (hasCover()) return '';
     const area = coverAt(); if (!area) return '没找到封面那一栏'; area.scrollIntoView({ block: 'center' }); await wait(300);
     const from = ['从正文选择', '从正文中选择'], spot = document.querySelector('.js_cover_btn_area') || area; let menu = named(from);
@@ -43,7 +43,7 @@
     await wait(400); if (!seen(named(from) || document.createElement('i'))) { tap(spot); await wait(500); }
     menu = named(from); if (!menu && !dlg()) { note1('封面', area); return '没找到「从正文选择」'; }
     if (menu) tap(hand(menu));
-    const first = idOf(state().out[0]?.src), look = e => (e.tagName === 'IMG' ? e.src : getComputedStyle(e).backgroundImage), tiles = () => { const d = dlg(); return d ? qa('*', d).filter(e => /mmbiz|qpic|^https?:|url\(/.test(look(e)) && look(e) !== 'none' && e.getBoundingClientRect().width > 50 && e.getBoundingClientRect().height > 30) : []; };
+    const first = idOf(state().out[n]?.src), look = e => (e.tagName === 'IMG' ? e.src : getComputedStyle(e).backgroundImage), tiles = () => { const d = dlg(); return d ? qa('*', d).filter(e => /mmbiz|qpic|^https?:|url\(/.test(look(e)) && look(e) !== 'none' && e.getBoundingClientRect().width > 50 && e.getBoundingClientRect().height > 30) : []; };
     const l = await until(() => tiles().length && tiles(), 10); halt();
     if (!l) { if (dlg()) note1('选封面', dlg()); return dlg() ? '选图的弹窗里没认出图' : '选图的弹窗没出来'; }
     const mine = l.find(e => first && look(e).includes(first)); if (!mine) { note1('选封面', dlg()); return '弹窗里没认出头图'; }
@@ -77,7 +77,7 @@
   async function moreWechat(p, say, warn) {
     const set = p.set || {}, step = await steps(say, warn, n => (n === '封面' ? hasCover() : n === '原创' ? declared() : false));
     if (set.author) await step('作者', async () => { const e = penName(); if (!e) return set.original ? '' : '没找到作者那一栏'; if (e.value.trim()) return ''; say('填作者'); return await type(e, set.author) ? '' : '没填进去'; });
-    if (set.cover) await step('封面', () => { say('选封面'); return pickCover(say); });
+    if (set.cover) await step('封面', () => { say('选封面'); return pickCover(say, p.face); });
     if (set.original) await step('原创', () => { say('开原创'); return declare(p, say); });
   }
 
@@ -91,10 +91,10 @@
   }
   /** 封面那一栏：开了「创作计划」才有（12-30 用户） */
   const coverRow = () => qa('.creator-editor__form-item').find(e => seen(e) && /封面/.test(flat(e.querySelector('.creator-editor__form-label')))) || (e => e && seen(e) ? e : null)(document.querySelector('.form-thumb')?.parentElement);
-  async function heyCover(id, say) {
+  async function heyCover(id, say, n = 0) {
     if (thumb()) return '';
     const item = coverRow(); if (!item) return '没找到封面那一栏';
-    item.scrollIntoView({ block: 'center' }); await wait(300); const f = await fileOf(id, 0), came = () => thumb() || dlg();
+    item.scrollIntoView({ block: 'center' }); await wait(300); const f = await fileOf(id, n), came = () => thumb() || dlg();
     const spots = [...qa('[class*=upload i],[class*=thumb i]', item).filter(seen), item].slice(0, 4), input = qa('input[type=file]', item)[0];
     if (input) { give(input, f); await until(came, 5); }
     for (const e of spots) { if (came()) break; const r = e.getBoundingClientRect(); for (const t of ['dragenter', 'dragover', 'drop']) e.dispatchEvent(new DragEvent(t, { dataTransfer: files(f), bubbles: true, cancelable: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 })); await until(came, 2.5); }
@@ -122,8 +122,8 @@
   }
   async function moreHeybox(p, say, warn, id) {
     const set = p.set || {}, list = k => p.todo.find(x => x.k === k)?.v || [], step = await steps(say, warn, n => n === '封面' && thumb());
-    p.later = !!set.cover && p.images[0]?.what === '封面' && !coverRow() && !thumb();
-    if (!p.later && set.cover && p.images[0]?.what === '封面') await step('封面', () => { say('传封面'); return heyCover(id, say); });
+    p.later = !!set.cover && p.face >= 0 && !coverRow() && !thumb();
+    if (!p.later && set.cover && p.face >= 0) await step('封面', () => { say('传封面'); return heyCover(id, say, p.face); });
     if (set.groups && list('关联社区').length) await step('关联社区', () => { say('选社区'); return pick('社区', GROUPS, list('关联社区'), say); });
     if (set.tags && list('话题').length) await step('话题', () => { say('选话题'); return pick('话题', TAGS, list('话题'), say); });
   }
@@ -416,7 +416,7 @@ main{overflow:auto;scrollbar-width:none}main::-webkit-scrollbar{display:none}
     // 封面那一栏后来才出来：看到了就接着传，传完回到这里
     const more = async () => {
       p.later = false; clearInterval(tick); busy = true; stopped = false; const t = el('div', 'big', '传封面'), hint = el('div', 'mute', '填的时候别动这一页'); show(false, t, hint, row(btn('停', () => { stopped = true; }))); let no = '';
-      try { no = await heyCover(id, (x, you) => { t.textContent = x; hint.textContent = you ? '' : '填的时候别动这一页'; panel.classList.toggle('you', !!you); }); } catch (e) { no = e.message; } busy = false; done(p, id, [...warn, ...(no ? [`封面要你自己来：${no}`] : [])]);
+      try { no = await heyCover(id, (x, you) => { t.textContent = x; hint.textContent = you ? '' : '填的时候别动这一页'; panel.classList.toggle('you', !!you); }, p.face); } catch (e) { no = e.message; } busy = false; done(p, id, [...warn, ...(no ? [`封面要你自己来：${no}`] : [])]);
     };
     look(); tick = setInterval(() => { if (!host.isConnected) return clearInterval(tick); if (p.later && !busy && coverRow()) more(); else look(); }, 1500);
   }
