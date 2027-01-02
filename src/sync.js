@@ -59,9 +59,19 @@ async function ensureRepo(dir, remote, deviceName) {
   await git(dir, ['config', 'user.name', `Mass (${deviceName})`]);
   await git(dir, ['config', 'user.email', 'mass@localhost']);
   await git(dir, ['config', 'core.autocrlf', 'false']);
+  await git(dir, ['config', 'core.fsync', 'committed,loose-object,reference']);   // 提交和引用都落盘再算写完；batch 是攒一批只刷一次
+  await git(dir, ['config', 'core.fsyncMethod', 'batch']);
   if (!remote) return;   // 用 GitHub 登录的：连远端的是 transport，这里不配 origin
   const has = (await git(dir, ['remote'], { allowFail: true })).out.split('\n').includes('origin');
   await git(dir, has ? ['remote', 'set-url', 'origin', remote] : ['remote', 'add', 'origin', remote]);
+}
+
+/** 断电、强退能把 refs 里的文件写成一串 0，之后每次拉取都失败（2027-01-02 断了大半天，另一台也显示成没开）。root 下面都是远端的影子，坏的删掉，下一次拉取会重写 */
+function mendRefs(root) {
+  for (const f of fs.existsSync(root) ? fs.readdirSync(root, { recursive: true }) : []) {
+    const p = path.join(root, f); if (!fs.statSync(p).isFile() || p.endsWith('.lock')) continue;
+    if (!/^(ref: .+|[0-9a-f]{40}|[0-9a-f]{64})\s*$/.test(fs.readFileSync(p, 'latin1'))) fs.rmSync(p, { force: true });
+  }
 }
 
 async function commitAll(dir, message) {
@@ -265,6 +275,7 @@ async function sync(dir, { remote, transport, deviceName, step = () => {} }) {
   await ensureRepo(dir, remote, deviceName);
   await commitAll(dir, `${deviceName} 改动`);
   step(2, '从 GitHub 拉取');
+  mendRefs(path.join(dir, '.git/refs/remotes'));
   if (transport) await transport.fetch(dir);
   else {
     const fetched = await git(dir, ['fetch', '-q', 'origin'], { allowFail: true });
@@ -327,4 +338,4 @@ async function syncUntilPushed(dir, opts) {
   throw new Error(last ? `这次没合上，下一轮再来：${last}` : '别的设备一直在推，过会儿再试');
 }
 
-module.exports = { IGNORE, syncUntilPushed, mergeJson, mergeLines, mergePage, gitVersion };
+module.exports = { IGNORE, syncUntilPushed, mergeJson, mergeLines, mergePage, gitVersion, mendRefs };

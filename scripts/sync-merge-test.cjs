@@ -396,6 +396,9 @@ async function pagesMain() {
   t('页面: 改到同一段，后改的留下', [a, b].map(d => pages.find(d, p.id).body.includes('中间 乙') && !pages.find(d, p.id).body.includes('<<<<')), [true, true]);
   t('页面: 先改的那份另存在合的那台', pages.other(b, pages.find(b, p.id)).map(f => fs.readFileSync(f, 'utf8').includes('中间 甲')), [true]);
   t('待办: 说明同时改，后改的留下，另一份另存', [todos.find(a, w.id).item.body, todos.find(b, w.id).item.body, fs.readdirSync(path.join(b, 'todo/pp')).filter(f => f.includes('.theirs-')).length], ['说明 乙', '说明 乙', 1]);
+  const ref = path.join(b, '.git/refs/remotes/origin/main'); fs.writeFileSync(ref, Buffer.alloc(41)); fs.writeFileSync(path.join(a, '甲.txt'), '甲'); fs.writeFileSync(path.join(b, '乙.txt'), '乙');
+  await syncUntilPushed(a, 'a'); let broke = ''; await syncUntilPushed(b, 'b').catch(e => { broke = e.message; }); if (!broke) await syncUntilPushed(a, 'a');
+  t('断电把「远端到哪了」写成一串 0：自己重拉，两边的改动都在', [broke, /^[0-9a-f]{40}\n$/.test(fs.readFileSync(ref, 'utf8')), fs.existsSync(path.join(a, '乙.txt')), fs.existsSync(path.join(b, '甲.txt'))], ['', true, true, true]);
   t('另存的那份不当成一页、一条', [pages.list(b, 'pp').length, todos.list(b, 'pp').length], [1, 1]);
 }
 

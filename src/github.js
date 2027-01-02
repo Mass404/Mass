@@ -299,7 +299,7 @@ function transport({ owner, repo, root, gitBase = DEFAULTS.gitBase, getToken, on
   return {
     relay,
     async fetch(dir) {
-      await ensureRelay();
+      await ensureRelay(); require('./sync').mendRefs(path.join(relay, 'refs/heads'));
       const down = await withToken(['fetch', '-q', '--prune', '--no-tags', url.href, '+refs/heads/*:refs/heads/*']);
       if (down.code !== 0) throw new Error('拉不下来：' + lastLine(down));
       const r = await runGit(['fetch', '-q', '--prune', '--no-tags', relay, '+refs/heads/*:refs/remotes/origin/*'], process.env, dir);
