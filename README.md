@@ -71,7 +71,7 @@ Mass 工作站的程序。现在能建 bot、和 bot 对话；bot 能给自己�
 
 ## 许可证
 
-GPL-3.0，见 [LICENSE](LICENSE)。`tools/screenshot` 源自作者自己的工作台截图插件。
+[PolyForm Noncommercial 1.0.0](LICENSE)：可以看、改、分享，只能用于非商业用途，不能商用。0.8.3 和更早的版本当时按 GPL-3.0 发布。用到的开源库各按自己的许可证。`tools/screenshot` 源自作者自己的工作台截图插件。
 
 ## 发布和自动更新
 
